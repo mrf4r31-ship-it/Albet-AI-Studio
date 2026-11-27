@@ -1,4 +1,13 @@
-import { useState, useSyncExternalStore, type CSSProperties } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type CSSProperties,
+  type KeyboardEvent,
+  type PointerEvent,
+} from "react";
 import type { LucideIcon } from "lucide-react";
 import {
   Activity,
@@ -16,12 +25,17 @@ import {
   LayoutDashboard,
   ListChecks,
   Loader2,
+  Maximize2,
+  Pause,
+  Play,
   Settings,
   ShieldCheck,
   Sparkles,
   UsersRound,
   Wifi,
   Zap,
+  ZoomIn,
+  ZoomOut,
 } from "lucide-react";
 import type {
   EmployeeRole,
@@ -54,13 +68,36 @@ type WorkforceFilter =
   | "completed"
   | "idle";
 
-const navigation: { label: string; icon: LucideIcon; active?: boolean }[] = [
-  { label: "Kantor", icon: LayoutDashboard, active: true },
-  { label: "Produksi", icon: Clapperboard },
+type MobileSectionTab = "office" | "workforce" | "production" | "activity";
+
+const MIN_OFFICE_ZOOM = 1;
+const MAX_OFFICE_ZOOM = 2;
+const OFFICE_ZOOM_STEP = 0.25;
+const KEYBOARD_PAN_STEP = 36;
+
+const MOBILE_SECTION_TABS: readonly {
+  id: MobileSectionTab;
+  label: string;
+  icon: LucideIcon;
+}[] = [
+  { id: "office", label: "Kantor", icon: LayoutDashboard },
+  { id: "workforce", label: "Tim", icon: UsersRound },
+  { id: "production", label: "Produksi", icon: Clapperboard },
+  { id: "activity", label: "Aktivitas", icon: Activity },
+];
+
+const navigation: {
+  label: string;
+  icon: LucideIcon;
+  active?: boolean;
+  targetTab?: MobileSectionTab;
+}[] = [
+  { label: "Kantor", icon: LayoutDashboard, active: true, targetTab: "office" },
+  { label: "Produksi", icon: Clapperboard, targetTab: "production" },
   { label: "Editor", icon: Film },
   { label: "Thumbnail Lab", icon: Image },
   { label: "Aset Saya", icon: FolderOpen },
-  { label: "Riwayat", icon: History },
+  { label: "Riwayat", icon: History, targetTab: "activity" },
   { label: "Pengaturan", icon: Settings },
 ];
 
@@ -81,46 +118,50 @@ const OFFICE_SEATS: readonly {
   shortLabel: string;
   position: CSSProperties;
 }[] = [
-  { role: "researcher", shortLabel: "Riset", position: { left: "17%", top: "18%" } },
+  {
+    role: "researcher",
+    shortLabel: "Riset",
+    position: { left: "22%", top: "16%" },
+  },
   {
     role: "scriptwriter",
     shortLabel: "Naskah",
-    position: { left: "45%", top: "15%" },
+    position: { left: "49%", top: "15%" },
   },
   {
     role: "creative_director",
     shortLabel: "Creative",
-    position: { left: "72%", top: "25%" },
+    position: { left: "73%", top: "24%" },
   },
   {
     role: "manager",
     shortLabel: "Manager",
-    position: { left: "47%", top: "38%" },
+    position: { left: "45%", top: "58%" },
   },
   {
     role: "visual_designer",
     shortLabel: "Visual",
-    position: { left: "13%", top: "49%" },
+    position: { left: "15%", top: "43%" },
   },
   {
     role: "thumbnail_designer",
     shortLabel: "Thumbnail",
-    position: { left: "28%", top: "70%" },
+    position: { left: "28%", top: "63%" },
   },
   {
     role: "voice_artist",
     shortLabel: "Audio",
-    position: { left: "49%", top: "78%" },
+    position: { left: "53%", top: "70%" },
   },
   {
     role: "video_editor",
     shortLabel: "Video",
-    position: { left: "67%", top: "51%" },
+    position: { left: "67%", top: "49%" },
   },
   {
     role: "quality_control",
     shortLabel: "QC",
-    position: { left: "82%", top: "64%" },
+    position: { left: "85%", top: "62%" },
   },
 ];
 
@@ -187,25 +228,58 @@ const WORKFORCE_FILTERS: readonly { value: WorkforceFilter; label: string }[] = 
   { value: "idle", label: "Siaga" },
 ];
 
-function renderAggregateStatusIcon(status: RoleAggregateStatus) {
+function getInitialPrefersReducedMotion(): boolean {
+  if (
+    typeof window === "undefined" ||
+    typeof window.matchMedia !== "function"
+  ) {
+    return false;
+  }
+  return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+function renderAggregateStatusIcon(
+  status: RoleAggregateStatus,
+  animate: boolean,
+) {
   switch (status) {
     case "running":
       return (
         <Loader2
           size={11}
-          className="shrink-0 text-emerald-300 motion-safe:animate-spin"
+          aria-hidden="true"
+          className={`shrink-0 text-emerald-300 ${animate ? "animate-spin" : ""}`}
         />
       );
     case "waiting_user":
-      return <Clock3 size={11} className="shrink-0 text-amber-300" />;
+      return (
+        <Clock3
+          size={11}
+          aria-hidden="true"
+          className="shrink-0 text-amber-300"
+        />
+      );
     case "blocked":
     case "failed":
-      return <AlertCircle size={11} className="shrink-0 text-rose-300" />;
+      return (
+        <AlertCircle
+          size={11}
+          aria-hidden="true"
+          className="shrink-0 text-rose-300"
+        />
+      );
     case "completed":
-      return <CheckCircle2 size={11} className="shrink-0 text-emerald-300" />;
+      return (
+        <CheckCircle2
+          size={11}
+          aria-hidden="true"
+          className="shrink-0 text-emerald-300"
+        />
+      );
     default:
       return (
         <span
+          aria-hidden="true"
           className={`size-1.5 shrink-0 rounded-full ${AGGREGATE_STATUS_META[status].dotClass}`}
         />
       );
@@ -247,9 +321,267 @@ function OfficeDashboard({
   eventLog = taskEventLog,
   stepDelayMs = 600,
 }: OfficeDashboardProps) {
-  const [workforceFilter, setWorkforceFilter] = useState<WorkforceFilter>("all");
+  const [workforceFilter, setWorkforceFilter] =
+    useState<WorkforceFilter>("all");
   const [selectedRole, setSelectedRole] = useState<EmployeeRole | null>(null);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
+  const [activeMobileTab, setActiveMobileTab] =
+    useState<MobileSectionTab>("office");
+
+  const [systemReducedMotion, setSystemReducedMotion] = useState<boolean>(() =>
+    getInitialPrefersReducedMotion(),
+  );
+  const [userReducedMotion, setUserReducedMotion] = useState<boolean | null>(
+    null,
+  );
+  const [isPageVisible, setIsPageVisible] = useState<boolean>(() =>
+    typeof document === "undefined"
+      ? true
+      : document.visibilityState !== "hidden",
+  );
+
+  const [officeZoom, setOfficeZoom] = useState<number>(MIN_OFFICE_ZOOM);
+  const [officePan, setOfficePan] = useState<{ x: number; y: number }>({
+    x: 0,
+    y: 0,
+  });
+  const [isPanning, setIsPanning] = useState<boolean>(false);
+
+  const officeViewportRef = useRef<HTMLDivElement | null>(null);
+  const mobileTabRefs = useRef<
+    Partial<Record<MobileSectionTab, HTMLButtonElement | null>>
+  >({});
+  const panDragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    originX: number;
+    originY: number;
+  } | null>(null);
+
+  const reducedMotion = userReducedMotion ?? systemReducedMotion;
+  const animationsActive = !reducedMotion && isPageVisible;
+
+  useEffect(() => {
+    if (
+      typeof window === "undefined" ||
+      typeof window.matchMedia !== "function"
+    ) {
+      return;
+    }
+
+    const mediaQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const handleChange = (event: MediaQueryListEvent) => {
+      setSystemReducedMotion(event.matches);
+    };
+
+    mediaQuery.addEventListener("change", handleChange);
+    return () => {
+      mediaQuery.removeEventListener("change", handleChange);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (typeof document === "undefined") {
+      return;
+    }
+
+    const handleVisibilityChange = () => {
+      setIsPageVisible(document.visibilityState !== "hidden");
+    };
+
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () => {
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
+  }, []);
+
+  const clampPan = useCallback(
+    (nextX: number, nextY: number, zoom: number): { x: number; y: number } => {
+      if (zoom <= MIN_OFFICE_ZOOM) {
+        return { x: 0, y: 0 };
+      }
+
+      const rect = officeViewportRef.current?.getBoundingClientRect();
+      if (!rect || rect.width <= 0 || rect.height <= 0) {
+        return { x: nextX, y: nextY };
+      }
+
+      const maxX = ((zoom - 1) * rect.width) / 2;
+      const maxY = ((zoom - 1) * rect.height) / 2;
+
+      return {
+        x: Math.max(-maxX, Math.min(maxX, nextX)),
+        y: Math.max(-maxY, Math.min(maxY, nextY)),
+      };
+    },
+    [],
+  );
+
+  const applyZoom = useCallback(
+    (nextZoom: number) => {
+      const clampedZoom = Math.max(
+        MIN_OFFICE_ZOOM,
+        Math.min(MAX_OFFICE_ZOOM, Number(nextZoom.toFixed(2))),
+      );
+      setOfficeZoom(clampedZoom);
+      setOfficePan((prev) => clampPan(prev.x, prev.y, clampedZoom));
+    },
+    [clampPan],
+  );
+
+  const handleZoomIn = useCallback(() => {
+    applyZoom(officeZoom + OFFICE_ZOOM_STEP);
+  }, [applyZoom, officeZoom]);
+
+  const handleZoomOut = useCallback(() => {
+    applyZoom(officeZoom - OFFICE_ZOOM_STEP);
+  }, [applyZoom, officeZoom]);
+
+  const handleFitToView = useCallback(() => {
+    setOfficeZoom(MIN_OFFICE_ZOOM);
+    setOfficePan({ x: 0, y: 0 });
+  }, []);
+
+  useEffect(() => {
+    const viewport = officeViewportRef.current;
+    if (!viewport || officeZoom <= MIN_OFFICE_ZOOM) {
+      return;
+    }
+
+    const handleWheel = (event: WheelEvent) => {
+      event.preventDefault();
+      setOfficePan((prev) =>
+        clampPan(prev.x - event.deltaX, prev.y - event.deltaY, officeZoom),
+      );
+    };
+
+    viewport.addEventListener("wheel", handleWheel, { passive: false });
+    return () => {
+      viewport.removeEventListener("wheel", handleWheel);
+    };
+  }, [clampPan, officeZoom]);
+
+  const handleOfficePointerDown = (event: PointerEvent<HTMLDivElement>) => {
+    if (officeZoom <= MIN_OFFICE_ZOOM) {
+      return;
+    }
+
+    const target = event.target as HTMLElement | null;
+    if (target?.closest("button")) {
+      return;
+    }
+
+    event.currentTarget.setPointerCapture(event.pointerId);
+    panDragRef.current = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      originX: officePan.x,
+      originY: officePan.y,
+    };
+    setIsPanning(true);
+  };
+
+  const handleOfficePointerMove = (event: PointerEvent<HTMLDivElement>) => {
+    const drag = panDragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) {
+      return;
+    }
+
+    const dx = event.clientX - drag.startX;
+    const dy = event.clientY - drag.startY;
+    setOfficePan(clampPan(drag.originX + dx, drag.originY + dy, officeZoom));
+  };
+
+  const handleOfficePointerEnd = (event: PointerEvent<HTMLDivElement>) => {
+    const drag = panDragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) {
+      return;
+    }
+
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+    panDragRef.current = null;
+    setIsPanning(false);
+  };
+
+  const handleOfficeCanvasKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.target !== event.currentTarget) {
+      return;
+    }
+
+    if (event.key === "+" || event.key === "=") {
+      event.preventDefault();
+      handleZoomIn();
+      return;
+    }
+    if (event.key === "-" || event.key === "_") {
+      event.preventDefault();
+      handleZoomOut();
+      return;
+    }
+    if (event.key === "0") {
+      event.preventDefault();
+      handleFitToView();
+      return;
+    }
+
+    if (officeZoom <= MIN_OFFICE_ZOOM) {
+      return;
+    }
+
+    if (event.key === "ArrowLeft") {
+      event.preventDefault();
+      setOfficePan((prev) =>
+        clampPan(prev.x + KEYBOARD_PAN_STEP, prev.y, officeZoom),
+      );
+    } else if (event.key === "ArrowRight") {
+      event.preventDefault();
+      setOfficePan((prev) =>
+        clampPan(prev.x - KEYBOARD_PAN_STEP, prev.y, officeZoom),
+      );
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      setOfficePan((prev) =>
+        clampPan(prev.x, prev.y + KEYBOARD_PAN_STEP, officeZoom),
+      );
+    } else if (event.key === "ArrowDown") {
+      event.preventDefault();
+      setOfficePan((prev) =>
+        clampPan(prev.x, prev.y - KEYBOARD_PAN_STEP, officeZoom),
+      );
+    }
+  };
+
+  const handleMobileTabKeyDown = (
+    event: KeyboardEvent<HTMLButtonElement>,
+    index: number,
+  ) => {
+    let nextIndex: number | null = null;
+    if (event.key === "ArrowRight") {
+      nextIndex = (index + 1) % MOBILE_SECTION_TABS.length;
+    } else if (event.key === "ArrowLeft") {
+      nextIndex =
+        (index - 1 + MOBILE_SECTION_TABS.length) % MOBILE_SECTION_TABS.length;
+    } else if (event.key === "Home") {
+      nextIndex = 0;
+    } else if (event.key === "End") {
+      nextIndex = MOBILE_SECTION_TABS.length - 1;
+    }
+
+    if (nextIndex !== null) {
+      event.preventDefault();
+      const nextTab = MOBILE_SECTION_TABS[nextIndex];
+      setActiveMobileTab(nextTab.id);
+      mobileTabRefs.current[nextTab.id]?.focus();
+    }
+  };
+
+  const isViewDefault =
+    officeZoom === MIN_OFFICE_ZOOM && officePan.x === 0 && officePan.y === 0;
+  const zoomPercent = Math.round(officeZoom * 100);
 
   const snapshot = useSyncExternalStore(
     (listener) => store.subscribe(listener),
@@ -389,18 +721,24 @@ function OfficeDashboard({
           WORKSPACE
         </p>
         <nav aria-label="Navigasi utama" className="space-y-1">
-          {navigation.map(({ label, icon: Icon, active }) => (
+          {navigation.map(({ label, icon: Icon, active, targetTab }) => (
             <a
               key={label}
-              href="#"
+              href="#workspace-main"
+              onClick={(event) => {
+                event.preventDefault();
+                if (targetTab) {
+                  setActiveMobileTab(targetTab);
+                }
+              }}
               aria-current={active ? "page" : undefined}
-              className={`flex items-center gap-3 rounded-lg px-3 py-2.5 text-[13px] transition-colors ${
+              className={`flex items-center gap-3 rounded-lg px-3 py-2.5 text-[13px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/70 ${
                 active
                   ? "border border-violet-300/10 bg-violet-400/10 font-medium text-violet-100"
                   : "text-slate-400 hover:bg-white/[0.04] hover:text-slate-200"
               }`}
             >
-              <Icon size={16} strokeWidth={1.8} />
+              <Icon size={16} strokeWidth={1.8} aria-hidden="true" />
               {label}
               {active && (
                 <span className="ml-auto size-1.5 rounded-full bg-violet-300" />
@@ -481,25 +819,34 @@ function OfficeDashboard({
             aria-label="Navigasi workspace"
             className="flex gap-1 overflow-x-auto border-t border-white/[0.05] px-4 py-2 lg:hidden"
           >
-            {navigation.map(({ label, icon: Icon, active }) => (
+            {navigation.map(({ label, icon: Icon, active, targetTab }) => (
               <a
                 key={label}
-                href="#"
+                href="#workspace-main"
+                onClick={(event) => {
+                  event.preventDefault();
+                  if (targetTab) {
+                    setActiveMobileTab(targetTab);
+                  }
+                }}
                 aria-current={active ? "page" : undefined}
-                className={`flex shrink-0 items-center gap-2 rounded-md px-3 py-2 text-xs ${
+                className={`flex shrink-0 items-center gap-2 rounded-md px-3 py-2 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/70 ${
                   active
                     ? "bg-violet-400/10 text-violet-100"
-                    : "text-slate-500"
+                    : "text-slate-500 hover:text-slate-200"
                 }`}
               >
-                <Icon size={14} />
+                <Icon size={14} aria-hidden="true" />
                 {label}
               </a>
             ))}
           </nav>
         </header>
 
-        <main className="mx-auto max-w-[1740px] space-y-5 px-4 py-5 sm:px-6 xl:px-8 xl:py-7">
+        <main
+          id="workspace-main"
+          className="mx-auto max-w-[1740px] space-y-5 px-4 py-5 sm:px-6 xl:px-8 xl:py-7"
+        >
           <section className="flex flex-wrap items-end justify-between gap-3">
             <div>
               <div className="mb-1.5 flex items-center gap-2">
@@ -549,70 +896,235 @@ function OfficeDashboard({
             ))}
           </section>
 
-          <section className="grid items-start gap-5 2xl:grid-cols-[minmax(0,1fr)_360px]">
+          <div
+            role="tablist"
+            aria-label="Navigasi panel dashboard"
+            className="grid grid-cols-4 gap-1.5 rounded-xl border border-white/[0.07] bg-[#0c1220] p-1.5 xl:hidden"
+          >
+            {MOBILE_SECTION_TABS.map(({ id, label, icon: Icon }, index) => {
+              const isActive = activeMobileTab === id;
+              const badgeCount =
+                id === "workforce"
+                  ? runningRolesCount
+                  : id === "office"
+                    ? waitingReviewCount
+                    : 0;
+
+              return (
+                <button
+                  key={id}
+                  ref={(node) => {
+                    mobileTabRefs.current[id] = node;
+                  }}
+                  id={`tab-${id}`}
+                  type="button"
+                  role="tab"
+                  aria-selected={isActive}
+                  aria-controls={`panel-${id}`}
+                  onClick={() => setActiveMobileTab(id)}
+                  onKeyDown={(event) => handleMobileTabKeyDown(event, index)}
+                  className={`flex items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/70 ${
+                    isActive
+                      ? "border border-violet-400/30 bg-violet-500/20 text-violet-100"
+                      : "border border-transparent text-slate-400 hover:bg-white/[0.04] hover:text-slate-200"
+                  }`}
+                >
+                  <Icon size={14} aria-hidden="true" className="shrink-0" />
+                  <span className="truncate">{label}</span>
+                  {badgeCount > 0 && (
+                    <span className="rounded-full bg-white/10 px-1.5 py-0.5 text-[10px] leading-none text-slate-200">
+                      {badgeCount}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          <section className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_360px]">
             <section
+              id="panel-office"
               aria-labelledby="office-title"
-              className="overflow-hidden rounded-xl border border-white/[0.07] bg-[#0c1220]"
+              className={`overflow-hidden rounded-xl border border-white/[0.07] bg-[#0c1220] ${
+                activeMobileTab === "office" ? "block" : "hidden xl:block"
+              }`}
             >
-              <div className="flex items-center justify-between gap-3 border-b border-white/[0.06] px-4 py-3.5 sm:px-5">
-                <div>
-                  <h2
-                    id="office-title"
-                    className="text-sm font-semibold text-white"
-                  >
-                    Office floor
-                  </h2>
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.06] px-4 py-3.5 sm:px-5">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <h2
+                      id="office-title"
+                      className="text-sm font-semibold text-white"
+                    >
+                      Office floor
+                    </h2>
+                    <DemoLabel />
+                  </div>
                   <p className="mt-1 text-[11px] text-slate-400">
-                    Klik badge workstation untuk melihat detail tugas, artefak, dan aksi
+                    Klik badge workstation untuk detail tugas. Gunakan zoom &amp; geser saat diperbesar.
                   </p>
                 </div>
-                <DemoLabel />
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <div
+                    role="group"
+                    aria-label="Kontrol zoom area kantor"
+                    className="flex items-center rounded-lg border border-white/[0.08] bg-[#080d18] p-0.5"
+                  >
+                    <button
+                      type="button"
+                      onClick={handleZoomOut}
+                      disabled={officeZoom <= MIN_OFFICE_ZOOM}
+                      aria-label="Perkecil tampilan kantor"
+                      title="Perkecil (Zoom Out)"
+                      className="flex size-7 items-center justify-center rounded-md text-slate-300 transition-colors hover:bg-white/[0.06] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/70 disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      <ZoomOut size={14} aria-hidden="true" />
+                    </button>
+                    <span
+                      aria-live="polite"
+                      className="min-w-[44px] px-1.5 text-center text-[11px] font-medium tabular-nums text-slate-200"
+                    >
+                      {zoomPercent}%
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleZoomIn}
+                      disabled={officeZoom >= MAX_OFFICE_ZOOM}
+                      aria-label="Perbesar tampilan kantor"
+                      title="Perbesar (Zoom In)"
+                      className="flex size-7 items-center justify-center rounded-md text-slate-300 transition-colors hover:bg-white/[0.06] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/70 disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      <ZoomIn size={14} aria-hidden="true" />
+                    </button>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleFitToView}
+                    disabled={isViewDefault}
+                    aria-label="Sesuaikan tampilan kantor ke layar"
+                    className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/[0.08] bg-[#080d18] px-2.5 text-[11px] font-medium text-slate-300 transition-colors hover:border-white/20 hover:bg-white/[0.05] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/70 disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    <Maximize2 size={12} aria-hidden="true" />
+                    <span>Fit to view</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    aria-pressed={reducedMotion}
+                    onClick={() => setUserReducedMotion(!reducedMotion)}
+                    title={
+                      reducedMotion
+                        ? "Animasi dikurangi aktif (menghormati prefers-reduced-motion)"
+                        : "Kurangi animasi indikator status kantor"
+                    }
+                    className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/70 ${
+                      reducedMotion
+                        ? "border-violet-400/40 bg-violet-500/20 text-violet-100"
+                        : "border-white/[0.08] bg-[#080d18] text-slate-300 hover:border-white/20 hover:bg-white/[0.05] hover:text-white"
+                    }`}
+                  >
+                    {reducedMotion ? (
+                      <Play size={12} aria-hidden="true" />
+                    ) : (
+                      <Pause size={12} aria-hidden="true" />
+                    )}
+                    <span>Kurangi Animasi</span>
+                  </button>
+                </div>
               </div>
 
-              <div className="relative isolate aspect-[16/9] min-h-[240px] overflow-hidden bg-[#10182a] sm:min-h-[300px]">
-                <img
-                  src="/assets/office-bg.png"
-                  alt="Ilustrasi kantor isometrik Albet AI Studio"
-                  className="absolute inset-0 size-full object-cover"
-                />
-                <div className="absolute inset-0 bg-gradient-to-t from-[#080d18]/55 via-transparent to-[#080d18]/15" />
+              <div
+                ref={officeViewportRef}
+                tabIndex={0}
+                role="region"
+                aria-label="Area kantor isometrik interaktif. Gunakan tombol plus, minus, nol untuk zoom, dan tombol panah saat diperbesar."
+                onPointerDown={handleOfficePointerDown}
+                onPointerMove={handleOfficePointerMove}
+                onPointerUp={handleOfficePointerEnd}
+                onPointerCancel={handleOfficePointerEnd}
+                onKeyDown={handleOfficeCanvasKeyDown}
+                className={`relative isolate aspect-[16/9] min-h-[240px] select-none overflow-hidden bg-[#10182a] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-violet-400/70 sm:min-h-[300px] ${
+                  officeZoom > MIN_OFFICE_ZOOM
+                    ? isPanning
+                      ? "cursor-grabbing touch-none"
+                      : "cursor-grab touch-none"
+                    : "cursor-default"
+                }`}
+              >
+                <div
+                  style={{
+                    transform: `translate3d(${officePan.x}px, ${officePan.y}px, 0) scale(${officeZoom})`,
+                    transformOrigin: "center center",
+                  }}
+                  className={`relative size-full will-change-transform ${
+                    !isPanning && animationsActive
+                      ? "transition-transform duration-200 ease-out"
+                      : ""
+                  }`}
+                >
+                  <img
+                    src="/assets/office-bg.png"
+                    alt="Ilustrasi kantor isometrik Albet AI Studio"
+                    draggable={false}
+                    className="pointer-events-none absolute inset-0 size-full object-cover"
+                  />
+                  <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#080d18]/55 via-transparent to-[#080d18]/15" />
 
-                {OFFICE_SEATS.map(({ role, shortLabel, position }) => {
-                  const summary = roleSummaryMap.get(role);
-                  const status: RoleAggregateStatus = summary?.status ?? "idle";
-                  const meta = AGGREGATE_STATUS_META[status];
-                  const isSelected = selectedRole === role;
+                  {OFFICE_SEATS.map(({ role, shortLabel, position }) => {
+                    const summary = roleSummaryMap.get(role);
+                    const status: RoleAggregateStatus =
+                      summary?.status ?? "idle";
+                    const meta = AGGREGATE_STATUS_META[status];
+                    const isSelected = selectedRole === role;
+                    const isRunning = status === "running";
 
-                  return (
-                    <button
-                      key={role}
-                      type="button"
-                      onClick={() => openRoleDrawer(role, summary?.activeTaskId)}
-                      style={position}
-                      title={`${ROLE_LABELS[role]}: ${meta.label}`}
-                      aria-label={`Buka detail ${ROLE_LABELS[role]}, status ${meta.label}`}
-                      className={`absolute flex -translate-x-1/2 -translate-y-1/2 items-center gap-1.5 rounded-md border bg-[#090e1b]/92 px-2 py-1 text-left shadow-lg shadow-black/40 backdrop-blur-sm transition-colors hover:bg-[#11192e] focus:outline-none focus:ring-2 focus:ring-violet-400/60 sm:gap-2 sm:px-2.5 sm:py-1.5 ${
-                        isSelected
-                          ? "border-violet-300 ring-2 ring-violet-400/40"
-                          : meta.seatBorderClass
-                      }`}
-                    >
-                      {renderAggregateStatusIcon(status)}
-                      <span className="whitespace-nowrap text-[9px] font-semibold leading-none text-white sm:text-[10px]">
-                        {shortLabel}
-                      </span>
-                      <span className="hidden whitespace-nowrap text-[9px] leading-none text-slate-300 sm:inline">
-                        · {meta.label}
-                      </span>
-                    </button>
-                  );
-                })}
+                    return (
+                      <button
+                        key={role}
+                        type="button"
+                        onClick={() => openRoleDrawer(role, summary?.activeTaskId)}
+                        style={position}
+                        title={`${ROLE_LABELS[role]}: ${meta.label}`}
+                        aria-label={`Buka detail ${ROLE_LABELS[role]}, status ${meta.label}`}
+                        className={`absolute flex -translate-x-1/2 -translate-y-1/2 items-center gap-1.5 rounded-md border bg-[#090e1b]/92 px-2 py-1 text-left shadow-lg shadow-black/40 backdrop-blur-sm transition-colors hover:bg-[#11192e] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400 sm:gap-2 sm:px-2.5 sm:py-1.5 ${
+                          isSelected
+                            ? "border-violet-300 ring-2 ring-violet-400/40"
+                            : meta.seatBorderClass
+                        }`}
+                      >
+                        <span className="relative flex items-center justify-center">
+                          {isRunning && animationsActive && (
+                            <span
+                              aria-hidden="true"
+                              className="absolute inline-flex size-3 animate-ping rounded-full bg-emerald-400/50"
+                            />
+                          )}
+                          {renderAggregateStatusIcon(status, animationsActive)}
+                        </span>
+                        <span className="whitespace-nowrap text-[9px] font-semibold leading-none text-white sm:text-[10px]">
+                          {shortLabel}
+                        </span>
+                        <span className="hidden whitespace-nowrap text-[9px] leading-none text-slate-300 sm:inline">
+                          · {meta.label}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
 
-                <div className="absolute bottom-2 left-2 flex items-center gap-1.5 rounded-md border border-white/10 bg-[#080d18]/85 px-2.5 py-1 text-[9px] text-slate-300 backdrop-blur-sm sm:bottom-3 sm:left-3 sm:text-[10px]">
+                <div className="pointer-events-none absolute bottom-2 left-2 flex items-center gap-1.5 rounded-md border border-white/10 bg-[#080d18]/85 px-2.5 py-1 text-[9px] text-slate-300 backdrop-blur-sm sm:bottom-3 sm:left-3 sm:text-[10px]">
                   <span className="size-1.5 rounded-full bg-violet-300" />
                   {OFFICE_SEATS.length} workstation
                   <span className="text-slate-600">·</span>
                   {runningRolesCount} aktif
+                  {officeZoom > MIN_OFFICE_ZOOM && (
+                    <>
+                      <span className="text-slate-600">·</span>
+                      <span className="text-violet-200">Geser untuk pan</span>
+                    </>
+                  )}
                 </div>
               </div>
 
@@ -634,14 +1146,19 @@ function OfficeDashboard({
                   Siaga / Antrean
                 </span>
                 <span className="ml-auto text-slate-500">
-                  Sumber: TaskStore nyata
+                  {reducedMotion
+                    ? "Animasi dikurangi · TaskStore nyata"
+                    : "Sumber: TaskStore nyata"}
                 </span>
               </div>
             </section>
 
             <section
+              id="panel-workforce"
               aria-labelledby="workforce-title"
-              className="flex flex-col rounded-xl border border-white/[0.07] bg-[#0c1220]"
+              className={`flex-col rounded-xl border border-white/[0.07] bg-[#0c1220] ${
+                activeMobileTab === "workforce" ? "flex" : "hidden xl:flex"
+              }`}
             >
               <div className="flex items-center justify-between border-b border-white/[0.06] px-4 py-4">
                 <div className="flex items-center gap-2.5">
@@ -677,7 +1194,7 @@ function OfficeDashboard({
                       type="button"
                       aria-pressed={selected}
                       onClick={() => setWorkforceFilter(filter.value)}
-                      className={`rounded-md border px-2 py-1 text-[10px] font-medium transition-colors ${
+                      className={`rounded-md border px-2 py-1 text-[10px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/70 ${
                         selected
                           ? "border-violet-400/40 bg-violet-500/20 text-violet-100"
                           : "border-white/[0.07] bg-white/[0.02] text-slate-400 hover:border-white/15 hover:text-slate-200"
@@ -732,7 +1249,10 @@ function OfficeDashboard({
                           <span
                             className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium ${meta.badgeClass}`}
                           >
-                            {renderAggregateStatusIcon(summary.status)}
+                            {renderAggregateStatusIcon(
+                              summary.status,
+                              animationsActive,
+                            )}
                             {meta.label}
                           </span>
                         </div>
@@ -754,16 +1274,30 @@ function OfficeDashboard({
           </section>
 
           <section className="grid items-start gap-5 xl:grid-cols-2">
-            <CeoCommandCenter
-              store={store}
-              orchestrator={orchestrator}
-              stepDelayMs={stepDelayMs}
-            />
-            <ActivityFeed
-              eventLog={eventLog}
-              store={store}
-              onSelectRole={(role, taskId) => openRoleDrawer(role, taskId)}
-            />
+            <div
+              id="panel-production"
+              className={
+                activeMobileTab === "production" ? "block" : "hidden xl:block"
+              }
+            >
+              <CeoCommandCenter
+                store={store}
+                orchestrator={orchestrator}
+                stepDelayMs={stepDelayMs}
+              />
+            </div>
+            <div
+              id="panel-activity"
+              className={
+                activeMobileTab === "activity" ? "block" : "hidden xl:block"
+              }
+            >
+              <ActivityFeed
+                eventLog={eventLog}
+                store={store}
+                onSelectRole={(role, taskId) => openRoleDrawer(role, taskId)}
+              />
+            </div>
           </section>
         </main>
       </div>
