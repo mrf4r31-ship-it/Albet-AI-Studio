@@ -22,7 +22,6 @@ import {
   Film,
   FolderOpen,
   History,
-  Image,
   KeyRound,
   LayoutDashboard,
   ListChecks,
@@ -61,8 +60,12 @@ import {
 } from "../../agents/task-orchestrator.ts";
 import { TaskStore, taskStore } from "../../agents/task-store.ts";
 import ActivityFeed from "./ActivityFeed.tsx";
+import AssetLibrary from "./AssetLibrary.tsx";
 import CeoCommandCenter from "./CeoCommandCenter.tsx";
 import EmployeeDetailDrawer from "./EmployeeDetailDrawer.tsx";
+import ProductionHistory from "./ProductionHistory.tsx";
+import ProductionOverview from "./ProductionOverview.tsx";
+import StoryboardEditor from "./StoryboardEditor.tsx";
 
 export interface OfficeDashboardProps {
   store?: TaskStore;
@@ -70,6 +73,14 @@ export interface OfficeDashboardProps {
   eventLog?: TaskEventLog;
   stepDelayMs?: number;
 }
+
+type WorkspaceView =
+  | "studio"
+  | "production"
+  | "editor"
+  | "assets"
+  | "history"
+  | "settings";
 
 type WorkforceFilter =
   | "all"
@@ -98,19 +109,55 @@ const MOBILE_SECTION_TABS: readonly {
   { id: "activity", label: "Aktivitas", icon: Activity },
 ];
 
-const navigation: {
+const WORKSPACE_NAVIGATION: readonly {
+  id: WorkspaceView;
   label: string;
+  breadcrumb: string;
+  subtitle: string;
   icon: LucideIcon;
-  active?: boolean;
-  targetTab?: MobileSectionTab;
 }[] = [
-  { label: "Kantor", icon: LayoutDashboard, active: true, targetTab: "office" },
-  { label: "Produksi", icon: Clapperboard, targetTab: "production" },
-  { label: "Editor", icon: Film },
-  { label: "Thumbnail Lab", icon: Image },
-  { label: "Aset Saya", icon: FolderOpen },
-  { label: "Riwayat", icon: History, targetTab: "activity" },
-  { label: "Pengaturan", icon: Settings },
+  {
+    id: "studio",
+    label: "Beranda / Studio",
+    breadcrumb: "Beranda / Studio",
+    subtitle: "Kantor virtual & CEO Command Center",
+    icon: LayoutDashboard,
+  },
+  {
+    id: "production",
+    label: "Produksi",
+    breadcrumb: "Produksi",
+    subtitle: "Daftar & status seluruh proyek",
+    icon: Clapperboard,
+  },
+  {
+    id: "editor",
+    label: "Editor",
+    breadcrumb: "Editor",
+    subtitle: "Penyuntingan & preview storyboard",
+    icon: Film,
+  },
+  {
+    id: "assets",
+    label: "Aset Saya",
+    breadcrumb: "Aset Saya",
+    subtitle: "Pustaka ekspor .json, .md & .txt",
+    icon: FolderOpen,
+  },
+  {
+    id: "history",
+    label: "Riwayat",
+    breadcrumb: "Riwayat",
+    subtitle: "Log audit & statistik produksi",
+    icon: History,
+  },
+  {
+    id: "settings",
+    label: "Pengaturan",
+    breadcrumb: "Pengaturan",
+    subtitle: "API Key, aksesibilitas & persistensi",
+    icon: Settings,
+  },
 ];
 
 const ROLE_LABELS: Record<EmployeeRole, string> = {
@@ -333,6 +380,14 @@ function OfficeDashboard({
   eventLog = taskEventLog,
   stepDelayMs = 600,
 }: OfficeDashboardProps) {
+  const [activeView, setActiveView] = useState<WorkspaceView>("studio");
+  const [focusedEditorProjectId, setFocusedEditorProjectId] = useState<
+    string | null
+  >(null);
+  const [focusedAssetProjectId, setFocusedAssetProjectId] = useState<
+    string | null
+  >(null);
+  const [latestProjectId, setLatestProjectId] = useState<string | null>(null);
   const [workforceFilter, setWorkforceFilter] =
     useState<WorkforceFilter>("all");
   const [selectedRole, setSelectedRole] = useState<EmployeeRole | null>(null);
@@ -667,6 +722,18 @@ function OfficeDashboard({
     () => store.getSnapshot(),
   );
 
+  const projectsSnapshot = useSyncExternalStore(
+    (listener) => orchestrator.subscribe(listener),
+    () => orchestrator.getProjectsSnapshot(),
+    () => orchestrator.getProjectsSnapshot(),
+  );
+
+  const eventsSnapshot = useSyncExternalStore(
+    (listener) => eventLog.subscribe(listener),
+    () => eventLog.getSnapshot(),
+    () => eventLog.getSnapshot(),
+  );
+
   const roleSummaries = store.getRoleSummaries();
   const roleSummaryMap = new Map(
     roleSummaries.map((summary) => [summary.role, summary]),
@@ -778,13 +845,38 @@ function OfficeDashboard({
     setSelectedTaskId(taskId ?? null);
   };
 
+  const openEditorForProject = (projectId: string) => {
+    setFocusedEditorProjectId(projectId);
+    setActiveView("editor");
+  };
+
+  const openAssetsForProject = (projectId: string) => {
+    setFocusedAssetProjectId(projectId);
+    setActiveView("assets");
+  };
+
+  const openNewProductionInStudio = () => {
+    setActiveView("studio");
+    setActiveMobileTab("production");
+  };
+
   const handleConfirmResetStudio = () => {
     resetStudioState({ store, eventLog, orchestrator });
     setSelectedRole(null);
     setSelectedTaskId(null);
+    setFocusedEditorProjectId(null);
+    setFocusedAssetProjectId(null);
+    setLatestProjectId(null);
     setWorkforceFilter("all");
     setConfirmReset(false);
   };
+
+  const currentNavMeta =
+    WORKSPACE_NAVIGATION.find((item) => item.id === activeView) ??
+    WORKSPACE_NAVIGATION[0];
+  const exportableAssetCount = projectsSnapshot.filter((item) =>
+    Boolean(item.artifacts.script),
+  ).length;
 
   return (
     <div className="min-h-screen bg-[#070b14] text-slate-100 lg:flex">
@@ -807,30 +899,45 @@ function OfficeDashboard({
           WORKSPACE
         </p>
         <nav aria-label="Navigasi utama" className="space-y-1">
-          {navigation.map(({ label, icon: Icon, active, targetTab }) => (
-            <a
-              key={label}
-              href="#workspace-main"
-              onClick={(event) => {
-                event.preventDefault();
-                if (targetTab) {
-                  setActiveMobileTab(targetTab);
-                }
-              }}
-              aria-current={active ? "page" : undefined}
-              className={`flex items-center gap-3 rounded-lg px-3 py-2.5 text-[13px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/70 ${
-                active
-                  ? "border border-violet-300/10 bg-violet-400/10 font-medium text-violet-100"
-                  : "text-slate-400 hover:bg-white/[0.04] hover:text-slate-200"
-              }`}
-            >
-              <Icon size={16} strokeWidth={1.8} aria-hidden="true" />
-              {label}
-              {active && (
-                <span className="ml-auto size-1.5 rounded-full bg-violet-300" />
-              )}
-            </a>
-          ))}
+          {WORKSPACE_NAVIGATION.map(({ id, label, icon: Icon }) => {
+            const isActive = activeView === id;
+            const navBadge =
+              id === "production"
+                ? activeProjectCount > 0
+                  ? activeProjectCount
+                  : undefined
+                : id === "assets"
+                  ? exportableAssetCount > 0
+                    ? exportableAssetCount
+                    : undefined
+                  : undefined;
+
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setActiveView(id)}
+                aria-current={isActive ? "page" : undefined}
+                className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-[13px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/70 ${
+                  isActive
+                    ? "border border-violet-300/15 bg-violet-400/12 font-medium text-violet-100"
+                    : "border border-transparent text-slate-400 hover:bg-white/[0.04] hover:text-slate-200"
+                }`}
+              >
+                <Icon size={16} strokeWidth={1.8} aria-hidden="true" />
+                <span className="truncate">{label}</span>
+                {navBadge !== undefined ? (
+                  <span className="ml-auto rounded-full bg-white/10 px-1.5 py-0.5 text-[10px] font-medium leading-none text-slate-200">
+                    {navBadge}
+                  </span>
+                ) : (
+                  isActive && (
+                    <span className="ml-auto size-1.5 rounded-full bg-violet-300" />
+                  )
+                )}
+              </button>
+            );
+          })}
         </nav>
 
         <div className="mt-auto rounded-xl border border-white/[0.07] bg-white/[0.025] p-3.5">
@@ -860,11 +967,11 @@ function OfficeDashboard({
                   Albet AI Studio
                   <span className="hidden font-normal text-slate-500 sm:inline">
                     {" "}
-                    / Kantor
+                    / {currentNavMeta.breadcrumb}
                   </span>
                 </p>
                 <p className="mt-0.5 text-[11px] text-slate-500">
-                  Workspace utama
+                  {currentNavMeta.subtitle}
                 </p>
               </div>
               <ChevronDown size={14} className="hidden text-slate-500 sm:block" />
@@ -1089,27 +1196,25 @@ function OfficeDashboard({
             aria-label="Navigasi workspace"
             className="flex gap-1 overflow-x-auto border-t border-white/[0.05] px-4 py-2 lg:hidden"
           >
-            {navigation.map(({ label, icon: Icon, active, targetTab }) => (
-              <a
-                key={label}
-                href="#workspace-main"
-                onClick={(event) => {
-                  event.preventDefault();
-                  if (targetTab) {
-                    setActiveMobileTab(targetTab);
-                  }
-                }}
-                aria-current={active ? "page" : undefined}
-                className={`flex shrink-0 items-center gap-2 rounded-md px-3 py-2 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/70 ${
-                  active
-                    ? "bg-violet-400/10 text-violet-100"
-                    : "text-slate-500 hover:text-slate-200"
-                }`}
-              >
-                <Icon size={14} aria-hidden="true" />
-                {label}
-              </a>
-            ))}
+            {WORKSPACE_NAVIGATION.map(({ id, label, icon: Icon }) => {
+              const isActive = activeView === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setActiveView(id)}
+                  aria-current={isActive ? "page" : undefined}
+                  className={`flex shrink-0 items-center gap-2 rounded-md px-3 py-2 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/70 ${
+                    isActive
+                      ? "bg-violet-400/15 font-medium text-violet-100"
+                      : "text-slate-400 hover:bg-white/[0.04] hover:text-slate-200"
+                  }`}
+                >
+                  <Icon size={14} aria-hidden="true" />
+                  {label}
+                </button>
+              );
+            })}
           </nav>
         </header>
 
@@ -1117,7 +1222,201 @@ function OfficeDashboard({
           id="workspace-main"
           className="mx-auto w-full max-w-[1740px] space-y-5 px-4 py-5 sm:px-6 xl:px-8 xl:py-7"
         >
-          <section className="flex flex-wrap items-end justify-between gap-3">
+          {activeView === "production" && (
+            <ProductionOverview
+              store={store}
+              orchestrator={orchestrator}
+              stepDelayMs={stepDelayMs}
+              onOpenRoleDrawer={(role, taskId) => openRoleDrawer(role, taskId)}
+              onOpenEditor={openEditorForProject}
+              onOpenAssets={openAssetsForProject}
+              onCreateNewProduction={openNewProductionInStudio}
+            />
+          )}
+
+          {activeView === "editor" && (
+            <StoryboardEditor
+              key={focusedEditorProjectId ?? "editor-default"}
+              initialProjectId={focusedEditorProjectId}
+              store={store}
+              orchestrator={orchestrator}
+              stepDelayMs={stepDelayMs}
+              onOpenRoleDrawer={(role, taskId) => openRoleDrawer(role, taskId)}
+              onOpenAssets={openAssetsForProject}
+              onCreateNewProduction={openNewProductionInStudio}
+            />
+          )}
+
+          {activeView === "assets" && (
+            <AssetLibrary
+              key={focusedAssetProjectId ?? "assets-default"}
+              initialProjectId={focusedAssetProjectId}
+              store={store}
+              orchestrator={orchestrator}
+              onOpenEditor={openEditorForProject}
+              onCreateNewProduction={openNewProductionInStudio}
+            />
+          )}
+
+          {activeView === "history" && (
+            <ProductionHistory
+              store={store}
+              orchestrator={orchestrator}
+              eventLog={eventLog}
+              onOpenRoleDrawer={(role, taskId) => openRoleDrawer(role, taskId)}
+            />
+          )}
+
+          {activeView === "settings" && (
+            <div className="space-y-5">
+              <section>
+                <p className="mb-1.5 text-[10px] font-semibold tracking-[0.2em] text-violet-300">
+                  KONFIGURASI STUDIO
+                </p>
+                <h1 className="text-xl font-semibold tracking-tight text-white sm:text-2xl">
+                  Pengaturan Albet AI Studio
+                </h1>
+                <p className="mt-1 text-xs text-slate-400 sm:text-sm">
+                  Kelola kunci Gemini API lokal, preferensi animasi aksesibilitas, dan penyimpanan snapshot studio.
+                </p>
+              </section>
+
+              <div className="grid gap-5 lg:grid-cols-2">
+                <section className="rounded-xl border border-white/[0.07] bg-[#0c1220] p-5">
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <h2 className="text-sm font-semibold text-white">
+                        Gemini API Key (Scriptwriter AI)
+                      </h2>
+                      <p className="mt-1 text-xs text-slate-400">
+                        Disimpan terpisah di localStorage browser dan tidak pernah dimasukkan ke snapshot studio atau TaskEventLog.
+                      </p>
+                    </div>
+                    <span
+                      className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[10px] font-semibold ${
+                        isAiActive
+                          ? "border-emerald-400/30 bg-emerald-400/10 text-emerald-200"
+                          : "border-violet-400/30 bg-violet-400/10 text-violet-200"
+                      }`}
+                    >
+                      {isAiActive ? "AI Aktif" : "Mode DEMO"}
+                    </span>
+                  </div>
+
+                  <form onSubmit={handleSaveGeminiApiKey} className="mt-4 space-y-3">
+                    <div>
+                      <label
+                        htmlFor="settings-gemini-api-key"
+                        className="mb-1.5 block text-xs font-medium text-slate-200"
+                      >
+                        API Key Gemini
+                      </label>
+                      <input
+                        id="settings-gemini-api-key"
+                        type="password"
+                        value={apiKeyInput}
+                        onChange={(event) => setApiKeyInput(event.target.value)}
+                        autoComplete="off"
+                        spellCheck={false}
+                        placeholder={
+                          isAiActive
+                            ? "Key tersimpan (ketik key baru untuk mengganti)"
+                            : "Masukkan Gemini API Key..."
+                        }
+                        className="w-full rounded-lg border border-white/12 bg-[#070b14] px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-violet-400/60 focus:outline-none focus:ring-2 focus:ring-violet-400/30"
+                      />
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="submit"
+                        className="rounded-lg bg-violet-500 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-violet-400"
+                      >
+                        Simpan Key
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleClearGeminiApiKey}
+                        disabled={!isAiActive}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-rose-400/30 bg-rose-500/10 px-3.5 py-2 text-xs font-medium text-rose-200 transition-colors hover:bg-rose-500/20 disabled:cursor-not-allowed disabled:opacity-40"
+                      >
+                        <Trash2 size={13} aria-hidden="true" />
+                        Hapus Key
+                      </button>
+                    </div>
+                  </form>
+
+                  {apiKeyFeedback && (
+                    <p
+                      role="status"
+                      className="mt-3 rounded-lg border border-white/[0.08] bg-white/[0.03] px-3 py-2 text-xs text-slate-300"
+                    >
+                      {apiKeyFeedback}
+                    </p>
+                  )}
+                </section>
+
+                <section className="space-y-4 rounded-xl border border-white/[0.07] bg-[#0c1220] p-5">
+                  <div>
+                    <h2 className="text-sm font-semibold text-white">
+                      Aksesibilitas &amp; Penyimpanan Lokal
+                    </h2>
+                    <p className="mt-1 text-xs text-slate-400">
+                      Kontrol gerakan antarmuka serta status persistensi TaskStore di browser Anda.
+                    </p>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-3 rounded-lg border border-white/[0.07] bg-[#080d18] p-3.5">
+                    <div>
+                      <p className="text-xs font-medium text-white">
+                        Kurangi Animasi Kantor
+                      </p>
+                      <p className="mt-0.5 text-[11px] text-slate-400">
+                        Menghormati prefers-reduced-motion sistem dan menonaktifkan efek ping/spin.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      aria-pressed={reducedMotion}
+                      onClick={() => setUserReducedMotion(!reducedMotion)}
+                      className={`shrink-0 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
+                        reducedMotion
+                          ? "border-violet-400/45 bg-violet-500/20 text-violet-100"
+                          : "border-white/10 bg-white/[0.04] text-slate-300 hover:text-white"
+                      }`}
+                    >
+                      {reducedMotion ? "Aktif" : "Nonaktif"}
+                    </button>
+                  </div>
+
+                  <div className="rounded-lg border border-white/[0.07] bg-[#080d18] p-3.5">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <p className="text-xs font-medium text-white">
+                          Status Persistensi Lokal
+                        </p>
+                        <p className="mt-0.5 text-[11px] text-slate-400">
+                          {projectsSnapshot.length} proyek · {snapshot.tasks.length} task ·{" "}
+                          {eventsSnapshot.length} event tersimpan otomatis di localStorage.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmReset(true)}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-rose-400/30 bg-rose-500/10 px-3 py-1.5 text-xs font-medium text-rose-200 transition-colors hover:bg-rose-500/20"
+                      >
+                        <RotateCcw size={13} aria-hidden="true" />
+                        Reset Studio
+                      </button>
+                    </div>
+                  </div>
+                </section>
+              </div>
+            </div>
+          )}
+
+          {activeView === "studio" && (
+            <>
+              <section className="flex flex-wrap items-end justify-between gap-3">
             <div>
               <div className="mb-1.5 flex items-center gap-2">
                 <p className="text-[10px] font-semibold tracking-[0.2em] text-violet-300">
@@ -1554,6 +1853,9 @@ function OfficeDashboard({
                 store={store}
                 orchestrator={orchestrator}
                 stepDelayMs={stepDelayMs}
+                activeProjectId={latestProjectId}
+                onProjectStarted={(projectId) => setLatestProjectId(projectId)}
+                onOpenEditor={openEditorForProject}
               />
             </div>
             <div
@@ -1569,6 +1871,8 @@ function OfficeDashboard({
               />
             </div>
           </section>
+            </>
+          )}
         </main>
       </div>
 
@@ -1579,6 +1883,7 @@ function OfficeDashboard({
           setSelectedRole(null);
           setSelectedTaskId(null);
         }}
+        onOpenEditor={openEditorForProject}
         store={store}
         orchestrator={orchestrator}
         eventLog={eventLog}

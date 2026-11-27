@@ -886,6 +886,89 @@ test("Parser toleran: ekstrak JSON di dalam teks/markdown fence + trailing comma
   );
 });
 
+test("Gemini client mendukung durasi YouTube panjang (3m / 180d & 5m / 300d) dengan prompt bab terstruktur dan normalisasi durasi", async () => {
+  clearDiscoveredGeminiModelsCache();
+  const fakeKey = "AIzaSyFakeLongFormYoutubeKey123456";
+  let capturedPrompt = "";
+
+  const longFormBrief: WorkerBriefInput = {
+    topic: "Membangun Alur Produksi Video AI Skala Tim",
+    durationSeconds: 180,
+    tone: "profesional",
+    format: "voice",
+  };
+
+  const mockFetch: typeof fetch = async (input, init) => {
+    const url = typeof input === "string" ? input : input.toString();
+    if (url === GEMINI_API_BASE_URL) {
+      return createMockGeminiResponse(SAMPLE_MODELS_LIST_PAYLOAD, 200);
+    }
+
+    if (typeof init?.body === "string") {
+      const parsedBody = JSON.parse(init.body) as {
+        contents?: { parts?: { text?: string }[] }[];
+      };
+      capturedPrompt = parsedBody.contents?.[0]?.parts?.[0]?.text ?? "";
+    }
+
+    const nineScenes = Array.from({ length: 9 }, (_, index) => ({
+      sceneNumber: index + 1,
+      label:
+        index === 0
+          ? "Hook Pembuka"
+          : index === 1
+            ? "Intro & Peta Pembahasan"
+            : index === 8
+              ? "Ringkasan & CTA Penutup"
+              : `Bab ${index - 1}: Strategi Inti`,
+      durationSeconds: 20,
+      narration: `Narasi terstruktur untuk bagian ${index + 1}.`,
+      onScreenText: `Judul Bagian ${index + 1}`,
+      visualCue: `Arahan visual YouTube bagian ${index + 1}`,
+    }));
+
+    return createMockGeminiResponse(
+      {
+        candidates: [
+          {
+            content: {
+              parts: [
+                {
+                  text: JSON.stringify({
+                    hooks: VALID_AI_SCRIPT_JSON.hooks,
+                    scenes: nineScenes,
+                  }),
+                },
+              ],
+            },
+          },
+        ],
+      },
+      200,
+    );
+  };
+
+  const result = await generateScriptWithGemini(longFormBrief, {
+    apiKey: fakeKey,
+    fetchImpl: mockFetch,
+  });
+
+  assert(
+    capturedPrompt.includes("YouTube berdurasi panjang") &&
+      capturedPrompt.includes("9 scene") &&
+      capturedPrompt.includes("Bab 1"),
+    "Prompt Gemini untuk 180d wajib meminta struktur YouTube berdurasi panjang (9 scene & bab terstruktur)",
+  );
+  assert(
+    result.scenes.length === 9,
+    `Hasil Gemini 3m harus memiliki 9 scene, aktual: ${result.scenes.length}`,
+  );
+  assert(
+    result.totalDurationSeconds === 180,
+    `Total durasi hasil Gemini 3m harus tepat 180d, aktual: ${result.totalDurationSeconds}d`,
+  );
+});
+
 async function runAll(): Promise<void> {
   for (const item of tests) {
     try {

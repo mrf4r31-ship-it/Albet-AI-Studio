@@ -22,6 +22,7 @@ export const GEMINI_API_BASE_URL =
   "https://generativelanguage.googleapis.com/v1beta/models";
 
 const DEFAULT_TIMEOUT_MS = 30_000;
+const LONG_FORM_TIMEOUT_MS = 45_000;
 const DISCOVERY_TIMEOUT_MS = 15_000;
 const MAX_FALLBACK_MODELS = 6;
 
@@ -230,6 +231,8 @@ const EXPECTED_SCENES_BY_DURATION: Record<WorkerBriefDuration, number> = {
   30: 4,
   45: 5,
   60: 6,
+  180: 9,
+  300: 12,
 };
 
 const TONE_INSTRUCTIONS: Record<WorkerBriefTone, string> = {
@@ -245,13 +248,25 @@ const FORMAT_INSTRUCTIONS: Record<WorkerBriefFormat, string> = {
   text: "Text (fokus pada tipografi teks layar yang kuat dan padat dibaca)",
 };
 
+function formatPromptDuration(durationSeconds: WorkerBriefDuration): string {
+  if (durationSeconds >= 180) {
+    return `${durationSeconds / 60} menit (tepat ${durationSeconds} detik)`;
+  }
+  return `tepat ${durationSeconds} detik`;
+}
+
 function buildScriptPrompt(brief: WorkerBriefInput): string {
   const expectedScenes = EXPECTED_SCENES_BY_DURATION[brief.durationSeconds];
-  return [
+  const isLongForm = brief.durationSeconds >= 180;
+  const durationLabel = formatPromptDuration(brief.durationSeconds);
+
+  const lines = [
     "Anda adalah Scriptwriter profesional di Albet AI Studio.",
-    "Buat draf naskah video pendek dalam Bahasa Indonesia berdasarkan brief berikut:",
+    isLongForm
+      ? `Buat draf naskah video YouTube berdurasi panjang (${brief.durationSeconds / 60} menit) dalam Bahasa Indonesia dengan struktur bab/segmen yang terorganisir berdasarkan brief berikut:`
+      : "Buat draf naskah video pendek dalam Bahasa Indonesia berdasarkan brief berikut:",
     `- Topik: ${brief.topic.trim()}`,
-    `- Target Durasi Total: tepat ${brief.durationSeconds} detik`,
+    `- Target Durasi Total: ${durationLabel}`,
     `- Gaya Bahasa (Tone): ${TONE_INSTRUCTIONS[brief.tone]}`,
     `- Format Produksi: ${FORMAT_INSTRUCTIONS[brief.format]}`,
     `- Jumlah Scene Disarankan: ${expectedScenes} scene`,
@@ -259,18 +274,22 @@ function buildScriptPrompt(brief: WorkerBriefInput): string {
     "Aturan wajib:",
     "1. Hasilkan TEPAT 3 alternatif hook pada array `hooks` dengan sudut pandang berbeda (misal: pertanyaan langsung, kontras masalah, janji manfaat).",
     `2. Hasilkan daftar scene pada array \`scenes\` (disarankan ${expectedScenes} scene) di mana jumlah seluruh \`durationSeconds\` scene TEPAT ${brief.durationSeconds} detik dan setiap scene minimal 1 detik.`,
-    "3. Scene pertama harus menjadi Hook Pembuka dan scene terakhir menjadi CTA Penutup.",
+    isLongForm
+      ? "3. Gunakan struktur konten YouTube berdurasi panjang: scene 1 adalah Hook Pembuka, scene 2 adalah Intro & Peta Pembahasan, scene tengah dibagi menjadi bab/segmen bernomor terstruktur (misal `Bab 1: ...`, `Bab 2: ...`, termasuk contoh/studi kasus & checklist), dan scene terakhir adalah Ringkasan & CTA Penutup."
+      : "3. Scene pertama harus menjadi Hook Pembuka dan scene terakhir menjadi CTA Penutup.",
     "4. Semua kolom (`id`, `angle`, `text`, `label`, `narration`, `onScreenText`, `visualCue`) wajib terisi teks Bahasa Indonesia yang jelas dan tidak kosong.",
     "5. Kembalikan HANYA satu objek JSON valid tanpa markdown fence atau penjelasan tambahan, mengikuti format persis ini:",
     "{",
     '  "hooks": [',
-    '    { "id": "hook_1", "angle": "Pertanyaan langsung", "text": "...", "estimatedSeconds": 4 }',
+    `    { "id": "hook_1", "angle": "Pertanyaan langsung", "text": "...", "estimatedSeconds": ${isLongForm ? 10 : 4} }`,
     "  ],",
     '  "scenes": [',
-    '    { "sceneNumber": 1, "label": "Hook Pembuka", "durationSeconds": 4, "narration": "...", "onScreenText": "...", "visualCue": "..." }',
+    `    { "sceneNumber": 1, "label": "Hook Pembuka", "durationSeconds": ${isLongForm ? 10 : 4}, "narration": "...", "onScreenText": "...", "visualCue": "..." }`,
     "  ]",
     "}",
-  ].join("\n");
+  ];
+
+  return lines.join("\n");
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -510,20 +529,24 @@ function buildDeterministicFallbackHooks(
 ): ScriptHookOption[] {
   const topic = brief.topic.trim();
   const baseText = existingHooks[0]?.text;
+  const durationText =
+    brief.durationSeconds >= 180
+      ? `${brief.durationSeconds / 60} menit`
+      : `${brief.durationSeconds} detik`;
   const fallbackTemplates: readonly { angle: string; text: string }[] = [
     {
       angle: "Pertanyaan langsung",
-      text: `Sudah tahu cara efektif menjalankan ${topic} dalam ${brief.durationSeconds} detik?`,
+      text: `Sudah tahu cara efektif menjalankan ${topic} dalam ${durationText}?`,
     },
     {
       angle: "Kontras masalah",
       text: baseText
         ? `Jangan sampai melewatkan poin ini tentang ${topic}: ${baseText}`
-        : `Banyak orang masih salah langkah saat membahas ${topic}—ini cara ringkasnya.`,
+        : `Banyak orang masih salah langkah saat membahas ${topic}—ini cara terstrukturnya.`,
     },
     {
       angle: "Janji hasil cepat",
-      text: `Simak panduan singkat ${topic} (${brief.durationSeconds} detik) yang bisa langsung diterapkan.`,
+      text: `Simak panduan ${brief.durationSeconds >= 180 ? "lengkap" : "singkat"} ${topic} (${durationText}) yang bisa langsung diterapkan.`,
     },
   ];
 
@@ -646,7 +669,12 @@ function parseStructuredScriptJson(
     });
   }
 
-  const defaultHookSeconds = Math.max(2, Math.min(5, Math.round(brief.durationSeconds * 0.15)));
+  const defaultHookSeconds =
+    brief.durationSeconds >= 180
+      ? brief.durationSeconds === 300
+        ? 12
+        : 10
+      : Math.max(2, Math.min(5, Math.round(brief.durationSeconds * 0.15)));
   const parsedHooks: ScriptHookOption[] = [];
 
   for (let i = 0; i < rawHooksList.length && parsedHooks.length < 3; i += 1) {
@@ -1202,7 +1230,9 @@ export async function generateScriptWithGemini(
     });
   }
 
-  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const timeoutMs =
+    options.timeoutMs ??
+    (brief.durationSeconds >= 180 ? LONG_FORM_TIMEOUT_MS : DEFAULT_TIMEOUT_MS);
   const explicitModel = options.model?.trim();
 
   const discoveredModels = await discoverAvailableGeminiModels(apiKey, {

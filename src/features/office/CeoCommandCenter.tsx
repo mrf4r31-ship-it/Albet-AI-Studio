@@ -1,9 +1,10 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useState, useSyncExternalStore } from "react";
 import {
   AlertCircle,
   CheckCircle2,
   Clock3,
   FileText,
+  Film,
   Loader2,
   Mic,
   Play,
@@ -16,6 +17,7 @@ import {
   BRIEF_FORMATS,
   BRIEF_TONES,
   TaskOrchestrator,
+  formatDurationShort,
   taskOrchestrator,
   validateProductionBrief,
   type BriefDurationSeconds,
@@ -23,12 +25,15 @@ import {
   type BriefTone,
 } from "../../agents/task-orchestrator.ts";
 import { TaskStore, taskStore } from "../../agents/task-store.ts";
+import { getExpectedSceneCount } from "../../agents/workers/scriptwriter.worker.ts";
 
 export interface CeoCommandCenterProps {
   store?: TaskStore;
   orchestrator?: TaskOrchestrator;
   stepDelayMs?: number;
+  activeProjectId?: string | null;
   onProjectStarted?: (projectId: string) => void;
+  onOpenEditor?: (projectId: string) => void;
 }
 
 const ROLE_LABELS: Record<EmployeeRole, string> = {
@@ -128,7 +133,9 @@ export function CeoCommandCenter({
   store = taskStore,
   orchestrator = taskOrchestrator,
   stepDelayMs = 600,
+  activeProjectId: controlledProjectId,
   onProjectStarted,
+  onOpenEditor,
 }: CeoCommandCenterProps) {
   const [topic, setTopic] = useState("");
   const [durationSeconds, setDurationSeconds] =
@@ -136,7 +143,7 @@ export function CeoCommandCenter({
   const [tone, setTone] = useState<BriefTone>(BRIEF_TONES[0]);
   const [format, setFormat] = useState<BriefFormat>(BRIEF_FORMATS[0]);
   const [formError, setFormError] = useState<string | null>(null);
-  const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
+  const [localProjectId, setLocalProjectId] = useState<string | null>(null);
 
   const snapshot = useSyncExternalStore(
     (listener) => store.subscribe(listener),
@@ -144,16 +151,15 @@ export function CeoCommandCenter({
     () => store.getSnapshot(),
   );
 
-  useEffect(() => {
-    return () => {
-      if (activeProjectId) {
-        orchestrator.stopAutoRunner(activeProjectId);
-      }
-    };
-  }, [activeProjectId, orchestrator]);
+  const resolvedProjectId =
+    controlledProjectId !== undefined
+      ? controlledProjectId
+      : (localProjectId ??
+        snapshot.tasks[snapshot.tasks.length - 1]?.projectId ??
+        null);
 
-  const activeTasks: readonly WorkTask[] = activeProjectId
-    ? snapshot.tasks.filter((task) => task.projectId === activeProjectId)
+  const activeTasks: readonly WorkTask[] = resolvedProjectId
+    ? snapshot.tasks.filter((task) => task.projectId === resolvedProjectId)
     : [];
 
   const waitingApprovalTask = activeTasks.find(
@@ -171,6 +177,9 @@ export function CeoCommandCenter({
   const isCompleted =
     activeTasks.length > 0 &&
     activeTasks.every((task) => task.status === "completed");
+
+  const expectedScenes = getExpectedSceneCount(durationSeconds);
+  const isLongFormSelected = durationSeconds >= 180;
 
   const handleSubmit = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -191,7 +200,7 @@ export function CeoCommandCenter({
     const plan = orchestrator.startProduction(validation.normalized, {
       stepDelayMs,
     });
-    setActiveProjectId(plan.projectId);
+    setLocalProjectId(plan.projectId);
     onProjectStarted?.(plan.projectId);
   };
 
@@ -203,10 +212,10 @@ export function CeoCommandCenter({
   };
 
   const handleCancelProject = () => {
-    if (!activeProjectId) {
+    if (!resolvedProjectId) {
       return;
     }
-    orchestrator.cancelProject(activeProjectId);
+    orchestrator.cancelProject(resolvedProjectId);
   };
 
   return (
@@ -276,29 +285,47 @@ export function CeoCommandCenter({
 
         <div className="grid gap-4 sm:grid-cols-2">
           <fieldset>
-            <legend className="mb-1.5 text-xs font-medium text-slate-200">
-              Durasi Video
-            </legend>
-            <div className="grid grid-cols-4 gap-1.5">
+            <div className="mb-1.5 flex items-center justify-between gap-2">
+              <legend className="text-xs font-medium text-slate-200">
+                Durasi Video
+              </legend>
+              <span className="text-[10px] text-cyan-200/90">
+                {expectedScenes} scene ·{" "}
+                {isLongFormSelected ? "YouTube Panjang" : "Short-form"}
+              </span>
+            </div>
+            <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-6">
               {BRIEF_DURATIONS.map((seconds) => {
                 const selected = durationSeconds === seconds;
+                const isLongForm = seconds >= 180;
+                const shortLabel = formatDurationShort(seconds);
                 return (
                   <button
                     key={seconds}
                     type="button"
                     aria-pressed={selected}
+                    title={
+                      isLongForm
+                        ? `${shortLabel} (${seconds} detik) — YouTube berdurasi panjang (${getExpectedSceneCount(seconds)} scene)`
+                        : `${seconds} detik — Short-form (${getExpectedSceneCount(seconds)} scene)`
+                    }
                     onClick={() => setDurationSeconds(seconds)}
                     className={`rounded-lg border px-2 py-2 text-xs font-medium transition-colors ${
                       selected
-                        ? "border-violet-400/50 bg-violet-500/20 text-violet-100"
+                        ? isLongForm
+                          ? "border-cyan-400/55 bg-cyan-500/20 text-cyan-100"
+                          : "border-violet-400/50 bg-violet-500/20 text-violet-100"
                         : "border-white/[0.08] bg-[#080d18] text-slate-400 hover:border-white/15 hover:text-slate-200"
                     }`}
                   >
-                    {seconds}d
+                    {shortLabel}
                   </button>
                 );
               })}
             </div>
+            <p className="mt-1.5 text-[10px] text-slate-500">
+              Short-form: 15d–60d · YouTube panjang terstruktur: 3m (180d) &amp; 5m (300d)
+            </p>
           </fieldset>
 
           <div>
@@ -381,7 +408,7 @@ export function CeoCommandCenter({
               <p className="text-xs font-semibold text-white">
                 Status Alur Produksi{" "}
                 <span className="font-normal text-slate-400">
-                  ({activeProjectId})
+                  ({resolvedProjectId})
                 </span>
               </p>
               <p className="mt-0.5 text-[11px] text-slate-400">
@@ -455,6 +482,16 @@ export function CeoCommandCenter({
                   <CheckCircle2 size={14} />
                   Setujui Hook &amp; Naskah
                 </button>
+                {onOpenEditor && resolvedProjectId && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenEditor(resolvedProjectId)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-400/35 bg-cyan-500/15 px-3 py-1.5 text-xs font-medium text-cyan-100 transition-colors hover:bg-cyan-500/25"
+                  >
+                    <Film size={14} />
+                    Tinjau &amp; Edit Storyboard
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={handleCancelProject}

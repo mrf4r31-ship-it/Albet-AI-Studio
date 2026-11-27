@@ -225,6 +225,36 @@ export class TaskStore {
     return updated;
   }
 
+  recordTaskRevision(
+    taskId: string,
+    currentStep: string,
+    message: string,
+    metadata?: Record<string, unknown>,
+  ): WorkTask {
+    const existing = this.requireTask(taskId);
+    const updated: WorkTask = {
+      ...existing,
+      currentStep,
+    };
+
+    this.tasksMap.set(taskId, updated);
+    this.rebuildSnapshot();
+
+    this.eventLog.appendEvent({
+      taskId: updated.id,
+      type: "output",
+      message,
+      metadata: {
+        projectId: updated.projectId,
+        role: updated.role,
+        ...(metadata ?? {}),
+      },
+    });
+
+    this.emit();
+    return updated;
+  }
+
   getTask(taskId: string): WorkTask | undefined {
     return this.tasksMap.get(taskId);
   }

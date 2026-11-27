@@ -10,14 +10,23 @@ import {
   getExpectedSceneCount,
   runScriptwriterWorker,
   type ScriptDraftArtifact,
+  type ScriptScene,
 } from "./workers/scriptwriter.worker.ts";
 import {
   runVideoEditorWorker,
+  type TimelineSceneClip,
   type VideoTimelineArtifact,
 } from "./workers/video-editor.worker.ts";
 
-export const BRIEF_DURATIONS = [15, 30, 45, 60] as const;
+export const BRIEF_DURATIONS = [15, 30, 45, 60, 180, 300] as const;
 export type BriefDurationSeconds = (typeof BRIEF_DURATIONS)[number];
+
+export function formatDurationShort(durationSeconds: number): string {
+  if (durationSeconds >= 180 && durationSeconds % 60 === 0) {
+    return `${durationSeconds / 60}m`;
+  }
+  return `${durationSeconds}d`;
+}
 
 export const BRIEF_TONES = [
   "edukatif",
@@ -177,7 +186,7 @@ export function validateProductionBrief(
     brief.durationSeconds === undefined ||
     !BRIEF_DURATIONS.includes(brief.durationSeconds)
   ) {
-    errors.push("Durasi harus salah satu dari 15, 30, 45, atau 60 detik.");
+    errors.push("Durasi harus salah satu dari 15d, 30d, 45d, 60d, 3m (180d), atau 5m (300d).");
   }
 
   if (brief.tone === undefined || !BRIEF_TONES.includes(brief.tone)) {
@@ -221,11 +230,13 @@ function runManagerCoordinator(
     outputRef,
   };
 
+  const durationLabel = formatDurationShort(brief.durationSeconds);
+
   return {
     nextStatus: "completed",
-    stepLabel: `DEMO: Rencana produksi selesai (${expectedSceneCount} scene · ${brief.durationSeconds}d)`,
+    stepLabel: `DEMO: Rencana produksi selesai (${expectedSceneCount} scene · ${durationLabel})`,
     outputRef,
-    outputMessage: `DEMO: Manager menyusun rencana "${brief.topic}" (${brief.durationSeconds}d, ${expectedSceneCount} scene, gaya ${TONE_LABELS[brief.tone]}).`,
+    outputMessage: `DEMO: Manager menyusun rencana "${brief.topic}" (${durationLabel}, ${expectedSceneCount} scene, gaya ${TONE_LABELS[brief.tone]}).`,
     transitionMessage:
       "DEMO: Manager menyelesaikan koordinasi rencana produksi dan meneruskan ke Scriptwriter.",
     artifactsPatch: { plan },
@@ -312,6 +323,7 @@ export class TaskOrchestrator {
   private readonly store: TaskStore;
   private readonly workerAdapter: OrchestratorWorkerAdapter;
   private readonly projects = new Map<string, ProjectContext>();
+  private projectsSnapshot: readonly PersistedProjectContext[] = [];
   private readonly activeTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly inFlightProjects = new Set<string>();
   private readonly runnerTokens = new Map<string, number>();
@@ -343,11 +355,13 @@ export class TaskOrchestrator {
       currentStep: "Menunggu penjadwalan orchestrator",
     });
 
+    const durationLabel = formatDurationShort(normalized.durationSeconds);
+
     const scriptwriterTask = this.store.createTask({
       projectId,
       parentTaskId: managerTask.id,
       role: "scriptwriter",
-      title: `Hook & Naskah (${normalized.durationSeconds}d · ${TONE_LABELS[normalized.tone]})`,
+      title: `Hook & Naskah (${durationLabel} · ${TONE_LABELS[normalized.tone]})`,
       status: "queued",
       dependsOn: [managerTask.id],
       currentStep: "Menunggu pemetaan brief selesai",
@@ -367,7 +381,7 @@ export class TaskOrchestrator {
       projectId,
       parentTaskId: managerTask.id,
       role: "quality_control",
-      title: `Validasi QC Produksi (${normalized.durationSeconds}d)`,
+      title: `Validasi QC Produksi (${durationLabel})`,
       status: "queued",
       dependsOn: [videoEditorTask.id],
       currentStep: "Menunggu timeline selesai dirakit",
@@ -379,6 +393,7 @@ export class TaskOrchestrator {
       approvedTaskIds: new Set<string>(),
       artifacts: {},
     });
+    this.rebuildProjectsSnapshot();
     this.emit();
 
     return {
@@ -397,12 +412,134 @@ export class TaskOrchestrator {
   }
 
   getProjectsSnapshot(): readonly PersistedProjectContext[] {
-    return Array.from(this.projects.values()).map((context) => ({
-      projectId: context.projectId,
-      brief: { ...context.brief },
-      approvedTaskIds: Array.from(context.approvedTaskIds),
-      artifacts: { ...context.artifacts },
-    }));
+    return this.projectsSnapshot;
+  }
+
+  updateProjectScriptScenes(
+    projectId: string,
+    updatedScenes: readonly ScriptScene[],
+    options?: { selectedHookId?: string },
+  ): ScriptDraftArtifact {
+    const context = this.projects.get(projectId);
+    if (!context) {
+      throw new Error(`Project "${projectId}" tidak ditemukan di TaskOrchestrator.`);
+    }
+
+    const existingScript = context.artifacts.script;
+    if (!existingScript) {
+      throw new Error(
+        `Project "${projectId}" belum memiliki artefak naskah Scriptwriter untuk disunting.`,
+      );
+    }
+
+    if (updatedScenes.length === 0) {
+      throw new Error("Storyboard wajib memiliki minimal 1 scene.");
+    }
+
+    const normalizedScenes: ScriptScene[] = updatedScenes.map((scene, index) => {
+      const label = scene.label.trim();
+      const narration = scene.narration.trim();
+      const onScreenText = scene.onScreenText.trim();
+      const visualCue = scene.visualCue.trim();
+      const durationSeconds = Math.round(scene.durationSeconds);
+
+      if (!label || !narration || !onScreenText || !visualCue) {
+        throw new Error(
+          `Scene #${index + 1} memiliki kolom wajib yang kosong (label, narasi, teks layar, dan arahan visual harus diisi).`,
+        );
+      }
+
+      if (!Number.isFinite(durationSeconds) || durationSeconds < 1) {
+        throw new Error(
+          `Durasi Scene #${index + 1} harus berupa angka minimal 1 detik.`,
+        );
+      }
+
+      return {
+        sceneNumber: index + 1,
+        label,
+        durationSeconds,
+        narration,
+        onScreenText,
+        visualCue,
+      };
+    });
+
+    const totalDurationSeconds = normalizedScenes.reduce(
+      (sum, scene) => sum + scene.durationSeconds,
+      0,
+    );
+
+    const requestedHookId = options?.selectedHookId;
+    const validSelectedHookId =
+      requestedHookId &&
+      existingScript.hooks.some((hook) => hook.id === requestedHookId)
+        ? requestedHookId
+        : existingScript.selectedHookId;
+
+    const updatedScript: ScriptDraftArtifact = {
+      ...existingScript,
+      selectedHookId: validSelectedHookId,
+      scenes: normalizedScenes,
+      totalDurationSeconds,
+    };
+
+    let updatedTimeline = context.artifacts.timeline;
+    if (updatedTimeline) {
+      let cursorSecond = 0;
+      const clips: TimelineSceneClip[] = normalizedScenes.map((scene, index) => {
+        const startSecond = cursorSecond;
+        const endSecond = startSecond + scene.durationSeconds;
+        cursorSecond = endSecond;
+        return {
+          clipId: `clip_${String(scene.sceneNumber).padStart(2, "0")}`,
+          sceneNumber: scene.sceneNumber,
+          label: scene.label,
+          startSecond,
+          endSecond,
+          durationSeconds: scene.durationSeconds,
+          trackType: updatedTimeline!.format,
+          caption: scene.onScreenText,
+          visualCue: scene.visualCue,
+          transition: index === 0 ? "fade" : "cut",
+        };
+      });
+
+      updatedTimeline = {
+        ...updatedTimeline,
+        clips,
+        totalDurationSeconds: cursorSecond,
+      };
+    }
+
+    context.artifacts = {
+      ...context.artifacts,
+      script: updatedScript,
+      ...(updatedTimeline ? { timeline: updatedTimeline } : {}),
+    };
+    this.rebuildProjectsSnapshot();
+
+    const scriptwriterTask = this.store
+      .getTasksByProject(projectId)
+      .find((task) => task.role === "scriptwriter");
+
+    if (scriptwriterTask) {
+      const modePrefix = updatedScript.mode;
+      this.store.recordTaskRevision(
+        scriptwriterTask.id,
+        `${modePrefix}: Storyboard disunting manual (${normalizedScenes.length} scene · ${totalDurationSeconds}d)`,
+        `Editor Storyboard menyimpan revisi naskah (${normalizedScenes.length} scene, total ${totalDurationSeconds}d) untuk "${context.brief.topic}".`,
+        {
+          sceneCount: normalizedScenes.length,
+          totalDurationSeconds,
+          selectedHookId: validSelectedHookId,
+          source: "storyboard_editor",
+        },
+      );
+    }
+
+    this.emit();
+    return updatedScript;
   }
 
   hydrateProjects(projects: readonly PersistedProjectContext[]): void {
@@ -416,6 +553,7 @@ export class TaskOrchestrator {
         artifacts: { ...item.artifacts },
       });
     }
+    this.rebuildProjectsSnapshot();
     this.emit();
   }
 
@@ -429,6 +567,7 @@ export class TaskOrchestrator {
   reset(): void {
     this.dispose();
     this.projects.clear();
+    this.rebuildProjectsSnapshot();
     this.emit();
   }
 
@@ -504,6 +643,7 @@ export class TaskOrchestrator {
           ...context.artifacts,
           ...outcome.artifactsPatch,
         };
+        this.rebuildProjectsSnapshot();
         this.emit();
       }
 
@@ -685,6 +825,7 @@ export class TaskOrchestrator {
     const context = this.projects.get(task.projectId);
     if (context) {
       context.approvedTaskIds.add(task.id);
+      this.rebuildProjectsSnapshot();
       this.emit();
     }
 
@@ -788,6 +929,15 @@ export class TaskOrchestrator {
     for (const [projectId, token] of this.runnerTokens.entries()) {
       this.runnerTokens.set(projectId, token + 1);
     }
+  }
+
+  private rebuildProjectsSnapshot(): void {
+    this.projectsSnapshot = Array.from(this.projects.values()).map((context) => ({
+      projectId: context.projectId,
+      brief: { ...context.brief },
+      approvedTaskIds: Array.from(context.approvedTaskIds),
+      artifacts: { ...context.artifacts },
+    }));
   }
 
   private emit(): void {

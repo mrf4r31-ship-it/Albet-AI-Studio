@@ -108,7 +108,12 @@ test("Pipeline lengkap TaskOrchestrator: manager -> scriptwriter (3 hook + appro
   );
 });
 
-test("Scriptwriter, Video Editor, dan QC konsisten untuk semua durasi brief (15, 30, 45, 60 detik)", async () => {
+test("Scriptwriter, Video Editor, dan QC konsisten untuk semua durasi brief termasuk YouTube panjang (15, 30, 45, 60, 180, 300 detik)", async () => {
+  assert(
+    BRIEF_DURATIONS.includes(180) && BRIEF_DURATIONS.includes(300),
+    "BRIEF_DURATIONS wajib mencakup preset YouTube panjang 180d (3m) dan 300d (5m)",
+  );
+
   for (const durationSeconds of BRIEF_DURATIONS) {
     const log = new TaskEventLog();
     const store = new TaskStore(log);
@@ -133,6 +138,18 @@ test("Scriptwriter, Video Editor, dan QC konsisten untuk semua durasi brief (15,
       artifacts?.script?.hooks.length === 3,
       `Durasi ${durationSeconds}d harus memiliki 3 hook`,
     );
+    if (durationSeconds === 180) {
+      assert(
+        artifacts?.script?.scenes.length === 9,
+        `Durasi 3m (180d) harus memiliki 9 scene terstruktur, aktual: ${artifacts?.script?.scenes.length}`,
+      );
+    }
+    if (durationSeconds === 300) {
+      assert(
+        artifacts?.script?.scenes.length === 12,
+        `Durasi 5m (300d) harus memiliki 12 scene terstruktur, aktual: ${artifacts?.script?.scenes.length}`,
+      );
+    }
     assert(
       artifacts?.script?.totalDurationSeconds === durationSeconds,
       `Durasi naskah harus tepat ${durationSeconds}d`,
@@ -146,6 +163,68 @@ test("Scriptwriter, Video Editor, dan QC konsisten untuk semua durasi brief (15,
       `QC harus lulus untuk durasi ${durationSeconds}d`,
     );
   }
+});
+
+test("updateProjectScriptScenes menyunting storyboard, sinkron timeline, dan mencatat event di TaskStore/TaskEventLog", async () => {
+  const log = new TaskEventLog();
+  const store = new TaskStore(log);
+  const orchestrator = new TaskOrchestrator(store, deterministicCoreWorkerAdapter);
+
+  const plan = orchestrator.createProductionPlan({
+    topic: "Panduan YouTube 3 Menit",
+    durationSeconds: 180,
+    tone: "edukatif",
+    format: "voice",
+  });
+
+  const paused = await orchestrator.runUntilPauseOrDone(plan.projectId);
+  assert(paused.kind === "waiting_user", "Harus berhenti di scriptwriter waiting_user");
+
+  const draftScript = orchestrator.getProjectArtifacts(plan.projectId)?.script;
+  assert(Boolean(draftScript) && draftScript!.scenes.length === 9, "Draf 3m harus memiliki 9 scene");
+
+  const editedScenes = draftScript!.scenes.map((scene, index) =>
+    index === 0
+      ? {
+          ...scene,
+          narration: "Narasi hook baru hasil suntingan CEO di Editor.",
+          onScreenText: "HOOK TERBARU 3 MENIT",
+          visualCue: "Shot pembuka neon dengan judul baru",
+        }
+      : scene,
+  );
+
+  const updated = orchestrator.updateProjectScriptScenes(plan.projectId, editedScenes, {
+    selectedHookId: draftScript!.hooks[1].id,
+  });
+
+  assert(
+    updated.scenes[0].narration === "Narasi hook baru hasil suntingan CEO di Editor.",
+    "Perubahan narasi scene pertama harus tersimpan di artefak script",
+  );
+  assert(
+    updated.selectedHookId === draftScript!.hooks[1].id,
+    "Hook aktif yang dipilih harus ikut tersimpan",
+  );
+  assert(
+    log.getTaskEvents(paused.task.id).some((event) => event.metadata?.source === "storyboard_editor"),
+    "TaskEventLog harus mencatat event revisi dari storyboard_editor",
+  );
+
+  // Setujui dan lanjutkan pipeline sampai selesai, lalu pastikan revisi terbawa ke timeline & QC lulus.
+  orchestrator.approveTask(paused.task.id, "Disetujui setelah edit", { stepDelayMs: 600 });
+  orchestrator.stopAutoRunner(plan.projectId);
+  await orchestrator.runUntilPauseOrDone(plan.projectId);
+
+  const finalArtifacts = orchestrator.getProjectArtifacts(plan.projectId);
+  assert(
+    finalArtifacts?.timeline?.clips[0]?.caption === "HOOK TERBARU 3 MENIT",
+    "Timeline Video Editor harus memakai teks layar hasil suntingan storyboard",
+  );
+  assert(
+    finalArtifacts?.qcReport?.passed === true,
+    "QC harus tetap lulus jika total durasi suntingan sesuai brief 180d",
+  );
 });
 
 test("Video Editor gagal jika naskah belum disetujui CEO", async () => {

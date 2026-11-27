@@ -27,11 +27,13 @@ import {
 } from "../../agents/task-orchestrator.ts";
 import { canTransition } from "../../agents/task-state-machine.ts";
 import { TaskStore, taskStore } from "../../agents/task-store.ts";
+import { formatDurationDetailed } from "./office-utils.ts";
 
 export interface EmployeeDetailDrawerProps {
   role: EmployeeRole | null;
   initialTaskId?: string | null;
   onClose: () => void;
+  onOpenEditor?: (projectId: string) => void;
   store?: TaskStore;
   orchestrator?: TaskOrchestrator;
   eventLog?: TaskEventLog;
@@ -136,6 +138,7 @@ function formatDateTime(isoString?: string): string {
 function renderRoleArtifactSection(
   task: WorkTask,
   artifacts?: Readonly<ProjectArtifacts>,
+  onOpenEditor?: (projectId: string) => void,
 ) {
   if (!artifacts) {
     return null;
@@ -159,7 +162,7 @@ function renderRoleArtifactSection(
           <div>
             <dt className="text-slate-500">Durasi &amp; Scene</dt>
             <dd className="text-slate-200">
-              {plan.targetDurationSeconds}d · {plan.expectedSceneCount} scene
+              {formatDurationDetailed(plan.targetDurationSeconds)} · {plan.expectedSceneCount} scene
             </dd>
           </div>
           <div>
@@ -184,10 +187,19 @@ function renderRoleArtifactSection(
           <div className="flex items-center gap-1.5">
             <Sparkles size={13} className="text-violet-300" />
             <p className="text-xs font-semibold text-white">
-              Hook &amp; Naskah ({script.scenes.length} scene · {script.totalDurationSeconds}d)
+              Hook &amp; Naskah ({script.scenes.length} scene · {formatDurationDetailed(script.totalDurationSeconds)})
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
+            {onOpenEditor && (
+              <button
+                type="button"
+                onClick={() => onOpenEditor(task.projectId)}
+                className="rounded border border-cyan-400/30 bg-cyan-500/15 px-2 py-0.5 text-[10px] font-medium text-cyan-100 transition-colors hover:bg-cyan-500/25"
+              >
+                Edit Storyboard
+              </button>
+            )}
             {modelUsed && (
               <span
                 title="Model Gemini yang berhasil menghasilkan naskah"
@@ -390,6 +402,7 @@ function EmployeeDetailDrawerContent({
   role,
   initialTaskId = null,
   onClose,
+  onOpenEditor,
   store = taskStore,
   orchestrator = taskOrchestrator,
   eventLog = taskEventLog,
@@ -402,6 +415,12 @@ function EmployeeDetailDrawerContent({
     (listener) => store.subscribe(listener),
     () => store.getSnapshot(),
     () => store.getSnapshot(),
+  );
+
+  useSyncExternalStore(
+    (listener) => orchestrator.subscribe(listener),
+    () => orchestrator.getProjectsSnapshot(),
+    () => orchestrator.getProjectsSnapshot(),
   );
 
   const allEvents = useSyncExternalStore(
@@ -689,7 +708,16 @@ function EmployeeDetailDrawerContent({
                   Artefak &amp; Output
                 </h3>
 
-                {renderRoleArtifactSection(resolvedTask, artifacts)}
+                {renderRoleArtifactSection(
+                  resolvedTask,
+                  artifacts,
+                  onOpenEditor
+                    ? (projectId) => {
+                        onOpenEditor(projectId);
+                        onClose();
+                      }
+                    : undefined,
+                )}
 
                 {resolvedTask.outputRefs.length > 0 ? (
                   <ul className="space-y-1.5">
