@@ -1,4 +1,5 @@
 import type { TaskError, WorkTask } from "../agent-types.ts";
+import type { AnimationPlanArtifact } from "./animator.worker.ts";
 import type {
   ScriptDraftArtifact,
   WorkerBriefInput,
@@ -33,6 +34,7 @@ export interface VideoEditorWorkerInput {
   task: WorkTask;
   brief: WorkerBriefInput;
   script?: ScriptDraftArtifact;
+  animationPlan?: AnimationPlanArtifact;
 }
 
 export interface VideoEditorWorkerResult {
@@ -68,7 +70,7 @@ function slugifyTopic(topic: string): string {
 export function runVideoEditorWorker(
   input: VideoEditorWorkerInput,
 ): VideoEditorWorkerResult {
-  const { task, brief, script } = input;
+  const { task, brief, script, animationPlan } = input;
 
   if (!script) {
     return {
@@ -121,6 +123,16 @@ export function runVideoEditorWorker(
     const startSecond = cursorSecond;
     const endSecond = startSecond + scene.durationSeconds;
     cursorSecond = endSecond;
+    const animScene = animationPlan?.scenes.find(
+      (item) => item.sceneNumber === scene.sceneNumber,
+    );
+    const mappedTransition: "cut" | "fade" = animScene
+      ? animScene.transitionOut === "flash-cut"
+        ? "cut"
+        : "fade"
+      : index === 0
+        ? "fade"
+        : "cut";
 
     return {
       clipId: `clip_${String(scene.sceneNumber).padStart(2, "0")}`,
@@ -132,7 +144,7 @@ export function runVideoEditorWorker(
       trackType: brief.format,
       caption: scene.onScreenText,
       visualCue: scene.visualCue,
-      transition: index === 0 ? "fade" : "cut",
+      transition: mappedTransition,
     };
   });
 

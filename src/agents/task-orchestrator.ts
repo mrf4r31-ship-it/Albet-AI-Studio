@@ -1,7 +1,35 @@
 import type { EmployeeRole, TaskError, WorkTask } from "./agent-types.ts";
+import {
+  DEFAULT_CINEMATIC_CONFIG,
+  isValidFoleySfxType,
+  isValidSceneLayoutType,
+  normalizeCinematicConfig,
+} from "./cinematic-types.ts";
+import {
+  getContentPresetById,
+  isValidContentPresetId,
+  type ContentPresetId,
+} from "./content-presets.ts";
+import {
+  buildTeamBriefingForPreset,
+  type TeamRoleBriefingItem,
+} from "./employee-skills.ts";
+import { isValidElevenLabsModelId } from "./elevenlabs-client.ts";
 import { hasGeminiApiKey } from "./gemini-client.ts";
+import { isValidGeminiTtsVoiceName } from "./gemini-tts-client.ts";
+import { isValidNeuralVoiceId } from "./neural-tts-client.ts";
+import {
+  isValidVoiceEmotion,
+  normalizeVoiceDirection,
+} from "./voice-emotion.ts";
+import { isValidVoiceEngineId } from "./voice-engine-store.ts";
 import { canTransition } from "./task-state-machine.ts";
 import { TaskStore, taskStore } from "./task-store.ts";
+import {
+  normalizeSceneAnimationOverride,
+  runAnimatorWorker,
+  type AnimationPlanArtifact,
+} from "./workers/animator.worker.ts";
 import {
   runQualityControlWorker,
   type QualityControlReport,
@@ -9,8 +37,11 @@ import {
 import {
   getExpectedSceneCount,
   runScriptwriterWorker,
+  type SceneVisualMedia,
   type ScriptDraftArtifact,
   type ScriptScene,
+  type VideoAspectRatio,
+  type WorkspaceMediaConfig,
 } from "./workers/scriptwriter.worker.ts";
 import {
   runVideoEditorWorker,
@@ -43,6 +74,7 @@ export type BriefFormat = (typeof BRIEF_FORMATS)[number];
 export const CORE_PIPELINE_ROLES: readonly EmployeeRole[] = [
   "manager",
   "scriptwriter",
+  "animator",
   "video_editor",
   "quality_control",
 ] as const;
@@ -52,6 +84,7 @@ export interface ProductionBrief {
   durationSeconds: BriefDurationSeconds;
   tone: BriefTone;
   format: BriefFormat;
+  contentPresetId?: ContentPresetId;
   projectId?: string;
 }
 
@@ -60,6 +93,7 @@ export interface NormalizedProductionBrief {
   durationSeconds: BriefDurationSeconds;
   tone: BriefTone;
   format: BriefFormat;
+  contentPresetId?: ContentPresetId;
 }
 
 export type BriefValidationResult =
@@ -79,14 +113,18 @@ export interface ManagerPlanArtifact {
   plannedRoles: readonly EmployeeRole[];
   expectedSceneCount: number;
   targetDurationSeconds: BriefDurationSeconds;
+  contentPresetId?: ContentPresetId;
+  teamBriefing?: readonly TeamRoleBriefingItem[];
   outputRef: string;
 }
 
 export interface ProjectArtifacts {
   plan?: ManagerPlanArtifact;
   script?: ScriptDraftArtifact;
+  animationPlan?: AnimationPlanArtifact;
   timeline?: VideoTimelineArtifact;
   qcReport?: QualityControlReport;
+  mediaConfig?: WorkspaceMediaConfig;
 }
 
 export interface WorkerExecutionOutcome {
@@ -208,6 +246,9 @@ export function validateProductionBrief(
       durationSeconds: brief.durationSeconds as BriefDurationSeconds,
       tone: brief.tone as BriefTone,
       format: brief.format as BriefFormat,
+      ...(isValidContentPresetId(brief.contentPresetId)
+        ? { contentPresetId: brief.contentPresetId }
+        : {}),
     },
   };
 }
@@ -219,6 +260,8 @@ function runManagerCoordinator(
   const slug = slugifyTopic(brief.topic);
   const expectedSceneCount = getExpectedSceneCount(brief.durationSeconds);
   const outputRef = `demo://plan/${task.projectId}/${slug}-brief.json`;
+  const preset = getContentPresetById(brief.contentPresetId);
+  const teamBriefing = buildTeamBriefingForPreset(brief.contentPresetId);
 
   const plan: ManagerPlanArtifact = {
     mode: "DEMO",
@@ -227,16 +270,19 @@ function runManagerCoordinator(
     plannedRoles: [...CORE_PIPELINE_ROLES],
     expectedSceneCount,
     targetDurationSeconds: brief.durationSeconds,
+    ...(preset ? { contentPresetId: preset.id } : {}),
+    teamBriefing,
     outputRef,
   };
 
   const durationLabel = formatDurationShort(brief.durationSeconds);
+  const presetTag = preset ? ` · Preset ${preset.shortLabel}` : "";
 
   return {
     nextStatus: "completed",
-    stepLabel: `DEMO: Rencana produksi selesai (${expectedSceneCount} scene · ${durationLabel})`,
+    stepLabel: `DEMO: Rencana produksi selesai (${expectedSceneCount} scene · ${durationLabel}${presetTag})`,
     outputRef,
-    outputMessage: `DEMO: Manager menyusun rencana "${brief.topic}" (${durationLabel}, ${expectedSceneCount} scene, gaya ${TONE_LABELS[brief.tone]}).`,
+    outputMessage: `DEMO: Manager menyusun rencana "${brief.topic}" (${durationLabel}, ${expectedSceneCount} scene, gaya ${TONE_LABELS[brief.tone]}${presetTag}) & membagikan arahan Rp 0 ke 10 divisi.`,
     transitionMessage:
       "DEMO: Manager menyelesaikan koordinasi rencana produksi dan meneruskan ke Scriptwriter.",
     artifactsPatch: { plan },
@@ -269,11 +315,31 @@ export const deterministicCoreWorkerAdapter: OrchestratorWorkerAdapter = {
         };
       }
 
+      case "animator": {
+        const result = await runAnimatorWorker({
+          task,
+          brief,
+          script: artifacts.script,
+        });
+        return {
+          nextStatus: result.nextStatus,
+          stepLabel: result.stepLabel,
+          outputRef: result.outputRef,
+          outputMessage: result.outputMessage,
+          transitionMessage: result.transitionMessage,
+          error: result.error,
+          ...(result.artifact
+            ? { artifactsPatch: { animationPlan: result.artifact } }
+            : {}),
+        };
+      }
+
       case "video_editor": {
         const result = runVideoEditorWorker({
           task,
           brief,
           script: artifacts.script,
+          animationPlan: artifacts.animationPlan,
         });
         return {
           nextStatus: result.nextStatus,
@@ -356,6 +422,7 @@ export class TaskOrchestrator {
     });
 
     const durationLabel = formatDurationShort(normalized.durationSeconds);
+    const expectedSceneCount = getExpectedSceneCount(normalized.durationSeconds);
 
     const scriptwriterTask = this.store.createTask({
       projectId,
@@ -367,14 +434,24 @@ export class TaskOrchestrator {
       currentStep: "Menunggu pemetaan brief selesai",
     });
 
+    const animatorTask = this.store.createTask({
+      projectId,
+      parentTaskId: managerTask.id,
+      role: "animator",
+      title: `Desain Motion & Animasi (${expectedSceneCount} scene)`,
+      status: "queued",
+      dependsOn: [scriptwriterTask.id],
+      currentStep: "Menunggu persetujuan & finalisasi naskah",
+    });
+
     const videoEditorTask = this.store.createTask({
       projectId,
       parentTaskId: managerTask.id,
       role: "video_editor",
       title: `Perakitan Timeline (${FORMAT_LABELS[normalized.format]})`,
       status: "queued",
-      dependsOn: [scriptwriterTask.id],
-      currentStep: "Menunggu persetujuan & finalisasi naskah",
+      dependsOn: [animatorTask.id],
+      currentStep: "Menunggu desain animasi dari Animator AI",
     });
 
     const qualityControlTask = this.store.createTask({
@@ -387,11 +464,30 @@ export class TaskOrchestrator {
       currentStep: "Menunggu timeline selesai dirakit",
     });
 
+    const preset = getContentPresetById(normalized.contentPresetId);
+    const initialArtifacts: ProjectArtifacts = preset
+      ? {
+          mediaConfig: {
+            aspectRatio: preset.recommendedAspectRatio,
+            ttsRate: preset.recommendedTtsRate,
+            ttsEnabled: normalized.format === "voice",
+            showSubtitles: true,
+            cinematic: {
+              ...DEFAULT_CINEMATIC_CONFIG,
+              bgmPreset: preset.bgmPreset,
+              colorGrade: preset.colorGrade,
+              puppetPreset: preset.puppetPreset,
+              illustrationsEnabled: true,
+            },
+          },
+        }
+      : {};
+
     this.projects.set(projectId, {
       projectId,
       brief: normalized,
       approvedTaskIds: new Set<string>(),
-      artifacts: {},
+      artifacts: initialArtifacts,
     });
     this.rebuildProjectsSnapshot();
     this.emit();
@@ -399,7 +495,13 @@ export class TaskOrchestrator {
     return {
       projectId,
       brief: normalized,
-      tasks: [managerTask, scriptwriterTask, videoEditorTask, qualityControlTask],
+      tasks: [
+        managerTask,
+        scriptwriterTask,
+        animatorTask,
+        videoEditorTask,
+        qualityControlTask,
+      ],
     };
   }
 
@@ -418,7 +520,7 @@ export class TaskOrchestrator {
   updateProjectScriptScenes(
     projectId: string,
     updatedScenes: readonly ScriptScene[],
-    options?: { selectedHookId?: string },
+    options?: { selectedHookId?: string; mediaConfig?: WorkspaceMediaConfig },
   ): ScriptDraftArtifact {
     const context = this.projects.get(projectId);
     if (!context) {
@@ -435,6 +537,57 @@ export class TaskOrchestrator {
     if (updatedScenes.length === 0) {
       throw new Error("Storyboard wajib memiliki minimal 1 scene.");
     }
+
+    const normalizeSceneMedia = (
+      media?: SceneVisualMedia,
+    ): SceneVisualMedia | undefined => {
+      if (!media) {
+        return undefined;
+      }
+      const validKind =
+        media.kind === "video" || media.kind === "image" || media.kind === "gradient";
+      const validSource =
+        media.source === "pexels" ||
+        media.source === "pixabay" ||
+        media.source === "upload" ||
+        media.source === "gradient";
+      if (!validKind || !validSource) {
+        return undefined;
+      }
+      return {
+        kind: media.kind,
+        source: media.source,
+        ...(typeof media.url === "string" && media.url.trim()
+          ? { url: media.url.trim() }
+          : {}),
+        ...(typeof media.previewImageUrl === "string" &&
+        media.previewImageUrl.trim()
+          ? { previewImageUrl: media.previewImageUrl.trim() }
+          : {}),
+        ...(media.orientation === "portrait" || media.orientation === "landscape"
+          ? { orientation: media.orientation }
+          : {}),
+        ...(typeof media.photographer === "string" && media.photographer.trim()
+          ? { photographer: media.photographer.trim() }
+          : {}),
+        ...(typeof media.pexelsUrl === "string" && media.pexelsUrl.trim()
+          ? { pexelsUrl: media.pexelsUrl.trim() }
+          : {}),
+        ...(typeof media.pixabayUrl === "string" && media.pixabayUrl.trim()
+          ? { pixabayUrl: media.pixabayUrl.trim() }
+          : {}),
+        ...(typeof media.query === "string" && media.query.trim()
+          ? { query: media.query.trim() }
+          : {}),
+        ...(typeof media.fileName === "string" && media.fileName.trim()
+          ? { fileName: media.fileName.trim() }
+          : {}),
+        ...(typeof media.gradientPresetId === "string" &&
+        media.gradientPresetId.trim()
+          ? { gradientPresetId: media.gradientPresetId.trim() }
+          : {}),
+      };
+    };
 
     const normalizedScenes: ScriptScene[] = updatedScenes.map((scene, index) => {
       const label = scene.label.trim();
@@ -455,6 +608,25 @@ export class TaskOrchestrator {
         );
       }
 
+      const normalizedMedia = normalizeSceneMedia(scene.media);
+      const validEmotion = isValidVoiceEmotion(scene.voiceEmotion)
+        ? scene.voiceEmotion
+        : undefined;
+      const normalizedDirection = normalizeVoiceDirection(scene.voiceDirection);
+      const normalizedAnimation = normalizeSceneAnimationOverride(scene.animation);
+      const normalizedLayout = isValidSceneLayoutType(scene.layoutType)
+        ? scene.layoutType
+        : undefined;
+      const normalizedSfx = isValidFoleySfxType(scene.sfxTrigger)
+        ? scene.sfxTrigger
+        : undefined;
+      const normalizedSlidePoints = Array.isArray(scene.slidePoints)
+        ? scene.slidePoints
+            .filter((item): item is string => typeof item === "string" && item.trim().length > 0)
+            .map((item) => item.trim())
+            .slice(0, 4)
+        : undefined;
+
       return {
         sceneNumber: index + 1,
         label,
@@ -462,6 +634,15 @@ export class TaskOrchestrator {
         narration,
         onScreenText,
         visualCue,
+        ...(normalizedMedia ? { media: normalizedMedia } : {}),
+        ...(validEmotion ? { voiceEmotion: validEmotion } : {}),
+        ...(normalizedDirection ? { voiceDirection: normalizedDirection } : {}),
+        ...(normalizedAnimation ? { animation: normalizedAnimation } : {}),
+        ...(normalizedLayout ? { layoutType: normalizedLayout } : {}),
+        ...(normalizedSlidePoints && normalizedSlidePoints.length > 0
+          ? { slidePoints: normalizedSlidePoints }
+          : {}),
+        ...(normalizedSfx ? { sfxTrigger: normalizedSfx } : {}),
       };
     });
 
@@ -512,10 +693,44 @@ export class TaskOrchestrator {
       };
     }
 
+    const nextMediaConfig = options?.mediaConfig
+      ? {
+          aspectRatio: options.mediaConfig.aspectRatio,
+          ttsRate: Math.max(
+            0.8,
+            Math.min(1.3, Number(options.mediaConfig.ttsRate.toFixed(2))),
+          ),
+          ...(options.mediaConfig.ttsVoiceURI
+            ? { ttsVoiceURI: options.mediaConfig.ttsVoiceURI }
+            : {}),
+          ttsEnabled: Boolean(options.mediaConfig.ttsEnabled),
+          showSubtitles: Boolean(options.mediaConfig.showSubtitles),
+          ...(isValidVoiceEngineId(options.mediaConfig.voiceEngine)
+            ? { voiceEngine: options.mediaConfig.voiceEngine }
+            : {}),
+          ...(isValidGeminiTtsVoiceName(options.mediaConfig.geminiVoiceName)
+            ? { geminiVoiceName: options.mediaConfig.geminiVoiceName }
+            : {}),
+          ...(isValidNeuralVoiceId(options.mediaConfig.neuralVoiceId)
+            ? { neuralVoiceId: options.mediaConfig.neuralVoiceId }
+            : {}),
+          ...(options.mediaConfig.elevenLabsVoiceId?.trim()
+            ? { elevenLabsVoiceId: options.mediaConfig.elevenLabsVoiceId.trim() }
+            : {}),
+          ...(isValidElevenLabsModelId(options.mediaConfig.elevenLabsModelId)
+            ? { elevenLabsModelId: options.mediaConfig.elevenLabsModelId }
+            : {}),
+          ...(options.mediaConfig.cinematic
+            ? { cinematic: normalizeCinematicConfig(options.mediaConfig.cinematic) }
+            : {}),
+        }
+      : context.artifacts.mediaConfig;
+
     context.artifacts = {
       ...context.artifacts,
       script: updatedScript,
       ...(updatedTimeline ? { timeline: updatedTimeline } : {}),
+      ...(nextMediaConfig ? { mediaConfig: nextMediaConfig } : {}),
     };
     this.rebuildProjectsSnapshot();
 
@@ -540,6 +755,87 @@ export class TaskOrchestrator {
 
     this.emit();
     return updatedScript;
+  }
+
+  updateProjectMediaConfig(
+    projectId: string,
+    config: WorkspaceMediaConfig,
+  ): WorkspaceMediaConfig {
+    const context = this.projects.get(projectId);
+    if (!context) {
+      throw new Error(`Project "${projectId}" tidak ditemukan di TaskOrchestrator.`);
+    }
+
+    const normalized: WorkspaceMediaConfig = {
+      aspectRatio: config.aspectRatio === "16:9" ? "16:9" : "9:16",
+      ttsRate: Math.max(
+        0.8,
+        Math.min(
+          1.3,
+          Number((Number.isFinite(config.ttsRate) ? config.ttsRate : 1).toFixed(2)),
+        ),
+      ),
+      ...(config.ttsVoiceURI?.trim()
+        ? { ttsVoiceURI: config.ttsVoiceURI.trim() }
+        : {}),
+      ttsEnabled: Boolean(config.ttsEnabled),
+      showSubtitles: Boolean(config.showSubtitles),
+      ...(isValidVoiceEngineId(config.voiceEngine)
+        ? { voiceEngine: config.voiceEngine }
+        : {}),
+      ...(isValidGeminiTtsVoiceName(config.geminiVoiceName)
+        ? { geminiVoiceName: config.geminiVoiceName }
+        : {}),
+      ...(isValidNeuralVoiceId(config.neuralVoiceId)
+        ? { neuralVoiceId: config.neuralVoiceId }
+        : {}),
+      ...(config.elevenLabsVoiceId?.trim()
+        ? { elevenLabsVoiceId: config.elevenLabsVoiceId.trim() }
+        : {}),
+      ...(isValidElevenLabsModelId(config.elevenLabsModelId)
+        ? { elevenLabsModelId: config.elevenLabsModelId }
+        : {}),
+      ...(config.cinematic
+        ? { cinematic: normalizeCinematicConfig(config.cinematic) }
+        : {}),
+    };
+
+    context.artifacts = {
+      ...context.artifacts,
+      mediaConfig: normalized,
+    };
+    this.rebuildProjectsSnapshot();
+    this.emit();
+    return normalized;
+  }
+
+  recordSessionVideoExport(
+    projectId: string,
+    details: {
+      fileName: string;
+      aspectRatio: VideoAspectRatio;
+      durationSeconds: number;
+      sizeBytes: number;
+      hasAudioTrack?: boolean;
+    },
+  ): void {
+    const projectTasks = this.store.getTasksByProject(projectId);
+    const targetTask =
+      projectTasks.find((task) => task.role === "video_editor") ??
+      projectTasks.find((task) => task.role === "scriptwriter") ??
+      projectTasks[0];
+    if (!targetTask) {
+      return;
+    }
+
+    const outputRef = `session://video/${projectId}/${details.fileName}`;
+    const sizeKb = Math.max(1, Math.round(details.sizeBytes / 1024));
+    const audioSuffix = details.hasAudioTrack ? " · dengan Audio AI" : "";
+    this.store.addTaskOutput(
+      targetTask.id,
+      outputRef,
+      `Video preview browser (${details.aspectRatio} · ${details.durationSeconds}d · ${sizeKb} KB${audioSuffix}) dirender ke ${details.fileName}.`,
+    );
   }
 
   hydrateProjects(projects: readonly PersistedProjectContext[]): void {
@@ -962,6 +1258,10 @@ export class TaskOrchestrator {
         return hasGeminiApiKey()
           ? "AI: Menunggu respons provider Gemini"
           : "DEMO: Menyusun draf hook & naskah";
+      case "animator":
+        return hasGeminiApiKey()
+          ? "AI: Menunggu respons provider Gemini untuk arahan animasi"
+          : "DEMO: Merancang motion graphics, transisi & overlay tiap scene";
       case "video_editor":
         return "DEMO: Merakit timeline video dari naskah final";
       case "quality_control":

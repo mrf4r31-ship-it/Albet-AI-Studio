@@ -10,6 +10,7 @@ import {
   RotateCcw,
   ShieldCheck,
   Sparkles,
+  Wand2,
   X,
   XCircle,
 } from "lucide-react";
@@ -19,6 +20,14 @@ import type {
   TaskStatus,
   WorkTask,
 } from "../../agents/agent-types.ts";
+import {
+  getContentPresetById,
+  type ContentPresetId,
+} from "../../agents/content-presets.ts";
+import {
+  getEmployeePresetDirective,
+  getEmployeeSkillProfile,
+} from "../../agents/employee-skills.ts";
 import { TaskEventLog, taskEventLog } from "../../agents/task-event-log.ts";
 import {
   TaskOrchestrator,
@@ -27,12 +36,20 @@ import {
 } from "../../agents/task-orchestrator.ts";
 import { canTransition } from "../../agents/task-state-machine.ts";
 import { TaskStore, taskStore } from "../../agents/task-store.ts";
+import {
+  getCameraMotionLabel,
+  getMotionOverlayLabel,
+  getTextAnimationLabel,
+  getTransitionOutLabel,
+} from "../../agents/workers/animator.worker.ts";
 import { formatDurationDetailed } from "./office-utils.ts";
 
 export interface EmployeeDetailDrawerProps {
   role: EmployeeRole | null;
   initialTaskId?: string | null;
+  activePresetId?: ContentPresetId | null;
   onClose: () => void;
+  onSwitchRole?: (role: EmployeeRole) => void;
   onOpenEditor?: (projectId: string) => void;
   store?: TaskStore;
   orchestrator?: TaskOrchestrator;
@@ -44,6 +61,7 @@ const ROLE_LABELS: Record<EmployeeRole, string> = {
   manager: "Manager Produksi",
   researcher: "Peneliti",
   scriptwriter: "Penulis Naskah",
+  animator: "Animator AI",
   creative_director: "Creative Director",
   visual_designer: "Desainer Visual",
   voice_artist: "Pengisi Suara",
@@ -56,6 +74,7 @@ const ROLE_DESCRIPTIONS: Record<EmployeeRole, string> = {
   manager: "Mengorkestrasi brief produksi dan pembagian tugas tim.",
   researcher: "Menyusun riset topik, referensi, dan sudut pandang konten.",
   scriptwriter: "Menulis 3 alternatif hook dan naskah scene berdurasi terukur.",
+  animator: "Merancang motion graphics, transisi, dan animasi visual tiap scene.",
   creative_director: "Menjaga konsistensi arahan kreatif dan gaya penyampaian.",
   visual_designer: "Menyiapkan arahan visual dan komposisi grafis scene.",
   voice_artist: "Menyiapkan narasi suara sesuai ritme naskah.",
@@ -275,6 +294,98 @@ function renderRoleArtifactSection(
     );
   }
 
+  if (task.role === "animator" && artifacts.animationPlan) {
+    const { animationPlan, script } = artifacts;
+    return (
+      <div className="space-y-3 rounded-lg border border-cyan-400/25 bg-[#080d18] p-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5">
+            <Wand2 size={13} className="text-fuchsia-300" />
+            <p className="text-xs font-semibold text-white">
+              Arahan Motion &amp; Animasi ({animationPlan.scenes.length} scene)
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {onOpenEditor && (
+              <button
+                type="button"
+                onClick={() => onOpenEditor(task.projectId)}
+                className="rounded border border-cyan-400/35 bg-cyan-500/15 px-2 py-0.5 text-[10px] font-medium text-cyan-100 transition-colors hover:bg-cyan-500/25"
+              >
+                Ubah di Storyboard
+              </button>
+            )}
+            {animationPlan.modelUsed && (
+              <span className="rounded border border-cyan-400/25 bg-cyan-400/10 px-1.5 py-0.5 font-mono text-[9px] font-medium text-cyan-200">
+                {animationPlan.modelUsed}
+              </span>
+            )}
+            <span
+              className={`rounded border px-1.5 py-0.5 text-[9px] font-bold tracking-[0.12em] ${
+                animationPlan.mode === "AI"
+                  ? "border-emerald-400/25 bg-emerald-400/10 text-emerald-200"
+                  : "border-fuchsia-400/25 bg-fuchsia-400/10 text-fuchsia-200"
+              }`}
+            >
+              {animationPlan.mode}
+            </span>
+          </div>
+        </div>
+
+        {animationPlan.fallbackReason && (
+          <p className="rounded-md border border-amber-400/25 bg-amber-500/10 px-2.5 py-1.5 text-[10px] text-amber-200">
+            {animationPlan.fallbackReason}
+          </p>
+        )}
+
+        <ol className="space-y-2">
+          {animationPlan.scenes.map((anim) => {
+            const matchedScene = script?.scenes.find(
+              (item) => item.sceneNumber === anim.sceneNumber,
+            );
+            return (
+              <li
+                key={anim.sceneNumber}
+                className="rounded-md border border-white/[0.06] bg-white/[0.02] px-2.5 py-2 text-[11px]"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-medium text-white">
+                    Scene {anim.sceneNumber}
+                    {matchedScene ? `: ${matchedScene.label}` : ""}
+                  </span>
+                  {matchedScene && (
+                    <span className="font-mono text-[10px] text-slate-400">
+                      {matchedScene.durationSeconds}d
+                    </span>
+                  )}
+                </div>
+                <div className="mt-1.5 flex flex-wrap gap-1.5 text-[10px]">
+                  <span className="rounded border border-cyan-400/30 bg-cyan-500/10 px-1.5 py-0.5 text-cyan-200">
+                    Kamera: {getCameraMotionLabel(anim.cameraMotion)}
+                  </span>
+                  <span className="rounded border border-fuchsia-400/30 bg-fuchsia-500/10 px-1.5 py-0.5 text-fuchsia-200">
+                    Teks: {getTextAnimationLabel(anim.textAnimation)}
+                  </span>
+                  <span className="rounded border border-violet-400/30 bg-violet-500/10 px-1.5 py-0.5 text-violet-200">
+                    Transisi: {getTransitionOutLabel(anim.transitionOut)}
+                  </span>
+                  <span className="rounded border border-emerald-400/30 bg-emerald-500/10 px-1.5 py-0.5 text-emerald-200">
+                    Overlay: {getMotionOverlayLabel(anim.motionOverlay)}
+                  </span>
+                </div>
+                {anim.rationale && (
+                  <p className="mt-1 text-[10px] leading-4 text-slate-400">
+                    {anim.rationale}
+                  </p>
+                )}
+              </li>
+            );
+          })}
+        </ol>
+      </div>
+    );
+  }
+
   if (task.role === "video_editor" && artifacts.timeline) {
     const { timeline } = artifacts;
     return (
@@ -401,7 +512,9 @@ interface EmployeeDetailDrawerContentProps extends EmployeeDetailDrawerProps {
 function EmployeeDetailDrawerContent({
   role,
   initialTaskId = null,
+  activePresetId = null,
   onClose,
+  onSwitchRole,
   onOpenEditor,
   store = taskStore,
   orchestrator = taskOrchestrator,
@@ -550,6 +663,105 @@ function EmployeeDetailDrawerContent({
         </div>
 
         <div className="flex-1 space-y-5 overflow-y-auto px-5 py-4">
+          {(() => {
+            const skillProfile = getEmployeeSkillProfile(role);
+            const activePreset = getContentPresetById(activePresetId);
+            const presetDirective = getEmployeePresetDirective(
+              role,
+              activePresetId,
+            );
+            return (
+              <section className="space-y-3 rounded-xl border border-cyan-400/25 bg-[#0c1220] p-4">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-cyan-300">
+                      {skillProfile.codename} · Skill Maksimal Rp 0
+                    </p>
+                    <h3 className="mt-0.5 text-xs font-semibold text-white">
+                      {skillProfile.specialtyTitle}
+                    </h3>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <span className="rounded border border-violet-400/35 bg-violet-500/15 px-1.5 py-0.5 font-mono text-[9px] font-bold text-violet-200">
+                      MASTERY {skillProfile.masteryRating}%
+                    </span>
+                    <span className="rounded border border-emerald-400/30 bg-emerald-500/10 px-1.5 py-0.5 text-[9px] font-bold tracking-wider text-emerald-200">
+                      Rp 0
+                    </span>
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.06]">
+                    <div
+                      className="h-full rounded-full bg-gradient-to-r from-cyan-400 via-violet-400 to-emerald-400"
+                      style={{ width: `${skillProfile.masteryRating}%` }}
+                    />
+                  </div>
+                  <ul className="space-y-0.5 pt-1 text-[10px] text-slate-300">
+                    {skillProfile.qualityBenchmarks.map((bench) => (
+                      <li key={bench} className="flex items-start gap-1.5">
+                        <span className="mt-0.5 text-emerald-300">✓</span>
+                        <span>{bench}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+
+                <div className="rounded-lg border border-violet-400/20 bg-violet-500/[0.06] px-3 py-2 text-[11px] leading-4 text-slate-200">
+                  <p className="text-[9px] font-semibold uppercase tracking-wider text-violet-200">
+                    Arahan Aktif
+                    {activePreset ? ` (${activePreset.shortLabel})` : " (Studio)"}
+                  </p>
+                  <p className="mt-0.5">{presetDirective}</p>
+                </div>
+
+                <ul className="space-y-1.5">
+                  {skillProfile.coreSkills.map((skill) => (
+                    <li
+                      key={skill.name}
+                      className="rounded-lg border border-white/[0.06] bg-[#080d18] px-3 py-2 text-[11px]"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-white">
+                          {skill.name}
+                        </span>
+                        <span className="rounded border border-cyan-400/25 bg-cyan-500/10 px-1.5 py-0.5 text-[9px] font-medium text-cyan-200">
+                          {skill.level}
+                        </span>
+                      </div>
+                      <p className="mt-0.5 text-[10px] text-emerald-200/90">
+                        Tool Rp 0: {skill.zeroCostTool}
+                      </p>
+                      <p className="mt-0.5 text-[10px] text-slate-400">
+                        {skill.impact}
+                      </p>
+                    </li>
+                  ))}
+                </ul>
+
+                <div className="border-t border-white/[0.06] pt-2.5">
+                  <p className="mb-1.5 text-[10px] font-medium text-slate-400">
+                    Rekan Kolaborasi &amp; Handoff Langsung
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {skillProfile.collaborationPeers.map((peer) => (
+                      <button
+                        key={peer}
+                        type="button"
+                        onClick={() => onSwitchRole?.(peer)}
+                        disabled={!onSwitchRole}
+                        className="rounded-md border border-white/10 bg-white/[0.03] px-2 py-1 text-[10px] font-medium text-slate-200 transition-colors hover:border-cyan-400/40 hover:bg-cyan-500/10 hover:text-cyan-100 disabled:cursor-default"
+                      >
+                        {ROLE_LABELS[peer]}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </section>
+            );
+          })()}
+
           {roleTasks.length > 1 && (
             <div>
               <label

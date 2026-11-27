@@ -1,4 +1,19 @@
 import type { TaskError, WorkTask } from "../agent-types.ts";
+import type {
+  CinematicProductionConfig,
+  FoleySfxType,
+  SceneLayoutType,
+} from "../cinematic-types.ts";
+import {
+  getContentPresetById,
+  type ContentPresetId,
+} from "../content-presets.ts";
+import type { ElevenLabsModelId } from "../elevenlabs-client.ts";
+import type { GeminiTtsVoiceName } from "../gemini-tts-client.ts";
+import type { NeuralVoiceId } from "../neural-tts-client.ts";
+import type { VoiceEmotion } from "../voice-emotion.ts";
+import type { VoiceEngineId } from "../voice-engine-store.ts";
+import type { SceneAnimationOverride } from "./animator.worker.ts";
 import {
   generateScriptWithGemini,
   getGeminiApiKey,
@@ -22,6 +37,7 @@ export interface WorkerBriefInput {
   durationSeconds: WorkerBriefDuration;
   tone: WorkerBriefTone;
   format: WorkerBriefFormat;
+  contentPresetId?: ContentPresetId;
 }
 
 export interface ScriptHookOption {
@@ -31,6 +47,38 @@ export interface ScriptHookOption {
   estimatedSeconds: number;
 }
 
+export type SceneMediaKind = "video" | "image" | "gradient";
+export type SceneMediaSource = "pexels" | "pixabay" | "upload" | "gradient";
+export type VideoAspectRatio = "9:16" | "16:9";
+
+export interface SceneVisualMedia {
+  kind: SceneMediaKind;
+  source: SceneMediaSource;
+  url?: string;
+  previewImageUrl?: string;
+  orientation?: "portrait" | "landscape";
+  photographer?: string;
+  pexelsUrl?: string;
+  pixabayUrl?: string;
+  query?: string;
+  fileName?: string;
+  gradientPresetId?: string;
+}
+
+export interface WorkspaceMediaConfig {
+  aspectRatio: VideoAspectRatio;
+  ttsRate: number;
+  ttsVoiceURI?: string;
+  ttsEnabled: boolean;
+  showSubtitles: boolean;
+  voiceEngine?: VoiceEngineId;
+  geminiVoiceName?: GeminiTtsVoiceName;
+  neuralVoiceId?: NeuralVoiceId;
+  elevenLabsVoiceId?: string;
+  elevenLabsModelId?: ElevenLabsModelId;
+  cinematic?: CinematicProductionConfig;
+}
+
 export interface ScriptScene {
   sceneNumber: number;
   label: string;
@@ -38,6 +86,13 @@ export interface ScriptScene {
   narration: string;
   onScreenText: string;
   visualCue: string;
+  media?: SceneVisualMedia;
+  voiceEmotion?: VoiceEmotion;
+  voiceDirection?: string;
+  animation?: SceneAnimationOverride;
+  layoutType?: SceneLayoutType;
+  slidePoints?: readonly string[];
+  sfxTrigger?: FoleySfxType;
 }
 
 export type ScriptArtifactMode = "AI" | "DEMO";
@@ -51,6 +106,7 @@ export interface ScriptDraftArtifact {
   durationSeconds: WorkerBriefDuration;
   tone: WorkerBriefTone;
   format: WorkerBriefFormat;
+  contentPresetId?: ContentPresetId;
   hooks: readonly ScriptHookOption[];
   selectedHookId: string;
   scenes: readonly ScriptScene[];
@@ -504,18 +560,187 @@ function buildDeterministicDemoResult(
   const primaryHook = hooks[0];
   const blueprints = SCENE_BLUEPRINTS_BY_DURATION[brief.durationSeconds];
   const tonePrefix = TONE_PREFIX[brief.tone];
+  const preset = getContentPresetById(brief.contentPresetId);
 
-  const scenes: ScriptScene[] = blueprints.map((blueprint, index) => ({
-    sceneNumber: index + 1,
-    label: blueprint.label,
-    durationSeconds: blueprint.durationSeconds,
-    narration: blueprint.buildNarration(brief.topic.trim(), tonePrefix, primaryHook.text),
-    onScreenText: blueprint.buildOnScreenText(brief.topic.trim(), index + 1),
-    visualCue:
-      brief.format === "text"
-        ? `${blueprint.visualCue} (fokus tipografi teks layar)`
-        : `${blueprint.visualCue} (sinkron ritme narasi suara)`,
-  }));
+  const scenes: ScriptScene[] = blueprints.map((blueprint, index) => {
+    const presetStageLabel = preset
+      ? preset.storyStructure[
+          Math.min(
+            preset.storyStructure.length - 1,
+            Math.floor((index / Math.max(1, blueprints.length)) * preset.storyStructure.length),
+          )
+        ]
+      : undefined;
+    const presetEmotion = preset
+      ? preset.voiceEmotions[index % preset.voiceEmotions.length]
+      : undefined;
+    const isFirst = index === 0;
+    const isLast = index === blueprints.length - 1;
+    const baseNarration = blueprint.buildNarration(
+      brief.topic.trim(),
+      tonePrefix,
+      primaryHook.text,
+    );
+    const topicClean = brief.topic.trim();
+    const isShort15 = brief.durationSeconds <= 15;
+    const shortTopic = topicClean.split(/\s+/).slice(0, 4).join(" ");
+    let narration = baseNarration;
+    let onScreenText = blueprint.buildOnScreenText(topicClean, index + 1);
+    let slidePoints: readonly string[] | undefined;
+
+    if (preset) {
+      if (preset.id === "dongeng_anak") {
+        narration = isShort15
+          ? isFirst
+            ? `Pagi cerah, dimulailah dongeng ${shortTopic}!`
+            : isLast
+              ? `Ingat ya, pesan baik dari ${shortTopic}: selalu jujur dan berani!`
+              : `Dengan gembira, tokoh kecil melangkah menghadapi ${shortTopic} tanpa menyerah.`
+          : isFirst
+            ? `Suatu pagi yang cerah, mulailah kisah ${topicClean}. "Yuk, ikut petualangan ini!"`
+            : isLast
+              ? `Akhirnya semuanya tersenyum lega. Ingat ya, pesan moral dari ${topicClean} adalah selalu jujur dan berani menolong.`
+              : `${presetStageLabel ?? blueprint.label}: Dengan hati gembira, tokoh kecil itu melangkah pelan menghadapi ${topicClean} tanpa menyerah.`;
+        onScreenText = isFirst
+          ? `Dongeng: ${topicClean}`
+          : isLast
+            ? "Pesan Moral & Akhir Bahagia"
+            : `${presetStageLabel ?? blueprint.label}`;
+      } else if (preset.id === "horor_misteri") {
+        narration = isShort15
+          ? isFirst
+            ? `Malam itu hening... lalu terjadi ${shortTopic}...`
+            : isLast
+              ? `Sampai pagi, rahasia ${shortTopic} tak pernah terjawab.`
+              : `Suara langkah pelan mendekat... membuat ${shortTopic} makin mencekam.`
+          : isFirst
+            ? `Malam itu hening... angin dingin menusuk, lalu terdengar kejanggalan soal ${topicClean}...`
+            : isLast
+              ? `Sampai pagi tiba... tidak ada satu pun yang berani memastikan kebenaran di balik ${topicClean}.`
+              : `${presetStageLabel ?? blueprint.label}... suara langkah pelan mendekat, membuat suasana sekitar ${topicClean} makin mencekam...`;
+        onScreenText = isLast
+          ? "Misteri Belum Terjawab..."
+          : `${presetStageLabel ?? blueprint.label}`;
+      } else if (preset.id === "komedi_storytime") {
+        narration = isShort15
+          ? isFirst
+            ? `Serius, kamu nggak bakal percaya kejadian ${shortTopic} ini!`
+            : isLast
+              ? `Plot twist-nya? Cuma hal sepele, auto ngakak!`
+              : `Awalnya santai, eh situasi ${shortTopic} malah makin absurd!`
+          : isFirst
+            ? `Serius deh, kamu nggak bakal percaya kejadian absurd soal ${topicClean} ini!`
+            : isLast
+              ? `Plot twist-nya? Ternyata masalah ${topicClean} cuma gara-gara hal sepele—auto ngakak campur pasrah!`
+              : `${presetStageLabel ?? blueprint.label}: Awalnya santai aja, eh tiba-tiba situasi ${topicClean} malah makin kacau!`;
+      } else if (preset.id === "listicle") {
+        const num = String(index).padStart(2, "0");
+        narration = isFirst
+          ? `Ini dia daftar paling ampuh tentang ${topicClean} yang wajib langsung kamu tahu!`
+          : isLast
+            ? `Simpan daftar ${topicClean} ini biar nggak lupa, dan tulis nomor favoritmu di komentar!`
+            : `Poin ${num}: Terapkan strategi inti ${topicClean} secara ringkas dan konsisten tiap hari.`;
+        onScreenText = isFirst
+          ? `TOP POIN: ${topicClean}`
+          : isLast
+            ? "Simpan & Praktikkan!"
+            : `${num} · ${presetStageLabel ?? blueprint.label}`;
+        if (!isFirst && !isLast) {
+          slidePoints = [
+            `Poin ${num}: Fokus langkah utama`,
+            "Eksekusi cepat 2 menit",
+            "Hasil langsung terasa",
+          ];
+        }
+      } else if (preset.id === "tutorial_howto") {
+        narration = isFirst
+          ? `Dalam panduan ini kamu akan lihat hasil akhir ${topicClean} dan cara membuatnya langkah demi langkah.`
+          : isLast
+            ? `Selesai! Kamu sudah menguasai ${topicClean}. Pastikan simpan panduan ini untuk referensi praktik.`
+            : `Langkah ${index}: Pastikan kamu mengikuti urutan ${presetStageLabel ?? blueprint.label} pada ${topicClean} dengan teliti.`;
+        onScreenText = isFirst
+          ? `Tutorial: ${topicClean}`
+          : isLast
+            ? "Hasil Akhir & Tips Ekstra"
+            : `Langkah ${index}: ${presetStageLabel ?? blueprint.label}`;
+        if (!isFirst && !isLast) {
+          slidePoints = [
+            `Langkah ${index}.1: Siapkan bahan & setting`,
+            `Langkah ${index}.2: Jalankan konfigurasi inti`,
+            `Langkah ${index}.3: Cek hasil sebelum lanjut`,
+          ];
+        }
+      } else if (preset.id === "review_komparasi") {
+        narration = isFirst
+          ? `Bingung pilih mana soal ${topicClean}? Mari kita bedah jujur kelebihan dan kekurangannya!`
+          : isLast
+            ? `Vonis akhirnya: pilih opsi yang paling pas dengan kebutuhan dan budget harianmu untuk ${topicClean}.`
+            : `${presetStageLabel ?? blueprint.label}: Perhatikan perbandingan langsung performa, efisiensi, dan nilai guna pada ${topicClean}.`;
+        if (!isFirst && !isLast) {
+          slidePoints = [
+            "✓ Kelebihan: Praktis & hemat biaya",
+            "✕ Kekurangan: Cek kebutuhan spesifik",
+            "★ Skor Nilai: Unggul di kelasnya",
+          ];
+        }
+      } else if (preset.id === "berita_tech") {
+        narration = isFirst
+          ? `Breaking Tech Update! Ada perkembangan besar soal ${topicClean} yang langsung berdampak ke kreator.`
+          : isLast
+            ? `Menurut kamu, apakah tren ${topicClean} ini akan membantu kerja kita? Tulis pendapatmu di komentar!`
+            : `${presetStageLabel ?? blueprint.label}: Fakta terbaru menunjukkan perubahan cepat di ekosistem ${topicClean}.`;
+        onScreenText = isFirst
+          ? `BREAKING: ${topicClean}`
+          : `${presetStageLabel ?? blueprint.label}`;
+      } else if (preset.id === "iklan_ugc") {
+        narration = isFirst
+          ? `Jujur, dulu aku juga sering kesel banget gara-gara masalah ${topicClean}...`
+          : isLast
+            ? `Beneran ngebantu banget! Cobain sekarang solusi ${topicClean} ini sebelum kelewatan!`
+            : `${presetStageLabel ?? blueprint.label}: Sejak nemu cara praktis ${topicClean}, kerjaan jadi jauh lebih cepat dan ringan!`;
+      } else if (!isFirst && !isLast && presetStageLabel) {
+        narration = `${presetStageLabel}: ${baseNarration}`;
+        if (preset.preferredLayout === "infographic_slide") {
+          slidePoints = [
+            `${presetStageLabel}: Konsep inti`,
+            "Analogi mudah dipahami",
+            "Dampak nyata di lapangan",
+          ];
+        }
+      }
+    }
+
+    return {
+      sceneNumber: index + 1,
+      label: presetStageLabel && !isFirst && !isLast ? presetStageLabel : blueprint.label,
+      durationSeconds: blueprint.durationSeconds,
+      narration,
+      onScreenText,
+      visualCue: preset
+        ? `${topicClean} — ${presetStageLabel ?? blueprint.label} (${preset.visualSignature})`
+        : brief.format === "text"
+          ? `${topicClean} — ${blueprint.visualCue} (fokus tipografi teks layar)`
+          : `${topicClean} — ${blueprint.visualCue} (sinkron ritme narasi suara)`,
+      ...(preset
+        ? {
+            voiceEmotion: presetEmotion,
+            voiceDirection: `${preset.shortLabel}: ${preset.languageStyle}`,
+            layoutType: isFirst ? "fullscreen" : preset.preferredLayout,
+            sfxTrigger: isFirst
+              ? preset.id === "berita_tech"
+                ? "news_sting"
+                : "whoosh"
+              : preset.defaultSfx,
+            ...(slidePoints ? { slidePoints } : {}),
+            media: {
+              kind: "gradient" as const,
+              source: "gradient" as const,
+              gradientPresetId: preset.gradientPresetId,
+            },
+          }
+        : {}),
+    };
+  });
 
   const totalDurationSeconds = scenes.reduce(
     (total, scene) => total + scene.durationSeconds,
@@ -529,6 +754,7 @@ function buildDeterministicDemoResult(
     durationSeconds: brief.durationSeconds,
     tone: brief.tone,
     format: brief.format,
+    ...(preset ? { contentPresetId: preset.id } : {}),
     hooks,
     selectedHookId: primaryHook.id,
     scenes,
@@ -606,6 +832,28 @@ export async function runScriptwriterWorker(
     const primaryHook = aiResult.hooks[0];
 
     const modelUsed = aiResult.modelUsed;
+    const preset = getContentPresetById(brief.contentPresetId);
+    const enrichedAiScenes: ScriptScene[] = preset
+      ? aiResult.scenes.map((scene, index) => ({
+          ...scene,
+          voiceEmotion:
+            scene.voiceEmotion ??
+            preset.voiceEmotions[index % preset.voiceEmotions.length],
+          voiceDirection:
+            scene.voiceDirection ?? `${preset.shortLabel}: ${preset.languageStyle}`,
+          layoutType:
+            scene.layoutType ??
+            (index === 0 ? "fullscreen" : preset.preferredLayout),
+          sfxTrigger:
+            scene.sfxTrigger ?? (index === 0 ? "whoosh" : preset.defaultSfx),
+          media: scene.media ?? {
+            kind: "gradient",
+            source: "gradient",
+            gradientPresetId: preset.gradientPresetId,
+          },
+        }))
+      : [...aiResult.scenes];
+
     const artifact: ScriptDraftArtifact = {
       mode: "AI",
       model: modelUsed,
@@ -615,9 +863,10 @@ export async function runScriptwriterWorker(
       durationSeconds: brief.durationSeconds,
       tone: brief.tone,
       format: brief.format,
+      ...(preset ? { contentPresetId: preset.id } : {}),
       hooks: aiResult.hooks,
       selectedHookId: primaryHook.id,
-      scenes: aiResult.scenes,
+      scenes: enrichedAiScenes,
       totalDurationSeconds: aiResult.totalDurationSeconds,
       approved: isApproved,
       outputRef,

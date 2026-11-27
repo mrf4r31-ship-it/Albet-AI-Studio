@@ -30,6 +30,7 @@ const ROLE_LABELS: Record<EmployeeRole, string> = {
   manager: "Manager Produksi",
   researcher: "Peneliti",
   scriptwriter: "Penulis Naskah",
+  animator: "Animator AI",
   creative_director: "Creative Director",
   visual_designer: "Desainer Visual",
   voice_artist: "Pengisi Suara",

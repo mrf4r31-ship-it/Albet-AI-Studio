@@ -431,19 +431,32 @@ export function ProductionOverview({
                   </div>
                 </div>
 
-                {/* Strip 4 Tahap Pipeline */}
-                <ol className="mt-4 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+                {/* Strip 5 Tahap Pipeline (backward-compatible untuk proyek lama 4 tahap) */}
+                <ol
+                  className={`mt-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-3 ${
+                    record.tasks.length >= 5 ? "xl:grid-cols-5" : "xl:grid-cols-4"
+                  }`}
+                >
                   {record.tasks.map((task) => {
                     const stageBadge = TASK_STAGE_BADGE[task.status];
+                    const isAnimatorStage = task.role === "animator";
                     return (
                       <li key={task.id}>
                         <button
                           type="button"
                           onClick={() => onOpenRoleDrawer(task.role, task.id)}
-                          className="flex h-full w-full flex-col justify-between rounded-lg border border-white/[0.06] bg-[#080d18] p-2.5 text-left transition-colors hover:border-violet-400/35 hover:bg-white/[0.03] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/70"
+                          className={`flex h-full w-full flex-col justify-between rounded-lg border bg-[#080d18] p-2.5 text-left transition-colors hover:bg-white/[0.03] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/70 ${
+                            isAnimatorStage
+                              ? "border-cyan-400/25 hover:border-fuchsia-400/45"
+                              : "border-white/[0.06] hover:border-violet-400/35"
+                          }`}
                         >
                           <div className="flex items-center justify-between gap-2">
-                            <span className="truncate text-[11px] font-semibold text-white">
+                            <span
+                              className={`truncate text-[11px] font-semibold ${
+                                isAnimatorStage ? "text-cyan-100" : "text-white"
+                              }`}
+                            >
                               {OFFICE_ROLE_LABELS[task.role]}
                             </span>
                             <span

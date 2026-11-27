@@ -21,7 +21,7 @@ const SENSITIVE_KEY_PATTERN =
   /(api[_-]?key|secret|token|password|passwd|authorization|credential|private[_-]?key)/i;
 
 const SENSITIVE_VALUE_PATTERN =
-  /\b(sk-[a-zA-Z0-9_-]{8,}|Bearer\s+[a-zA-Z0-9._-]+|AIza[0-9A-Za-z_-]{10,})\b/g;
+  /\b(sk[-_][a-zA-Z0-9_-]{8,}|Bearer\s+[a-zA-Z0-9._-]+|AIza[0-9A-Za-z_-]{10,})\b/g;
 
 function generateEventId(): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {

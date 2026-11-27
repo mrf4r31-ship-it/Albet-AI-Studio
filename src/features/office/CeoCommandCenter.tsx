@@ -13,6 +13,13 @@ import {
 } from "lucide-react";
 import type { EmployeeRole, TaskStatus, WorkTask } from "../../agents/agent-types.ts";
 import {
+  CONTENT_PRESETS,
+  CONTENT_PRESET_CATEGORIES,
+  getContentPresetById,
+  type ContentPresetCategoryId,
+  type ContentPresetId,
+} from "../../agents/content-presets.ts";
+import {
   BRIEF_DURATIONS,
   BRIEF_FORMATS,
   BRIEF_TONES,
@@ -40,6 +47,7 @@ const ROLE_LABELS: Record<EmployeeRole, string> = {
   manager: "Manager Produksi",
   researcher: "Peneliti",
   scriptwriter: "Penulis Naskah",
+  animator: "Animator AI",
   creative_director: "Creative Director",
   visual_designer: "Desainer Visual",
   voice_artist: "Pengisi Suara",
@@ -138,12 +146,32 @@ export function CeoCommandCenter({
   onOpenEditor,
 }: CeoCommandCenterProps) {
   const [topic, setTopic] = useState("");
+  const [selectedCategory, setSelectedCategory] =
+    useState<ContentPresetCategoryId | "all">("all");
+  const [contentPresetId, setContentPresetId] = useState<ContentPresetId | "">(
+    "listicle",
+  );
   const [durationSeconds, setDurationSeconds] =
     useState<BriefDurationSeconds>(30);
   const [tone, setTone] = useState<BriefTone>(BRIEF_TONES[0]);
   const [format, setFormat] = useState<BriefFormat>(BRIEF_FORMATS[0]);
   const [formError, setFormError] = useState<string | null>(null);
   const [localProjectId, setLocalProjectId] = useState<string | null>(null);
+
+  const activePreset = getContentPresetById(contentPresetId || undefined);
+  const visiblePresets =
+    selectedCategory === "all"
+      ? CONTENT_PRESETS
+      : CONTENT_PRESETS.filter((item) => item.category === selectedCategory);
+
+  const handleSelectPreset = (nextId: ContentPresetId | "") => {
+    setContentPresetId(nextId);
+    const chosen = getContentPresetById(nextId || undefined);
+    if (chosen) {
+      setDurationSeconds(chosen.recommendedDurationSeconds);
+      setTone(chosen.recommendedTone);
+    }
+  };
 
   const snapshot = useSyncExternalStore(
     (listener) => store.subscribe(listener),
@@ -189,6 +217,7 @@ export function CeoCommandCenter({
       durationSeconds,
       tone,
       format,
+      ...(contentPresetId ? { contentPresetId } : {}),
     });
 
     if (!validation.valid) {
@@ -246,6 +275,115 @@ export function CeoCommandCenter({
       </div>
 
       <form onSubmit={handleSubmit} noValidate className="space-y-4 p-4 sm:p-5">
+        <div className="space-y-2 rounded-xl border border-cyan-400/20 bg-[#080d18] p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="text-xs font-semibold text-white">
+                Preset Kategori Konten Profesional (13 Jenis · Rp 0)
+              </p>
+              <p className="text-[10px] text-slate-400">
+                Memilih preset otomatis mengatur strategi 10 karyawan: gaya bahasa, emosi suara, tempo, motion, BGM &amp; SFX.
+              </p>
+            </div>
+            <span className="rounded border border-emerald-400/30 bg-emerald-500/10 px-1.5 py-0.5 text-[9px] font-bold tracking-wider text-emerald-200">
+              PRINSIP Rp 0
+            </span>
+          </div>
+
+          <div className="flex flex-wrap gap-1">
+            <button
+              type="button"
+              onClick={() => setSelectedCategory("all")}
+              className={`rounded-md border px-2 py-1 text-[10px] font-medium transition-colors ${
+                selectedCategory === "all"
+                  ? "border-cyan-400/50 bg-cyan-500/15 text-cyan-100"
+                  : "border-white/[0.08] bg-white/[0.02] text-slate-400 hover:text-slate-200"
+              }`}
+            >
+              Semua (13)
+            </button>
+            {CONTENT_PRESET_CATEGORIES.map((cat) => (
+              <button
+                key={cat.id}
+                type="button"
+                onClick={() => setSelectedCategory(cat.id)}
+                className={`rounded-md border px-2 py-1 text-[10px] font-medium transition-colors ${
+                  selectedCategory === cat.id
+                    ? "border-cyan-400/50 bg-cyan-500/15 text-cyan-100"
+                    : "border-white/[0.08] bg-white/[0.02] text-slate-400 hover:text-slate-200"
+                }`}
+              >
+                {cat.shortLabel}
+              </button>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+            {visiblePresets.map((preset) => {
+              const selected = contentPresetId === preset.id;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  aria-pressed={selected}
+                  onClick={() => handleSelectPreset(preset.id)}
+                  className={`rounded-lg border px-2.5 py-2 text-left transition-colors ${
+                    selected
+                      ? "border-violet-400/60 bg-violet-500/20 text-white"
+                      : "border-white/[0.07] bg-[#0c1220] text-slate-300 hover:border-white/20 hover:text-white"
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="truncate text-[11px] font-semibold">
+                      {preset.shortLabel}
+                    </span>
+                    <span className="shrink-0 font-mono text-[9px] text-cyan-200/80">
+                      {preset.recommendedAspectRatio}
+                    </span>
+                  </div>
+                  <p className="mt-0.5 truncate text-[9px] text-slate-400">
+                    {preset.recommendedTtsRate.toFixed(2)}x · {preset.voiceEmotions[0]}
+                  </p>
+                </button>
+              );
+            })}
+          </div>
+
+          {activePreset && (
+            <div className="rounded-lg border border-white/[0.07] bg-[#0c1220] p-2.5 text-[10px]">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="font-semibold text-violet-200">
+                  {activePreset.label}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTopic(activePreset.exampleTopic);
+                    if (formError) {
+                      setFormError(null);
+                    }
+                  }}
+                  className="rounded border border-cyan-400/35 bg-cyan-500/10 px-2 py-0.5 text-[10px] font-medium text-cyan-200 transition-colors hover:bg-cyan-500/20"
+                >
+                  Pakai Contoh Topik
+                </button>
+              </div>
+              <p className="mt-1 text-slate-300">{activePreset.description}</p>
+              <div className="mt-2 flex flex-wrap gap-1.5 text-[9px]">
+                <span className="rounded border border-white/10 bg-white/[0.03] px-1.5 py-0.5 text-slate-300">
+                  Alur: {activePreset.storyStructure.join(" → ")}
+                </span>
+                <span className="rounded border border-amber-400/25 bg-amber-500/10 px-1.5 py-0.5 text-amber-200">
+                  Suara: {activePreset.voiceEmotions.join(" + ")} ({activePreset.recommendedTtsRate.toFixed(2)}x)
+                </span>
+                <span className="rounded border border-cyan-400/25 bg-cyan-500/10 px-1.5 py-0.5 text-cyan-200">
+                  BGM: {activePreset.bgmDescription}
+                </span>
+              </div>
+            </div>
+          )}
+        </div>
+
         <div>
           <label
             htmlFor="ceo-brief-topic"
@@ -388,7 +526,7 @@ export function CeoCommandCenter({
 
         <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
           <p className="text-[11px] text-slate-400">
-            Alur inti: Manager → Scriptwriter → Video Editor → QC
+            Alur inti: Manager → Scriptwriter → Animator AI → Video Editor → QC
           </p>
           <button
             type="submit"
@@ -469,7 +607,7 @@ export function CeoCommandCenter({
                   <p className="mt-1 text-[11px] text-amber-100/80">
                     {waitingApprovalTask.title} telah menghasilkan draf (
                     {waitingApprovalTask.outputRefs[0] ?? "draf naskah"}). Setujui
-                    untuk melanjutkan ke tahap Video Editor dan QC.
+                    untuk melanjutkan ke tahap Animator AI, Video Editor, dan QC.
                   </p>
                 </div>
               </div>

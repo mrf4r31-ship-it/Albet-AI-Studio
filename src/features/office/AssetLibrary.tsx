@@ -12,6 +12,8 @@ import {
   Search,
   ShieldCheck,
   Sparkles,
+  Trash2,
+  Video,
 } from "lucide-react";
 import {
   TaskOrchestrator,
@@ -31,6 +33,11 @@ import {
   formatTimestampShort,
   type DerivedProjectRecord,
 } from "./office-utils.ts";
+import {
+  formatFileSize,
+  sessionVideoStore,
+  triggerUrlDownload,
+} from "./session-video-store.ts";
 
 export interface AssetLibraryProps {
   initialProjectId?: string | null;
@@ -93,6 +100,12 @@ export function AssetLibrary({
     (listener) => orchestrator.subscribe(listener),
     () => orchestrator.getProjectsSnapshot(),
     () => orchestrator.getProjectsSnapshot(),
+  );
+
+  const sessionVideos = useSyncExternalStore(
+    (listener) => sessionVideoStore.subscribe(listener),
+    () => sessionVideoStore.getSnapshot(),
+    () => sessionVideoStore.getSnapshot(),
   );
 
   const allRecords = deriveProjectRecords(snapshot.tasks, projectsSnapshot);
@@ -178,13 +191,135 @@ export function AssetLibrary({
             Aset Saya
           </h1>
           <p className="mt-1 text-xs text-slate-400 sm:text-sm">
-            Unduh naskah &amp; storyboard lengkap dalam format .json, .md, atau .txt serta salin naskah siap pakai.
+            Unduh video hasil render browser (.webm) sesi saat ini, serta naskah &amp; storyboard lengkap dalam format .json, .md, atau .txt.
           </p>
         </div>
-        <span className="rounded-full border border-white/[0.08] bg-[#0c1220] px-3 py-1.5 text-xs text-slate-300">
-          {exportableRecords.length} paket aset tersedia
-        </span>
+        <div className="flex flex-wrap items-center gap-2">
+          {sessionVideos.length > 0 && (
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-cyan-400/35 bg-cyan-500/15 px-3 py-1.5 text-xs font-medium text-cyan-100">
+              <Video size={13} aria-hidden="true" />
+              {sessionVideos.length} video .webm sesi ini
+            </span>
+          )}
+          <span className="rounded-full border border-white/[0.08] bg-[#0c1220] px-3 py-1.5 text-xs text-slate-300">
+            {exportableRecords.length} paket naskah tersedia
+          </span>
+        </div>
       </section>
+
+      {sessionVideos.length > 0 && (
+        <section
+          aria-label="Video preview hasil render sesi saat ini"
+          className="rounded-xl border border-cyan-400/25 bg-[#0c1220] p-4 sm:p-5"
+        >
+          <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="flex items-center gap-2">
+                <Video size={15} className="text-cyan-300" aria-hidden="true" />
+                <h2 className="text-sm font-semibold text-white">
+                  Video Preview Sesi Saat Ini (.webm)
+                </h2>
+              </div>
+              <p className="mt-0.5 text-[11px] text-slate-400">
+                Hasil render HTML5 Canvas langsung di browser. Tersimpan sementara selama sesi tab aktif.
+              </p>
+            </div>
+            <span className="rounded border border-cyan-400/30 bg-cyan-500/10 px-2 py-0.5 font-mono text-[10px] text-cyan-200">
+              {sessionVideos.length} berkas siap putar
+            </span>
+          </div>
+
+          <div className="grid gap-4 md:grid-cols-2">
+            {sessionVideos.map((videoAsset) => (
+              <article
+                key={videoAsset.id}
+                className="overflow-hidden rounded-xl border border-white/[0.08] bg-[#080d18]"
+              >
+                <div className="flex items-center justify-center bg-[#050810] p-3">
+                  <video
+                    src={videoAsset.objectUrl}
+                    controls
+                    playsInline
+                    className={`rounded-lg border border-white/10 bg-black ${
+                      videoAsset.aspectRatio === "9:16"
+                        ? "max-h-[300px] aspect-[9/16]"
+                        : "max-h-[240px] w-full aspect-[16/9]"
+                    }`}
+                  />
+                </div>
+                <div className="space-y-2.5 p-3.5">
+                  <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                    <span className="rounded border border-violet-400/35 bg-violet-500/15 px-1.5 py-0.5 font-mono font-semibold text-violet-100">
+                      {videoAsset.aspectRatio}
+                    </span>
+                    <span className="rounded border border-cyan-400/30 bg-cyan-500/10 px-1.5 py-0.5 font-mono text-cyan-200">
+                      {formatDurationDetailed(videoAsset.durationSeconds)} ·{" "}
+                      {videoAsset.sceneCount} scene
+                    </span>
+                    {videoAsset.hasAudioTrack && (
+                      <span className="rounded border border-emerald-400/35 bg-emerald-500/15 px-1.5 py-0.5 font-semibold text-emerald-200">
+                        + Audio Neural
+                      </span>
+                    )}
+                    <span className="text-slate-400">
+                      {formatFileSize(videoAsset.sizeBytes)}
+                    </span>
+                    <span className="ml-auto text-slate-500">
+                      {formatTimestampShort(videoAsset.createdAt)}
+                    </span>
+                  </div>
+                  <div>
+                    <h3 className="truncate text-xs font-semibold text-white">
+                      {videoAsset.topic}
+                    </h3>
+                    <p className="truncate font-mono text-[10px] text-slate-500">
+                      {videoAsset.fileName}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        triggerUrlDownload(
+                          videoAsset.objectUrl,
+                          videoAsset.fileName,
+                        );
+                        setFeedbackMessage(`Mengunduh ${videoAsset.fileName}`);
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-500 px-3 py-1.5 text-xs font-semibold text-slate-950 transition-colors hover:bg-cyan-400"
+                    >
+                      <Download size={12} aria-hidden="true" />
+                      Unduh .webm
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onOpenEditor(videoAsset.projectId)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.1] bg-white/[0.03] px-2.5 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:bg-white/[0.08]"
+                    >
+                      <Film size={12} aria-hidden="true" />
+                      Buka di Editor
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        sessionVideoStore.removeVideo(videoAsset.id);
+                        setFeedbackMessage(
+                          `Video sesi "${videoAsset.fileName}" dihapus dari memori sesi.`,
+                        );
+                      }}
+                      aria-label={`Hapus video ${videoAsset.fileName}`}
+                      className="ml-auto inline-flex items-center gap-1 rounded-lg border border-rose-400/25 bg-rose-500/10 px-2.5 py-1.5 text-xs font-medium text-rose-200 transition-colors hover:bg-rose-500/20"
+                    >
+                      <Trash2 size={12} aria-hidden="true" />
+                      Hapus
+                    </button>
+                  </div>
+                </div>
+              </article>
+            ))}
+          </div>
+        </section>
+      )}
 
       <section className="rounded-xl border border-white/[0.07] bg-[#0c1220] p-4">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -281,6 +416,9 @@ export function AssetLibrary({
             const isExpanded = expandedProjectId === record.projectId;
             const isCopied = copiedProjectId === record.projectId;
             const outputRefs = record.tasks.flatMap((task) => task.outputRefs);
+            const latestProjectVideo = sessionVideos.find(
+              (item) => item.projectId === record.projectId,
+            );
 
             const previewText = isExpanded
               ? previewFormat === "md"
@@ -343,6 +481,24 @@ export function AssetLibrary({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
+                    {latestProjectVideo && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          triggerUrlDownload(
+                            latestProjectVideo.objectUrl,
+                            latestProjectVideo.fileName,
+                          );
+                          setFeedbackMessage(
+                            `Mengunduh ${latestProjectVideo.fileName}`,
+                          );
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-500 px-3 py-1.5 text-xs font-semibold text-slate-950 transition-colors hover:bg-cyan-400"
+                      >
+                        <Video size={13} aria-hidden="true" />
+                        Unduh .webm
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => void handleCopyScript(record)}

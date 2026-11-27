@@ -1,53 +1,209 @@
-import { useState, useSyncExternalStore } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ChangeEvent,
+} from "react";
 import {
   AlertCircle,
+  Check,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Clock3,
-  Eye,
+  Copy,
+  FileAudio,
   Film,
   FolderOpen,
+  Image as ImageIcon,
+  Loader2,
+  Mic,
+  Palette,
   RotateCcw,
   Save,
+  Search,
   SlidersHorizontal,
   Sparkles,
-  Type,
+  Square,
+  Trash2,
+  Upload,
   Video,
+  Volume2,
+  Wand2,
+  Zap,
 } from "lucide-react";
 import type { EmployeeRole } from "../../agents/agent-types.ts";
+import {
+  calculateHumanFeelScore,
+  polishScenesAntiAi,
+  resolveSceneFoleySfx,
+  resolveSceneLayoutType,
+} from "../../agents/anti-ai-rules.ts";
+import {
+  computeEffectiveSceneRanges,
+  formatSceneDurationSeconds,
+  measureAudioBlobDuration,
+} from "../../agents/audio-duration.ts";
+import {
+  FOLEY_SFX_OPTIONS,
+  SCENE_LAYOUT_OPTIONS,
+  getFoleySfxLabel,
+  getSceneLayoutLabel,
+  type FoleySfxType,
+  type SceneLayoutType,
+} from "../../agents/cinematic-types.ts";
+import {
+  DEFAULT_ELEVENLABS_MODEL,
+  DEFAULT_ELEVENLABS_VOICE_ID,
+  ELEVENLABS_VOICE_PRESETS,
+  generateSceneAudioWithElevenLabs,
+  getElevenLabsVoiceName,
+  hasElevenLabsApiKey,
+  sceneAudioCacheStore,
+  subscribeElevenLabsApiKey,
+  type ElevenLabsModelId,
+} from "../../agents/elevenlabs-client.ts";
+import {
+  hasGeminiApiKey,
+  subscribeGeminiApiKey,
+} from "../../agents/gemini-client.ts";
+import {
+  DEFAULT_GEMINI_TTS_VOICE,
+  GEMINI_TTS_BATCH_DELAY_MS,
+  GEMINI_TTS_RATE_LIMIT_BACKOFF_MS,
+  GEMINI_TTS_RATE_LIMIT_RETRIES,
+  GEMINI_TTS_VOICE_PRESETS,
+  geminiTtsAudioCacheStore,
+  generateBatchSceneAudioWithGeminiFallback,
+  generateSceneAudioWithGemini,
+  getGeminiTtsVoiceLabel,
+  isGeminiTtsRateLimitError,
+  mapGeminiVoiceToNeuralVoice,
+  type GeminiTtsVoiceName,
+} from "../../agents/gemini-tts-client.ts";
+import {
+  DEFAULT_NEURAL_VOICE_ID,
+  NEURAL_TTS_BATCH_DELAY_MS,
+  NEURAL_TTS_RETRY_COUNT,
+  NEURAL_TTS_RETRY_DELAY_MS,
+  NEURAL_VOICE_PRESETS,
+  generateBatchSceneNeuralAudio,
+  generateSceneNeuralAudio,
+  getNeuralVoiceLabel,
+  neuralAudioCacheStore,
+  type NeuralVoiceId,
+} from "../../agents/neural-tts-client.ts";
+import {
+  MAX_VOICE_DIRECTION_LENGTH,
+  VOICE_EMOTION_PRESETS,
+  detectSceneVoiceEmotion,
+  getVoiceEmotionMeta,
+  resolveSceneVoiceEmotion,
+  type VoiceEmotion,
+} from "../../agents/voice-emotion.ts";
+import {
+  VOICE_ENGINE_OPTIONS,
+  buildDefaultWorkspaceMediaConfig,
+  getLastUsedVoicePreferences,
+  getVoiceEngineLabel,
+  getVoiceEnginePreference,
+  humanVoiceAudioStore,
+  resolveProjectSceneAudioMap,
+  resolveSafeVoiceEngine,
+  saveLastUsedVoicePreferences,
+  subscribeLastUsedVoicePreferences,
+  type ResolvedSceneAudioAsset,
+  type VoiceEngineId,
+} from "../../agents/voice-engine-store.ts";
+import {
+  hasPexelsApiKey,
+  pexelsMediaToSceneVisual,
+  resolvePexelsOrientationForDuration,
+  searchPexelsForScene,
+  subscribePexelsApiKey,
+} from "../../agents/pexels-client.ts";
+import {
+  hasPixabayApiKey,
+  pixabayMediaToSceneVisual,
+  searchPixabayForScene,
+  subscribePixabayApiKey,
+} from "../../agents/pixabay-client.ts";
 import {
   TaskOrchestrator,
   taskOrchestrator,
 } from "../../agents/task-orchestrator.ts";
 import { TaskStore, taskStore } from "../../agents/task-store.ts";
+import {
+  CAMERA_MOTION_PRESETS,
+  MOTION_OVERLAY_PRESETS,
+  TEXT_ANIMATION_PRESETS,
+  TRANSITION_OUT_PRESETS,
+  deriveDeterministicSceneAnimation,
+  getCameraMotionLabel,
+  getMotionOverlayLabel,
+  getTextAnimationLabel,
+  getTransitionOutLabel,
+  resolveSceneAnimation,
+  type CameraMotionPreset,
+  type MotionOverlayPreset,
+  type SceneAnimationOverride,
+  type TextAnimationPreset,
+  type TransitionOutPreset,
+} from "../../agents/workers/animator.worker.ts";
 import type {
+  SceneVisualMedia,
   ScriptDraftArtifact,
   ScriptScene,
+  WorkspaceMediaConfig,
 } from "../../agents/workers/scriptwriter.worker.ts";
 import {
   FORMAT_LABELS_MAP,
   TONE_LABELS_MAP,
-  computeSceneRanges,
+  buildExportSlug,
   deriveProjectRecords,
   formatDurationDetailed,
   formatTimecode,
   rebalanceScenesToTargetDuration,
   type DerivedProjectRecord,
 } from "./office-utils.ts";
+import {
+  sessionVideoStore,
+  triggerUrlDownload,
+  type SessionVideoAsset,
+} from "./session-video-store.ts";
+import TeleprompterModal from "./TeleprompterModal.tsx";
+import {
+  isTtsSupported,
+  speakText,
+  stopSpeaking,
+} from "./tts-player.ts";
+import {
+  SCENE_GRADIENT_PRESETS,
+  isBrowserWebmExportSupported,
+  renderStoryboardToWebm,
+} from "./video-canvas-renderer.ts";
+import VideoPreviewPlayer from "./VideoPreviewPlayer.tsx";
 
 export interface StoryboardEditorProps {
   initialProjectId?: string | null;
   store?: TaskStore;
   orchestrator?: TaskOrchestrator;
   stepDelayMs?: number;
+  reducedMotion?: boolean;
   onOpenRoleDrawer: (role: EmployeeRole, taskId?: string) => void;
   onOpenAssets: (projectId: string) => void;
+  onOpenThumbnailLab?: (projectId: string) => void;
   onCreateNewProduction: () => void;
+  onOpenSettings?: () => void;
 }
 
 function cloneScenes(scenes: readonly ScriptScene[]): ScriptScene[] {
-  return scenes.map((scene) => ({ ...scene }));
+  return scenes.map((scene) => ({
+    ...scene,
+    ...(scene.media ? { media: { ...scene.media } } : {}),
+    ...(scene.animation ? { animation: { ...scene.animation } } : {}),
+  }));
 }
 
 function countWords(text: string): number {
@@ -58,14 +214,92 @@ function countWords(text: string): number {
   return trimmed.split(/\s+/).length;
 }
 
+function buildDefaultMediaConfig(
+  durationSeconds: number,
+  persisted?: WorkspaceMediaConfig,
+): WorkspaceMediaConfig {
+  return buildDefaultWorkspaceMediaConfig(durationSeconds, persisted);
+}
+
+function pickSupportedAudioRecordingMime(): string | undefined {
+  if (typeof MediaRecorder === "undefined") {
+    return undefined;
+  }
+  const candidates = [
+    "audio/webm;codecs=opus",
+    "audio/webm",
+    "audio/mp4",
+    "audio/ogg;codecs=opus",
+  ];
+  for (const mime of candidates) {
+    if (
+      typeof MediaRecorder.isTypeSupported !== "function" ||
+      MediaRecorder.isTypeSupported(mime)
+    ) {
+      return mime;
+    }
+  }
+  return undefined;
+}
+
+function extensionForAudioMime(mimeType: string): string {
+  const lower = mimeType.toLowerCase();
+  if (lower.includes("mp4") || lower.includes("m4a")) return "m4a";
+  if (lower.includes("ogg")) return "ogg";
+  if (lower.includes("wav")) return "wav";
+  if (lower.includes("mpeg") || lower.includes("mp3")) return "mp3";
+  return "webm";
+}
+
+interface BrollCandidateItem {
+  key: string;
+  source: "pixabay" | "pexels";
+  kind: "video" | "image";
+  url: string;
+  previewImageUrl: string;
+  photographer: string;
+  visual: SceneVisualMedia;
+}
+
+function describeSceneMediaBadge(media?: SceneVisualMedia): {
+  label: string;
+  className: string;
+} {
+  if (!media || media.source === "gradient") {
+    return {
+      label: "Gradien",
+      className: "border-white/10 bg-white/[0.04] text-slate-400",
+    };
+  }
+  if (media.source === "pixabay") {
+    return {
+      label: media.kind === "video" ? "Pixabay Video" : "Pixabay Foto",
+      className: "border-emerald-400/30 bg-emerald-500/15 text-emerald-200",
+    };
+  }
+  if (media.source === "pexels") {
+    return {
+      label: media.kind === "video" ? "Pexels Video" : "Pexels Foto",
+      className: "border-cyan-400/30 bg-cyan-500/15 text-cyan-200",
+    };
+  }
+  return {
+    label: media.kind === "video" ? "Upload Video" : "Upload Foto",
+    className: "border-emerald-400/30 bg-emerald-500/15 text-emerald-200",
+  };
+}
+
 export function StoryboardEditor({
   initialProjectId = null,
   store = taskStore,
   orchestrator = taskOrchestrator,
   stepDelayMs = 600,
+  reducedMotion = false,
   onOpenRoleDrawer,
   onOpenAssets,
+  onOpenThumbnailLab,
   onCreateNewProduction,
+  onOpenSettings,
 }: StoryboardEditorProps) {
   const snapshot = useSyncExternalStore(
     (listener) => store.subscribe(listener),
@@ -100,13 +334,13 @@ export function StoryboardEditor({
       <section className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <p className="mb-1.5 text-[10px] font-semibold tracking-[0.2em] text-violet-300">
-            STORYBOARD WORKSPACE
+            VIDEO PREVIEW &amp; MEDIA WORKSPACE
           </p>
           <h1 className="text-xl font-semibold tracking-tight text-white sm:text-2xl">
-            Editor Storyboard &amp; Naskah
+            Editor Storyboard, B-Roll &amp; Preview Video
           </h1>
           <p className="mt-1 text-xs text-slate-400 sm:text-sm">
-            Sunting teks narasi, teks layar, arahan visual, dan durasi tiap scene dari artefak Scriptwriter lalu simpan langsung ke TaskStore.
+            Pasangkan B-Roll HD Pixabay/Pexels atau media lokal, uji narasi TTS bahasa Indonesia, putar preview interaktif, lalu render langsung ke .webm di browser.
           </p>
         </div>
 
@@ -123,7 +357,8 @@ export function StoryboardEditor({
             >
               {editableRecords.map((record) => (
                 <option key={record.projectId} value={record.projectId}>
-                  {record.topic} ({record.mode} · {formatDurationDetailed(record.durationSeconds)})
+                  {record.topic} ({record.mode} ·{" "}
+                  {formatDurationDetailed(record.durationSeconds)})
                 </option>
               ))}
             </select>
@@ -133,7 +368,7 @@ export function StoryboardEditor({
               className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#0c1220] px-3 py-2 text-xs font-medium text-slate-200 transition-colors hover:border-violet-400/40 hover:text-white"
             >
               <FolderOpen size={14} aria-hidden="true" />
-              Ekspor Aset
+              Aset Saya
             </button>
           </div>
         )}
@@ -148,7 +383,7 @@ export function StoryboardEditor({
             Belum ada artefak Scriptwriter untuk disunting
           </h2>
           <p className="mt-1 max-w-md text-xs leading-5 text-slate-400">
-            Mulai produksi baru di Beranda / Studio dan tunggu Scriptwriter menghasilkan draf naskah agar storyboard per-scene muncul di sini.
+            Mulai produksi baru di Beranda / Studio dan tunggu Scriptwriter menghasilkan draf naskah agar storyboard &amp; video preview muncul di sini.
           </p>
           <button
             type="button"
@@ -161,12 +396,20 @@ export function StoryboardEditor({
         </section>
       ) : (
         <StoryboardEditorWorkspace
-          key={`${activeRecord.projectId}:${activeScript.outputRef}:${activeScript.totalDurationSeconds}:${activeScript.scenes.length}`}
+          key={`${activeRecord.projectId}:${activeScript.outputRef}:${activeScript.scenes.length}`}
           record={activeRecord}
           script={activeScript}
           orchestrator={orchestrator}
           stepDelayMs={stepDelayMs}
+          reducedMotion={reducedMotion}
           onOpenRoleDrawer={onOpenRoleDrawer}
+          onOpenAssets={() => onOpenAssets(activeRecord.projectId)}
+          onOpenThumbnailLab={
+            onOpenThumbnailLab
+              ? () => onOpenThumbnailLab(activeRecord.projectId)
+              : undefined
+          }
+          onOpenSettings={onOpenSettings}
         />
       )}
     </div>
@@ -178,7 +421,11 @@ interface StoryboardEditorWorkspaceProps {
   script: ScriptDraftArtifact;
   orchestrator: TaskOrchestrator;
   stepDelayMs: number;
+  reducedMotion: boolean;
   onOpenRoleDrawer: (role: EmployeeRole, taskId?: string) => void;
+  onOpenAssets: () => void;
+  onOpenThumbnailLab?: () => void;
+  onOpenSettings?: () => void;
 }
 
 function StoryboardEditorWorkspace({
@@ -186,7 +433,11 @@ function StoryboardEditorWorkspace({
   script,
   orchestrator,
   stepDelayMs,
+  reducedMotion,
   onOpenRoleDrawer,
+  onOpenAssets,
+  onOpenThumbnailLab,
+  onOpenSettings,
 }: StoryboardEditorWorkspaceProps) {
   const [draftScenes, setDraftScenes] = useState<ScriptScene[]>(() =>
     cloneScenes(script.scenes),
@@ -194,35 +445,473 @@ function StoryboardEditorWorkspace({
   const [selectedHookId, setSelectedHookId] = useState<string>(
     script.selectedHookId,
   );
+  const [mediaConfig, setMediaConfig] = useState<WorkspaceMediaConfig>(() =>
+    buildDefaultMediaConfig(
+      script.durationSeconds,
+      record.context?.artifacts.mediaConfig,
+    ),
+  );
   const [activeSceneIndex, setActiveSceneIndex] = useState<number>(0);
   const [isDirty, setIsDirty] = useState<boolean>(false);
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
 
-  const safeIndex = Math.min(activeSceneIndex, Math.max(0, draftScenes.length - 1));
+  const [brollLoadingScene, setBrollLoadingScene] = useState<number | null>(
+    null,
+  );
+  const [batchBrollStatus, setBatchBrollStatus] = useState<string | null>(null);
+  const [brollFeedback, setBrollFeedback] = useState<string | null>(null);
+  const [brollError, setBrollError] = useState<string | null>(null);
+  const [brollCandidatesByScene, setBrollCandidatesByScene] = useState<
+    Record<number, readonly BrollCandidateItem[]>
+  >({});
+  const [speakingSceneNumber, setSpeakingSceneNumber] = useState<number | null>(
+    null,
+  );
+  const [generatingAudioScene, setGeneratingAudioScene] = useState<
+    number | null
+  >(null);
+  const [batchAudioStatus, setBatchAudioStatus] = useState<string | null>(null);
+  const [audioFeedback, setAudioFeedback] = useState<string | null>(null);
+  const [audioNotice, setAudioNotice] = useState<string | null>(null);
+  const [audioError, setAudioError] = useState<string | null>(null);
+  const [recordingSceneNumber, setRecordingSceneNumber] = useState<
+    number | null
+  >(null);
+  const [recordingElapsedSec, setRecordingElapsedSec] = useState<number>(0);
+  const [teleprompterOpen, setTeleprompterOpen] = useState<boolean>(false);
+  const [autoProduceStatus, setAutoProduceStatus] = useState<string | null>(
+    null,
+  );
+  const [copiedKitField, setCopiedKitField] = useState<string | null>(null);
+
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const audioUploadInputRef = useRef<HTMLInputElement | null>(null);
+  const pendingAudioUploadSceneRef = useRef<number | null>(null);
+  const uploadedBlobUrlsRef = useRef<Set<string>>(new Set());
+  const previewAudioRef = useRef<HTMLAudioElement | null>(null);
+  const batchAudioAbortRef = useRef<AbortController | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const recordingStreamRef = useRef<MediaStream | null>(null);
+  const recordingChunksRef = useRef<Blob[]>([]);
+  const recordingTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const recordingStartedAtRef = useRef<number>(0);
+
+  const geminiConfigured = useSyncExternalStore(
+    (listener) => subscribeGeminiApiKey(listener),
+    () => hasGeminiApiKey(),
+    () => false,
+  );
+
+  const elevenLabsConfigured = useSyncExternalStore(
+    (listener) => subscribeElevenLabsApiKey(listener),
+    () => hasElevenLabsApiKey(),
+    () => false,
+  );
+
+  const pixabayConfigured = useSyncExternalStore(
+    (listener) => subscribePixabayApiKey(listener),
+    () => hasPixabayApiKey(),
+    () => false,
+  );
+
+  const pexelsConfigured = useSyncExternalStore(
+    (listener) => subscribePexelsApiKey(listener),
+    () => hasPexelsApiKey(),
+    () => false,
+  );
+
+  const activeBrollProvider: "pixabay" | "pexels" | null = pixabayConfigured
+    ? "pixabay"
+    : pexelsConfigured
+      ? "pexels"
+      : null;
+  const brollConfigured = activeBrollProvider !== null;
+  const activeBrollProviderLabel =
+    activeBrollProvider === "pixabay"
+      ? "Pixabay"
+      : activeBrollProvider === "pexels"
+        ? "Pexels"
+        : "Pixabay / Pexels";
+
+  const geminiAudioSnapshot = useSyncExternalStore(
+    (listener) => geminiTtsAudioCacheStore.subscribe(listener),
+    () => geminiTtsAudioCacheStore.getSnapshot(),
+    () => geminiTtsAudioCacheStore.getSnapshot(),
+  );
+
+  const neuralAudioSnapshot = useSyncExternalStore(
+    (listener) => neuralAudioCacheStore.subscribe(listener),
+    () => neuralAudioCacheStore.getSnapshot(),
+    () => neuralAudioCacheStore.getSnapshot(),
+  );
+
+  const elevenLabsAudioSnapshot = useSyncExternalStore(
+    (listener) => sceneAudioCacheStore.subscribe(listener),
+    () => sceneAudioCacheStore.getSnapshot(),
+    () => sceneAudioCacheStore.getSnapshot(),
+  );
+
+  const humanVoiceSnapshot = useSyncExternalStore(
+    (listener) => humanVoiceAudioStore.subscribe(listener),
+    () => humanVoiceAudioStore.getSnapshot(),
+    () => humanVoiceAudioStore.getSnapshot(),
+  );
+
+  const activeVoiceEngine: VoiceEngineId =
+    mediaConfig.voiceEngine ?? getVoiceEnginePreference();
+  const activeGeminiVoice: GeminiTtsVoiceName =
+    mediaConfig.geminiVoiceName ?? DEFAULT_GEMINI_TTS_VOICE;
+  const activeNeuralVoice: NeuralVoiceId =
+    mediaConfig.neuralVoiceId ?? DEFAULT_NEURAL_VOICE_ID;
+  const activeElevenLabsVoice: string =
+    mediaConfig.elevenLabsVoiceId ?? DEFAULT_ELEVENLABS_VOICE_ID;
+  const activeElevenLabsModel: ElevenLabsModelId =
+    mediaConfig.elevenLabsModelId ?? DEFAULT_ELEVENLABS_MODEL;
+  const activeEngineLabel = getVoiceEngineLabel(activeVoiceEngine);
+
+  const humanVoiceMap: Record<
+    number,
+    (typeof humanVoiceSnapshot)[string]
+  > = {};
+  for (const asset of Object.values(humanVoiceSnapshot)) {
+    if (asset.projectId === record.projectId) {
+      humanVoiceMap[asset.sceneNumber] = asset;
+    }
+  }
+
+  const geminiAudioMap: Record<
+    number,
+    (typeof geminiAudioSnapshot)[string]
+  > = {};
+  for (const asset of Object.values(geminiAudioSnapshot)) {
+    if (asset.projectId === record.projectId) {
+      geminiAudioMap[asset.sceneNumber] = asset;
+    }
+  }
+
+  const neuralAudioMap: Record<
+    number,
+    (typeof neuralAudioSnapshot)[string]
+  > = {};
+  for (const asset of Object.values(neuralAudioSnapshot)) {
+    if (asset.projectId === record.projectId) {
+      neuralAudioMap[asset.sceneNumber] = asset;
+    }
+  }
+
+  const elevenLabsAudioMap: Record<
+    number,
+    (typeof elevenLabsAudioSnapshot)[string]
+  > = {};
+  for (const asset of Object.values(elevenLabsAudioSnapshot)) {
+    if (asset.projectId === record.projectId) {
+      elevenLabsAudioMap[asset.sceneNumber] = asset;
+    }
+  }
+
+  const sceneAudioResolution = resolveProjectSceneAudioMap({
+    scenes: draftScenes,
+    activeVoiceEngine,
+    activeGeminiVoice,
+    activeNeuralVoice,
+    activeElevenLabsVoice,
+    activeElevenLabsModel,
+    hasGeminiKey: geminiConfigured,
+    hasElevenLabsKey: elevenLabsConfigured,
+    humanVoiceMap,
+    geminiAudioMap,
+    neuralAudioMap,
+    elevenLabsAudioMap,
+  });
+  const sceneAudioMap = sceneAudioResolution.sceneAudioMap;
+  const activeVoiceGender = sceneAudioResolution.activeGender;
+  const recommendedEdgeVoice = sceneAudioResolution.recommendedEdgeVoice;
+  const hasMixedGeminiFallback = sceneAudioResolution.hasMixedGeminiFallback;
+  const hasPartialAudioCoverage = sceneAudioResolution.hasPartialAudioCoverage;
+  const staleCharacterAudioCount = sceneAudioResolution.staleCharacterAudioCount;
+
+  const readyAudioCount = draftScenes.filter((scene) =>
+    Boolean(sceneAudioMap[scene.sceneNumber]),
+  ).length;
+  const humanVoiceCount = draftScenes.filter((scene) =>
+    Boolean(humanVoiceMap[scene.sceneNumber]),
+  ).length;
+  const humanFeelReport = calculateHumanFeelScore({
+    scenes: draftScenes,
+    mediaConfig,
+    readyAudioCount,
+  });
+
+  const handlePolishAntiAi = () => {
+    const result = polishScenesAntiAi(draftScenes);
+    if (result.totalClichesFixed === 0) {
+      setSaveMessage(
+        "Naskah sudah bersih dari klise AI! Human-Feel Meter dalam kondisi optimal.",
+      );
+      return;
+    }
+    setDraftScenes(result.scenes);
+    setIsDirty(true);
+    setSaveError(null);
+    setSaveMessage(
+      `Poles Anti-AI menghapus ${result.totalClichesFixed} frasa klise pada Scene ${result.affectedSceneNumbers.join(", ")}. Klik "Simpan ke TaskStore" untuk mengunci.`,
+    );
+  };
+
+  const mediaConfigRef = useRef<WorkspaceMediaConfig>(mediaConfig);
+  useEffect(() => {
+    mediaConfigRef.current = mediaConfig;
+  }, [mediaConfig]);
+
+  // Sinkronkan preferensi suara bila berubah dari Pengaturan global (single source of truth).
+  useEffect(() => {
+    return subscribeLastUsedVoicePreferences(() => {
+      const latest = getLastUsedVoicePreferences();
+      const prev = mediaConfigRef.current;
+      if (
+        prev.voiceEngine === latest.voiceEngine &&
+        prev.geminiVoiceName === latest.geminiVoice &&
+        prev.neuralVoiceId === latest.edgeVoice &&
+        prev.elevenLabsVoiceId === latest.elevenLabsVoice &&
+        prev.elevenLabsModelId === latest.elevenLabsModel &&
+        prev.ttsVoiceURI === latest.webSpeechVoiceURI &&
+        Math.abs(prev.ttsRate - latest.ttsRate) < 0.001
+      ) {
+        return;
+      }
+      const next: WorkspaceMediaConfig = {
+        ...prev,
+        voiceEngine: latest.voiceEngine,
+        geminiVoiceName: latest.geminiVoice,
+        neuralVoiceId: latest.edgeVoice,
+        elevenLabsVoiceId: latest.elevenLabsVoice,
+        elevenLabsModelId: latest.elevenLabsModel,
+        ttsRate: latest.ttsRate,
+        ...(latest.webSpeechVoiceURI
+          ? { ttsVoiceURI: latest.webSpeechVoiceURI }
+          : { ttsVoiceURI: undefined }),
+      };
+      mediaConfigRef.current = next;
+      setMediaConfig(next);
+      try {
+        orchestrator.updateProjectMediaConfig(record.projectId, next);
+      } catch {
+        // Abaikan jika proyek tidak ditemukan.
+      }
+    });
+  }, [orchestrator, record.projectId]);
+
+  useEffect(() => {
+    const trackedUrls = uploadedBlobUrlsRef.current;
+    return () => {
+      batchAudioAbortRef.current?.abort();
+      batchAudioAbortRef.current = null;
+      stopSpeaking();
+      if (previewAudioRef.current) {
+        previewAudioRef.current.pause();
+        previewAudioRef.current = null;
+      }
+      if (recordingTimerRef.current) {
+        clearInterval(recordingTimerRef.current);
+        recordingTimerRef.current = null;
+      }
+      if (
+        mediaRecorderRef.current &&
+        mediaRecorderRef.current.state !== "inactive"
+      ) {
+        try {
+          mediaRecorderRef.current.stop();
+        } catch {
+          // Abaikan jika recorder sudah berhenti.
+        }
+      }
+      if (recordingStreamRef.current) {
+        for (const track of recordingStreamRef.current.getTracks()) {
+          track.stop();
+        }
+        recordingStreamRef.current = null;
+      }
+      if (
+        typeof URL !== "undefined" &&
+        typeof URL.revokeObjectURL === "function"
+      ) {
+        for (const url of trackedUrls) {
+          URL.revokeObjectURL(url);
+        }
+        trackedUrls.clear();
+      }
+    };
+  }, []);
+
+  const safeIndex = Math.min(
+    activeSceneIndex,
+    Math.max(0, draftScenes.length - 1),
+  );
   const currentScene = draftScenes[safeIndex];
-  const sceneRanges = computeSceneRanges(draftScenes);
+  const effectiveTimeline = computeEffectiveSceneRanges(draftScenes, {
+    sceneAudioMeta: sceneAudioMap,
+    ttsRate: mediaConfig.ttsRate,
+  });
+  const sceneRanges = effectiveTimeline.ranges;
   const currentRange = sceneRanges[safeIndex];
+  const syncedAudioSceneCount = effectiveTimeline.syncedSceneCount;
+  const totalEffectiveDuration = effectiveTimeline.totalDurationSeconds;
 
   const totalDraftDuration = draftScenes.reduce(
-    (sum, scene) => sum + (Number.isFinite(scene.durationSeconds) ? Math.max(0, scene.durationSeconds) : 0),
+    (sum, scene) =>
+      sum +
+      (Number.isFinite(scene.durationSeconds)
+        ? Math.max(0, scene.durationSeconds)
+        : 0),
     0,
   );
   const durationDiff = totalDraftDuration - script.durationSeconds;
-  const isLongForm = script.durationSeconds >= 180;
 
-  const scriptwriterTask = record.tasks.find((task) => task.role === "scriptwriter");
+  const handleAudioDurationMeasured = (
+    sceneNumber: number,
+    durationSeconds: number,
+    asset: ResolvedSceneAudioAsset,
+  ) => {
+    if (!Number.isFinite(durationSeconds) || durationSeconds <= 0) {
+      return;
+    }
+    if (asset.origin === "gemini_tts") {
+      geminiTtsAudioCacheStore.updateDurationForScene(
+        record.projectId,
+        sceneNumber,
+        durationSeconds,
+      );
+    } else if (asset.origin === "edge_neural") {
+      neuralAudioCacheStore.updateDurationForScene(
+        record.projectId,
+        `scene_${sceneNumber}`,
+        durationSeconds,
+      );
+    } else if (asset.origin === "elevenlabs") {
+      sceneAudioCacheStore.updateDurationForScene(
+        record.projectId,
+        sceneNumber,
+        durationSeconds,
+      );
+    } else {
+      humanVoiceAudioStore.updateDurationForScene(
+        record.projectId,
+        sceneNumber,
+        durationSeconds,
+      );
+    }
+  };
+
+  const scriptwriterTask = record.tasks.find(
+    (task) => task.role === "scriptwriter",
+  );
+  const animatorTask = record.tasks.find((task) => task.role === "animator");
+  const animationPlan = record.context?.artifacts.animationPlan;
   const isWaitingApproval = scriptwriterTask?.status === "waiting_user";
+  const brollAssignedCount = draftScenes.filter(
+    (scene) => scene.media && scene.media.source !== "gradient",
+  ).length;
 
-  const updateCurrentScene = (patch: Partial<ScriptScene>) => {
-    setDraftScenes((prev) =>
-      prev.map((scene, idx) =>
-        idx === safeIndex ? { ...scene, ...patch } : scene,
-      ),
+  const updateSceneAt = (
+    targetIndex: number,
+    patch: Partial<ScriptScene>,
+    autoPersistNonBlob = false,
+  ) => {
+    const nextScenes = draftScenes.map((scene, idx) =>
+      idx === targetIndex ? { ...scene, ...patch } : scene,
     );
-    setIsDirty(true);
+    setDraftScenes(nextScenes);
     setSaveMessage(null);
     setSaveError(null);
+
+    if (autoPersistNonBlob) {
+      try {
+        orchestrator.updateProjectScriptScenes(record.projectId, nextScenes, {
+          selectedHookId,
+          mediaConfig,
+        });
+        setIsDirty(false);
+        return;
+      } catch {
+        // Jika ada kolom wajib yang sedang kosong, biarkan tersimpan sebagai draft lokal.
+      }
+    }
+    setIsDirty(true);
+  };
+
+  const updateCurrentScene = (patch: Partial<ScriptScene>) => {
+    updateSceneAt(safeIndex, patch, false);
+  };
+
+  const persistActiveVoicePreferences = (
+    config: WorkspaceMediaConfig = mediaConfig,
+  ) => {
+    saveLastUsedVoicePreferences({
+      voiceEngine: config.voiceEngine ?? activeVoiceEngine,
+      geminiVoice: config.geminiVoiceName ?? activeGeminiVoice,
+      edgeVoice: config.neuralVoiceId ?? activeNeuralVoice,
+      elevenLabsVoice: config.elevenLabsVoiceId ?? activeElevenLabsVoice,
+      elevenLabsModel: config.elevenLabsModelId ?? activeElevenLabsModel,
+      webSpeechVoiceURI: config.ttsVoiceURI,
+      ttsRate: config.ttsRate,
+    });
+  };
+
+  const handleMediaConfigChange = (patch: Partial<WorkspaceMediaConfig>) => {
+    const hasEngineOrCharacterPatch =
+      patch.voiceEngine !== undefined ||
+      patch.geminiVoiceName !== undefined ||
+      patch.neuralVoiceId !== undefined ||
+      patch.elevenLabsVoiceId !== undefined ||
+      patch.elevenLabsModelId !== undefined;
+
+    if (hasEngineOrCharacterPatch) {
+      stopSpeaking();
+      if (previewAudioRef.current) {
+        previewAudioRef.current.pause();
+        previewAudioRef.current.currentTime = 0;
+      }
+      setSpeakingSceneNumber(null);
+    }
+
+    const hasVoicePatch =
+      hasEngineOrCharacterPatch ||
+      patch.ttsRate !== undefined ||
+      Object.prototype.hasOwnProperty.call(patch, "ttsVoiceURI");
+
+    if (hasVoicePatch) {
+      saveLastUsedVoicePreferences({
+        ...(patch.voiceEngine !== undefined
+          ? { voiceEngine: patch.voiceEngine }
+          : {}),
+        ...(patch.geminiVoiceName !== undefined
+          ? { geminiVoice: patch.geminiVoiceName }
+          : {}),
+        ...(patch.neuralVoiceId !== undefined
+          ? { edgeVoice: patch.neuralVoiceId }
+          : {}),
+        ...(patch.elevenLabsVoiceId !== undefined
+          ? { elevenLabsVoice: patch.elevenLabsVoiceId }
+          : {}),
+        ...(patch.elevenLabsModelId !== undefined
+          ? { elevenLabsModel: patch.elevenLabsModelId }
+          : {}),
+        ...(Object.prototype.hasOwnProperty.call(patch, "ttsVoiceURI")
+          ? { webSpeechVoiceURI: patch.ttsVoiceURI }
+          : {}),
+        ...(patch.ttsRate !== undefined ? { ttsRate: patch.ttsRate } : {}),
+      });
+    }
+
+    const next: WorkspaceMediaConfig = { ...mediaConfigRef.current, ...patch };
+    mediaConfigRef.current = next;
+    setMediaConfig(next);
+    try {
+      orchestrator.updateProjectMediaConfig(record.projectId, next);
+    } catch {
+      // Abaikan jika proyek tidak ditemukan.
+    }
   };
 
   const handleSelectHook = (hookId: string, applyToSceneOne = false) => {
@@ -258,7 +947,9 @@ function StoryboardEditorWorkspace({
     setSelectedHookId(script.selectedHookId);
     setIsDirty(false);
     setSaveError(null);
-    setSaveMessage("Perubahan lokal dibatalkan dan dikembalikan ke versi TaskStore.");
+    setSaveMessage(
+      "Perubahan lokal dibatalkan dan dikembalikan ke versi TaskStore.",
+    );
   };
 
   const handleSave = (): boolean => {
@@ -267,7 +958,7 @@ function StoryboardEditorWorkspace({
       const updated = orchestrator.updateProjectScriptScenes(
         record.projectId,
         draftScenes,
-        { selectedHookId },
+        { selectedHookId, mediaConfig },
       );
       setDraftScenes(cloneScenes(updated.scenes));
       setSelectedHookId(updated.selectedHookId);
@@ -301,7 +992,7 @@ function StoryboardEditorWorkspace({
         { stepDelayMs },
       );
       setSaveMessage(
-        "Storyboard tersimpan dan disetujui CEO. Pipeline berlanjut ke Video Editor & QC.",
+        "Storyboard tersimpan dan disetujui CEO. Pipeline berlanjut ke Animator AI, Video Editor & QC.",
       );
     } catch (error) {
       setSaveError(
@@ -309,6 +1000,1378 @@ function StoryboardEditorWorkspace({
       );
     }
   };
+
+  const resolveActiveOrientation = () =>
+    mediaConfig.aspectRatio === "16:9"
+      ? "landscape"
+      : resolvePexelsOrientationForDuration(script.durationSeconds);
+
+  const searchActiveBrollCandidates = async (
+    scene: ScriptScene,
+    orientation: "portrait" | "landscape",
+    prefer: "auto" | "video" | "image",
+  ): Promise<{
+    provider: "pixabay" | "pexels";
+    providerLabel: string;
+    items: BrollCandidateItem[];
+  }> => {
+    const activeContentPresetId =
+      script.contentPresetId ?? record.context?.brief.contentPresetId;
+
+    if (activeBrollProvider === "pixabay") {
+      const pixabayItems = await searchPixabayForScene(
+        scene,
+        script.durationSeconds,
+        {
+          orientation,
+          prefer,
+          perPage: 6,
+          fallbackTopic: script.topic,
+          contentPresetId: activeContentPresetId,
+        },
+      );
+      return {
+        provider: "pixabay",
+        providerLabel: "Pixabay",
+        items: pixabayItems.map((item) => ({
+          key: `pixabay-${item.kind}-${item.id}`,
+          source: "pixabay",
+          kind: item.kind,
+          url: item.url,
+          previewImageUrl: item.previewImageUrl,
+          photographer: item.photographer,
+          visual: pixabayMediaToSceneVisual(item),
+        })),
+      };
+    }
+
+    const pexelsItems = await searchPexelsForScene(
+      scene,
+      script.durationSeconds,
+      {
+        orientation,
+        prefer,
+        perPage: 6,
+        fallbackTopic: script.topic,
+        contentPresetId: activeContentPresetId,
+      },
+    );
+    return {
+      provider: "pexels",
+      providerLabel: "Pexels",
+      items: pexelsItems.map((item) => ({
+        key: `pexels-${item.kind}-${item.id}`,
+        source: "pexels",
+        kind: item.kind,
+        url: item.url,
+        previewImageUrl: item.previewImageUrl,
+        photographer: item.photographer,
+        visual: pexelsMediaToSceneVisual(item),
+      })),
+    };
+  };
+
+  const handleSearchBrollForScene = async (
+    targetIndex: number,
+    prefer: "auto" | "video" | "image" = "auto",
+  ) => {
+    const scene = draftScenes[targetIndex];
+    if (!scene) {
+      return;
+    }
+    setBrollError(null);
+    setBrollFeedback(null);
+
+    if (!activeBrollProvider) {
+      setBrollError(
+        "Pixabay / Pexels API Key belum diisi. Atur key opsional di header/Pengaturan, atau unggah media lokal / gunakan gradien animasi.",
+      );
+      return;
+    }
+
+    setBrollLoadingScene(scene.sceneNumber);
+    try {
+      const orientation = resolveActiveOrientation();
+      const { providerLabel, items } = await searchActiveBrollCandidates(
+        scene,
+        orientation,
+        prefer,
+      );
+
+      if (items.length === 0) {
+        setBrollError(
+          `Tidak ditemukan B-Roll ${providerLabel} untuk Scene ${scene.sceneNumber}. Coba ubah Arahan Visual atau unggah media lokal.`,
+        );
+        return;
+      }
+
+      setBrollCandidatesByScene((prev) => ({
+        ...prev,
+        [scene.sceneNumber]: items,
+      }));
+      const topVisual = items[0].visual;
+      updateSceneAt(targetIndex, { media: topVisual }, true);
+      setBrollFeedback(
+        `B-Roll ${topVisual.kind === "video" ? "video" : "foto"} HD ${providerLabel} diterapkan ke Scene ${scene.sceneNumber} (${items.length} kandidat ditemukan).`,
+      );
+    } catch (error) {
+      setBrollError(
+        error instanceof Error
+          ? error.message
+          : `Gagal mencari B-Roll dari ${activeBrollProviderLabel} API.`,
+      );
+    } finally {
+      setBrollLoadingScene(null);
+    }
+  };
+
+  const handleSearchBrollAllScenes = async () => {
+    setBrollError(null);
+    setBrollFeedback(null);
+
+    if (!activeBrollProvider) {
+      setBrollError(
+        "Pixabay / Pexels API Key belum diisi. Tambahkan Pixabay API Key gratis di menu Pengaturan atau header untuk pencarian otomatis semua scene.",
+      );
+      return;
+    }
+
+    const orientation = resolveActiveOrientation();
+    const updatedScenes = cloneScenes(draftScenes);
+    const nextCandidates: Record<number, readonly BrollCandidateItem[]> = {
+      ...brollCandidatesByScene,
+    };
+    let successCount = 0;
+    const providerLabel = activeBrollProviderLabel;
+
+    const usedMediaUrls = new Set<string>();
+    try {
+      for (let i = 0; i < updatedScenes.length; i += 1) {
+        const scene = updatedScenes[i];
+        setBatchBrollStatus(
+          `Mencari B-Roll ${providerLabel} Scene ${i + 1}/${updatedScenes.length} (${orientation})...`,
+        );
+        const { items } = await searchActiveBrollCandidates(
+          scene,
+          orientation,
+          "auto",
+        );
+        if (items.length > 0) {
+          nextCandidates[scene.sceneNumber] = items;
+          // Pilih kandidat yang belum dipakai scene sebelumnya agar visual setiap adegan segar & tidak kembar!
+          const freshPick =
+            items.find((cand) => !usedMediaUrls.has(cand.url)) ??
+            items[i % items.length];
+          usedMediaUrls.add(freshPick.url);
+          updatedScenes[i] = {
+            ...scene,
+            media: freshPick.visual,
+          };
+          successCount += 1;
+        }
+      }
+
+      setBrollCandidatesByScene(nextCandidates);
+      setDraftScenes(updatedScenes);
+      try {
+        orchestrator.updateProjectScriptScenes(record.projectId, updatedScenes, {
+          selectedHookId,
+          mediaConfig,
+        });
+        setIsDirty(false);
+      } catch {
+        setIsDirty(true);
+      }
+
+      if (successCount > 0) {
+        setBrollFeedback(
+          `B-Roll ${providerLabel} (${orientation}) berhasil diterapkan ke ${successCount} dari ${updatedScenes.length} scene dan disinkronkan ke TaskStore.`,
+        );
+      } else {
+        setBrollError(
+          `Tidak ada B-Roll ${providerLabel} yang cocok untuk scene proyek ini.`,
+        );
+      }
+    } catch (error) {
+      setBrollError(
+        error instanceof Error
+          ? error.message
+          : "Terjadi kesalahan saat mencari B-Roll otomatis.",
+      );
+    } finally {
+      setBatchBrollStatus(null);
+    }
+  };
+
+  const handleLocalFileUpload = (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file || !currentScene) {
+      return;
+    }
+
+    const isVideo = file.type.startsWith("video/");
+    const isImage = file.type.startsWith("image/");
+    if (!isVideo && !isImage) {
+      setBrollError(
+        "Format file tidak didukung. Pilih file gambar (JPG/PNG/WebP) atau video (MP4/WebM).",
+      );
+      return;
+    }
+
+    const objectUrl = URL.createObjectURL(file);
+    uploadedBlobUrlsRef.current.add(objectUrl);
+
+    const localMedia: SceneVisualMedia = {
+      kind: isVideo ? "video" : "image",
+      source: "upload",
+      url: objectUrl,
+      fileName: file.name,
+      orientation: mediaConfig.aspectRatio === "16:9" ? "landscape" : "portrait",
+    };
+
+    setBrollError(null);
+    setBrollFeedback(
+      `Media lokal "${file.name}" diterapkan ke Scene ${currentScene.sceneNumber} (aktif selama sesi ini).`,
+    );
+    updateSceneAt(safeIndex, { media: localMedia }, false);
+  };
+
+  const handleSelectGradientPreset = (presetId: string) => {
+    setBrollError(null);
+    updateSceneAt(
+      safeIndex,
+      {
+        media: {
+          kind: "gradient",
+          source: "gradient",
+          gradientPresetId: presetId,
+        },
+      },
+      true,
+    );
+  };
+
+  const handleClearSceneMedia = () => {
+    setBrollError(null);
+    updateSceneAt(safeIndex, { media: undefined }, true);
+    setBrollFeedback(
+      `Scene ${currentScene?.sceneNumber ?? ""} dikembalikan ke latar gradien animasi.`,
+    );
+  };
+
+  const handleSpeakScene = (scene: ScriptScene) => {
+    if (speakingSceneNumber === scene.sceneNumber) {
+      stopSpeaking();
+      if (previewAudioRef.current) {
+        previewAudioRef.current.pause();
+        previewAudioRef.current.currentTime = 0;
+      }
+      setSpeakingSceneNumber(null);
+      return;
+    }
+
+    persistActiveVoicePreferences();
+    const sceneEmotion = resolveSceneVoiceEmotion(scene, script.tone);
+
+    const sceneAudio = sceneAudioMap[scene.sceneNumber];
+    if (sceneAudio && typeof Audio !== "undefined") {
+      stopSpeaking();
+      if (!previewAudioRef.current) {
+        previewAudioRef.current = new Audio();
+      }
+      const audioEl = previewAudioRef.current;
+      audioEl.pause();
+      audioEl.src = sceneAudio.objectUrl;
+      audioEl.playbackRate = sceneAudio.preserveNaturalRate
+        ? 1.0
+        : Math.max(
+            0.5,
+            Math.min(2.0, mediaConfig.ttsRate / sceneAudio.bakedRate),
+          );
+      audioEl.onended = () => setSpeakingSceneNumber(null);
+      audioEl.onerror = () => setSpeakingSceneNumber(null);
+      setSpeakingSceneNumber(scene.sceneNumber);
+      void audioEl.play().catch(() => setSpeakingSceneNumber(null));
+      return;
+    }
+
+    speakText(scene.narration, {
+      rate: mediaConfig.ttsRate,
+      voiceURI: mediaConfig.ttsVoiceURI,
+      preferredGender: activeVoiceGender,
+      emotion: sceneEmotion,
+      voiceDirection: scene.voiceDirection,
+      onStart: () => setSpeakingSceneNumber(scene.sceneNumber),
+      onEnd: () => setSpeakingSceneNumber(null),
+      onError: () => setSpeakingSceneNumber(null),
+    });
+  };
+
+  const cleanupRecordingHandles = () => {
+    if (recordingTimerRef.current) {
+      clearInterval(recordingTimerRef.current);
+      recordingTimerRef.current = null;
+    }
+    if (recordingStreamRef.current) {
+      for (const track of recordingStreamRef.current.getTracks()) {
+        track.stop();
+      }
+      recordingStreamRef.current = null;
+    }
+    mediaRecorderRef.current = null;
+  };
+
+  const handleToggleRecordMicForScene = async (sceneNumber: number) => {
+    setAudioError(null);
+    setAudioFeedback(null);
+
+    if (recordingSceneNumber === sceneNumber) {
+      const recorder = mediaRecorderRef.current;
+      if (recorder && recorder.state !== "inactive") {
+        recorder.stop();
+      } else {
+        cleanupRecordingHandles();
+        setRecordingSceneNumber(null);
+        setRecordingElapsedSec(0);
+      }
+      return;
+    }
+
+    if (
+      recordingSceneNumber !== null &&
+      mediaRecorderRef.current &&
+      mediaRecorderRef.current.state !== "inactive"
+    ) {
+      mediaRecorderRef.current.stop();
+    }
+
+    if (
+      typeof navigator === "undefined" ||
+      !navigator.mediaDevices ||
+      typeof navigator.mediaDevices.getUserMedia !== "function" ||
+      typeof MediaRecorder === "undefined"
+    ) {
+      setAudioError(
+        "Browser ini belum mendukung perekaman mikrofon (MediaRecorder API). Gunakan Upload Audio (.mp3/.wav) sebagai alternatif.",
+      );
+      return;
+    }
+
+    stopSpeaking();
+    if (previewAudioRef.current) {
+      previewAudioRef.current.pause();
+    }
+    setSpeakingSceneNumber(null);
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const preferredMime = pickSupportedAudioRecordingMime();
+      const recorder = preferredMime
+        ? new MediaRecorder(stream, { mimeType: preferredMime })
+        : new MediaRecorder(stream);
+
+      recordingStreamRef.current = stream;
+      mediaRecorderRef.current = recorder;
+      recordingChunksRef.current = [];
+      recordingStartedAtRef.current = Date.now();
+      setRecordingSceneNumber(sceneNumber);
+      setRecordingElapsedSec(0);
+
+      recorder.ondataavailable = (event) => {
+        if (event.data && event.data.size > 0) {
+          recordingChunksRef.current.push(event.data);
+        }
+      };
+
+      recorder.onerror = () => {
+        cleanupRecordingHandles();
+        setRecordingSceneNumber(null);
+        setRecordingElapsedSec(0);
+        setAudioError(
+          `Perekaman mikrofon untuk Scene ${sceneNumber} mengalami gangguan.`,
+        );
+      };
+
+      recorder.onstop = () => {
+        const elapsedSec = Math.max(
+          1,
+          Math.round((Date.now() - recordingStartedAtRef.current) / 1000),
+        );
+        const finalMime =
+          recorder.mimeType || preferredMime || "audio/webm";
+        const recordedBlob = new Blob(recordingChunksRef.current, {
+          type: finalMime,
+        });
+        recordingChunksRef.current = [];
+        cleanupRecordingHandles();
+        setRecordingSceneNumber(null);
+        setRecordingElapsedSec(0);
+
+        if (recordedBlob.size === 0) {
+          setAudioError(
+            `Rekaman suara Scene ${sceneNumber} kosong (0 byte). Pastikan mikrofon aktif lalu coba lagi.`,
+          );
+          return;
+        }
+
+        const ext = extensionForAudioMime(finalMime);
+        const savedRecording = humanVoiceAudioStore.setForScene({
+          projectId: record.projectId,
+          sceneNumber,
+          source: "recording",
+          fileName: `rekaman-scene-${sceneNumber}.${ext}`,
+          blob: recordedBlob,
+          durationSeconds: elapsedSec,
+        });
+        void measureAudioBlobDuration(recordedBlob, savedRecording.objectUrl).then(
+          (measuredSec) => {
+            if (measuredSec !== null && measuredSec > 0) {
+              humanVoiceAudioStore.updateDurationForScene(
+                record.projectId,
+                sceneNumber,
+                measuredSec,
+              );
+            }
+          },
+        );
+        setAudioFeedback(
+          `Rekaman suara sendiri Scene ${sceneNumber} (${formatTimecode(elapsedSec)}) tersimpan di sesi & otomatis dipakai saat preview serta ekspor .webm.`,
+        );
+      };
+
+      recorder.start(250);
+      recordingTimerRef.current = setInterval(() => {
+        setRecordingElapsedSec(
+          Math.floor((Date.now() - recordingStartedAtRef.current) / 1000),
+        );
+      }, 250);
+    } catch (error) {
+      cleanupRecordingHandles();
+      setRecordingSceneNumber(null);
+      setRecordingElapsedSec(0);
+      const isDenied =
+        error instanceof Error &&
+        (error.name === "NotAllowedError" ||
+          error.name === "PermissionDeniedError");
+      setAudioError(
+        isDenied
+          ? "Izin mikrofon ditolak browser. Aktifkan izin mikrofon di address bar atau gunakan tombol Upload Audio (.mp3/.wav)."
+          : error instanceof Error
+            ? `Gagal mengakses mikrofon: ${error.message}`
+            : "Tidak dapat mengakses mikrofon perangkat Anda.",
+      );
+    }
+  };
+
+  const handleTriggerAudioUploadForScene = (sceneNumber: number) => {
+    pendingAudioUploadSceneRef.current = sceneNumber;
+    audioUploadInputRef.current?.click();
+  };
+
+  const handleAudioFileUpload = (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    const targetSceneNumber =
+      pendingAudioUploadSceneRef.current ?? currentScene?.sceneNumber ?? null;
+    pendingAudioUploadSceneRef.current = null;
+    if (!file || targetSceneNumber === null) {
+      return;
+    }
+
+    const isAudio =
+      file.type.startsWith("audio/") ||
+      /\.(mp3|wav|m4a|ogg|webm)$/i.test(file.name);
+    if (!isAudio) {
+      setAudioError(
+        "Format audio tidak didukung. Unggah berkas suara .mp3 atau .wav.",
+      );
+      return;
+    }
+
+    setAudioError(null);
+    const savedUpload = humanVoiceAudioStore.setForScene({
+      projectId: record.projectId,
+      sceneNumber: targetSceneNumber,
+      source: "upload",
+      fileName: file.name,
+      blob: file,
+    });
+    void measureAudioBlobDuration(file, savedUpload.objectUrl).then(
+      (measuredSec) => {
+        if (measuredSec !== null && measuredSec > 0) {
+          humanVoiceAudioStore.updateDurationForScene(
+            record.projectId,
+            targetSceneNumber,
+            measuredSec,
+          );
+        }
+      },
+    );
+    setAudioFeedback(
+      `Audio lokal "${file.name}" diterapkan ke Scene ${targetSceneNumber} & otomatis tercampur ke preview serta ekspor .webm.`,
+    );
+  };
+
+  const handleRemoveHumanVoice = (sceneNumber: number) => {
+    if (speakingSceneNumber === sceneNumber && previewAudioRef.current) {
+      previewAudioRef.current.pause();
+      previewAudioRef.current.currentTime = 0;
+      setSpeakingSceneNumber(null);
+    }
+    const removed = humanVoiceAudioStore.removeForScene(
+      record.projectId,
+      sceneNumber,
+    );
+    if (removed) {
+      setAudioError(null);
+      setAudioFeedback(
+        `Suara manusia Scene ${sceneNumber} dihapus. Scene kembali menggunakan mesin suara ${activeEngineLabel}.`,
+      );
+    }
+  };
+
+  const handleGenerateVoiceForScene = async (
+    targetIndex: number,
+    forceRegenerate = false,
+  ) => {
+    const scene = draftScenes[targetIndex];
+    if (!scene) {
+      return;
+    }
+    setAudioError(null);
+    setAudioFeedback(null);
+    setAudioNotice(null);
+    persistActiveVoicePreferences();
+
+    if (activeVoiceEngine === "web_speech") {
+      setAudioFeedback(
+        "Mode Web Speech berjalan langsung di browser tanpa generate berkas (emosi & arahan suara tetap diterapkan). Pilih Gemini AI Voice, Edge Neural TTS, atau ElevenLabs agar audio ikut terekam ke .webm.",
+      );
+      return;
+    }
+
+    const safeResolution = resolveSafeVoiceEngine(activeVoiceEngine, {
+      hasGeminiKey: geminiConfigured,
+      hasElevenLabsKey: elevenLabsConfigured,
+    });
+    const effectiveEngine = safeResolution.engine;
+    const fallbackNote = safeResolution.didFallback
+      ? ` (${safeResolution.fallbackReason ?? "fallback aman ke Edge Neural TTS"})`
+      : "";
+
+    // Jika user secara eksplisit generate suara AI pada scene tertentu, lepas override suara manusia scene itu.
+    if (humanVoiceMap[scene.sceneNumber]) {
+      humanVoiceAudioStore.removeForScene(record.projectId, scene.sceneNumber);
+    }
+
+    const sceneEmotion = resolveSceneVoiceEmotion(scene, script.tone);
+    const sceneEmotionMeta = getVoiceEmotionMeta(sceneEmotion);
+    const directionNote = scene.voiceDirection?.trim()
+      ? " · + Arahan Suara"
+      : "";
+
+    setGeneratingAudioScene(scene.sceneNumber);
+    try {
+      if (effectiveEngine === "gemini_tts") {
+        const voiceLabel = getGeminiTtsVoiceLabel(activeGeminiVoice);
+        try {
+          const { asset, fromCache } = await generateSceneAudioWithGemini(
+            scene.narration,
+            {
+              projectId: record.projectId,
+              sceneNumber: scene.sceneNumber,
+              voiceName: activeGeminiVoice,
+              tone: script.tone,
+              emotion: sceneEmotion,
+              voiceDirection: scene.voiceDirection,
+              forceRegenerate,
+              rateLimitRetries: GEMINI_TTS_RATE_LIMIT_RETRIES,
+              rateLimitBackoffMs: GEMINI_TTS_RATE_LIMIT_BACKOFF_MS,
+            },
+          );
+          setAudioFeedback(
+            fromCache
+              ? `Suara Gemini AI Scene ${scene.sceneNumber} (${voiceLabel} · ${sceneEmotionMeta.shortLabel}${directionNote}) dimuat dari cache sesi.`
+              : `Suara Gemini AI Scene ${scene.sceneNumber} (${voiceLabel} · ${asset.modelUsed} · emosi ${sceneEmotionMeta.label}${directionNote}) siap diputar & dirender ke .webm.`,
+          );
+        } catch (geminiError) {
+          if (!isGeminiTtsRateLimitError(geminiError)) {
+            throw geminiError;
+          }
+          // Auto-fallback cerdas ke Edge Neural TTS (/api/tts) agar scene tetap memiliki audio natural untuk .webm.
+          geminiTtsAudioCacheStore.removeForScene(
+            record.projectId,
+            scene.sceneNumber,
+          );
+          const fallbackEdgeVoice = mapGeminiVoiceToNeuralVoice(
+            activeGeminiVoice,
+            activeNeuralVoice,
+          );
+          const edgeVoiceLabel = getNeuralVoiceLabel(fallbackEdgeVoice);
+          await generateSceneNeuralAudio(scene.narration, {
+            projectId: record.projectId,
+            sceneNumber: scene.sceneNumber,
+            sceneId: `scene_${scene.sceneNumber}`,
+            voice: fallbackEdgeVoice,
+            rate: mediaConfig.ttsRate,
+            emotion: sceneEmotion,
+            voiceDirection: scene.voiceDirection,
+            forceRegenerate,
+            fallbackFromGeminiVoice: activeGeminiVoice,
+          });
+          setAudioFeedback(
+            `Suara Scene ${scene.sceneNumber} (${edgeVoiceLabel} · emosi ${sceneEmotionMeta.label}${directionNote}) siap diputar & dirender ke .webm melalui Edge Neural TTS.`,
+          );
+          setAudioNotice(
+            `Rate limit / kuota Gemini TTS tercapai pada Scene ${scene.sceneNumber} — otomatis dilanjutkan dengan Edge Neural TTS (/api/tts) memakai emosi & arahan yang sama agar audio tetap terekam ke .webm.`,
+          );
+        }
+      } else if (effectiveEngine === "elevenlabs") {
+        const voiceLabel = getElevenLabsVoiceName(activeElevenLabsVoice);
+        const { fromCache } = await generateSceneAudioWithElevenLabs(
+          scene.narration,
+          {
+            projectId: record.projectId,
+            sceneNumber: scene.sceneNumber,
+            voiceId: activeElevenLabsVoice,
+            modelId: activeElevenLabsModel,
+            emotion: sceneEmotion,
+            voiceDirection: scene.voiceDirection,
+            forceRegenerate,
+          },
+        );
+        setAudioFeedback(
+          fromCache
+            ? `Suara ElevenLabs Scene ${scene.sceneNumber} (${voiceLabel} · ${sceneEmotionMeta.shortLabel}${directionNote}) dimuat dari cache sesi.`
+            : `Suara ElevenLabs Scene ${scene.sceneNumber} (${voiceLabel} · emosi ${sceneEmotionMeta.label}${directionNote}) siap diputar & dirender ke .webm.`,
+        );
+      } else {
+        const voiceLabel = getNeuralVoiceLabel(activeNeuralVoice);
+        const { fromCache } = await generateSceneNeuralAudio(scene.narration, {
+          projectId: record.projectId,
+          sceneNumber: scene.sceneNumber,
+          sceneId: `scene_${scene.sceneNumber}`,
+          voice: activeNeuralVoice,
+          rate: mediaConfig.ttsRate,
+          emotion: sceneEmotion,
+          voiceDirection: scene.voiceDirection,
+          forceRegenerate,
+        });
+        setAudioFeedback(
+          fromCache
+            ? `Suara Edge Neural Scene ${scene.sceneNumber} (${voiceLabel} · ${sceneEmotionMeta.shortLabel}${directionNote}) dimuat dari cache sesi${fallbackNote}.`
+            : `Suara Edge Neural Scene ${scene.sceneNumber} (${voiceLabel} · emosi ${sceneEmotionMeta.label}${directionNote} · ${mediaConfig.ttsRate.toFixed(1)}x) siap diputar & dirender ke .webm${fallbackNote}.`,
+        );
+      }
+    } catch (error) {
+      setAudioError(
+        error instanceof Error
+          ? `${error.message} Anda tetap dapat memutar narasi memakai fallback Web Speech API.`
+          : "Gagal menghasilkan suara AI — fallback Web Speech API tetap aktif.",
+      );
+    } finally {
+      setGeneratingAudioScene(null);
+    }
+  };
+
+  const handleGenerateVoiceAllScenes = async () => {
+    setAudioError(null);
+    setAudioFeedback(null);
+    setAudioNotice(null);
+    persistActiveVoicePreferences();
+
+    if (activeVoiceEngine === "web_speech") {
+      setAudioFeedback(
+        "Mode Web Speech berjalan langsung saat preview (dengan penyesuaian emosi & arahan suara). Pilih Gemini AI Voice, Edge Neural TTS, atau ElevenLabs untuk men-generate audio seluruh scene.",
+      );
+      return;
+    }
+
+    const safeResolution = resolveSafeVoiceEngine(activeVoiceEngine, {
+      hasGeminiKey: geminiConfigured,
+      hasElevenLabsKey: elevenLabsConfigured,
+    });
+    const effectiveEngine = safeResolution.engine;
+    const effectiveEngineLabel = getVoiceEngineLabel(effectiveEngine);
+    const fallbackNote = safeResolution.didFallback
+      ? ` — ${safeResolution.fallbackReason ?? "otomatis fallback ke Edge Neural TTS"}`
+      : "";
+
+    batchAudioAbortRef.current?.abort();
+    const controller = new AbortController();
+    batchAudioAbortRef.current = controller;
+
+    let generatedCount = 0;
+    let cachedCount = 0;
+    let preservedHumanCount = 0;
+
+    try {
+      if (effectiveEngine === "gemini_tts") {
+        const skipSceneNumbers = new Set<number>(
+          Object.keys(humanVoiceMap).map((key) => Number(key)),
+        );
+        const fallbackEdgeVoice = mapGeminiVoiceToNeuralVoice(
+          activeGeminiVoice,
+          activeNeuralVoice,
+        );
+        const batchResult = await generateBatchSceneAudioWithGeminiFallback(
+          draftScenes.map((scene) => ({
+            sceneNumber: scene.sceneNumber,
+            narration: scene.narration,
+            emotion: resolveSceneVoiceEmotion(scene, script.tone),
+            voiceDirection: scene.voiceDirection,
+          })),
+          {
+            projectId: record.projectId,
+            voiceName: activeGeminiVoice,
+            tone: script.tone,
+            edgeVoice: fallbackEdgeVoice,
+            edgeRate: mediaConfig.ttsRate,
+            skipSceneNumbers,
+            batchDelayMs: GEMINI_TTS_BATCH_DELAY_MS,
+            rateLimitRetries: GEMINI_TTS_RATE_LIMIT_RETRIES,
+            rateLimitBackoffMs: GEMINI_TTS_RATE_LIMIT_BACKOFF_MS,
+            signal: controller.signal,
+            onProgress: (event) => {
+              const emotionMeta = getVoiceEmotionMeta(event.emotion);
+              const pos = `${event.sceneIndex + 1}/${event.totalScenes}`;
+              if (event.stage === "throttle_wait") {
+                const waitSec = Math.max(
+                  1,
+                  Math.round(
+                    (event.delayMs ?? GEMINI_TTS_BATCH_DELAY_MS) / 1000,
+                  ),
+                );
+                setBatchAudioStatus(
+                  `Jeda aman antrean Gemini TTS (${waitSec}d) sebelum Scene ${pos}...`,
+                );
+              } else if (event.stage === "retrying_rate_limit") {
+                const waitSec = Math.max(
+                  1,
+                  Math.round(
+                    (event.delayMs ?? GEMINI_TTS_RATE_LIMIT_BACKOFF_MS) / 1000,
+                  ),
+                );
+                setBatchAudioStatus(
+                  `Rate limit Gemini TTS (HTTP 429) pada Scene ${pos} — menunggu ${waitSec}d lalu retry ${event.attempt ?? 1}/${event.maxRetries ?? 1}...`,
+                );
+              } else if (event.stage === "fallback_edge") {
+                setBatchAudioStatus(
+                  `Kuota Gemini TTS terbatas — melanjutkan Scene ${pos} otomatis via Edge Neural TTS (${emotionMeta.shortLabel})...`,
+                );
+              } else {
+                setBatchAudioStatus(
+                  `Menghasilkan ${effectiveEngineLabel} Scene ${pos} (${emotionMeta.shortLabel})...`,
+                );
+              }
+            },
+          },
+        );
+
+        const humanNote =
+          batchResult.preservedCount > 0
+            ? `, ${batchResult.preservedCount} scene suara sendiri dipertahankan`
+            : "";
+
+        if (batchResult.didFallbackToEdge) {
+          const geminiTotal =
+            batchResult.geminiGeneratedCount + batchResult.geminiCachedCount;
+          const edgeTotal =
+            batchResult.edgeFallbackCount + batchResult.edgeFallbackCachedCount;
+          const edgeVoiceLabel = getNeuralVoiceLabel(batchResult.edgeVoiceUsed);
+          const triggerScene =
+            batchResult.fallbackTriggeredAtScene ??
+            batchResult.edgeFallbackScenes[0] ??
+            1;
+          setAudioFeedback(
+            `Audio natural siap untuk ${draftScenes.length}/${draftScenes.length} scene (${geminiTotal} Gemini AI Voice, ${edgeTotal} Edge Neural TTS${humanNote}). Seluruh narasi sinkron di preview & ikut terekam ke ekspor .webm.`,
+          );
+          setAudioNotice(
+            `Sebagian scene otomatis dilanjutkan dengan Edge Neural TTS (${edgeVoiceLabel}) mulai Scene ${triggerScene} (${edgeTotal}/${draftScenes.length} scene) dengan emosi & arahan suara yang sama karena kuota / rate limit Gemini TTS tercapai.`,
+          );
+        } else {
+          setAudioFeedback(
+            `${effectiveEngineLabel} siap untuk ${draftScenes.length} scene (${batchResult.geminiGeneratedCount} baru, ${batchResult.geminiCachedCount} dari cache sesi${humanNote})${fallbackNote}. Audio otomatis sinkron di preview & terekam ke .webm.`,
+          );
+        }
+        return;
+      }
+
+      if (effectiveEngine === "edge_neural") {
+        const skipSceneNumbers = new Set<number>(
+          Object.keys(humanVoiceMap).map((key) => Number(key)),
+        );
+        const batchResult = await generateBatchSceneNeuralAudio(
+          draftScenes.map((scene) => ({
+            sceneNumber: scene.sceneNumber,
+            sceneId: `scene_${scene.sceneNumber}`,
+            narration: scene.narration,
+            emotion: resolveSceneVoiceEmotion(scene, script.tone),
+            voiceDirection: scene.voiceDirection,
+          })),
+          {
+            projectId: record.projectId,
+            voice: activeNeuralVoice,
+            rate: mediaConfig.ttsRate,
+            skipSceneNumbers,
+            batchDelayMs: NEURAL_TTS_BATCH_DELAY_MS,
+            maxRetries: NEURAL_TTS_RETRY_COUNT,
+            retryDelayMs: NEURAL_TTS_RETRY_DELAY_MS,
+            signal: controller.signal,
+            onProgress: (event) => {
+              const emotionMeta = getVoiceEmotionMeta(
+                event.emotion ?? "conversational",
+              );
+              const pos = `${event.sceneIndex + 1}/${event.totalScenes}`;
+              if (event.stage === "throttle_wait") {
+                setBatchAudioStatus(
+                  `Jeda ringan ${effectiveEngineLabel} (${event.delayMs ?? NEURAL_TTS_BATCH_DELAY_MS} ms) sebelum Scene ${pos}...`,
+                );
+              } else if (event.stage === "retrying") {
+                const reasonLabel =
+                  event.retryReason === "timeout" ? "timeout" : "error server";
+                setBatchAudioStatus(
+                  `Scene ${pos} mengalami ${reasonLabel} — mencoba ulang (${event.attempt ?? 1}/${event.maxRetries ?? NEURAL_TTS_RETRY_COUNT})...`,
+                );
+              } else {
+                setBatchAudioStatus(
+                  `Menghasilkan ${effectiveEngineLabel} Scene ${pos} (${emotionMeta.shortLabel})...`,
+                );
+              }
+            },
+          },
+        );
+
+        const humanNote =
+          batchResult.preservedCount > 0
+            ? `, ${batchResult.preservedCount} scene suara sendiri dipertahankan`
+            : "";
+        const readyTotal =
+          batchResult.generatedCount +
+          batchResult.cachedCount +
+          batchResult.preservedCount;
+
+        if (batchResult.failedCount > 0) {
+          const failedList = batchResult.failedScenes
+            .map((item) => `Scene ${item.sceneNumber}`)
+            .join(", ");
+          const firstReason = batchResult.failedScenes[0]?.error.message;
+          if (readyTotal > 0) {
+            setAudioFeedback(
+              `${effectiveEngineLabel} selesai untuk ${readyTotal}/${draftScenes.length} scene (${batchResult.generatedCount} baru, ${batchResult.cachedCount} dari cache sesi${humanNote})${fallbackNote}. Audio yang berhasil otomatis sinkron di preview & terekam ke .webm.`,
+            );
+          }
+          setAudioError(
+            `${batchResult.failedCount} scene tetap gagal setelah auto-retry (${failedList}${firstReason ? ` — ${firstReason}` : ""}). Scene lain tetap dilanjutkan, dan scene gagal memakai fallback Web Speech API saat preview.`,
+          );
+        } else {
+          setAudioFeedback(
+            `${effectiveEngineLabel} siap untuk ${draftScenes.length} scene (${batchResult.generatedCount} baru, ${batchResult.cachedCount} dari cache sesi${humanNote})${fallbackNote}. Audio otomatis sinkron di preview & terekam ke .webm.`,
+          );
+        }
+        return;
+      }
+
+      const failedScenes: Array<{ sceneNumber: number; message: string }> = [];
+
+      for (let i = 0; i < draftScenes.length; i += 1) {
+        if (controller.signal.aborted) {
+          return;
+        }
+        const scene = draftScenes[i];
+        if (humanVoiceMap[scene.sceneNumber]) {
+          preservedHumanCount += 1;
+          continue;
+        }
+        const sceneEmotion = resolveSceneVoiceEmotion(scene, script.tone);
+        const sceneEmotionMeta = getVoiceEmotionMeta(sceneEmotion);
+        setBatchAudioStatus(
+          `Menghasilkan ${effectiveEngineLabel} Scene ${i + 1}/${draftScenes.length} (${sceneEmotionMeta.shortLabel})...`,
+        );
+
+        try {
+          const result = await generateSceneAudioWithElevenLabs(
+            scene.narration,
+            {
+              projectId: record.projectId,
+              sceneNumber: scene.sceneNumber,
+              voiceId: activeElevenLabsVoice,
+              modelId: activeElevenLabsModel,
+              emotion: sceneEmotion,
+              voiceDirection: scene.voiceDirection,
+              signal: controller.signal,
+            },
+          );
+          if (result.fromCache) {
+            cachedCount += 1;
+          } else {
+            generatedCount += 1;
+          }
+        } catch (sceneError) {
+          if (controller.signal.aborted) {
+            return;
+          }
+          failedScenes.push({
+            sceneNumber: scene.sceneNumber,
+            message:
+              sceneError instanceof Error
+                ? sceneError.message
+                : "Gagal menghasilkan audio scene.",
+          });
+        }
+      }
+
+      const humanNote =
+        preservedHumanCount > 0
+          ? `, ${preservedHumanCount} scene suara sendiri dipertahankan`
+          : "";
+      const readyTotal = generatedCount + cachedCount + preservedHumanCount;
+
+      if (failedScenes.length > 0) {
+        const failedList = failedScenes
+          .map((item) => `Scene ${item.sceneNumber}`)
+          .join(", ");
+        const firstReason = failedScenes[0]?.message;
+        if (readyTotal > 0) {
+          setAudioFeedback(
+            `${effectiveEngineLabel} selesai untuk ${readyTotal}/${draftScenes.length} scene (${generatedCount} baru, ${cachedCount} dari cache sesi${humanNote})${fallbackNote}. Audio yang berhasil otomatis sinkron di preview & terekam ke .webm.`,
+          );
+        }
+        setAudioError(
+          `${failedScenes.length} scene gagal dibuat (${failedList}${firstReason ? ` — ${firstReason}` : ""}). Antrean tetap dilanjutkan hingga selesai, dan scene gagal memakai fallback Web Speech API saat preview.`,
+        );
+      } else {
+        setAudioFeedback(
+          `${effectiveEngineLabel} siap untuk ${draftScenes.length} scene (${generatedCount} baru, ${cachedCount} dari cache sesi${humanNote})${fallbackNote}. Audio otomatis sinkron di preview & terekam ke .webm.`,
+        );
+      }
+    } catch (error) {
+      if (controller.signal.aborted) {
+        return;
+      }
+      setAudioError(
+        error instanceof Error
+          ? `${error.message} Preview tetap dapat diputar memakai fallback Web Speech API.`
+          : "Terjadi kesalahan saat menghasilkan suara — fallback Web Speech API tetap aktif.",
+      );
+    } finally {
+      if (batchAudioAbortRef.current === controller) {
+        batchAudioAbortRef.current = null;
+      }
+      setBatchAudioStatus(null);
+    }
+  };
+
+  const handleUnifyAllScenesToEdge = async () => {
+    setAudioError(null);
+    setAudioFeedback(null);
+    setAudioNotice(null);
+
+    const targetEdgeVoice = recommendedEdgeVoice;
+    const edgeVoiceLabel = getNeuralVoiceLabel(targetEdgeVoice);
+
+    // Pindahkan single source of truth ke Edge Neural dengan gender yang konsisten
+    handleMediaConfigChange({
+      voiceEngine: "edge_neural",
+      neuralVoiceId: targetEdgeVoice,
+    });
+
+    batchAudioAbortRef.current?.abort();
+    const controller = new AbortController();
+    batchAudioAbortRef.current = controller;
+
+    try {
+      const skipSceneNumbers = new Set<number>(
+        Object.keys(humanVoiceMap).map((key) => Number(key)),
+      );
+      const batchResult = await generateBatchSceneNeuralAudio(
+        draftScenes.map((scene) => ({
+          sceneNumber: scene.sceneNumber,
+          sceneId: `scene_${scene.sceneNumber}`,
+          narration: scene.narration,
+          emotion: resolveSceneVoiceEmotion(scene, script.tone),
+          voiceDirection: scene.voiceDirection,
+        })),
+        {
+          projectId: record.projectId,
+          voice: targetEdgeVoice,
+          rate: mediaConfig.ttsRate,
+          skipSceneNumbers,
+          batchDelayMs: NEURAL_TTS_BATCH_DELAY_MS,
+          maxRetries: NEURAL_TTS_RETRY_COUNT,
+          retryDelayMs: NEURAL_TTS_RETRY_DELAY_MS,
+          signal: controller.signal,
+          onProgress: (event) => {
+            const emotionMeta = getVoiceEmotionMeta(
+              event.emotion ?? "conversational",
+            );
+            const pos = `${event.sceneIndex + 1}/${event.totalScenes}`;
+            if (event.stage === "throttle_wait") {
+              setBatchAudioStatus(
+                `Menyamakan ke Edge Neural (${edgeVoiceLabel}) — jeda ringan sebelum Scene ${pos}...`,
+              );
+            } else if (event.stage === "retrying") {
+              setBatchAudioStatus(
+                `Menyamakan ke Edge Neural Scene ${pos} — mencoba ulang (${event.attempt ?? 1}/${event.maxRetries ?? NEURAL_TTS_RETRY_COUNT})...`,
+              );
+            } else {
+              setBatchAudioStatus(
+                `Menyamakan Scene ${pos} ke Edge Neural (${edgeVoiceLabel} · ${emotionMeta.shortLabel})...`,
+              );
+            }
+          },
+        },
+      );
+
+      const humanNote =
+        batchResult.preservedCount > 0
+          ? `, ${batchResult.preservedCount} scene suara sendiri dipertahankan`
+          : "";
+      const readyTotal =
+        batchResult.generatedCount +
+        batchResult.cachedCount +
+        batchResult.preservedCount;
+
+      if (batchResult.failedCount > 0) {
+        const failedList = batchResult.failedScenes
+          .map((item) => `Scene ${item.sceneNumber}`)
+          .join(", ");
+        const firstReason = batchResult.failedScenes[0]?.error.message;
+        if (readyTotal > 0) {
+          setAudioFeedback(
+            `Berhasil menyamakan ${readyTotal}/${draftScenes.length} scene ke Edge Neural (${edgeVoiceLabel}${humanNote}).`,
+          );
+        }
+        setAudioError(
+          `${batchResult.failedCount} scene gagal disamakan ke Edge Neural (${failedList}${firstReason ? ` — ${firstReason}` : ""}).`,
+        );
+      } else {
+        setAudioFeedback(
+          `Seluruh ${draftScenes.length} scene berhasil disamakan ke 1 karakter konsisten: Edge Neural (${edgeVoiceLabel}${humanNote}). Durasi timeline otomatis tersinkronisasi.`,
+        );
+      }
+    } catch (error) {
+      if (controller.signal.aborted) {
+        return;
+      }
+      setAudioError(
+        error instanceof Error
+          ? `Gagal menyamakan seluruh scene ke Edge Neural: ${error.message}`
+          : "Gagal menyamakan seluruh scene ke Edge Neural.",
+      );
+    } finally {
+      if (batchAudioAbortRef.current === controller) {
+        batchAudioAbortRef.current = null;
+      }
+      setBatchAudioStatus(null);
+    }
+  };
+
+  const handleVideoExported = (asset: SessionVideoAsset) => {
+    orchestrator.recordSessionVideoExport(record.projectId, {
+      fileName: asset.fileName,
+      aspectRatio: asset.aspectRatio,
+      durationSeconds: asset.durationSeconds,
+      sizeBytes: asset.sizeBytes,
+      hasAudioTrack: asset.hasAudioTrack,
+    });
+  };
+
+  /**
+   * 1-Klik Produksi Video Konten Otomatis:
+   * 1) Poles Anti-AI (hapus klise otomatis)
+   * 2) Cari B-Roll HD bila API key Pixabay/Pexels aktif (atau gunakan Ilustrasi Animasi Kontekstual)
+   * 3) Generate Voiceover konsisten untuk semua scene + ukur durasi asli audio
+   * 4) Render & Unduh Video .webm lengkap (Studio Mic EQ + 6 Foley SFX + BGM Auto-Ducking + 35mm FX + Kinetic Subtitle)
+   */
+  const handleAutoProduceVideo = async () => {
+    if (autoProduceStatus || Boolean(batchAudioStatus) || Boolean(batchBrollStatus)) {
+      return;
+    }
+    setAudioError(null);
+    setAudioFeedback(null);
+    setAudioNotice(null);
+    setBrollError(null);
+    setSaveError(null);
+
+    try {
+      // Tahap 1: Poles Anti-AI otomatis
+      setAutoProduceStatus("1/4 Memoles naskah Anti-AI & menyusun layout scene...");
+      const polished = polishScenesAntiAi(draftScenes);
+      let workingScenes = polished.scenes;
+      if (polished.totalClichesFixed > 0) {
+        setDraftScenes(workingScenes);
+      }
+
+      // Tahap 2: Cari B-Roll HD otomatis untuk scene yang masih gradien bila provider aktif
+      if (activeBrollProvider) {
+        const orientation = resolveActiveOrientation();
+        const updatedScenes = cloneScenes(workingScenes);
+        for (let i = 0; i < updatedScenes.length; i += 1) {
+          const scene = updatedScenes[i];
+          if (scene.media && scene.media.source !== "gradient") {
+            continue;
+          }
+          setAutoProduceStatus(
+            `2/4 Mencari B-Roll ${activeBrollProviderLabel} Scene ${i + 1}/${updatedScenes.length}...`,
+          );
+          try {
+            const { items } = await searchActiveBrollCandidates(
+              scene,
+              orientation,
+              "auto",
+            );
+            if (items.length > 0) {
+              updatedScenes[i] = { ...scene, media: items[0].visual };
+            }
+          } catch {
+            // Lanjutkan dengan Ilustrasi Animasi Kontekstual bila B-Roll scene ini gagal.
+          }
+        }
+        workingScenes = updatedScenes;
+        setDraftScenes(workingScenes);
+      }
+
+      // Tahap 3: Generate Voiceover konsisten untuk seluruh scene (jika mesin bukan web_speech)
+      const safeRes = resolveSafeVoiceEngine(activeVoiceEngine, {
+        hasGeminiKey: geminiConfigured,
+        hasElevenLabsKey: elevenLabsConfigured,
+      });
+      const skipHuman = new Set<number>(
+        Object.keys(humanVoiceMap).map((k) => Number(k)),
+      );
+      let effectiveVoiceEngine = safeRes.engine;
+      let effectiveNeuralVoice = activeNeuralVoice;
+
+      if (effectiveVoiceEngine === "gemini_tts") {
+        const fallbackEdgeVoice = mapGeminiVoiceToNeuralVoice(
+          activeGeminiVoice,
+          activeNeuralVoice,
+        );
+        const batchRes = await generateBatchSceneAudioWithGeminiFallback(
+          workingScenes.map((s) => ({
+            sceneNumber: s.sceneNumber,
+            narration: s.narration,
+            emotion: resolveSceneVoiceEmotion(s, script.tone),
+            voiceDirection: s.voiceDirection,
+          })),
+          {
+            projectId: record.projectId,
+            voiceName: activeGeminiVoice,
+            tone: script.tone,
+            edgeVoice: fallbackEdgeVoice,
+            edgeRate: mediaConfig.ttsRate,
+            skipSceneNumbers: skipHuman,
+            batchDelayMs: GEMINI_TTS_BATCH_DELAY_MS,
+            rateLimitRetries: GEMINI_TTS_RATE_LIMIT_RETRIES,
+            rateLimitBackoffMs: GEMINI_TTS_RATE_LIMIT_BACKOFF_MS,
+            onProgress: (ev) => {
+              setAutoProduceStatus(
+                `3/4 Menghasilkan suara Scene ${ev.sceneIndex + 1}/${ev.totalScenes}...`,
+              );
+            },
+          },
+        );
+        if (batchRes.didFallbackToEdge) {
+          effectiveVoiceEngine = "edge_neural";
+          effectiveNeuralVoice = batchRes.edgeVoiceUsed;
+          handleMediaConfigChange({
+            voiceEngine: "edge_neural",
+            neuralVoiceId: effectiveNeuralVoice,
+          });
+          await generateBatchSceneNeuralAudio(
+            workingScenes.map((s) => ({
+              sceneNumber: s.sceneNumber,
+              sceneId: `scene_${s.sceneNumber}`,
+              narration: s.narration,
+              emotion: resolveSceneVoiceEmotion(s, script.tone),
+              voiceDirection: s.voiceDirection,
+            })),
+            {
+              projectId: record.projectId,
+              voice: effectiveNeuralVoice,
+              rate: mediaConfig.ttsRate,
+              skipSceneNumbers: skipHuman,
+              onProgress: (ev) => {
+                setAutoProduceStatus(
+                  `3/4 Menyamakan suara konsisten Scene ${ev.sceneIndex + 1}/${ev.totalScenes}...`,
+                );
+              },
+            },
+          );
+        }
+      } else if (effectiveVoiceEngine === "edge_neural") {
+        await generateBatchSceneNeuralAudio(
+          workingScenes.map((s) => ({
+            sceneNumber: s.sceneNumber,
+            sceneId: `scene_${s.sceneNumber}`,
+            narration: s.narration,
+            emotion: resolveSceneVoiceEmotion(s, script.tone),
+            voiceDirection: s.voiceDirection,
+          })),
+          {
+            projectId: record.projectId,
+            voice: effectiveNeuralVoice,
+            rate: mediaConfig.ttsRate,
+            skipSceneNumbers: skipHuman,
+            onProgress: (ev) => {
+              setAutoProduceStatus(
+                `3/4 Menghasilkan Edge Neural Scene ${ev.sceneIndex + 1}/${ev.totalScenes}...`,
+              );
+            },
+          },
+        );
+      } else if (effectiveVoiceEngine === "elevenlabs") {
+        for (let i = 0; i < workingScenes.length; i += 1) {
+          const s = workingScenes[i];
+          if (skipHuman.has(s.sceneNumber)) continue;
+          setAutoProduceStatus(
+            `3/4 Menghasilkan ElevenLabs Scene ${i + 1}/${workingScenes.length}...`,
+          );
+          await generateSceneAudioWithElevenLabs(s.narration, {
+            projectId: record.projectId,
+            sceneNumber: s.sceneNumber,
+            voiceId: activeElevenLabsVoice,
+            modelId: activeElevenLabsModel,
+            emotion: resolveSceneVoiceEmotion(s, script.tone),
+            voiceDirection: s.voiceDirection,
+          });
+        }
+      }
+
+      // Kumpulkan peta audio terbaru pasca-generate
+      const freshResolution = resolveProjectSceneAudioMap({
+        scenes: workingScenes,
+        activeVoiceEngine: effectiveVoiceEngine,
+        activeGeminiVoice,
+        activeNeuralVoice: effectiveNeuralVoice,
+        activeElevenLabsVoice,
+        activeElevenLabsModel,
+        hasGeminiKey: geminiConfigured,
+        hasElevenLabsKey: elevenLabsConfigured,
+        humanVoiceMap: humanVoiceAudioStore.getProjectAudioMap(record.projectId),
+        geminiAudioMap: geminiTtsAudioCacheStore.getProjectAudioMap(
+          record.projectId,
+        ),
+        neuralAudioMap: neuralAudioCacheStore.getProjectAudioMap(record.projectId),
+        elevenLabsAudioMap: sceneAudioCacheStore.getProjectAudioMap(
+          record.projectId,
+        ),
+      });
+
+      const sceneAudioBlobs: Record<number, Blob> = {};
+      const sceneAudioRates: Record<number, number> = {};
+      const sceneAudioPlaybackRates: Record<number, number> = {};
+      const sceneAudioDurations: Record<number, number> = {};
+      for (const s of workingScenes) {
+        const asset = freshResolution.sceneAudioMap[s.sceneNumber];
+        if (asset) {
+          sceneAudioBlobs[s.sceneNumber] = asset.blob;
+          sceneAudioRates[s.sceneNumber] = asset.bakedRate;
+          if (asset.preserveNaturalRate) {
+            sceneAudioPlaybackRates[s.sceneNumber] = 1.0;
+          }
+          if (asset.durationSeconds && asset.durationSeconds > 0) {
+            sceneAudioDurations[s.sceneNumber] = asset.durationSeconds;
+          }
+        }
+      }
+
+      // Tahap 4: Render & Unduh Video .webm Otomatis
+      if (!isBrowserWebmExportSupported()) {
+        setAudioFeedback(
+          "Audio, ilustrasi, dan naskah siap! Browser ini tidak mendukung MediaRecorder .webm, gunakan Preview untuk memutar.",
+        );
+        return;
+      }
+
+      setAutoProduceStatus("4/4 Merender video .webm + Audio Studio Pro...");
+      const result = await renderStoryboardToWebm({
+        scenes: workingScenes,
+        aspectRatio: mediaConfig.aspectRatio,
+        showSubtitles: mediaConfig.showSubtitles,
+        topic: script.topic,
+        animationPlan,
+        tone: script.tone,
+        sceneAudioBlobs,
+        sceneAudioRates,
+        sceneAudioPlaybackRates,
+        sceneAudioDurations,
+        cinematic: mediaConfig.cinematic,
+        ttsRate: mediaConfig.ttsRate,
+        onProgress: (prog) => {
+          setAutoProduceStatus(`4/4 ${prog.label} (${prog.percent}%)`);
+        },
+      });
+
+      const slug = buildExportSlug(script.topic, record.projectId);
+      const ratioTag = mediaConfig.aspectRatio === "9:16" ? "9x16" : "16x9";
+      const fileName = `${slug}-${ratioTag}.webm`;
+      const savedAsset = sessionVideoStore.addVideo({
+        projectId: record.projectId,
+        topic: script.topic,
+        fileName,
+        blob: result.blob,
+        mimeType: result.mimeType,
+        aspectRatio: mediaConfig.aspectRatio,
+        durationSeconds: result.durationSeconds,
+        sceneCount: workingScenes.length,
+        hasAudioTrack: result.hasAudioTrack,
+      });
+      handleVideoExported(savedAsset);
+      if (savedAsset.objectUrl) {
+        triggerUrlDownload(savedAsset.objectUrl, savedAsset.fileName);
+      }
+      setAudioFeedback(
+        `Produksi Otomatis selesai! "${savedAsset.fileName}" (${formatTimecode(result.durationSeconds)}) telah diunduh & tersimpan di Aset Saya.`,
+      );
+    } catch (error) {
+      setAudioError(
+        error instanceof Error
+          ? `Produksi otomatis terhenti: ${error.message}`
+          : "Terjadi kendala saat menjalankan produksi video otomatis.",
+      );
+    } finally {
+      setAutoProduceStatus(null);
+    }
+  };
+
+  const youtubeAutoTimestamps = sceneRanges
+    .map((range, idx) => {
+      const s = draftScenes[idx];
+      return `${formatTimecode(range.startSecond)} ${s?.label ?? `Scene ${idx + 1}`}`;
+    })
+    .join("\n");
+
+  const publishingHashtags = (() => {
+    const tokens = script.topic
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}\s]/gu, " ")
+      .split(/\s+/)
+      .filter((w) => w.length >= 4)
+      .slice(0, 4)
+      .map((w) => `#${w}`);
+    return Array.from(
+      new Set([...tokens, "#albetaistudio", "#edukasi", "#kontenviral"]),
+    ).join(" ");
+  })();
+
+  const handleCopyKitText = async (field: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedKitField(field);
+      setTimeout(() => {
+        setCopiedKitField((prev) => (prev === field ? null : prev));
+      }, 2000);
+    } catch {
+      // Abaikan bila clipboard diblokir.
+    }
+  };
+
+  const currentCandidates = currentScene
+    ? (brollCandidatesByScene[currentScene.sceneNumber] ?? [])
+    : [];
 
   return (
     <div className="space-y-5">
@@ -341,8 +2404,49 @@ function StoryboardEditorWorkspace({
                     : "border-amber-400/30 bg-amber-400/10 text-amber-200"
                 }`}
               >
-                {script.approved ? "Naskah Disetujui CEO" : "Draf · Menunggu Persetujuan"}
+                {script.approved
+                  ? "Naskah Disetujui CEO"
+                  : "Draf · Menunggu Persetujuan"}
               </span>
+              <span className="rounded border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[10px] text-slate-300">
+                Visual: {brollAssignedCount}/{draftScenes.length} B-Roll
+              </span>
+              <span
+                className={`rounded border px-2 py-0.5 text-[10px] ${
+                  readyAudioCount > 0
+                    ? "border-emerald-400/30 bg-emerald-500/15 text-emerald-200"
+                    : "border-white/10 bg-white/[0.04] text-slate-300"
+                }`}
+              >
+                Audio: {readyAudioCount}/{draftScenes.length}
+                {humanVoiceCount > 0 ? ` (${humanVoiceCount} Suara Sendiri)` : ""}
+              </span>
+              <span
+                title={
+                  humanFeelReport.suggestions.length > 0
+                    ? `Saran: ${humanFeelReport.suggestions.join(" · ")}`
+                    : `Kekuatan: ${humanFeelReport.strengths.join(" · ")}`
+                }
+                className={`rounded border px-2 py-0.5 text-[10px] font-semibold ${
+                  humanFeelReport.score >= 85
+                    ? "border-emerald-400/35 bg-emerald-500/15 text-emerald-200"
+                    : humanFeelReport.score >= 70
+                      ? "border-cyan-400/35 bg-cyan-500/15 text-cyan-200"
+                      : "border-amber-400/35 bg-amber-500/15 text-amber-200"
+                }`}
+              >
+                Human-Feel: {humanFeelReport.score}/100 ({humanFeelReport.grade})
+              </span>
+              {humanFeelReport.clicheCount > 0 && (
+                <button
+                  type="button"
+                  onClick={handlePolishAntiAi}
+                  className="inline-flex items-center gap-1 rounded border border-amber-400/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-100 transition-colors hover:bg-amber-500/25"
+                >
+                  <Sparkles size={10} aria-hidden="true" />
+                  Poles Anti-AI ({humanFeelReport.clicheCount} Klise)
+                </button>
+              )}
               {isDirty && (
                 <span className="rounded border border-amber-400/35 bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-200">
                   Perubahan belum disimpan
@@ -360,6 +2464,101 @@ function StoryboardEditorWorkspace({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void handleAutoProduceVideo()}
+              disabled={
+                Boolean(autoProduceStatus) ||
+                Boolean(batchAudioStatus) ||
+                Boolean(batchBrollStatus) ||
+                generatingAudioScene !== null
+              }
+              title="Jalankan Poles Anti-AI, B-Roll/Ilustrasi, Voiceover Konsisten, dan Render .webm Otomatis dalam 1 klik"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-amber-400 via-violet-400 to-cyan-400 px-3.5 py-2 text-xs font-bold text-slate-950 transition-opacity hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-45"
+            >
+              {autoProduceStatus ? (
+                <Loader2
+                  size={13}
+                  aria-hidden="true"
+                  className={reducedMotion ? "" : "animate-spin"}
+                />
+              ) : (
+                <Zap size={13} aria-hidden="true" />
+              )}
+              Hasilkan Video Otomatis (.webm)
+            </button>
+            <button
+              type="button"
+              onClick={() => setTeleprompterOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/35 bg-amber-500/15 px-3 py-2 text-xs font-medium text-amber-100 transition-colors hover:bg-amber-500/25"
+            >
+              <Mic size={13} aria-hidden="true" />
+              Teleprompter
+            </button>
+            {onOpenThumbnailLab && (
+              <button
+                type="button"
+                onClick={onOpenThumbnailLab}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-fuchsia-400/35 bg-fuchsia-500/15 px-3 py-2 text-xs font-medium text-fuchsia-100 transition-colors hover:bg-fuchsia-500/25"
+              >
+                <ImageIcon size={13} aria-hidden="true" />
+                Thumbnail Lab
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => void handleGenerateVoiceAllScenes()}
+              disabled={
+                Boolean(batchAudioStatus) ||
+                generatingAudioScene !== null ||
+                activeVoiceEngine === "web_speech"
+              }
+              title={`Generate suara narasi ${activeEngineLabel} untuk seluruh scene (scene dengan rekaman/upload suara sendiri dipertahankan)`}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-400/35 bg-emerald-500/15 px-3 py-2 text-xs font-medium text-emerald-100 transition-colors hover:bg-emerald-500/25 disabled:cursor-not-allowed disabled:opacity-45"
+            >
+              {batchAudioStatus ? (
+                <Loader2
+                  size={13}
+                  aria-hidden="true"
+                  className={reducedMotion ? "" : "animate-spin"}
+                />
+              ) : (
+                <Mic size={13} aria-hidden="true" />
+              )}
+              Generate {activeEngineLabel} (Semua Scene)
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleSearchBrollAllScenes()}
+              disabled={Boolean(batchBrollStatus) || brollLoadingScene !== null}
+              title={
+                brollConfigured
+                  ? `Cari B-Roll HD ${activeBrollProviderLabel} otomatis untuk seluruh scene`
+                  : "Isi Pixabay atau Pexels API Key di Pengaturan/header untuk pencarian otomatis"
+              }
+              className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-400/35 bg-cyan-500/15 px-3 py-2 text-xs font-medium text-cyan-100 transition-colors hover:bg-cyan-500/25 disabled:cursor-not-allowed disabled:opacity-45"
+            >
+              {batchBrollStatus ? (
+                <Loader2
+                  size={13}
+                  aria-hidden="true"
+                  className={reducedMotion ? "" : "animate-spin"}
+                />
+              ) : (
+                <Wand2 size={13} aria-hidden="true" />
+              )}
+              Cari B-Roll Semua Scene
+            </button>
+            {animatorTask && (
+              <button
+                type="button"
+                onClick={() => onOpenRoleDrawer("animator", animatorTask.id)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-fuchsia-400/35 bg-fuchsia-500/10 px-3 py-2 text-xs font-medium text-fuchsia-100 transition-colors hover:bg-fuchsia-500/20"
+              >
+                <Wand2 size={13} aria-hidden="true" className="text-cyan-300" />
+                Detail Animator AI
+              </button>
+            )}
             {scriptwriterTask && (
               <button
                 type="button"
@@ -407,11 +2606,26 @@ function StoryboardEditorWorkspace({
           <div className="flex flex-wrap items-center gap-3">
             <span className="inline-flex items-center gap-1.5 text-slate-300">
               <Clock3 size={13} className="text-cyan-300" aria-hidden="true" />
-              Total Durasi Storyboard:{" "}
+              {syncedAudioSceneCount > 0
+                ? "Durasi Timeline (Sinkron Audio):"
+                : "Total Durasi Storyboard:"}{" "}
               <strong className="font-mono text-white">
-                {formatDurationDetailed(totalDraftDuration)}
+                {syncedAudioSceneCount > 0
+                  ? `${formatTimecode(totalEffectiveDuration)} (${formatSceneDurationSeconds(totalEffectiveDuration)})`
+                  : formatDurationDetailed(totalDraftDuration)}
               </strong>
             </span>
+            {syncedAudioSceneCount > 0 && (
+              <>
+                <span className="text-slate-600">|</span>
+                <span className="text-slate-400">
+                  Draf Naskah:{" "}
+                  <strong className="font-mono text-slate-200">
+                    {formatDurationDetailed(totalDraftDuration)}
+                  </strong>
+                </span>
+              </>
+            )}
             <span className="text-slate-600">|</span>
             <span className="text-slate-400">
               Target Brief:{" "}
@@ -427,7 +2641,8 @@ function StoryboardEditorWorkspace({
             ) : (
               <span className="inline-flex items-center gap-1 rounded-full border border-amber-400/35 bg-amber-400/10 px-2 py-0.5 text-[10px] font-medium text-amber-200">
                 <AlertCircle size={11} aria-hidden="true" />
-                Selisih {durationDiff > 0 ? `+${durationDiff}d` : `${durationDiff}d`} dari target brief
+                Selisih {durationDiff > 0 ? `+${durationDiff}d` : `${durationDiff}d`}{" "}
+                dari target brief
               </span>
             )}
           </div>
@@ -439,10 +2654,250 @@ function StoryboardEditorWorkspace({
               className="inline-flex items-center gap-1.5 rounded-md border border-cyan-400/30 bg-cyan-500/10 px-2.5 py-1 text-[11px] font-medium text-cyan-100 transition-colors hover:bg-cyan-500/20"
             >
               <SlidersHorizontal size={12} aria-hidden="true" />
-              Sesuaikan Proporsional ke {formatDurationDetailed(script.durationSeconds)}
+              Sesuaikan Proporsional ke{" "}
+              {formatDurationDetailed(script.durationSeconds)}
             </button>
           )}
         </div>
+
+        {/* Bar Pemilih Mesin Suara Utama (Voice Engine Selector) */}
+        <div className="mt-3 flex flex-wrap items-center gap-3 rounded-lg border border-violet-400/20 bg-[#080d18] px-3.5 py-2.5 text-xs">
+          <div className="flex items-center gap-2">
+            <Volume2 size={14} className="text-violet-300" aria-hidden="true" />
+            <label
+              htmlFor="editor-voice-engine-select"
+              className="text-[11px] font-semibold text-slate-200"
+            >
+              Mesin Suara Utama:
+            </label>
+          </div>
+          <select
+            id="editor-voice-engine-select"
+            value={activeVoiceEngine}
+            onChange={(event) =>
+              handleMediaConfigChange({
+                voiceEngine: event.target.value as VoiceEngineId,
+              })
+            }
+            className="min-w-[240px] flex-1 rounded-md border border-white/[0.12] bg-[#0c1220] px-2.5 py-1.5 text-[11px] font-medium text-white focus:border-violet-400/60 focus:outline-none sm:flex-initial"
+          >
+            {VOICE_ENGINE_OPTIONS.map((opt) => (
+              <option key={opt.id} value={opt.id}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+
+          {activeVoiceEngine === "gemini_tts" && (
+            <select
+              aria-label="Pilih karakter suara Gemini AI"
+              value={activeGeminiVoice}
+              onChange={(event) =>
+                handleMediaConfigChange({
+                  geminiVoiceName: event.target.value as GeminiTtsVoiceName,
+                })
+              }
+              className="rounded-md border border-violet-400/30 bg-[#0c1220] px-2.5 py-1.5 text-[11px] text-violet-100 focus:border-violet-400/60 focus:outline-none"
+            >
+              {GEMINI_TTS_VOICE_PRESETS.map((preset) => (
+                <option key={preset.voiceName} value={preset.voiceName}>
+                  {preset.label}
+                </option>
+              ))}
+            </select>
+          )}
+
+          {activeVoiceEngine === "edge_neural" && (
+            <select
+              aria-label="Pilih suara Edge Neural TTS"
+              value={activeNeuralVoice}
+              onChange={(event) =>
+                handleMediaConfigChange({
+                  neuralVoiceId: event.target.value as NeuralVoiceId,
+                })
+              }
+              className="rounded-md border border-emerald-400/30 bg-[#0c1220] px-2.5 py-1.5 text-[11px] text-emerald-100 focus:border-emerald-400/60 focus:outline-none"
+            >
+              {NEURAL_VOICE_PRESETS.map((preset) => (
+                <option key={preset.voiceId} value={preset.voiceId}>
+                  {preset.label}
+                </option>
+              ))}
+            </select>
+          )}
+
+          {activeVoiceEngine === "elevenlabs" && (
+            <select
+              aria-label="Pilih suara ElevenLabs"
+              value={activeElevenLabsVoice}
+              onChange={(event) =>
+                handleMediaConfigChange({
+                  elevenLabsVoiceId: event.target.value,
+                })
+              }
+              className="rounded-md border border-cyan-400/30 bg-[#0c1220] px-2.5 py-1.5 text-[11px] text-cyan-100 focus:border-cyan-400/60 focus:outline-none"
+            >
+              {ELEVENLABS_VOICE_PRESETS.map((preset) => (
+                <option key={preset.voiceId} value={preset.voiceId}>
+                  {preset.label}
+                </option>
+              ))}
+            </select>
+          )}
+
+          {((activeVoiceEngine === "gemini_tts" && !geminiConfigured) ||
+            (activeVoiceEngine === "elevenlabs" && !elevenLabsConfigured)) &&
+            onOpenSettings && (
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                className="ml-auto rounded-md border border-amber-400/35 bg-amber-500/15 px-2.5 py-1 text-[11px] font-semibold text-amber-100 transition-colors hover:bg-amber-500/25"
+              >
+                Atur API Key di Pengaturan
+              </button>
+            )}
+        </div>
+
+        {autoProduceStatus && (
+          <p
+            role="status"
+            className="mt-3 flex items-center gap-2 rounded-lg border border-amber-400/40 bg-amber-500/15 px-3 py-2 text-xs font-medium text-amber-100"
+          >
+            <Loader2
+              size={14}
+              aria-hidden="true"
+              className={reducedMotion ? "" : "animate-spin"}
+            />
+            {autoProduceStatus}
+          </p>
+        )}
+
+        {batchBrollStatus && (
+          <p
+            role="status"
+            className="mt-3 flex items-center gap-2 rounded-lg border border-cyan-400/30 bg-cyan-500/10 px-3 py-2 text-xs text-cyan-100"
+          >
+            <Loader2
+              size={14}
+              aria-hidden="true"
+              className={reducedMotion ? "" : "animate-spin"}
+            />
+            {batchBrollStatus}
+          </p>
+        )}
+
+        {brollFeedback && !batchBrollStatus && (
+          <p
+            role="status"
+            className="mt-3 flex items-center gap-1.5 rounded-lg border border-cyan-400/30 bg-cyan-500/10 px-3 py-2 text-xs text-cyan-100"
+          >
+            <CheckCircle2 size={14} aria-hidden="true" />
+            {brollFeedback}
+          </p>
+        )}
+
+        {brollError && (
+          <div
+            role="alert"
+            className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-400/35 bg-amber-500/10 px-3 py-2 text-xs text-amber-100"
+          >
+            <span className="flex items-center gap-1.5">
+              <AlertCircle size={14} className="shrink-0" aria-hidden="true" />
+              {brollError}
+            </span>
+            {!brollConfigured && onOpenSettings && (
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                className="rounded-md border border-amber-300/40 bg-amber-400/15 px-2.5 py-1 text-[11px] font-semibold text-amber-100 hover:bg-amber-400/25"
+              >
+                Buka Pengaturan B-Roll
+              </button>
+            )}
+          </div>
+        )}
+
+        {batchAudioStatus && (
+          <p
+            role="status"
+            className="mt-3 flex items-center gap-2 rounded-lg border border-emerald-400/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-100"
+          >
+            <Loader2
+              size={14}
+              aria-hidden="true"
+              className={reducedMotion ? "" : "animate-spin"}
+            />
+            {batchAudioStatus}
+          </p>
+        )}
+
+        {audioFeedback && !batchAudioStatus && (
+          <p
+            role="status"
+            className="mt-3 flex items-center gap-1.5 rounded-lg border border-emerald-400/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-100"
+          >
+            <CheckCircle2 size={14} aria-hidden="true" />
+            {audioFeedback}
+          </p>
+        )}
+
+        {(hasMixedGeminiFallback ||
+          (activeVoiceEngine === "gemini_tts" && hasPartialAudioCoverage)) &&
+          !batchAudioStatus && (
+            <div
+              role="status"
+              className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-400/35 bg-amber-500/10 px-3 py-2 text-xs text-amber-100"
+            >
+              <span className="flex items-center gap-1.5">
+                <AlertCircle size={14} className="shrink-0 text-amber-300" aria-hidden="true" />
+                <span>
+                  {hasMixedGeminiFallback
+                    ? "Kuota Gemini TTS terbatas pada sebagian scene — klik untuk menyamakan seluruh scene ke 1 suara konsisten."
+                    : `Baru ${readyAudioCount}/${draftScenes.length} scene memiliki audio ${activeEngineLabel}. Samakan semua scene ke Edge Neural agar karakter suara konsisten penuh.`}
+                </span>
+              </span>
+              <button
+                type="button"
+                onClick={() => void handleUnifyAllScenesToEdge()}
+                disabled={Boolean(batchAudioStatus) || generatingAudioScene !== null}
+                className="shrink-0 inline-flex items-center gap-1.5 rounded-md border border-emerald-400/40 bg-emerald-500/20 px-2.5 py-1 text-[11px] font-semibold text-emerald-100 transition-colors hover:bg-emerald-500/30 disabled:opacity-45"
+              >
+                <Sparkles size={12} aria-hidden="true" />
+                Samakan Semua Scene ke Edge Neural ({getNeuralVoiceLabel(recommendedEdgeVoice)})
+              </button>
+            </div>
+          )}
+
+        {audioNotice && !batchAudioStatus && (
+          <div
+            role="status"
+            className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-cyan-400/30 bg-cyan-500/10 px-3 py-2 text-xs text-cyan-100"
+          >
+            <span className="flex items-center gap-1.5">
+              <Sparkles size={14} className="shrink-0 text-cyan-300" aria-hidden="true" />
+              <span>{audioNotice}</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setAudioNotice(null)}
+              className="shrink-0 rounded border border-cyan-400/30 bg-cyan-400/10 px-2 py-0.5 text-[10px] font-medium text-cyan-100 transition-colors hover:bg-cyan-400/20"
+            >
+              Tutup
+            </button>
+          </div>
+        )}
+
+        {audioError && (
+          <div
+            role="alert"
+            className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-400/35 bg-amber-500/10 px-3 py-2 text-xs text-amber-100"
+          >
+            <span className="flex items-center gap-1.5">
+              <AlertCircle size={14} className="shrink-0" aria-hidden="true" />
+              {audioError}
+            </span>
+          </div>
+        )}
 
         {saveMessage && (
           <p
@@ -465,74 +2920,51 @@ function StoryboardEditorWorkspace({
         )}
       </section>
 
-      {/* Pilihan 3 Alternatif Hook */}
-      <section className="rounded-xl border border-white/[0.07] bg-[#0c1220] p-4">
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <Sparkles size={14} className="text-violet-300" aria-hidden="true" />
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-200">
-              3 Alternatif Hook Pembuka
-            </h3>
-          </div>
-          <p className="text-[11px] text-slate-500">
-            Pilih hook aktif atau terapkan langsung ke narasi Scene 1.
-          </p>
-        </div>
-        <div className="grid gap-2.5 md:grid-cols-3">
-          {script.hooks.map((hook, index) => {
-            const isSelected = hook.id === selectedHookId;
-            return (
-              <div
-                key={hook.id}
-                className={`flex flex-col justify-between rounded-lg border p-3 transition-colors ${
-                  isSelected
-                    ? "border-violet-400/50 bg-violet-500/10"
-                    : "border-white/[0.07] bg-[#080d18]"
-                }`}
-              >
-                <div>
-                  <div className="flex items-center justify-between gap-2 text-[10px]">
-                    <span className="font-semibold text-violet-200">
-                      #{index + 1} · {hook.angle}
-                    </span>
-                    <span className="font-mono text-slate-400">
-                      {hook.estimatedSeconds}d
-                    </span>
-                  </div>
-                  <p className="mt-1.5 text-xs leading-relaxed text-slate-200">
-                    {hook.text}
-                  </p>
-                </div>
-                <div className="mt-3 flex flex-wrap gap-1.5 pt-2 border-t border-white/[0.05]">
-                  <button
-                    type="button"
-                    onClick={() => handleSelectHook(hook.id, false)}
-                    className={`rounded-md border px-2 py-1 text-[10px] font-medium transition-colors ${
-                      isSelected
-                        ? "border-violet-400/40 bg-violet-500/25 text-violet-100"
-                        : "border-white/10 bg-white/[0.03] text-slate-300 hover:bg-white/[0.08]"
-                    }`}
-                  >
-                    {isSelected ? "Hook Aktif" : "Pilih Hook"}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      handleSelectHook(hook.id, true);
-                      setActiveSceneIndex(0);
-                    }}
-                    className="rounded-md border border-cyan-400/30 bg-cyan-500/10 px-2 py-1 text-[10px] font-medium text-cyan-200 transition-colors hover:bg-cyan-500/20"
-                  >
-                    Terapkan ke Scene 1
-                  </button>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      </section>
+      {/* Input tersembunyi untuk Upload Audio (.mp3/.wav) per Scene */}
+      <input
+        ref={audioUploadInputRef}
+        type="file"
+        accept=".mp3,.wav,audio/mpeg,audio/wav,audio/x-wav,audio/*"
+        onChange={handleAudioFileUpload}
+        className="hidden"
+        aria-label="Unggah berkas audio mp3 atau wav untuk scene"
+      />
 
-      {/* Split Workspace: Daftar Scene Storyboard + Form Editor & Visual Preview */}
+      {/* Interactive Video Preview Player & Ekspor Video Browser */}
+      <VideoPreviewPlayer
+        projectId={record.projectId}
+        topic={script.topic}
+        scenes={draftScenes}
+        animationPlan={animationPlan}
+        tone={script.tone}
+        activeSceneIndex={safeIndex}
+        onActiveSceneIndexChange={setActiveSceneIndex}
+        mediaConfig={mediaConfig}
+        onMediaConfigChange={handleMediaConfigChange}
+        sceneAudioMap={sceneAudioMap}
+        onAudioDurationMeasured={handleAudioDurationMeasured}
+        hasMixedGeminiFallback={hasMixedGeminiFallback}
+        hasPartialAudioCoverage={hasPartialAudioCoverage}
+        staleCharacterAudioCount={staleCharacterAudioCount}
+        recommendedEdgeVoice={recommendedEdgeVoice}
+        isBatchGeneratingAudio={Boolean(batchAudioStatus)}
+        onUnifyAllScenesToEdge={() => void handleUnifyAllScenesToEdge()}
+        geminiConfigured={geminiConfigured}
+        elevenLabsConfigured={elevenLabsConfigured}
+        generatingAudioScene={generatingAudioScene}
+        onGenerateSceneAudio={(idx) =>
+          void handleGenerateVoiceForScene(
+            idx,
+            Boolean(sceneAudioMap[draftScenes[idx]?.sceneNumber ?? -1]),
+          )
+        }
+        onOpenSettings={onOpenSettings}
+        reducedMotion={reducedMotion}
+        onVideoExported={handleVideoExported}
+        onOpenAssets={onOpenAssets}
+      />
+
+      {/* Split Workspace: Daftar Scene Storyboard + Media B-Roll & Form Editor */}
       <div className="grid items-start gap-5 xl:grid-cols-[360px_minmax(0,1fr)]">
         {/* Kiri: Daftar Scene Storyboard */}
         <section
@@ -545,103 +2977,368 @@ function StoryboardEditorWorkspace({
                 Daftar Scene ({draftScenes.length})
               </h3>
               <p className="mt-0.5 text-[11px] text-slate-400">
-                Klik scene untuk menyunting &amp; melihat preview frame
+                Klik scene untuk menyunting naskah, B-Roll &amp; suara
               </p>
             </div>
             <span className="font-mono text-[11px] text-cyan-200">
-              {formatTimecode(totalDraftDuration)}
+              {formatTimecode(
+                syncedAudioSceneCount > 0
+                  ? totalEffectiveDuration
+                  : totalDraftDuration,
+              )}
             </span>
           </div>
 
-          {/* Mini Proporsi Timeline */}
-          <div className="border-b border-white/[0.05] px-4 py-2.5">
-            <div className="flex h-2.5 w-full gap-0.5 overflow-hidden rounded-full bg-[#080d18]">
-              {draftScenes.map((scene, idx) => {
-                const widthPct =
-                  totalDraftDuration > 0
-                    ? Math.max(4, (scene.durationSeconds / totalDraftDuration) * 100)
-                    : 100 / draftScenes.length;
-                const selected = idx === safeIndex;
-                return (
-                  <button
-                    key={scene.sceneNumber}
-                    type="button"
-                    onClick={() => setActiveSceneIndex(idx)}
-                    title={`Scene ${scene.sceneNumber}: ${scene.label} (${scene.durationSeconds}d)`}
-                    aria-label={`Pilih Scene ${scene.sceneNumber}: ${scene.label}`}
-                    style={{ width: `${widthPct}%` }}
-                    className={`h-full transition-colors ${
-                      selected
-                        ? "bg-violet-400"
-                        : idx % 2 === 0
-                          ? "bg-cyan-500/45 hover:bg-cyan-400/70"
-                          : "bg-slate-600/60 hover:bg-slate-500"
-                    }`}
-                  />
-                );
-              })}
-            </div>
-          </div>
-
-          <ol className="office-scrollbar max-h-[560px] space-y-2 overflow-y-auto p-3">
+          <ol className="office-scrollbar max-h-[620px] space-y-2 overflow-y-auto p-3">
             {draftScenes.map((scene, idx) => {
               const selected = idx === safeIndex;
               const range = sceneRanges[idx];
+              const mediaBadge = describeSceneMediaBadge(scene.media);
+              const isSceneSpeaking = speakingSceneNumber === scene.sceneNumber;
+              const isSceneRecording =
+                recordingSceneNumber === scene.sceneNumber;
+              const sceneAudio = sceneAudioMap[scene.sceneNumber];
+              const hasSceneAudio = Boolean(sceneAudio);
+              const hasHumanAudio = Boolean(humanVoiceMap[scene.sceneNumber]);
+              const autoEmotion = detectSceneVoiceEmotion(scene, script.tone);
+              const autoEmotionMeta = getVoiceEmotionMeta(autoEmotion);
+              const activeEmotion = resolveSceneVoiceEmotion(
+                scene,
+                script.tone,
+              );
+              const activeEmotionMeta = getVoiceEmotionMeta(activeEmotion);
+              const isManualEmotion = Boolean(scene.voiceEmotion);
+              const resolvedAnim = resolveSceneAnimation(
+                scene,
+                idx,
+                draftScenes.length,
+                { animationPlan, tone: script.tone, format: script.format },
+              );
+              const isManualAnim = Boolean(
+                scene.animation && Object.keys(scene.animation).length > 0,
+              );
+
               return (
                 <li key={scene.sceneNumber}>
-                  <button
-                    type="button"
-                    onClick={() => setActiveSceneIndex(idx)}
-                    aria-current={selected ? "step" : undefined}
-                    className={`w-full rounded-lg border px-3 py-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/70 ${
+                  <div
+                    className={`rounded-lg border transition-colors ${
                       selected
                         ? "border-violet-400/55 bg-violet-500/15"
                         : "border-white/[0.06] bg-[#080d18] hover:border-white/15 hover:bg-white/[0.03]"
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="truncate text-xs font-semibold text-white">
-                        {scene.sceneNumber}. {scene.label || "(Tanpa judul)"}
-                      </span>
-                      <span className="shrink-0 rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-[10px] text-cyan-200">
-                        {scene.durationSeconds}d
-                      </span>
+                    <button
+                      type="button"
+                      onClick={() => setActiveSceneIndex(idx)}
+                      aria-current={selected ? "step" : undefined}
+                      className="w-full px-3 pt-2.5 pb-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/70"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="truncate text-xs font-semibold text-white">
+                          {scene.sceneNumber}. {scene.label || "(Tanpa judul)"}
+                        </span>
+                        <span
+                          title={
+                            range?.isAudioSynced
+                              ? `Durasi sinkron audio: ${formatSceneDurationSeconds(range.durationSeconds)} (draf naskah: ${scene.durationSeconds}d)`
+                              : `Durasi naskah: ${scene.durationSeconds}d`
+                          }
+                          className={`shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] ${
+                            range?.isAudioSynced
+                              ? "border border-cyan-400/30 bg-cyan-500/15 text-cyan-200"
+                              : "bg-white/[0.06] text-cyan-200"
+                          }`}
+                        >
+                          {formatSceneDurationSeconds(
+                            range?.durationSeconds ?? scene.durationSeconds,
+                          )}
+                        </span>
+                      </div>
+                      <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                        <span className="font-mono text-[10px] text-slate-500">
+                          {range
+                            ? `${formatTimecode(range.startSecond)} – ${formatTimecode(range.endSecond)}`
+                            : "00:00"}
+                        </span>
+                        <span
+                          className={`rounded border px-1.5 py-0.2 text-[9px] font-medium ${mediaBadge.className}`}
+                        >
+                          {mediaBadge.label}
+                        </span>
+                        <span
+                          title={
+                            isManualEmotion
+                              ? `Emosi manual: ${activeEmotionMeta.label}`
+                              : `Emosi otomatis: ${activeEmotionMeta.label}`
+                          }
+                          className={`rounded border px-1.5 py-0.2 text-[9px] font-medium ${activeEmotionMeta.badgeClass}`}
+                        >
+                          {isManualEmotion ? "" : "Auto · "}
+                          {activeEmotionMeta.shortLabel}
+                        </span>
+                        {scene.voiceDirection?.trim() && (
+                          <span
+                            title={`Arahan suara: ${scene.voiceDirection.trim()}`}
+                            className="rounded border border-indigo-400/35 bg-indigo-500/15 px-1.5 py-0.2 text-[9px] font-medium text-indigo-200"
+                          >
+                            Arahan
+                          </span>
+                        )}
+                        <span
+                          title={`Animator AI · Kamera: ${getCameraMotionLabel(resolvedAnim.cameraMotion)}, Teks: ${getTextAnimationLabel(resolvedAnim.textAnimation)}, Transisi: ${getTransitionOutLabel(resolvedAnim.transitionOut)}, Overlay: ${getMotionOverlayLabel(resolvedAnim.motionOverlay)}`}
+                          className={`rounded border px-1.5 py-0.2 text-[9px] font-medium ${
+                            isManualAnim
+                              ? "border-fuchsia-400/35 bg-fuchsia-500/15 text-fuchsia-200"
+                              : "border-cyan-400/25 bg-cyan-500/10 text-cyan-200"
+                          }`}
+                        >
+                          {isManualAnim ? "Manual · " : "Anim · "}
+                          {getCameraMotionLabel(resolvedAnim.cameraMotion)}
+                        </span>
+                        {sceneAudio && (
+                          <span
+                            title={sceneAudio.detailLabel}
+                            className={`rounded border px-1.5 py-0.2 text-[9px] font-semibold ${
+                              hasHumanAudio
+                                ? "border-amber-400/35 bg-amber-500/15 text-amber-200"
+                                : sceneAudio.origin === "gemini_tts"
+                                  ? "border-violet-400/35 bg-violet-500/15 text-violet-200"
+                                  : "border-emerald-400/35 bg-emerald-500/15 text-emerald-200"
+                            }`}
+                          >
+                            {sceneAudio.badgeLabel}
+                          </span>
+                        )}
+                      </div>
+                      <p className="mt-1 line-clamp-2 text-[11px] leading-4 text-slate-400">
+                        {scene.narration || "Belum ada narasi"}
+                      </p>
+                    </button>
+
+                    {/* Pemilih Emosi Suara per Scene (Otomatis / Manual) */}
+                    <div className="flex items-center justify-between gap-2 border-t border-white/[0.04] px-2.5 py-1.5">
+                      <label
+                        htmlFor={`scene-emotion-${scene.sceneNumber}`}
+                        className="shrink-0 text-[10px] font-medium text-slate-400"
+                      >
+                        Emosi Suara
+                      </label>
+                      <select
+                        id={`scene-emotion-${scene.sceneNumber}`}
+                        value={scene.voiceEmotion ?? ""}
+                        onChange={(event) => {
+                          const raw = event.target.value;
+                          updateSceneAt(
+                            idx,
+                            {
+                              voiceEmotion: raw
+                                ? (raw as VoiceEmotion)
+                                : undefined,
+                            },
+                            true,
+                          );
+                        }}
+                        className="min-w-0 flex-1 rounded border border-white/[0.09] bg-[#0c1220] px-1.5 py-0.5 text-[10px] text-slate-200 focus:border-violet-400/60 focus:outline-none"
+                      >
+                        <option value="">
+                          Otomatis ({autoEmotionMeta.shortLabel})
+                        </option>
+                        {VOICE_EMOTION_PRESETS.map((preset) => (
+                          <option key={preset.id} value={preset.id}>
+                            {preset.label}
+                          </option>
+                        ))}
+                      </select>
                     </div>
-                    <p className="mt-1 font-mono text-[10px] text-slate-500">
-                      {range
-                        ? `${formatTimecode(range.startSecond)} – ${formatTimecode(range.endSecond)}`
-                        : "00:00"}
-                    </p>
-                    <p className="mt-1 line-clamp-2 text-[11px] leading-4 text-slate-400">
-                      {scene.narration || "Belum ada narasi"}
-                    </p>
-                  </button>
+
+                    {/* Quick Scene Actions: B-Roll, AI Voice, Rekam Mic, Upload Audio & Uji Suara */}
+                    <div className="flex flex-wrap items-center justify-between gap-1 border-t border-white/[0.05] px-2.5 py-1.5">
+                      <div className="flex flex-wrap items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActiveSceneIndex(idx);
+                            void handleSearchBrollForScene(idx, "auto");
+                          }}
+                          disabled={
+                            brollLoadingScene === scene.sceneNumber ||
+                            Boolean(batchBrollStatus)
+                          }
+                          className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium text-cyan-200 transition-colors hover:bg-cyan-500/15 disabled:opacity-40"
+                        >
+                          {brollLoadingScene === scene.sceneNumber ? (
+                            <Loader2
+                              size={10}
+                              aria-hidden="true"
+                              className={reducedMotion ? "" : "animate-spin"}
+                            />
+                          ) : (
+                            <Search size={10} aria-hidden="true" />
+                          )}
+                          B-Roll
+                        </button>
+
+                        {activeVoiceEngine !== "web_speech" && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setActiveSceneIndex(idx);
+                              void handleGenerateVoiceForScene(
+                                idx,
+                                hasSceneAudio && !hasHumanAudio,
+                              );
+                            }}
+                            disabled={
+                              generatingAudioScene === scene.sceneNumber ||
+                              Boolean(batchAudioStatus) ||
+                              isSceneRecording
+                            }
+                            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium text-emerald-200 transition-colors hover:bg-emerald-500/15 disabled:opacity-40"
+                          >
+                            {generatingAudioScene === scene.sceneNumber ? (
+                              <Loader2
+                                size={10}
+                                aria-hidden="true"
+                                className={reducedMotion ? "" : "animate-spin"}
+                              />
+                            ) : (
+                              <Sparkles size={10} aria-hidden="true" />
+                            )}
+                            {hasSceneAudio && !hasHumanAudio
+                              ? "Regen AI"
+                              : activeVoiceEngine === "gemini_tts"
+                                ? "Gemini"
+                                : activeVoiceEngine === "elevenlabs"
+                                  ? "ElevenLabs"
+                                  : "Neural"}
+                          </button>
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActiveSceneIndex(idx);
+                            void handleToggleRecordMicForScene(
+                              scene.sceneNumber,
+                            );
+                          }}
+                          disabled={
+                            Boolean(batchAudioStatus) ||
+                            generatingAudioScene === scene.sceneNumber
+                          }
+                          title={
+                            isSceneRecording
+                              ? "Hentikan rekaman mikrofon"
+                              : `Rekam suara sendiri untuk Scene ${scene.sceneNumber}`
+                          }
+                          className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium transition-colors disabled:opacity-40 ${
+                            isSceneRecording
+                              ? "bg-rose-500/25 text-rose-200 ring-1 ring-rose-400/50"
+                              : "text-amber-200 hover:bg-amber-500/15"
+                          }`}
+                        >
+                          {isSceneRecording ? (
+                            <>
+                              <Square size={9} aria-hidden="true" />
+                              Stop ({formatTimecode(recordingElapsedSec)})
+                            </>
+                          ) : (
+                            <>
+                              <Mic size={10} aria-hidden="true" />
+                              Rekam Mic
+                            </>
+                          )}
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActiveSceneIndex(idx);
+                            handleTriggerAudioUploadForScene(scene.sceneNumber);
+                          }}
+                          disabled={isSceneRecording}
+                          title={`Upload berkas audio .mp3 atau .wav untuk Scene ${scene.sceneNumber}`}
+                          className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium text-violet-200 transition-colors hover:bg-violet-500/15 disabled:opacity-40"
+                        >
+                          <FileAudio size={10} aria-hidden="true" />
+                          Upload Audio
+                        </button>
+
+                        {hasHumanAudio && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleRemoveHumanVoice(scene.sceneNumber)
+                            }
+                            title={`Hapus suara manusia Scene ${scene.sceneNumber}`}
+                            aria-label={`Hapus suara manusia Scene ${scene.sceneNumber}`}
+                            className="inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-[10px] font-medium text-rose-300 transition-colors hover:bg-rose-500/15"
+                          >
+                            <Trash2 size={10} aria-hidden="true" />
+                          </button>
+                        )}
+                      </div>
+
+                      {(hasSceneAudio || isTtsSupported()) && (
+                        <button
+                          type="button"
+                          onClick={() => handleSpeakScene(scene)}
+                          disabled={isSceneRecording}
+                          className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium transition-colors disabled:opacity-40 ${
+                            isSceneSpeaking
+                              ? "bg-amber-500/20 text-amber-200"
+                              : "text-slate-300 hover:bg-white/[0.07] hover:text-white"
+                          }`}
+                        >
+                          {isSceneSpeaking ? (
+                            <>
+                              <Square size={9} aria-hidden="true" />
+                              Stop
+                            </>
+                          ) : (
+                            <>
+                              <Volume2 size={10} aria-hidden="true" />
+                              {hasSceneAudio ? "Putar" : "Uji Suara"}
+                            </>
+                          )}
+                        </button>
+                      )}
+                    </div>
+                  </div>
                 </li>
               );
             })}
           </ol>
         </section>
 
-        {/* Kanan: Preview Storyboard Card + Form Penyuntingan Scene */}
+        {/* Kanan: Visual B-Roll Controls + Form Penyuntingan Scene */}
         {currentScene && (
           <section className="space-y-4">
-            {/* Preview Storyboard Frame */}
-            <div className="overflow-hidden rounded-xl border border-white/[0.07] bg-[#0c1220]">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] px-4 py-3">
+            {/* Panel Visual B-Roll & Media Scene Aktif */}
+            <div className="rounded-xl border border-white/[0.07] bg-[#0c1220] p-4 sm:p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] pb-3">
                 <div className="flex items-center gap-2">
-                  <Eye size={14} className="text-cyan-300" aria-hidden="true" />
-                  <h3 className="text-xs font-semibold text-white">
-                    Preview Storyboard — Scene {currentScene.sceneNumber} dari{" "}
-                    {draftScenes.length}
+                  <Video
+                    size={14}
+                    className="text-cyan-300"
+                    aria-hidden="true"
+                  />
+                  <h3 className="text-sm font-semibold text-white">
+                    Visual B-Roll &amp; Latar — Scene {currentScene.sceneNumber}
                   </h3>
-                  <span className="rounded border border-white/10 bg-white/[0.04] px-1.5 py-0.5 text-[10px] text-slate-300">
-                    {isLongForm ? "16:9 YouTube" : "Short-form"}
+                  <span className="rounded border border-white/10 bg-white/[0.04] px-1.5 py-0.5 font-mono text-[10px] text-slate-300">
+                    {currentRange
+                      ? `${formatTimecode(currentRange.startSecond)}–${formatTimecode(currentRange.endSecond)}`
+                      : `${currentScene.durationSeconds}d`}
                   </span>
                 </div>
+
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
-                    onClick={() => setActiveSceneIndex(Math.max(0, safeIndex - 1))}
+                    onClick={() =>
+                      setActiveSceneIndex(Math.max(0, safeIndex - 1))
+                    }
                     disabled={safeIndex === 0}
                     aria-label="Scene sebelumnya"
                     className="flex size-7 items-center justify-center rounded-md border border-white/10 bg-[#080d18] text-slate-300 hover:bg-white/[0.06] disabled:opacity-35"
@@ -667,53 +3364,508 @@ function StoryboardEditorWorkspace({
                 </div>
               </div>
 
-              <div className="p-4 sm:p-5">
-                <div className="relative overflow-hidden rounded-xl border border-violet-400/20 bg-gradient-to-br from-[#0b1329] via-[#090e1c] to-[#130f26] p-5 sm:p-6">
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-[10px]">
-                    <span className="rounded-full border border-violet-400/35 bg-violet-500/20 px-2.5 py-0.5 font-semibold text-violet-100">
-                      Scene {currentScene.sceneNumber} · {currentScene.label}
-                    </span>
-                    <span className="rounded-full border border-cyan-400/30 bg-cyan-500/15 px-2.5 py-0.5 font-mono text-cyan-200">
-                      {currentRange
-                        ? `${formatTimecode(currentRange.startSecond)} – ${formatTimecode(currentRange.endSecond)}`
-                        : "00:00"}{" "}
-                      ({currentScene.durationSeconds}d)
-                    </span>
-                  </div>
+              <div className="mt-3.5 flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleSearchBrollForScene(safeIndex, "auto")}
+                  disabled={
+                    brollLoadingScene === currentScene.sceneNumber ||
+                    Boolean(batchBrollStatus)
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-500/20 border border-cyan-400/40 px-3 py-1.5 text-xs font-semibold text-cyan-100 transition-colors hover:bg-cyan-500/30 disabled:opacity-45"
+                >
+                  {brollLoadingScene === currentScene.sceneNumber ? (
+                    <Loader2
+                      size={13}
+                      aria-hidden="true"
+                      className={reducedMotion ? "" : "animate-spin"}
+                    />
+                  ) : (
+                    <Search size={13} aria-hidden="true" />
+                  )}
+                  {activeBrollProvider === "pixabay"
+                    ? "Cari B-Roll Otomatis (Pixabay)"
+                    : activeBrollProvider === "pexels"
+                      ? "Cari B-Roll Otomatis (Pexels)"
+                      : "Cari B-Roll Otomatis"}
+                </button>
 
-                  {/* On-Screen Text Highlight */}
-                  <div className="my-5 rounded-lg border border-white/10 bg-black/35 px-4 py-4 text-center backdrop-blur-xs">
-                    <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-cyan-300/80">
-                      Teks Layar (On-Screen)
-                    </p>
-                    <p className="mt-1.5 text-base font-bold tracking-tight text-white sm:text-lg">
-                      {currentScene.onScreenText || "(Teks layar kosong)"}
-                    </p>
-                  </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void handleSearchBrollForScene(safeIndex, "image")
+                  }
+                  disabled={
+                    brollLoadingScene === currentScene.sceneNumber ||
+                    Boolean(batchBrollStatus)
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#080d18] px-3 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:border-cyan-400/35 hover:text-white disabled:opacity-45"
+                >
+                  <ImageIcon size={13} aria-hidden="true" />
+                  Cari Foto HD
+                </button>
 
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <div className="rounded-lg border border-white/[0.08] bg-black/30 p-3">
-                      <p className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-violet-200">
-                        <Type size={11} aria-hidden="true" />
-                        Subtitle / Narasi
-                      </p>
-                      <p className="mt-1.5 text-xs leading-relaxed text-slate-200">
-                        {currentScene.narration || "(Narasi kosong)"}
-                      </p>
-                    </div>
-                    <div className="rounded-lg border border-white/[0.08] bg-black/30 p-3">
-                      <p className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-emerald-200">
-                        <Video size={11} aria-hidden="true" />
-                        Arahan Visual
-                      </p>
-                      <p className="mt-1.5 text-xs leading-relaxed text-slate-300">
-                        {currentScene.visualCue || "(Arahan visual kosong)"}
-                      </p>
-                    </div>
-                  </div>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/*,video/*"
+                  onChange={handleLocalFileUpload}
+                  className="hidden"
+                  aria-label="Unggah gambar atau video lokal untuk scene"
+                />
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-400/35 bg-emerald-500/15 px-3 py-1.5 text-xs font-medium text-emerald-100 transition-colors hover:bg-emerald-500/25"
+                >
+                  <Upload size={13} aria-hidden="true" />
+                  Upload Gambar/Video Lokal
+                </button>
+
+                {currentScene.media && currentScene.media.source !== "gradient" && (
+                  <button
+                    type="button"
+                    onClick={handleClearSceneMedia}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-rose-400/30 bg-rose-500/10 px-2.5 py-1.5 text-xs font-medium text-rose-200 transition-colors hover:bg-rose-500/20"
+                  >
+                    <Trash2 size={12} aria-hidden="true" />
+                    Pakai Gradien
+                  </button>
+                )}
+              </div>
+
+              {/* Status Media Aktif + Fallback Gradien Swatches */}
+              <div className="mt-3.5 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-white/[0.06] bg-[#080d18] px-3 py-2.5">
+                <div className="min-w-0 text-[11px] text-slate-300">
+                  {currentScene.media?.source === "pixabay" ? (
+                    <p className="truncate">
+                      <span className="font-semibold text-emerald-200">
+                        Pixabay{" "}
+                        {currentScene.media.kind === "video" ? "Video" : "Foto"}:
+                      </span>{" "}
+                      {currentScene.media.photographer ?? "Creator"} · kata kunci{" "}
+                      <span className="font-mono text-slate-400">
+                        "{currentScene.media.query}"
+                      </span>
+                    </p>
+                  ) : currentScene.media?.source === "pexels" ? (
+                    <p className="truncate">
+                      <span className="font-semibold text-cyan-200">
+                        Pexels {currentScene.media.kind === "video" ? "Video" : "Foto"}:
+                      </span>{" "}
+                      {currentScene.media.photographer ?? "Creator"} · kata kunci{" "}
+                      <span className="font-mono text-slate-400">
+                        "{currentScene.media.query}"
+                      </span>
+                    </p>
+                  ) : currentScene.media?.source === "upload" ? (
+                    <p className="truncate">
+                      <span className="font-semibold text-emerald-200">
+                        Upload Lokal:
+                      </span>{" "}
+                      {currentScene.media.fileName ?? "Media sesi"} (tidak disimpan ke localStorage)
+                    </p>
+                  ) : (
+                    <p>
+                      <span className="font-semibold text-violet-200">
+                        Fallback Gradien Animasi:
+                      </span>{" "}
+                      {brollConfigured
+                        ? `Klik Cari B-Roll Otomatis (${activeBrollProviderLabel}) atau pilih warna gradien.`
+                        : "Pixabay / Pexels API Key belum diisi — latar gradien siap dipakai & dirender."}
+                    </p>
+                  )}
+                </div>
+
+                {/* Pemilih Preset Gradien */}
+                <div
+                  role="group"
+                  aria-label="Pilih preset latar gradien animasi"
+                  className="flex items-center gap-1.5"
+                >
+                  <Palette
+                    size={12}
+                    className="text-slate-500"
+                    aria-hidden="true"
+                  />
+                  {SCENE_GRADIENT_PRESETS.map((preset) => {
+                    const isSelected =
+                      currentScene.media?.gradientPresetId === preset.id;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() => handleSelectGradientPreset(preset.id)}
+                        title={`Gradien ${preset.label}`}
+                        aria-label={`Gunakan latar gradien ${preset.label}`}
+                        className={`size-5 rounded-full border transition-transform hover:scale-110 ${
+                          isSelected
+                            ? "border-white ring-2 ring-violet-400/60"
+                            : "border-white/25"
+                        }`}
+                        style={{
+                          background: `linear-gradient(135deg, ${preset.from}, ${preset.accent})`,
+                        }}
+                      />
+                    );
+                  })}
                 </div>
               </div>
+
+              {/* Kandidat Alternatif B-Roll jika baru dicari */}
+              {currentCandidates.length > 1 && (
+                <div className="mt-3">
+                  <p className="mb-2 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                    Alternatif B-Roll{" "}
+                    {currentCandidates[0]?.source === "pixabay"
+                      ? "Pixabay"
+                      : "Pexels"}{" "}
+                    untuk Scene {currentScene.sceneNumber}
+                  </p>
+                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                    {currentCandidates.map((item) => {
+                      const active = currentScene.media?.url === item.url;
+                      return (
+                        <button
+                          key={item.key}
+                          type="button"
+                          onClick={() =>
+                            updateSceneAt(
+                              safeIndex,
+                              { media: item.visual },
+                              true,
+                            )
+                          }
+                          className={`group relative overflow-hidden rounded-lg border text-left transition-all ${
+                            active
+                              ? "border-cyan-400 ring-2 ring-cyan-400/35"
+                              : "border-white/10 hover:border-white/30"
+                          }`}
+                        >
+                          <img
+                            src={item.previewImageUrl || item.url}
+                            alt={`${item.kind} oleh ${item.photographer}`}
+                            className="h-20 w-full object-cover"
+                          />
+                          <div className="bg-[#080d18]/90 px-2 py-1 text-[10px]">
+                            <p className="truncate font-medium text-white">
+                              {item.kind === "video" ? "Video" : "Foto"} ·{" "}
+                              {item.photographer}
+                            </p>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
+
+            {/* Kontrol Cepat Animasi & Motion Graphics per Scene (Animator AI) */}
+            {(() => {
+              const baseAnimatorPlan =
+                animationPlan?.scenes.find(
+                  (item) => item.sceneNumber === currentScene.sceneNumber,
+                ) ??
+                deriveDeterministicSceneAnimation(
+                  currentScene,
+                  safeIndex,
+                  draftScenes.length,
+                  { tone: script.tone, format: script.format },
+                );
+              const resolvedCurrentAnim = resolveSceneAnimation(
+                currentScene,
+                safeIndex,
+                draftScenes.length,
+                { animationPlan, tone: script.tone, format: script.format },
+              );
+              const currentOverride = currentScene.animation;
+              const hasManualOverride = Boolean(
+                currentOverride && Object.keys(currentOverride).length > 0,
+              );
+
+              const updateSceneAnimationField = <
+                K extends keyof SceneAnimationOverride,
+              >(
+                key: K,
+                rawValue: string,
+              ) => {
+                const nextOverride: SceneAnimationOverride = {
+                  ...(currentScene.animation ?? {}),
+                };
+                if (!rawValue) {
+                  delete nextOverride[key];
+                } else {
+                  nextOverride[key] = rawValue as SceneAnimationOverride[K];
+                }
+                const cleaned =
+                  Object.keys(nextOverride).length > 0
+                    ? nextOverride
+                    : undefined;
+                updateSceneAt(safeIndex, { animation: cleaned }, true);
+              };
+
+              return (
+                <div className="rounded-xl border border-cyan-400/20 bg-[#0c1220] p-4 sm:p-5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] pb-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Wand2
+                        size={14}
+                        className="text-fuchsia-300"
+                        aria-hidden="true"
+                      />
+                      <h3 className="text-sm font-semibold text-white">
+                        Animasi &amp; Motion Graphics — Scene{" "}
+                        {currentScene.sceneNumber}
+                      </h3>
+                      <span
+                        className={`rounded border px-1.5 py-0.5 text-[9px] font-bold tracking-wider ${
+                          hasManualOverride
+                            ? "border-fuchsia-400/35 bg-fuchsia-500/15 text-fuchsia-200"
+                            : animationPlan?.mode === "AI"
+                              ? "border-emerald-400/30 bg-emerald-500/15 text-emerald-200"
+                              : "border-cyan-400/30 bg-cyan-500/10 text-cyan-200"
+                        }`}
+                      >
+                        {hasManualOverride
+                          ? "OVERRIDE MANUAL"
+                          : animationPlan
+                            ? `ANIMATOR ${animationPlan.mode}`
+                            : "AUTO PRESET"}
+                      </span>
+                    </div>
+
+                    {hasManualOverride && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateSceneAt(safeIndex, { animation: undefined }, true)
+                        }
+                        className="inline-flex items-center gap-1 rounded-md border border-cyan-400/30 bg-cyan-500/10 px-2 py-1 text-[10px] font-medium text-cyan-200 transition-colors hover:bg-cyan-500/20"
+                      >
+                        <RotateCcw size={11} aria-hidden="true" />
+                        Reset ke Animator AI
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="mt-3.5 grid gap-3 sm:grid-cols-2">
+                    <div>
+                      <label
+                        htmlFor="scene-anim-camera"
+                        className="mb-1 block text-[11px] font-medium text-cyan-200"
+                      >
+                        Gerakan Kamera
+                      </label>
+                      <select
+                        id="scene-anim-camera"
+                        value={currentOverride?.cameraMotion ?? ""}
+                        onChange={(event) =>
+                          updateSceneAnimationField(
+                            "cameraMotion",
+                            event.target.value as CameraMotionPreset | "",
+                          )
+                        }
+                        className="w-full rounded-lg border border-white/[0.1] bg-[#080d18] px-2.5 py-1.5 text-xs text-white focus:border-cyan-400/60 focus:outline-none"
+                      >
+                        <option value="">
+                          Animator AI ·{" "}
+                          {getCameraMotionLabel(baseAnimatorPlan.cameraMotion)}
+                        </option>
+                        {CAMERA_MOTION_PRESETS.map((preset) => (
+                          <option key={preset.id} value={preset.id}>
+                            {preset.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="scene-anim-text"
+                        className="mb-1 block text-[11px] font-medium text-fuchsia-200"
+                      >
+                        Animasi Teks Layar
+                      </label>
+                      <select
+                        id="scene-anim-text"
+                        value={currentOverride?.textAnimation ?? ""}
+                        onChange={(event) =>
+                          updateSceneAnimationField(
+                            "textAnimation",
+                            event.target.value as TextAnimationPreset | "",
+                          )
+                        }
+                        className="w-full rounded-lg border border-white/[0.1] bg-[#080d18] px-2.5 py-1.5 text-xs text-white focus:border-fuchsia-400/60 focus:outline-none"
+                      >
+                        <option value="">
+                          Animator AI ·{" "}
+                          {getTextAnimationLabel(baseAnimatorPlan.textAnimation)}
+                        </option>
+                        {TEXT_ANIMATION_PRESETS.map((preset) => (
+                          <option key={preset.id} value={preset.id}>
+                            {preset.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="scene-anim-transition"
+                        className="mb-1 block text-[11px] font-medium text-violet-200"
+                      >
+                        Transisi Keluar Scene
+                      </label>
+                      <select
+                        id="scene-anim-transition"
+                        value={currentOverride?.transitionOut ?? ""}
+                        onChange={(event) =>
+                          updateSceneAnimationField(
+                            "transitionOut",
+                            event.target.value as TransitionOutPreset | "",
+                          )
+                        }
+                        className="w-full rounded-lg border border-white/[0.1] bg-[#080d18] px-2.5 py-1.5 text-xs text-white focus:border-violet-400/60 focus:outline-none"
+                      >
+                        <option value="">
+                          Animator AI ·{" "}
+                          {getTransitionOutLabel(baseAnimatorPlan.transitionOut)}
+                        </option>
+                        {TRANSITION_OUT_PRESETS.map((preset) => (
+                          <option key={preset.id} value={preset.id}>
+                            {preset.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="scene-anim-overlay"
+                        className="mb-1 block text-[11px] font-medium text-emerald-200"
+                      >
+                        Motion Overlay
+                      </label>
+                      <select
+                        id="scene-anim-overlay"
+                        value={currentOverride?.motionOverlay ?? ""}
+                        onChange={(event) =>
+                          updateSceneAnimationField(
+                            "motionOverlay",
+                            event.target.value as MotionOverlayPreset | "",
+                          )
+                        }
+                        className="w-full rounded-lg border border-white/[0.1] bg-[#080d18] px-2.5 py-1.5 text-xs text-white focus:border-emerald-400/60 focus:outline-none"
+                      >
+                        <option value="">
+                          Animator AI ·{" "}
+                          {getMotionOverlayLabel(baseAnimatorPlan.motionOverlay)}
+                        </option>
+                        {MOTION_OVERLAY_PRESETS.map((preset) => (
+                          <option key={preset.id} value={preset.id}>
+                            {preset.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="scene-cinematic-layout"
+                        className="mb-1 block text-[11px] font-medium text-amber-200"
+                      >
+                        Layout Visual Scene
+                      </label>
+                      <select
+                        id="scene-cinematic-layout"
+                        value={currentScene.layoutType ?? ""}
+                        onChange={(event) => {
+                          const raw = event.target.value;
+                          updateSceneAt(
+                            safeIndex,
+                            {
+                              layoutType: raw
+                                ? (raw as SceneLayoutType)
+                                : undefined,
+                            },
+                            true,
+                          );
+                        }}
+                        className="w-full rounded-lg border border-white/[0.1] bg-[#080d18] px-2.5 py-1.5 text-xs text-white focus:border-amber-400/60 focus:outline-none"
+                      >
+                        <option value="">
+                          Otomatis ·{" "}
+                          {getSceneLayoutLabel(
+                            resolveSceneLayoutType(
+                              { ...currentScene, layoutType: undefined },
+                              safeIndex,
+                              draftScenes.length,
+                              mediaConfig.aspectRatio,
+                            ),
+                          )}
+                        </option>
+                        {SCENE_LAYOUT_OPTIONS.map((opt) => (
+                          <option key={opt.id} value={opt.id}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="scene-cinematic-sfx"
+                        className="mb-1 block text-[11px] font-medium text-rose-200"
+                      >
+                        Efek Suara (Foley SFX)
+                      </label>
+                      <select
+                        id="scene-cinematic-sfx"
+                        value={currentScene.sfxTrigger ?? ""}
+                        onChange={(event) => {
+                          const raw = event.target.value;
+                          updateSceneAt(
+                            safeIndex,
+                            {
+                              sfxTrigger: raw ? (raw as FoleySfxType) : undefined,
+                            },
+                            true,
+                          );
+                        }}
+                        className="w-full rounded-lg border border-white/[0.1] bg-[#080d18] px-2.5 py-1.5 text-xs text-white focus:border-rose-400/60 focus:outline-none"
+                      >
+                        <option value="">
+                          Otomatis ·{" "}
+                          {getFoleySfxLabel(
+                            resolveSceneFoleySfx(
+                              { ...currentScene, sfxTrigger: undefined },
+                              safeIndex,
+                              draftScenes.length,
+                              mediaConfig.aspectRatio,
+                            ),
+                          )}
+                        </option>
+                        {FOLEY_SFX_OPTIONS.map((opt) => (
+                          <option key={opt.id} value={opt.id}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  {resolvedCurrentAnim.rationale && (
+                    <p className="mt-3 rounded-lg border border-white/[0.06] bg-[#080d18] px-3 py-2 text-[11px] text-slate-400">
+                      <span className="font-semibold text-cyan-200">
+                        Catatan Animator AI:
+                      </span>{" "}
+                      {resolvedCurrentAnim.rationale}
+                    </p>
+                  )}
+                </div>
+              );
+            })()}
 
             {/* Form Penyuntingan Scene */}
             <div className="rounded-xl border border-white/[0.07] bg-[#0c1220] p-4 sm:p-5">
@@ -762,7 +3914,9 @@ function StoryboardEditorWorkspace({
                       onChange={(event) => {
                         const parsed = Number.parseInt(event.target.value, 10);
                         updateCurrentScene({
-                          durationSeconds: Number.isNaN(parsed) ? 1 : Math.max(1, parsed),
+                          durationSeconds: Number.isNaN(parsed)
+                            ? 1
+                            : Math.max(1, parsed),
                         });
                       }}
                       className="w-full rounded-lg border border-white/[0.1] bg-[#080d18] px-3 py-2 font-mono text-xs text-white focus:border-violet-400/60 focus:outline-none focus:ring-2 focus:ring-violet-400/20"
@@ -771,12 +3925,133 @@ function StoryboardEditorWorkspace({
                 </div>
 
                 <div>
-                  <label
-                    htmlFor="scene-narration-input"
-                    className="mb-1.5 block text-xs font-medium text-slate-200"
-                  >
-                    Teks Narasi (Voiceover / Script)
-                  </label>
+                  <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+                    <label
+                      htmlFor="scene-narration-input"
+                      className="block text-xs font-medium text-slate-200"
+                    >
+                      Teks Narasi (Voiceover / Subtitle)
+                    </label>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void handleToggleRecordMicForScene(
+                            currentScene.sceneNumber,
+                          )
+                        }
+                        disabled={
+                          generatingAudioScene === currentScene.sceneNumber ||
+                          Boolean(batchAudioStatus)
+                        }
+                        className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-medium transition-colors disabled:opacity-45 ${
+                          recordingSceneNumber === currentScene.sceneNumber
+                            ? "border-rose-400/50 bg-rose-500/25 text-rose-100"
+                            : "border-amber-400/35 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25"
+                        }`}
+                      >
+                        {recordingSceneNumber === currentScene.sceneNumber ? (
+                          <>
+                            <Square size={10} aria-hidden="true" />
+                            Stop Rekam ({formatTimecode(recordingElapsedSec)})
+                          </>
+                        ) : (
+                          <>
+                            <Mic size={10} aria-hidden="true" />
+                            Rekam Mic
+                          </>
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleTriggerAudioUploadForScene(
+                            currentScene.sceneNumber,
+                          )
+                        }
+                        disabled={
+                          recordingSceneNumber === currentScene.sceneNumber
+                        }
+                        className="inline-flex items-center gap-1 rounded-md border border-violet-400/35 bg-violet-500/15 px-2 py-0.5 text-[10px] font-medium text-violet-200 hover:bg-violet-500/25 disabled:opacity-45"
+                      >
+                        <FileAudio size={10} aria-hidden="true" />
+                        Upload Audio (.mp3/.wav)
+                      </button>
+
+                      {humanVoiceMap[currentScene.sceneNumber] && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleRemoveHumanVoice(currentScene.sceneNumber)
+                          }
+                          className="inline-flex items-center gap-1 rounded-md border border-rose-400/30 bg-rose-500/10 px-2 py-0.5 text-[10px] font-medium text-rose-200 hover:bg-rose-500/20"
+                        >
+                          <Trash2 size={10} aria-hidden="true" />
+                          Hapus Suara
+                        </button>
+                      )}
+
+                      {activeVoiceEngine !== "web_speech" && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void handleGenerateVoiceForScene(
+                              safeIndex,
+                              Boolean(sceneAudioMap[currentScene.sceneNumber]) &&
+                                !humanVoiceMap[currentScene.sceneNumber],
+                            )
+                          }
+                          disabled={
+                            generatingAudioScene === currentScene.sceneNumber ||
+                            Boolean(batchAudioStatus) ||
+                            recordingSceneNumber === currentScene.sceneNumber
+                          }
+                          className="inline-flex items-center gap-1 rounded-md border border-emerald-400/35 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-45"
+                        >
+                          {generatingAudioScene === currentScene.sceneNumber ? (
+                            <Loader2
+                              size={10}
+                              aria-hidden="true"
+                              className={reducedMotion ? "" : "animate-spin"}
+                            />
+                          ) : (
+                            <Sparkles size={10} aria-hidden="true" />
+                          )}
+                          {sceneAudioMap[currentScene.sceneNumber] &&
+                          !humanVoiceMap[currentScene.sceneNumber]
+                            ? `Regen ${activeEngineLabel}`
+                            : `Generate ${activeEngineLabel}`}
+                        </button>
+                      )}
+
+                      {(sceneAudioMap[currentScene.sceneNumber] ||
+                        isTtsSupported()) && (
+                        <button
+                          type="button"
+                          onClick={() => handleSpeakScene(currentScene)}
+                          disabled={
+                            recordingSceneNumber === currentScene.sceneNumber
+                          }
+                          className="inline-flex items-center gap-1 rounded-md border border-cyan-400/30 bg-cyan-500/10 px-2 py-0.5 text-[10px] font-medium text-cyan-200 hover:bg-cyan-500/20 disabled:opacity-45"
+                        >
+                          {speakingSceneNumber === currentScene.sceneNumber ? (
+                            <>
+                              <Square size={10} aria-hidden="true" />
+                              Stop Suara
+                            </>
+                          ) : (
+                            <>
+                              <Volume2 size={11} aria-hidden="true" />
+                              {sceneAudioMap[currentScene.sceneNumber]
+                                ? `Putar ${sceneAudioMap[currentScene.sceneNumber].badgeLabel}`
+                                : `Uji Suara (${mediaConfig.ttsRate.toFixed(1)}x)`}
+                            </>
+                          )}
+                        </button>
+                      )}
+                    </div>
+                  </div>
                   <textarea
                     id="scene-narration-input"
                     rows={4}
@@ -786,6 +4061,85 @@ function StoryboardEditorWorkspace({
                     }
                     className="w-full rounded-lg border border-white/[0.1] bg-[#080d18] px-3 py-2.5 text-xs leading-relaxed text-white focus:border-violet-400/60 focus:outline-none focus:ring-2 focus:ring-violet-400/20"
                   />
+                  {(() => {
+                    const currentAutoEmotion = detectSceneVoiceEmotion(
+                      currentScene,
+                      script.tone,
+                    );
+                    const currentAutoMeta =
+                      getVoiceEmotionMeta(currentAutoEmotion);
+                    const currentResolvedEmotion = resolveSceneVoiceEmotion(
+                      currentScene,
+                      script.tone,
+                    );
+                    const currentResolvedMeta = getVoiceEmotionMeta(
+                      currentResolvedEmotion,
+                    );
+                    return (
+                      <div className="mt-2.5 space-y-2.5 rounded-lg border border-white/[0.06] bg-[#080d18] p-3">
+                        <div className="grid gap-3 sm:grid-cols-2">
+                          <div>
+                            <label
+                              htmlFor="scene-emotion-detail-select"
+                              className="mb-1 block text-[11px] font-medium text-slate-200"
+                            >
+                              Emosi Suara Scene {currentScene.sceneNumber}
+                            </label>
+                            <select
+                              id="scene-emotion-detail-select"
+                              value={currentScene.voiceEmotion ?? ""}
+                              onChange={(event) => {
+                                const raw = event.target.value;
+                                updateCurrentScene({
+                                  voiceEmotion: raw
+                                    ? (raw as VoiceEmotion)
+                                    : undefined,
+                                });
+                              }}
+                              className="w-full rounded-md border border-white/[0.12] bg-[#0c1220] px-2.5 py-1.5 text-[11px] text-white focus:border-violet-400/60 focus:outline-none"
+                            >
+                              <option value="">
+                                Otomatis · {currentAutoMeta.label}
+                              </option>
+                              {VOICE_EMOTION_PRESETS.map((preset) => (
+                                <option key={preset.id} value={preset.id}>
+                                  Manual · {preset.label}
+                                </option>
+                              ))}
+                            </select>
+                            <p className="mt-1 text-[10px] text-slate-400">
+                              {currentResolvedMeta.description}
+                            </p>
+                          </div>
+
+                          <div>
+                            <label
+                              htmlFor="scene-voice-direction-input"
+                              className="mb-1 block text-[11px] font-medium text-slate-200"
+                            >
+                              Arahan Akting Suara (Opsional)
+                            </label>
+                            <input
+                              id="scene-voice-direction-input"
+                              type="text"
+                              maxLength={MAX_VOICE_DIRECTION_LENGTH}
+                              value={currentScene.voiceDirection ?? ""}
+                              onChange={(event) =>
+                                updateCurrentScene({
+                                  voiceDirection: event.target.value,
+                                })
+                              }
+                              placeholder="cth: lebih antusias di awal, pelankan sedikit di kalimat terakhir"
+                              className="w-full rounded-md border border-white/[0.12] bg-[#0c1220] px-2.5 py-1.5 text-[11px] text-white placeholder:text-slate-500 focus:border-violet-400/60 focus:outline-none"
+                            />
+                            <p className="mt-1 text-[10px] text-slate-400">
+                              Dibaca oleh Gemini AI Voice, Edge Neural TTS, ElevenLabs, dan Web Speech.
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })()}
                 </div>
 
                 <div>
@@ -811,7 +4165,7 @@ function StoryboardEditorWorkspace({
                     htmlFor="scene-visual-input"
                     className="mb-1.5 block text-xs font-medium text-slate-200"
                   >
-                    Arahan Visual (Visual Cue)
+                    Arahan Visual (Visual Cue — digunakan untuk pencarian B-Roll Pixabay/Pexels)
                   </label>
                   <textarea
                     id="scene-visual-input"
@@ -828,6 +4182,187 @@ function StoryboardEditorWorkspace({
           </section>
         )}
       </div>
+
+      {/* Pilihan 3 Alternatif Hook */}
+      <section className="rounded-xl border border-white/[0.07] bg-[#0c1220] p-4">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Sparkles
+              size={14}
+              className="text-violet-300"
+              aria-hidden="true"
+            />
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-200">
+              3 Alternatif Hook Pembuka
+            </h3>
+          </div>
+          <p className="text-[11px] text-slate-500">
+            Pilih hook aktif atau terapkan langsung ke narasi Scene 1.
+          </p>
+        </div>
+        <div className="grid gap-2.5 md:grid-cols-3">
+          {script.hooks.map((hook, index) => {
+            const isSelected = hook.id === selectedHookId;
+            return (
+              <div
+                key={hook.id}
+                className={`flex flex-col justify-between rounded-lg border p-3 transition-colors ${
+                  isSelected
+                    ? "border-violet-400/50 bg-violet-500/10"
+                    : "border-white/[0.07] bg-[#080d18]"
+                }`}
+              >
+                <div>
+                  <div className="flex items-center justify-between gap-2 text-[10px]">
+                    <span className="font-semibold text-violet-200">
+                      #{index + 1} · {hook.angle}
+                    </span>
+                    <span className="font-mono text-slate-400">
+                      {hook.estimatedSeconds}d
+                    </span>
+                  </div>
+                  <p className="mt-1.5 text-xs leading-relaxed text-slate-200">
+                    {hook.text}
+                  </p>
+                </div>
+                <div className="mt-3 flex flex-wrap gap-1.5 border-t border-white/[0.05] pt-2">
+                  <button
+                    type="button"
+                    onClick={() => handleSelectHook(hook.id, false)}
+                    className={`rounded-md border px-2 py-1 text-[10px] font-medium transition-colors ${
+                      isSelected
+                        ? "border-violet-400/40 bg-violet-500/25 text-violet-100"
+                        : "border-white/10 bg-white/[0.03] text-slate-300 hover:bg-white/[0.08]"
+                    }`}
+                  >
+                    {isSelected ? "Hook Aktif" : "Pilih Hook"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleSelectHook(hook.id, true);
+                      setActiveSceneIndex(0);
+                    }}
+                    className="rounded-md border border-cyan-400/30 bg-cyan-500/10 px-2 py-1 text-[10px] font-medium text-cyan-200 transition-colors hover:bg-cyan-500/20"
+                  >
+                    Terapkan ke Scene 1
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Viral Publishing Kit & YouTube Auto-Timestamps */}
+      <section className="rounded-xl border border-white/[0.07] bg-[#0c1220] p-4">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Zap size={14} className="text-amber-300" aria-hidden="true" />
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-200">
+              Viral Publishing Kit &amp; YouTube Auto-Timestamps
+            </h3>
+          </div>
+          <p className="text-[11px] text-slate-500">
+            Siap salin langsung ke YouTube, TikTok, dan Reels (sinkron dengan durasi audio).
+          </p>
+        </div>
+        <div className="grid gap-3 md:grid-cols-3">
+          <div className="rounded-lg border border-white/[0.07] bg-[#080d18] p-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] font-semibold uppercase text-cyan-200">
+                Judul &amp; Hashtag SEO
+              </span>
+              <button
+                type="button"
+                onClick={() =>
+                  void handleCopyKitText(
+                    "title",
+                    `${script.topic}\n\n${publishingHashtags}`,
+                  )
+                }
+                className="inline-flex items-center gap-1 rounded border border-white/10 px-1.5 py-0.5 text-[10px] text-slate-300 hover:text-white"
+              >
+                {copiedKitField === "title" ? (
+                  <Check size={10} />
+                ) : (
+                  <Copy size={10} />
+                )}
+                {copiedKitField === "title" ? "Disalin" : "Salin"}
+              </button>
+            </div>
+            <p className="mt-1.5 text-xs font-semibold text-white">
+              {script.topic}
+            </p>
+            <p className="mt-2 font-mono text-[10px] text-cyan-300/85">
+              {publishingHashtags}
+            </p>
+          </div>
+
+          <div className="rounded-lg border border-white/[0.07] bg-[#080d18] p-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] font-semibold uppercase text-amber-200">
+                YouTube Auto-Timestamps
+              </span>
+              <button
+                type="button"
+                onClick={() =>
+                  void handleCopyKitText("timestamps", youtubeAutoTimestamps)
+                }
+                className="inline-flex items-center gap-1 rounded border border-white/10 px-1.5 py-0.5 text-[10px] text-slate-300 hover:text-white"
+              >
+                {copiedKitField === "timestamps" ? (
+                  <Check size={10} />
+                ) : (
+                  <Copy size={10} />
+                )}
+                {copiedKitField === "timestamps" ? "Disalin" : "Salin"}
+              </button>
+            </div>
+            <pre className="mt-1.5 max-h-24 overflow-y-auto whitespace-pre-wrap font-mono text-[10px] leading-4 text-slate-300">
+              {youtubeAutoTimestamps}
+            </pre>
+          </div>
+
+          <div className="rounded-lg border border-white/[0.07] bg-[#080d18] p-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] font-semibold uppercase text-emerald-200">
+                Ringkasan Caption
+              </span>
+              <button
+                type="button"
+                onClick={() =>
+                  void handleCopyKitText(
+                    "caption",
+                    `${draftScenes[0]?.narration ?? script.topic}\n\n${youtubeAutoTimestamps}\n\n${publishingHashtags}`,
+                  )
+                }
+                className="inline-flex items-center gap-1 rounded border border-white/10 px-1.5 py-0.5 text-[10px] text-slate-300 hover:text-white"
+              >
+                {copiedKitField === "caption" ? (
+                  <Check size={10} />
+                ) : (
+                  <Copy size={10} />
+                )}
+                {copiedKitField === "caption" ? "Disalin" : "Salin"}
+              </button>
+            </div>
+            <p className="mt-1.5 line-clamp-4 text-[11px] leading-4 text-slate-300">
+              {draftScenes[0]?.narration ?? script.topic}
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <TeleprompterModal
+        key={`teleprompter-${teleprompterOpen ? "open" : "closed"}-${safeIndex}`}
+        open={teleprompterOpen}
+        projectId={record.projectId}
+        scenes={draftScenes}
+        tone={script.tone}
+        initialSceneIndex={safeIndex}
+        onClose={() => setTeleprompterOpen(false)}
+      />
     </div>
   );
 }

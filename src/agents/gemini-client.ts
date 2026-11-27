@@ -1,4 +1,6 @@
 import type { TaskError } from "./agent-types.ts";
+import { getContentPresetById } from "./content-presets.ts";
+import { resolveSafeFetch } from "./safe-fetch.ts";
 import type {
   ScriptHookOption,
   ScriptScene,
@@ -259,6 +261,7 @@ function buildScriptPrompt(brief: WorkerBriefInput): string {
   const expectedScenes = EXPECTED_SCENES_BY_DURATION[brief.durationSeconds];
   const isLongForm = brief.durationSeconds >= 180;
   const durationLabel = formatPromptDuration(brief.durationSeconds);
+  const preset = getContentPresetById(brief.contentPresetId);
 
   const lines = [
     "Anda adalah Scriptwriter profesional di Albet AI Studio.",
@@ -270,15 +273,25 @@ function buildScriptPrompt(brief: WorkerBriefInput): string {
     `- Gaya Bahasa (Tone): ${TONE_INSTRUCTIONS[brief.tone]}`,
     `- Format Produksi: ${FORMAT_INSTRUCTIONS[brief.format]}`,
     `- Jumlah Scene Disarankan: ${expectedScenes} scene`,
+    ...(preset
+      ? [
+          `- Kategori Preset Konten: ${preset.label} (${preset.categoryLabel})`,
+          `- Struktur Alur Wajib: ${preset.storyStructure.join(" -> ")}`,
+          `- Arahan Gaya Bahasa Genre: ${preset.languageStyle}`,
+          `- Ciri Visual & B-Roll: ${preset.visualSignature}`,
+          `- Emosi Suara Dominan: ${preset.voiceEmotions.join(", ")} (hindari klise AI kaku seperti 'di era digital saat ini')`,
+        ]
+      : []),
     "",
-    "Aturan wajib:",
-    "1. Hasilkan TEPAT 3 alternatif hook pada array `hooks` dengan sudut pandang berbeda (misal: pertanyaan langsung, kontras masalah, janji manfaat).",
-    `2. Hasilkan daftar scene pada array \`scenes\` (disarankan ${expectedScenes} scene) di mana jumlah seluruh \`durationSeconds\` scene TEPAT ${brief.durationSeconds} detik dan setiap scene minimal 1 detik.`,
+    "Aturan wajib kualitas kreator profesional:",
+    "1. Hasilkan TEPAT 3 alternatif hook pada array `hooks` dengan sudut pandang berbeda (open loop penasaran, kontras masalah tajam, janji hasil spesifik). DILARANG memakai klise AI seperti 'Di era digital saat ini', 'Pada kesempatan kali ini', 'Pernahkah Anda merasa'.",
+    `2. Hasilkan daftar scene pada array \`scenes\` (disarankan ${expectedScenes} scene) di mana jumlah seluruh \`durationSeconds\` scene TEPAT ${brief.durationSeconds} detik dan setiap scene minimal 1 detik. Gunakan kalimat lisan natural 8-16 kata yang enak dibacakan voiceover.`,
     isLongForm
       ? "3. Gunakan struktur konten YouTube berdurasi panjang: scene 1 adalah Hook Pembuka, scene 2 adalah Intro & Peta Pembahasan, scene tengah dibagi menjadi bab/segmen bernomor terstruktur (misal `Bab 1: ...`, `Bab 2: ...`, termasuk contoh/studi kasus & checklist), dan scene terakhir adalah Ringkasan & CTA Penutup."
       : "3. Scene pertama harus menjadi Hook Pembuka dan scene terakhir menjadi CTA Penutup.",
-    "4. Semua kolom (`id`, `angle`, `text`, `label`, `narration`, `onScreenText`, `visualCue`) wajib terisi teks Bahasa Indonesia yang jelas dan tidak kosong.",
-    "5. Kembalikan HANYA satu objek JSON valid tanpa markdown fence atau penjelasan tambahan, mengikuti format persis ini:",
+    "4. `visualCue` WAJIB mendeskripsikan OBJEK/ADEGAN NYATA yang relevan dengan topik & narasi (sertakan 2-3 kata kunci visual Inggris dalam kurung, misal: 'Suasana kamar malam berkabut dengan pintu kayu (dark hallway wooden door night)'), JANGAN hanya mendeskripsikan font atau kotak teks.",
+    "5. Semua kolom (`id`, `angle`, `text`, `label`, `narration`, `onScreenText`, `visualCue`) wajib terisi teks Bahasa Indonesia yang jelas dan tidak kosong.",
+    "6. Kembalikan HANYA satu objek JSON valid tanpa markdown fence atau penjelasan tambahan, mengikuti format persis ini:",
     "{",
     '  "hooks": [',
     `    { "id": "hook_1", "angle": "Pertanyaan langsung", "text": "...", "estimatedSeconds": ${isLongForm ? 10 : 4} }`,
@@ -1029,8 +1042,8 @@ export async function discoverAvailableGeminiModels(
     }
   }
 
-  const fetchImpl = options.fetchImpl ?? globalThis.fetch;
-  if (typeof fetchImpl !== "function") {
+  const fetchImpl = resolveSafeFetch(options.fetchImpl);
+  if (!fetchImpl) {
     throw new GeminiClientError({
       code: "GEMINI_FETCH_UNAVAILABLE",
       message: "Runtime tidak menyediakan API fetch untuk menghubungi Gemini.",
@@ -1221,8 +1234,8 @@ export async function generateScriptWithGemini(
     });
   }
 
-  const fetchImpl = options.fetchImpl ?? globalThis.fetch;
-  if (typeof fetchImpl !== "function") {
+  const fetchImpl = resolveSafeFetch(options.fetchImpl);
+  if (!fetchImpl) {
     throw new GeminiClientError({
       code: "GEMINI_FETCH_UNAVAILABLE",
       message: "Runtime tidak menyediakan API fetch untuk menghubungi Gemini.",

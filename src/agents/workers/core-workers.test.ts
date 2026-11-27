@@ -1,11 +1,21 @@
+import { clearDiscoveredGeminiModelsCache } from "../gemini-client.ts";
 import { TaskEventLog } from "../task-event-log.ts";
 import {
   BRIEF_DURATIONS,
+  CORE_PIPELINE_ROLES,
   TaskOrchestrator,
   deterministicCoreWorkerAdapter,
   type OrchestratorWorkerAdapter,
 } from "../task-orchestrator.ts";
 import { TaskStore } from "../task-store.ts";
+import {
+  isValidCameraMotion,
+  isValidMotionOverlay,
+  isValidTextAnimation,
+  isValidTransitionOut,
+  resolveSceneAnimation,
+  runAnimatorWorker,
+} from "./animator.worker.ts";
 import { runQualityControlWorker } from "./quality-control.worker.ts";
 import {
   runScriptwriterWorker,
@@ -33,7 +43,7 @@ function assert(condition: unknown, message: string): asserts condition {
   }
 }
 
-test("Pipeline lengkap TaskOrchestrator: manager -> scriptwriter (3 hook + approval) -> video_editor (timeline + preview) -> QC lulus", async () => {
+test("Pipeline 5 tahap TaskOrchestrator: manager -> scriptwriter (3 hook + approval) -> animator -> video_editor (timeline + preview) -> QC lulus", async () => {
   const log = new TaskEventLog();
   const store = new TaskStore(log);
   const orchestrator = new TaskOrchestrator(store, deterministicCoreWorkerAdapter);
@@ -44,6 +54,32 @@ test("Pipeline lengkap TaskOrchestrator: manager -> scriptwriter (3 hook + appro
     tone: "edukatif",
     format: "voice",
   });
+
+  assert(
+    plan.tasks.length === 5,
+    `Pipeline inti wajib memiliki 5 tahap, aktual: ${plan.tasks.length}`,
+  );
+  assert(
+    plan.tasks.map((task) => task.role).join(",") ===
+      CORE_PIPELINE_ROLES.join(","),
+    "Urutan 5 tahap wajib: manager -> scriptwriter -> animator -> video_editor -> quality_control",
+  );
+
+  const [managerTask, scriptTask, animatorTask, videoEditorTask, qcTask] =
+    plan.tasks;
+  assert(
+    animatorTask.dependsOn.includes(scriptTask.id),
+    "Animator AI harus bergantung pada selesainya Penulis Naskah",
+  );
+  assert(
+    videoEditorTask.dependsOn.includes(animatorTask.id),
+    "Editor Video harus bergantung pada selesainya Animator AI",
+  );
+  assert(
+    qcTask.dependsOn.includes(videoEditorTask.id) &&
+      scriptTask.dependsOn.includes(managerTask.id),
+    "Rantai dependensi Manager -> Scriptwriter dan Video Editor -> QC harus valid",
+  );
 
   const beforeApproval = await orchestrator.runUntilPauseOrDone(plan.projectId);
   assert(
@@ -66,6 +102,10 @@ test("Pipeline lengkap TaskOrchestrator: manager -> scriptwriter (3 hook + appro
     draftArtifacts?.script?.approved === false,
     "Naskah belum boleh berstatus approved sebelum persetujuan CEO",
   );
+  assert(
+    draftArtifacts?.animationPlan === undefined,
+    "Animator AI belum boleh berjalan sebelum naskah disetujui CEO",
+  );
 
   orchestrator.approveTask(beforeApproval.task.id, "Hook 1 disetujui", {
     stepDelayMs: 600,
@@ -75,12 +115,39 @@ test("Pipeline lengkap TaskOrchestrator: manager -> scriptwriter (3 hook + appro
 
   const projectTasks = store.getTasksByProject(plan.projectId);
   assert(
-    projectTasks.every((task) => task.status === "completed"),
-    "Seluruh task pipeline inti harus selesai (completed) setelah persetujuan",
+    projectTasks.length === 5 &&
+      projectTasks.every((task) => task.status === "completed"),
+    "Seluruh 5 task pipeline inti harus selesai (completed) setelah persetujuan",
   );
 
   const finalArtifacts = orchestrator.getProjectArtifacts(plan.projectId);
   assert(finalArtifacts?.script?.approved === true, "Naskah final harus berstatus approved");
+  assert(
+    Boolean(finalArtifacts?.animationPlan) &&
+      finalArtifacts!.animationPlan!.scenes.length ===
+        finalArtifacts!.script!.scenes.length,
+    "Animator AI wajib menghasilkan SceneAnimationPlan untuk setiap scene naskah",
+  );
+  for (const sceneAnim of finalArtifacts!.animationPlan!.scenes) {
+    assert(
+      isValidCameraMotion(sceneAnim.cameraMotion) &&
+        isValidTextAnimation(sceneAnim.textAnimation) &&
+        isValidTransitionOut(sceneAnim.transitionOut) &&
+        isValidMotionOverlay(sceneAnim.motionOverlay),
+      `Preset animasi Scene ${sceneAnim.sceneNumber} harus seluruhnya valid`,
+    );
+  }
+  const completedAnimatorTask = projectTasks.find((task) => task.role === "animator");
+  assert(
+    Boolean(
+      completedAnimatorTask &&
+        finalArtifacts?.animationPlan &&
+        completedAnimatorTask.outputRefs.includes(
+          finalArtifacts.animationPlan.outputRef,
+        ),
+    ),
+    "outputRefs animator harus memuat referensi motion plan",
+  );
   assert(
     finalArtifacts?.timeline?.clips.length === finalArtifacts?.script?.scenes.length,
     "Jumlah clip timeline harus sama dengan jumlah scene naskah",
@@ -104,7 +171,7 @@ test("Pipeline lengkap TaskOrchestrator: manager -> scriptwriter (3 hook + appro
   assert(
     finalArtifacts?.qcReport?.passed === true &&
       finalArtifacts.qcReport.checks.every((check) => check.passed),
-    "Laporan QC harus lulus semua pemeriksaan deterministik",
+    "Laporan QC harus lulus semua pemeriksaan deterministik (5 tahap)",
   );
 });
 
@@ -402,6 +469,186 @@ test("TaskOrchestrator menghentikan pipeline dan mencatat status failed + error 
   assert(
     qcEvents.some((event) => event.type === "error"),
     "TaskEventLog harus mencatat event bertipe error untuk kegagalan QC",
+  );
+});
+
+test("Animator AI: analisis deterministik DEMO, Mode AI via Gemini, fallback instan saat API gagal, dan override manual", async () => {
+  const log = new TaskEventLog();
+  const store = new TaskStore(log);
+  const brief: WorkerBriefInput = {
+    topic: "Otomasi Workflow AI Modern",
+    durationSeconds: 30,
+    tone: "energik",
+    format: "voice",
+  };
+
+  const scriptTask = store.createTask({
+    projectId: "proj-anim-test",
+    role: "scriptwriter",
+    title: "Naskah Uji Animator",
+  });
+  const unapprovedDraft = await runScriptwriterWorker({
+    task: scriptTask,
+    brief,
+    isApproved: false,
+  });
+
+  const animatorTask = store.createTask({
+    projectId: "proj-anim-test",
+    role: "animator",
+    title: "Desain Motion & Animasi",
+  });
+
+  // 1. Wajib menolak jika naskah belum disetujui CEO
+  const rejected = await runAnimatorWorker({
+    task: animatorTask,
+    brief,
+    script: unapprovedDraft.artifact,
+  });
+  assert(
+    rejected.nextStatus === "failed" &&
+      rejected.error?.code === "SCRIPT_NOT_APPROVED",
+    "Animator AI harus gagal jika naskah belum berstatus approved",
+  );
+
+  const approvedDraft = await runScriptwriterWorker({
+    task: scriptTask,
+    brief,
+    isApproved: true,
+  });
+  assert(Boolean(approvedDraft.artifact), "Artefak naskah disetujui harus ada");
+
+  // 2. Mode DEMO deterministik (tanpa API key)
+  const demoResult = await runAnimatorWorker({
+    task: animatorTask,
+    brief,
+    script: approvedDraft.artifact,
+    geminiOptions: { storage: null },
+  });
+  assert(
+    demoResult.nextStatus === "completed" &&
+      demoResult.artifact?.mode === "DEMO" &&
+      demoResult.artifact.scenes.length === approvedDraft.artifact!.scenes.length,
+    "Mode DEMO Animator AI wajib selesai dan mencakup seluruh scene",
+  );
+  assert(
+    demoResult.outputRef?.startsWith("demo://animation/"),
+    "OutputRef Mode DEMO harus berawalan demo://animation/",
+  );
+
+  // 3. Mode AI (Gemini API via mock fetchImpl)
+  clearDiscoveredGeminiModelsCache();
+  const aiFetch: typeof fetch = async (input) => {
+    const url = String(input);
+    if (!url.includes(":generateContent")) {
+      return new Response(
+        JSON.stringify({
+          models: [
+            {
+              name: "models/gemini-2.5-flash-lite",
+              supportedGenerationMethods: ["generateContent"],
+            },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }
+    const aiPayload = {
+      scenes: approvedDraft.artifact!.scenes.map((scene, idx) => ({
+        sceneNumber: scene.sceneNumber,
+        cameraMotion: idx === 0 ? "pulse" : "pan-right",
+        textAnimation: idx === 0 ? "glitch-in" : "typewriter",
+        transitionOut: idx === 0 ? "flash-cut" : "slide-left",
+        motionOverlay: idx === 0 ? "spotlight-glow" : "tech-grid",
+        rationale: `Arahan AI untuk Scene ${scene.sceneNumber}`,
+      })),
+    };
+    return new Response(
+      JSON.stringify({
+        candidates: [
+          {
+            content: {
+              parts: [{ text: JSON.stringify(aiPayload) }],
+            },
+          },
+        ],
+      }),
+      { status: 200, headers: { "Content-Type": "application/json" } },
+    );
+  };
+
+  const aiResult = await runAnimatorWorker({
+    task: animatorTask,
+    brief,
+    script: approvedDraft.artifact,
+    geminiOptions: {
+      apiKey: "AIzaSyFakeAnimatorTestKey123456",
+      fetchImpl: aiFetch,
+    },
+  });
+  assert(
+    aiResult.nextStatus === "completed" &&
+      aiResult.artifact?.mode === "AI" &&
+      aiResult.artifact.modelUsed === "gemini-2.5-flash-lite",
+    "Mode AI Animator harus selesai dengan modelUsed dari Gemini API",
+  );
+  assert(
+    aiResult.artifact.scenes[0].cameraMotion === "pulse" &&
+      aiResult.artifact.scenes[0].textAnimation === "glitch-in" &&
+      aiResult.artifact.scenes[1].motionOverlay === "tech-grid",
+    "Preset hasil Gemini AI harus dipetakan ke SceneAnimationPlan",
+  );
+
+  // 4. Fallback deterministik instan saat Gemini API gagal (pipeline tidak boleh macet, API key tidak bocor)
+  clearDiscoveredGeminiModelsCache();
+  const failingKey = "AIzaSySecretKeyShouldNeverLeak9999";
+  const failingFetch: typeof fetch = async () => {
+    return new Response(
+      JSON.stringify({ error: { message: `Server gagal untuk ${failingKey}` } }),
+      { status: 503, headers: { "Content-Type": "application/json" } },
+    );
+  };
+
+  const fallbackResult = await runAnimatorWorker({
+    task: animatorTask,
+    brief,
+    script: approvedDraft.artifact,
+    geminiOptions: {
+      apiKey: failingKey,
+      fetchImpl: failingFetch,
+    },
+  });
+  assert(
+    fallbackResult.nextStatus === "completed" &&
+      fallbackResult.artifact?.mode === "DEMO" &&
+      Boolean(fallbackResult.artifact.fallbackReason),
+    "Animator AI wajib fallback instan ke Mode DEMO (completed) bila Gemini gagal",
+  );
+  assert(
+    !JSON.stringify(fallbackResult).includes(failingKey),
+    "API key Gemini tidak boleh bocor ke hasil atau fallbackReason Animator AI",
+  );
+
+  // 5. resolveSceneAnimation memprioritaskan override manual CEO di StoryboardEditor
+  const baseScene = approvedDraft.artifact!.scenes[0];
+  const overriddenScene = {
+    ...baseScene,
+    animation: {
+      cameraMotion: "pan-left" as const,
+      motionOverlay: "audio-wave" as const,
+    },
+  };
+  const resolved = resolveSceneAnimation(
+    overriddenScene,
+    0,
+    approvedDraft.artifact!.scenes.length,
+    { animationPlan: aiResult.artifact, tone: brief.tone },
+  );
+  assert(
+    resolved.cameraMotion === "pan-left" &&
+      resolved.motionOverlay === "audio-wave" &&
+      resolved.textAnimation === "glitch-in",
+    "resolveSceneAnimation harus menggabungkan override manual dengan rencana Animator AI",
   );
 });
 

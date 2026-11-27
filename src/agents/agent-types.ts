@@ -12,6 +12,7 @@ export type EmployeeRole =
   | "manager"
   | "researcher"
   | "scriptwriter"
+  | "animator"
   | "creative_director"
   | "visual_designer"
   | "voice_artist"
@@ -23,6 +24,7 @@ export const EMPLOYEE_ROLES: readonly EmployeeRole[] = [
   "manager",
   "researcher",
   "scriptwriter",
+  "animator",
   "creative_director",
   "visual_designer",
   "voice_artist",

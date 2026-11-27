@@ -8,6 +8,20 @@ import {
   type TaskStatus,
   type WorkTask,
 } from "./agent-types.ts";
+import {
+  isValidFoleySfxType,
+  isValidSceneLayoutType,
+  normalizeCinematicConfig,
+  type CinematicProductionConfig,
+} from "./cinematic-types.ts";
+import { isValidElevenLabsModelId } from "./elevenlabs-client.ts";
+import { isValidGeminiTtsVoiceName } from "./gemini-tts-client.ts";
+import { isValidNeuralVoiceId } from "./neural-tts-client.ts";
+import {
+  isValidVoiceEmotion,
+  normalizeVoiceDirection,
+} from "./voice-emotion.ts";
+import { isValidVoiceEngineId } from "./voice-engine-store.ts";
 import { TaskEventLog, taskEventLog } from "./task-event-log.ts";
 import {
   TaskOrchestrator,
@@ -16,6 +30,15 @@ import {
   type PersistedProjectContext,
   type ProjectArtifacts,
 } from "./task-orchestrator.ts";
+import {
+  normalizeSceneAnimationOverride,
+  sanitizeAnimationPlanArtifactForPersistence,
+} from "./workers/animator.worker.ts";
+import type {
+  SceneVisualMedia,
+  ScriptDraftArtifact,
+  WorkspaceMediaConfig,
+} from "./workers/scriptwriter.worker.ts";
 import { TaskStore, taskStore } from "./task-store.ts";
 
 export const STUDIO_STORAGE_KEY = "albet_ai_studio_state_v1";
@@ -88,7 +111,7 @@ const SENSITIVE_KEY_PATTERN =
   /(api[_-]?key|secret|token|password|passwd|authorization|credential|private[_-]?key|access[_-]?key|session[_-]?id|cookie)/i;
 
 const SENSITIVE_VALUE_PATTERN =
-  /\b(sk-[a-zA-Z0-9_-]{8,}|Bearer\s+[a-zA-Z0-9._-]+|AIza[0-9A-Za-z_-]{10,}|ghp_[a-zA-Z0-9]{20,}|xox[baprs]-[a-zA-Z0-9-]+)\b/g;
+  /\b(sk[-_][a-zA-Z0-9_-]{8,}|Bearer\s+[a-zA-Z0-9._-]+|AIza[0-9A-Za-z_-]{10,}|ghp_[a-zA-Z0-9]{20,}|xox[baprs]-[a-zA-Z0-9-]+)\b/g;
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -251,6 +274,172 @@ function parseTaskEvent(value: unknown): TaskEvent | null {
   };
 }
 
+const MAX_PERSISTED_DATA_URL_LENGTH = 256_000;
+
+function sanitizeSceneMediaForPersistence(
+  media: unknown,
+): SceneVisualMedia | undefined {
+  if (!isPlainRecord(media)) {
+    return undefined;
+  }
+  const kind = media.kind;
+  const source = media.source;
+  if (
+    (kind !== "video" && kind !== "image" && kind !== "gradient") ||
+    (source !== "pexels" &&
+      source !== "pixabay" &&
+      source !== "upload" &&
+      source !== "gradient")
+  ) {
+    return undefined;
+  }
+
+  const rawUrl = typeof media.url === "string" ? media.url.trim() : undefined;
+  // Jangan simpan blob: URL sesi atau data: URL terlalu besar ke localStorage.
+  if (
+    rawUrl &&
+    (rawUrl.startsWith("blob:") ||
+      (rawUrl.startsWith("data:") &&
+        rawUrl.length > MAX_PERSISTED_DATA_URL_LENGTH))
+  ) {
+    return undefined;
+  }
+
+  const rawPreview =
+    typeof media.previewImageUrl === "string"
+      ? media.previewImageUrl.trim()
+      : undefined;
+  const safePreview =
+    rawPreview &&
+    !rawPreview.startsWith("blob:") &&
+    (!rawPreview.startsWith("data:") ||
+      rawPreview.length <= MAX_PERSISTED_DATA_URL_LENGTH)
+      ? rawPreview
+      : undefined;
+
+  return {
+    kind,
+    source,
+    ...(rawUrl ? { url: rawUrl } : {}),
+    ...(safePreview ? { previewImageUrl: safePreview } : {}),
+    ...(media.orientation === "portrait" || media.orientation === "landscape"
+      ? { orientation: media.orientation }
+      : {}),
+    ...(typeof media.photographer === "string" && media.photographer.trim()
+      ? { photographer: media.photographer.trim() }
+      : {}),
+    ...(typeof media.pexelsUrl === "string" && media.pexelsUrl.trim()
+      ? { pexelsUrl: media.pexelsUrl.trim() }
+      : {}),
+    ...(typeof media.pixabayUrl === "string" && media.pixabayUrl.trim()
+      ? { pixabayUrl: media.pixabayUrl.trim() }
+      : {}),
+    ...(typeof media.query === "string" && media.query.trim()
+      ? { query: media.query.trim() }
+      : {}),
+    ...(typeof media.fileName === "string" && media.fileName.trim()
+      ? { fileName: media.fileName.trim() }
+      : {}),
+    ...(typeof media.gradientPresetId === "string" &&
+    media.gradientPresetId.trim()
+      ? { gradientPresetId: media.gradientPresetId.trim() }
+      : {}),
+  };
+}
+
+function sanitizeScriptArtifactForPersistence(
+  script: ScriptDraftArtifact,
+): ScriptDraftArtifact {
+  return {
+    ...script,
+    scenes: script.scenes.map((scene) => {
+      const safeMedia = sanitizeSceneMediaForPersistence(scene.media);
+      const safeEmotion = isValidVoiceEmotion(scene.voiceEmotion)
+        ? scene.voiceEmotion
+        : undefined;
+      const safeDirection = normalizeVoiceDirection(scene.voiceDirection);
+      const safeAnimation = normalizeSceneAnimationOverride(scene.animation);
+      const safeLayout = isValidSceneLayoutType(scene.layoutType)
+        ? scene.layoutType
+        : undefined;
+      const safeSfx = isValidFoleySfxType(scene.sfxTrigger)
+        ? scene.sfxTrigger
+        : undefined;
+      const safeSlidePoints = Array.isArray(scene.slidePoints)
+        ? scene.slidePoints
+            .filter((item): item is string => typeof item === "string" && item.trim().length > 0)
+            .map((item) => item.trim())
+            .slice(0, 4)
+        : undefined;
+      return {
+        sceneNumber: scene.sceneNumber,
+        label: scene.label,
+        durationSeconds: scene.durationSeconds,
+        narration: scene.narration,
+        onScreenText: scene.onScreenText,
+        visualCue: scene.visualCue,
+        ...(safeMedia ? { media: safeMedia } : {}),
+        ...(safeEmotion ? { voiceEmotion: safeEmotion } : {}),
+        ...(safeDirection ? { voiceDirection: safeDirection } : {}),
+        ...(safeAnimation ? { animation: safeAnimation } : {}),
+        ...(safeLayout ? { layoutType: safeLayout } : {}),
+        ...(safeSlidePoints && safeSlidePoints.length > 0
+          ? { slidePoints: safeSlidePoints }
+          : {}),
+        ...(safeSfx ? { sfxTrigger: safeSfx } : {}),
+      };
+    }),
+  };
+}
+
+function parseWorkspaceMediaConfig(
+  value: unknown,
+): WorkspaceMediaConfig | undefined {
+  if (!isPlainRecord(value)) {
+    return undefined;
+  }
+  const aspectRatio = value.aspectRatio === "16:9" ? "16:9" : "9:16";
+  const rawRate =
+    typeof value.ttsRate === "number" && Number.isFinite(value.ttsRate)
+      ? value.ttsRate
+      : 1;
+  const ttsRate = Math.max(0.8, Math.min(1.3, Number(rawRate.toFixed(2))));
+
+  return {
+    aspectRatio,
+    ttsRate,
+    ...(typeof value.ttsVoiceURI === "string" && value.ttsVoiceURI.trim()
+      ? { ttsVoiceURI: value.ttsVoiceURI.trim() }
+      : {}),
+    ttsEnabled: typeof value.ttsEnabled === "boolean" ? value.ttsEnabled : true,
+    showSubtitles:
+      typeof value.showSubtitles === "boolean" ? value.showSubtitles : true,
+    ...(isValidVoiceEngineId(value.voiceEngine)
+      ? { voiceEngine: value.voiceEngine }
+      : {}),
+    ...(isValidGeminiTtsVoiceName(value.geminiVoiceName)
+      ? { geminiVoiceName: value.geminiVoiceName }
+      : {}),
+    ...(isValidNeuralVoiceId(value.neuralVoiceId)
+      ? { neuralVoiceId: value.neuralVoiceId }
+      : {}),
+    ...(typeof value.elevenLabsVoiceId === "string" &&
+    value.elevenLabsVoiceId.trim()
+      ? { elevenLabsVoiceId: value.elevenLabsVoiceId.trim() }
+      : {}),
+    ...(isValidElevenLabsModelId(value.elevenLabsModelId)
+      ? { elevenLabsModelId: value.elevenLabsModelId }
+      : {}),
+    ...(isPlainRecord(value.cinematic)
+      ? {
+          cinematic: normalizeCinematicConfig(
+            value.cinematic as Partial<CinematicProductionConfig>,
+          ),
+        }
+      : {}),
+  };
+}
+
 function parseProjectContext(value: unknown): PersistedProjectContext | null {
   if (!isPlainRecord(value)) {
     return null;
@@ -271,13 +460,22 @@ function parseProjectContext(value: unknown): PersistedProjectContext | null {
   }
 
   const rawArtifacts = value.artifacts;
+  const parsedScript = isPlainRecord(rawArtifacts.script)
+    ? sanitizeScriptArtifactForPersistence(
+        rawArtifacts.script as unknown as ScriptDraftArtifact,
+      )
+    : undefined;
+  const parsedAnimationPlan = sanitizeAnimationPlanArtifactForPersistence(
+    rawArtifacts.animationPlan,
+  );
+  const parsedMediaConfig = parseWorkspaceMediaConfig(rawArtifacts.mediaConfig);
+
   const artifacts: ProjectArtifacts = {
     ...(isPlainRecord(rawArtifacts.plan)
       ? { plan: rawArtifacts.plan as unknown as ProjectArtifacts["plan"] }
       : {}),
-    ...(isPlainRecord(rawArtifacts.script)
-      ? { script: rawArtifacts.script as unknown as ProjectArtifacts["script"] }
-      : {}),
+    ...(parsedScript ? { script: parsedScript } : {}),
+    ...(parsedAnimationPlan ? { animationPlan: parsedAnimationPlan } : {}),
     ...(isPlainRecord(rawArtifacts.timeline)
       ? {
           timeline:
@@ -290,6 +488,7 @@ function parseProjectContext(value: unknown): PersistedProjectContext | null {
             rawArtifacts.qcReport as unknown as ProjectArtifacts["qcReport"],
         }
       : {}),
+    ...(parsedMediaConfig ? { mediaConfig: parsedMediaConfig } : {}),
   };
 
   return {
@@ -384,12 +583,28 @@ function resolveStorage(options?: PersistenceOptions): StorageLike | null {
 export function buildStudioSnapshot(
   target: PersistenceTarget,
 ): StudioPersistenceSnapshot {
+  const sanitizedProjects: PersistedProjectContext[] = target.orchestrator
+    .getProjectsSnapshot()
+    .map((project) => ({
+      ...project,
+      artifacts: {
+        ...project.artifacts,
+        ...(project.artifacts.script
+          ? {
+              script: sanitizeScriptArtifactForPersistence(
+                project.artifacts.script,
+              ),
+            }
+          : {}),
+      },
+    }));
+
   return sanitizeForStorage({
     version: STUDIO_SNAPSHOT_VERSION,
     savedAt: new Date().toISOString(),
     tasks: target.store.getAllTasks(),
     events: target.eventLog.getSnapshot(),
-    projects: target.orchestrator.getProjectsSnapshot(),
+    projects: sanitizedProjects,
   });
 }
 

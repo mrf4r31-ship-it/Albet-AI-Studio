@@ -1,13 +1,10 @@
 import {
-  useCallback,
   useEffect,
   useRef,
   useState,
   useSyncExternalStore,
-  type CSSProperties,
   type FormEvent,
   type KeyboardEvent,
-  type PointerEvent,
 } from "react";
 import type { LucideIcon } from "lucide-react";
 import {
@@ -22,13 +19,12 @@ import {
   Film,
   FolderOpen,
   History,
+  Image as ImageIcon,
   KeyRound,
   LayoutDashboard,
   ListChecks,
   Loader2,
-  Maximize2,
-  Pause,
-  Play,
+  Mic,
   RotateCcw,
   Settings,
   ShieldCheck,
@@ -38,8 +34,6 @@ import {
   Wifi,
   X,
   Zap,
-  ZoomIn,
-  ZoomOut,
 } from "lucide-react";
 import type {
   EmployeeRole,
@@ -47,11 +41,52 @@ import type {
   WorkTask,
 } from "../../agents/agent-types.ts";
 import {
+  ELEVENLABS_MODELS,
+  ELEVENLABS_VOICE_PRESETS,
+  clearElevenLabsApiKey,
+  hasElevenLabsApiKey,
+  sceneAudioCacheStore,
+  setElevenLabsApiKey,
+  subscribeElevenLabsApiKey,
+  type ElevenLabsModelId,
+} from "../../agents/elevenlabs-client.ts";
+import {
+  GEMINI_TTS_VOICE_PRESETS,
+  geminiTtsAudioCacheStore,
+  type GeminiTtsVoiceName,
+} from "../../agents/gemini-tts-client.ts";
+import {
+  NEURAL_VOICE_PRESETS,
+  neuralAudioCacheStore,
+  type NeuralVoiceId,
+} from "../../agents/neural-tts-client.ts";
+import {
+  VOICE_ENGINE_OPTIONS,
+  getLastUsedVoicePreferencesSnapshot,
+  humanVoiceAudioStore,
+  saveLastUsedVoicePreferences,
+  subscribeLastUsedVoicePreferences,
+  type VoiceEngineId,
+} from "../../agents/voice-engine-store.ts";
+import {
   clearGeminiApiKey,
   hasGeminiApiKey,
   setGeminiApiKey,
   subscribeGeminiApiKey,
 } from "../../agents/gemini-client.ts";
+import {
+  clearPexelsApiKey,
+  hasPexelsApiKey,
+  setPexelsApiKey,
+  subscribePexelsApiKey,
+} from "../../agents/pexels-client.ts";
+import {
+  clearPixabayApiKey,
+  hasPixabayApiKey,
+  setPixabayApiKey,
+  subscribePixabayApiKey,
+} from "../../agents/pixabay-client.ts";
+import { EMPLOYEE_SKILL_PROFILES } from "../../agents/employee-skills.ts";
 import { TaskEventLog, taskEventLog } from "../../agents/task-event-log.ts";
 import { resetStudioState } from "../../agents/studio-persistence.ts";
 import {
@@ -63,9 +98,20 @@ import ActivityFeed from "./ActivityFeed.tsx";
 import AssetLibrary from "./AssetLibrary.tsx";
 import CeoCommandCenter from "./CeoCommandCenter.tsx";
 import EmployeeDetailDrawer from "./EmployeeDetailDrawer.tsx";
+import PixelOfficeScene from "./PixelOfficeScene.tsx";
 import ProductionHistory from "./ProductionHistory.tsx";
 import ProductionOverview from "./ProductionOverview.tsx";
+import { sessionVideoStore } from "./session-video-store.ts";
 import StoryboardEditor from "./StoryboardEditor.tsx";
+import ThumbnailLab from "./ThumbnailLab.tsx";
+import {
+  TTS_RATE_PRESETS,
+  clampTtsRate,
+  isTtsSupported,
+  listTtsVoices,
+  subscribeTtsVoices,
+  type TtsVoiceOption,
+} from "./tts-player.ts";
 
 export interface OfficeDashboardProps {
   store?: TaskStore;
@@ -78,6 +124,7 @@ type WorkspaceView =
   | "studio"
   | "production"
   | "editor"
+  | "thumbnail"
   | "assets"
   | "history"
   | "settings";
@@ -92,11 +139,6 @@ type WorkforceFilter =
   | "idle";
 
 type MobileSectionTab = "office" | "workforce" | "production" | "activity";
-
-const MIN_OFFICE_ZOOM = 1;
-const MAX_OFFICE_ZOOM = 2;
-const OFFICE_ZOOM_STEP = 0.25;
-const KEYBOARD_PAN_STEP = 36;
 
 const MOBILE_SECTION_TABS: readonly {
   id: MobileSectionTab;
@@ -134,14 +176,21 @@ const WORKSPACE_NAVIGATION: readonly {
     id: "editor",
     label: "Editor",
     breadcrumb: "Editor",
-    subtitle: "Penyuntingan & preview storyboard",
+    subtitle: "Video preview, B-Roll Pixabay/Pexels, TTS & ekspor .webm",
     icon: Film,
+  },
+  {
+    id: "thumbnail",
+    label: "Thumbnail Lab",
+    breadcrumb: "Thumbnail Lab",
+    subtitle: "Anti-AI Thumbnail High-CTR (4 Archetype, 3x A/B, Safe-Zone)",
+    icon: ImageIcon,
   },
   {
     id: "assets",
     label: "Aset Saya",
     breadcrumb: "Aset Saya",
-    subtitle: "Pustaka ekspor .json, .md & .txt",
+    subtitle: "Video .webm sesi & ekspor .json, .md, .txt",
     icon: FolderOpen,
   },
   {
@@ -164,6 +213,7 @@ const ROLE_LABELS: Record<EmployeeRole, string> = {
   manager: "Manager Produksi",
   researcher: "Peneliti",
   scriptwriter: "Penulis Naskah",
+  animator: "Animator AI",
   creative_director: "Creative Director",
   visual_designer: "Desainer Visual",
   voice_artist: "Pengisi Suara",
@@ -171,58 +221,6 @@ const ROLE_LABELS: Record<EmployeeRole, string> = {
   thumbnail_designer: "Desainer Thumbnail",
   quality_control: "Quality Control",
 };
-
-const OFFICE_SEATS: readonly {
-  role: EmployeeRole;
-  shortLabel: string;
-  position: CSSProperties;
-}[] = [
-  {
-    role: "researcher",
-    shortLabel: "Riset",
-    position: { left: "22%", top: "16%" },
-  },
-  {
-    role: "scriptwriter",
-    shortLabel: "Naskah",
-    position: { left: "49%", top: "15%" },
-  },
-  {
-    role: "creative_director",
-    shortLabel: "Creative",
-    position: { left: "73%", top: "24%" },
-  },
-  {
-    role: "manager",
-    shortLabel: "Manager",
-    position: { left: "45%", top: "58%" },
-  },
-  {
-    role: "visual_designer",
-    shortLabel: "Visual",
-    position: { left: "15%", top: "43%" },
-  },
-  {
-    role: "thumbnail_designer",
-    shortLabel: "Thumbnail",
-    position: { left: "28%", top: "63%" },
-  },
-  {
-    role: "voice_artist",
-    shortLabel: "Audio",
-    position: { left: "53%", top: "70%" },
-  },
-  {
-    role: "video_editor",
-    shortLabel: "Video",
-    position: { left: "67%", top: "49%" },
-  },
-  {
-    role: "quality_control",
-    shortLabel: "QC",
-    position: { left: "85%", top: "62%" },
-  },
-];
 
 const AGGREGATE_STATUS_META: Record<
   RoleAggregateStatus,
@@ -396,6 +394,19 @@ function OfficeDashboard({
   const [apiKeyPopoverOpen, setApiKeyPopoverOpen] = useState<boolean>(false);
   const [apiKeyInput, setApiKeyInput] = useState<string>("");
   const [apiKeyFeedback, setApiKeyFeedback] = useState<string | null>(null);
+  const [pexelsPopoverOpen, setPexelsPopoverOpen] = useState<boolean>(false);
+  const [pixabayKeyInput, setPixabayKeyInput] = useState<string>("");
+  const [pixabayKeyFeedback, setPixabayKeyFeedback] = useState<string | null>(
+    null,
+  );
+  const [pexelsKeyInput, setPexelsKeyInput] = useState<string>("");
+  const [pexelsKeyFeedback, setPexelsKeyFeedback] = useState<string | null>(
+    null,
+  );
+  const [elevenLabsKeyInput, setElevenLabsKeyInput] = useState<string>("");
+  const [elevenLabsKeyFeedback, setElevenLabsKeyFeedback] = useState<
+    string | null
+  >(null);
   const [activeMobileTab, setActiveMobileTab] =
     useState<MobileSectionTab>("office");
 
@@ -411,25 +422,11 @@ function OfficeDashboard({
       : document.visibilityState !== "hidden",
   );
 
-  const [officeZoom, setOfficeZoom] = useState<number>(MIN_OFFICE_ZOOM);
-  const [officePan, setOfficePan] = useState<{ x: number; y: number }>({
-    x: 0,
-    y: 0,
-  });
-  const [isPanning, setIsPanning] = useState<boolean>(false);
-
-  const officeViewportRef = useRef<HTMLDivElement | null>(null);
   const apiKeyPopoverRef = useRef<HTMLDivElement | null>(null);
+  const pexelsPopoverRef = useRef<HTMLDivElement | null>(null);
   const mobileTabRefs = useRef<
     Partial<Record<MobileSectionTab, HTMLButtonElement | null>>
   >({});
-  const panDragRef = useRef<{
-    pointerId: number;
-    startX: number;
-    startY: number;
-    originX: number;
-    originY: number;
-  } | null>(null);
 
   const reducedMotion = userReducedMotion ?? systemReducedMotion;
   const animationsActive = !reducedMotion && isPageVisible;
@@ -468,165 +465,6 @@ function OfficeDashboard({
     };
   }, []);
 
-  const clampPan = useCallback(
-    (nextX: number, nextY: number, zoom: number): { x: number; y: number } => {
-      if (zoom <= MIN_OFFICE_ZOOM) {
-        return { x: 0, y: 0 };
-      }
-
-      const rect = officeViewportRef.current?.getBoundingClientRect();
-      if (!rect || rect.width <= 0 || rect.height <= 0) {
-        return { x: nextX, y: nextY };
-      }
-
-      const maxX = ((zoom - 1) * rect.width) / 2;
-      const maxY = ((zoom - 1) * rect.height) / 2;
-
-      return {
-        x: Math.max(-maxX, Math.min(maxX, nextX)),
-        y: Math.max(-maxY, Math.min(maxY, nextY)),
-      };
-    },
-    [],
-  );
-
-  const applyZoom = useCallback(
-    (nextZoom: number) => {
-      const clampedZoom = Math.max(
-        MIN_OFFICE_ZOOM,
-        Math.min(MAX_OFFICE_ZOOM, Number(nextZoom.toFixed(2))),
-      );
-      setOfficeZoom(clampedZoom);
-      setOfficePan((prev) => clampPan(prev.x, prev.y, clampedZoom));
-    },
-    [clampPan],
-  );
-
-  const handleZoomIn = useCallback(() => {
-    applyZoom(officeZoom + OFFICE_ZOOM_STEP);
-  }, [applyZoom, officeZoom]);
-
-  const handleZoomOut = useCallback(() => {
-    applyZoom(officeZoom - OFFICE_ZOOM_STEP);
-  }, [applyZoom, officeZoom]);
-
-  const handleFitToView = useCallback(() => {
-    setOfficeZoom(MIN_OFFICE_ZOOM);
-    setOfficePan({ x: 0, y: 0 });
-  }, []);
-
-  useEffect(() => {
-    const viewport = officeViewportRef.current;
-    if (!viewport || officeZoom <= MIN_OFFICE_ZOOM) {
-      return;
-    }
-
-    const handleWheel = (event: WheelEvent) => {
-      event.preventDefault();
-      setOfficePan((prev) =>
-        clampPan(prev.x - event.deltaX, prev.y - event.deltaY, officeZoom),
-      );
-    };
-
-    viewport.addEventListener("wheel", handleWheel, { passive: false });
-    return () => {
-      viewport.removeEventListener("wheel", handleWheel);
-    };
-  }, [clampPan, officeZoom]);
-
-  const handleOfficePointerDown = (event: PointerEvent<HTMLDivElement>) => {
-    if (officeZoom <= MIN_OFFICE_ZOOM) {
-      return;
-    }
-
-    const target = event.target as HTMLElement | null;
-    if (target?.closest("button")) {
-      return;
-    }
-
-    event.currentTarget.setPointerCapture(event.pointerId);
-    panDragRef.current = {
-      pointerId: event.pointerId,
-      startX: event.clientX,
-      startY: event.clientY,
-      originX: officePan.x,
-      originY: officePan.y,
-    };
-    setIsPanning(true);
-  };
-
-  const handleOfficePointerMove = (event: PointerEvent<HTMLDivElement>) => {
-    const drag = panDragRef.current;
-    if (!drag || drag.pointerId !== event.pointerId) {
-      return;
-    }
-
-    const dx = event.clientX - drag.startX;
-    const dy = event.clientY - drag.startY;
-    setOfficePan(clampPan(drag.originX + dx, drag.originY + dy, officeZoom));
-  };
-
-  const handleOfficePointerEnd = (event: PointerEvent<HTMLDivElement>) => {
-    const drag = panDragRef.current;
-    if (!drag || drag.pointerId !== event.pointerId) {
-      return;
-    }
-
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-      event.currentTarget.releasePointerCapture(event.pointerId);
-    }
-    panDragRef.current = null;
-    setIsPanning(false);
-  };
-
-  const handleOfficeCanvasKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.target !== event.currentTarget) {
-      return;
-    }
-
-    if (event.key === "+" || event.key === "=") {
-      event.preventDefault();
-      handleZoomIn();
-      return;
-    }
-    if (event.key === "-" || event.key === "_") {
-      event.preventDefault();
-      handleZoomOut();
-      return;
-    }
-    if (event.key === "0") {
-      event.preventDefault();
-      handleFitToView();
-      return;
-    }
-
-    if (officeZoom <= MIN_OFFICE_ZOOM) {
-      return;
-    }
-
-    if (event.key === "ArrowLeft") {
-      event.preventDefault();
-      setOfficePan((prev) =>
-        clampPan(prev.x + KEYBOARD_PAN_STEP, prev.y, officeZoom),
-      );
-    } else if (event.key === "ArrowRight") {
-      event.preventDefault();
-      setOfficePan((prev) =>
-        clampPan(prev.x - KEYBOARD_PAN_STEP, prev.y, officeZoom),
-      );
-    } else if (event.key === "ArrowUp") {
-      event.preventDefault();
-      setOfficePan((prev) =>
-        clampPan(prev.x, prev.y + KEYBOARD_PAN_STEP, officeZoom),
-      );
-    } else if (event.key === "ArrowDown") {
-      event.preventDefault();
-      setOfficePan((prev) =>
-        clampPan(prev.x, prev.y - KEYBOARD_PAN_STEP, officeZoom),
-      );
-    }
-  };
-
   const handleMobileTabKeyDown = (
     event: KeyboardEvent<HTMLButtonElement>,
     index: number,
@@ -651,35 +489,88 @@ function OfficeDashboard({
     }
   };
 
-  const isViewDefault =
-    officeZoom === MIN_OFFICE_ZOOM && officePan.x === 0 && officePan.y === 0;
-  const zoomPercent = Math.round(officeZoom * 100);
-
   const isAiActive = useSyncExternalStore(
     (listener) => subscribeGeminiApiKey(listener),
     () => hasGeminiApiKey(),
     () => false,
   );
 
+  const isPixabayActive = useSyncExternalStore(
+    (listener) => subscribePixabayApiKey(listener),
+    () => hasPixabayApiKey(),
+    () => false,
+  );
+
+  const isPexelsActive = useSyncExternalStore(
+    (listener) => subscribePexelsApiKey(listener),
+    () => hasPexelsApiKey(),
+    () => false,
+  );
+
+  const isBrollApiActive = isPixabayActive || isPexelsActive;
+
+  const lastVoicePrefs = useSyncExternalStore(
+    (listener) => subscribeLastUsedVoicePreferences(listener),
+    () => getLastUsedVoicePreferencesSnapshot(),
+    () => getLastUsedVoicePreferencesSnapshot(),
+  );
+
+  const defaultVoiceEngine = lastVoicePrefs.voiceEngine;
+  const defaultGeminiVoice = lastVoicePrefs.geminiVoice;
+  const defaultNeuralVoiceId = lastVoicePrefs.edgeVoice;
+  const defaultElevenLabsVoiceId = lastVoicePrefs.elevenLabsVoice;
+  const defaultElevenLabsModelId = lastVoicePrefs.elevenLabsModel;
+  const defaultWebSpeechVoiceURI = lastVoicePrefs.webSpeechVoiceURI ?? "";
+  const defaultTtsRate = lastVoicePrefs.ttsRate;
+
+  const [browserTtsVoices, setBrowserTtsVoices] = useState<TtsVoiceOption[]>(
+    () => listTtsVoices(),
+  );
+
   useEffect(() => {
-    if (!apiKeyPopoverOpen || typeof document === "undefined") {
+    return subscribeTtsVoices(() => {
+      setBrowserTtsVoices(listTtsVoices());
+    });
+  }, []);
+
+  const isElevenLabsActive = useSyncExternalStore(
+    (listener) => subscribeElevenLabsApiKey(listener),
+    () => hasElevenLabsApiKey(),
+    () => false,
+  );
+
+  useEffect(() => {
+    if (
+      (!apiKeyPopoverOpen && !pexelsPopoverOpen) ||
+      typeof document === "undefined"
+    ) {
       return;
     }
 
     const handleOutsideClick = (event: MouseEvent) => {
       const target = event.target as Node | null;
       if (
+        apiKeyPopoverOpen &&
         apiKeyPopoverRef.current &&
         target &&
         !apiKeyPopoverRef.current.contains(target)
       ) {
         setApiKeyPopoverOpen(false);
       }
+      if (
+        pexelsPopoverOpen &&
+        pexelsPopoverRef.current &&
+        target &&
+        !pexelsPopoverRef.current.contains(target)
+      ) {
+        setPexelsPopoverOpen(false);
+      }
     };
 
     const handleEscape = (event: globalThis.KeyboardEvent) => {
       if (event.key === "Escape") {
         setApiKeyPopoverOpen(false);
+        setPexelsPopoverOpen(false);
       }
     };
 
@@ -689,7 +580,7 @@ function OfficeDashboard({
       document.removeEventListener("mousedown", handleOutsideClick);
       document.removeEventListener("keydown", handleEscape);
     };
-  }, [apiKeyPopoverOpen]);
+  }, [apiKeyPopoverOpen, pexelsPopoverOpen]);
 
   const handleSaveGeminiApiKey = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -716,6 +607,91 @@ function OfficeDashboard({
     setApiKeyFeedback("API Key dihapus. Scriptwriter kembali ke Mode DEMO.");
   };
 
+  const handleSavePixabayApiKey = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const trimmed = pixabayKeyInput.trim();
+    if (!trimmed) {
+      setPixabayKeyFeedback("Masukkan Pixabay API Key terlebih dahulu.");
+      return;
+    }
+
+    const saved = setPixabayApiKey(trimmed);
+    if (saved) {
+      setPixabayKeyInput("");
+      setPixabayKeyFeedback(
+        "Pixabay API Key tersimpan lokal. Pencarian B-Roll HD otomatis di Editor kini aktif menggunakan Pixabay.",
+      );
+    } else {
+      setPixabayKeyFeedback("Gagal mengakses localStorage browser.");
+    }
+  };
+
+  const handleClearPixabayApiKey = () => {
+    clearPixabayApiKey();
+    setPixabayKeyInput("");
+    setPixabayKeyFeedback(
+      isPexelsActive
+        ? "Pixabay API Key dihapus. Pencarian B-Roll otomatis akan memakai Pexels."
+        : "Pixabay API Key dihapus. Editor menggunakan fallback gradien animasi & upload lokal.",
+    );
+  };
+
+  const handleSavePexelsApiKey = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const trimmed = pexelsKeyInput.trim();
+    if (!trimmed) {
+      setPexelsKeyFeedback("Masukkan Pexels API Key terlebih dahulu.");
+      return;
+    }
+
+    const saved = setPexelsApiKey(trimmed);
+    if (saved) {
+      setPexelsKeyInput("");
+      setPexelsKeyFeedback(
+        "Pexels API Key tersimpan lokal. Pencarian B-Roll HD otomatis di Editor kini aktif.",
+      );
+    } else {
+      setPexelsKeyFeedback("Gagal mengakses localStorage browser.");
+    }
+  };
+
+  const handleClearPexelsApiKey = () => {
+    clearPexelsApiKey();
+    setPexelsKeyInput("");
+    setPexelsKeyFeedback(
+      isPixabayActive
+        ? "Pexels API Key dihapus. Pencarian B-Roll otomatis tetap aktif memakai Pixabay."
+        : "Pexels API Key dihapus. Editor menggunakan fallback gradien animasi & upload lokal.",
+    );
+  };
+
+  const handleSaveElevenLabsApiKey = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const trimmed = elevenLabsKeyInput.trim();
+    if (!trimmed) {
+      setElevenLabsKeyFeedback("Masukkan ElevenLabs API Key terlebih dahulu.");
+      return;
+    }
+
+    const saved = setElevenLabsApiKey(trimmed);
+    if (saved) {
+      setElevenLabsKeyInput("");
+      setElevenLabsKeyFeedback(
+        "ElevenLabs API Key tersimpan lokal. Mesin suara ElevenLabs kini siap digunakan di Editor.",
+      );
+    } else {
+      setElevenLabsKeyFeedback("Gagal mengakses localStorage browser.");
+    }
+  };
+
+  const handleClearElevenLabsApiKey = () => {
+    clearElevenLabsApiKey();
+    setElevenLabsKeyInput("");
+    setElevenLabsKeyFeedback(
+      "ElevenLabs API Key dihapus. Gunakan Gemini AI Voice atau Edge Neural TTS.",
+    );
+  };
+
   const snapshot = useSyncExternalStore(
     (listener) => store.subscribe(listener),
     () => store.getSnapshot(),
@@ -735,9 +711,10 @@ function OfficeDashboard({
   );
 
   const roleSummaries = store.getRoleSummaries();
-  const roleSummaryMap = new Map(
-    roleSummaries.map((summary) => [summary.role, summary]),
-  );
+  const activeProjectRecord =
+    projectsSnapshot.find((p) => p.projectId === latestProjectId) ??
+    projectsSnapshot[projectsSnapshot.length - 1];
+  const activePresetId = activeProjectRecord?.brief.contentPresetId ?? null;
 
   const tasksByProject = new Map<string, WorkTask[]>();
   for (const task of snapshot.tasks) {
@@ -862,6 +839,11 @@ function OfficeDashboard({
 
   const handleConfirmResetStudio = () => {
     resetStudioState({ store, eventLog, orchestrator });
+    sessionVideoStore.clearAll();
+    geminiTtsAudioCacheStore.clearAll();
+    neuralAudioCacheStore.clearAll();
+    sceneAudioCacheStore.clearAll();
+    humanVoiceAudioStore.clearAll();
     setSelectedRole(null);
     setSelectedTaskId(null);
     setFocusedEditorProjectId(null);
@@ -1016,6 +998,7 @@ function OfficeDashboard({
                   type="button"
                   onClick={() => {
                     setApiKeyPopoverOpen((prev) => !prev);
+                    setPexelsPopoverOpen(false);
                     setApiKeyFeedback(null);
                   }}
                   aria-expanded={apiKeyPopoverOpen}
@@ -1140,6 +1123,214 @@ function OfficeDashboard({
                   </div>
                 )}
               </div>
+              <div ref={pexelsPopoverRef} className="relative">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPexelsPopoverOpen((prev) => !prev);
+                    setApiKeyPopoverOpen(false);
+                    setPixabayKeyFeedback(null);
+                    setPexelsKeyFeedback(null);
+                  }}
+                  aria-expanded={pexelsPopoverOpen}
+                  aria-haspopup="dialog"
+                  title="Atur Pixabay / Pexels API Key opsional untuk B-Roll HD di Editor"
+                  className={`inline-flex h-9 items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/70 ${
+                    isBrollApiActive
+                      ? "border-cyan-400/35 bg-cyan-400/10 text-cyan-100 hover:bg-cyan-400/15"
+                      : "border-white/[0.09] bg-white/[0.03] text-slate-200 hover:border-cyan-400/35 hover:bg-cyan-400/10 hover:text-cyan-100"
+                  }`}
+                >
+                  <Film size={13} aria-hidden="true" />
+                  <span className="hidden xl:inline">
+                    {isPixabayActive
+                      ? "Pixabay B-Roll"
+                      : isPexelsActive
+                        ? "Pexels B-Roll"
+                        : "B-Roll API Key"}
+                  </span>
+                  <span
+                    className={`size-1.5 rounded-full ${
+                      isBrollApiActive ? "bg-cyan-300" : "bg-slate-500"
+                    }`}
+                    aria-hidden="true"
+                  />
+                </button>
+
+                {pexelsPopoverOpen && (
+                  <div
+                    role="dialog"
+                    aria-label="Pengaturan B-Roll API Key Pixabay dan Pexels"
+                    className="absolute right-0 top-full z-40 mt-2 w-[340px] max-w-[calc(100vw-2rem)] rounded-xl border border-white/12 bg-[#0d1322] p-4 shadow-2xl"
+                  >
+                    <div className="mb-3 flex items-start justify-between gap-2">
+                      <div>
+                        <p className="text-xs font-semibold text-white">
+                          B-Roll HD API Key (Pixabay / Pexels)
+                        </p>
+                        <div className="mt-1 inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[10px] font-medium">
+                          {isBrollApiActive ? (
+                            <>
+                              <CheckCircle2
+                                size={11}
+                                aria-hidden="true"
+                                className="text-cyan-300"
+                              />
+                              <span className="text-cyan-200">
+                                {isPixabayActive
+                                  ? "Aktif: Pixabay (Utama)"
+                                  : "Aktif: Pexels"}
+                              </span>
+                            </>
+                          ) : (
+                            <>
+                              <Sparkles
+                                size={11}
+                                aria-hidden="true"
+                                className="text-slate-400"
+                              />
+                              <span className="text-slate-300">
+                                Fallback Gradien / Upload
+                              </span>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setPexelsPopoverOpen(false)}
+                        aria-label="Tutup pengaturan B-Roll API Key"
+                        className="rounded-md p-1 text-slate-400 transition-colors hover:bg-white/[0.06] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/70"
+                      >
+                        <X size={14} aria-hidden="true" />
+                      </button>
+                    </div>
+
+                    <p className="mb-3 text-[11px] leading-4 text-slate-400">
+                      Direkomendasikan memakai Pixabay (penerbitan key baru
+                      Pexels sedang dihentikan). Tersimpan lokal terpisah dari
+                      snapshot studio.
+                    </p>
+
+                    <form
+                      onSubmit={handleSavePixabayApiKey}
+                      className="space-y-2.5"
+                    >
+                      <div>
+                        <label
+                          htmlFor="pixabay-api-key-input"
+                          className="mb-1 block text-[11px] font-medium text-emerald-200"
+                        >
+                          Pixabay API Key (pixabay.com/api/docs)
+                        </label>
+                        <input
+                          id="pixabay-api-key-input"
+                          type="password"
+                          value={pixabayKeyInput}
+                          onChange={(event) =>
+                            setPixabayKeyInput(event.target.value)
+                          }
+                          autoComplete="off"
+                          spellCheck={false}
+                          placeholder={
+                            isPixabayActive
+                              ? "Key tersimpan (ketik key baru untuk mengganti)"
+                              : "Masukkan Pixabay API Key..."
+                          }
+                          className="w-full rounded-lg border border-white/12 bg-[#070b14] px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-emerald-400/60 focus:outline-none focus:ring-2 focus:ring-emerald-400/30"
+                        />
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="submit"
+                          className="flex-1 rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-slate-950 transition-colors hover:bg-emerald-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300"
+                        >
+                          Simpan Pixabay
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleClearPixabayApiKey}
+                          disabled={!isPixabayActive}
+                          className="inline-flex items-center gap-1 rounded-lg border border-rose-400/30 bg-rose-500/10 px-2.5 py-1.5 text-xs font-medium text-rose-200 transition-colors hover:bg-rose-500/20 disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-300"
+                        >
+                          <Trash2 size={12} aria-hidden="true" />
+                          Hapus
+                        </button>
+                      </div>
+                    </form>
+
+                    {pixabayKeyFeedback && (
+                      <p
+                        role="status"
+                        className="mt-2 rounded-lg border border-white/[0.08] bg-white/[0.03] px-2.5 py-1.5 text-[11px] leading-4 text-slate-300"
+                      >
+                        {pixabayKeyFeedback}
+                      </p>
+                    )}
+
+                    <div className="my-3 border-t border-white/[0.08]" />
+
+                    <form
+                      onSubmit={handleSavePexelsApiKey}
+                      className="space-y-2.5"
+                    >
+                      <div>
+                        <label
+                          htmlFor="pexels-api-key-input"
+                          className="mb-1 block text-[11px] font-medium text-slate-300"
+                        >
+                          Pexels API Key (Alternatif)
+                        </label>
+                        <input
+                          id="pexels-api-key-input"
+                          type="password"
+                          value={pexelsKeyInput}
+                          onChange={(event) =>
+                            setPexelsKeyInput(event.target.value)
+                          }
+                          autoComplete="off"
+                          spellCheck={false}
+                          placeholder={
+                            isPexelsActive
+                              ? "Key tersimpan (ketik key baru untuk mengganti)"
+                              : "Masukkan Pexels API Key..."
+                          }
+                          className="w-full rounded-lg border border-white/12 bg-[#070b14] px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-cyan-400/60 focus:outline-none focus:ring-2 focus:ring-cyan-400/30"
+                        />
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="submit"
+                          className="flex-1 rounded-lg bg-cyan-500 px-3 py-1.5 text-xs font-semibold text-slate-950 transition-colors hover:bg-cyan-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300"
+                        >
+                          Simpan Pexels
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleClearPexelsApiKey}
+                          disabled={!isPexelsActive}
+                          className="inline-flex items-center gap-1 rounded-lg border border-rose-400/30 bg-rose-500/10 px-2.5 py-1.5 text-xs font-medium text-rose-200 transition-colors hover:bg-rose-500/20 disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-300"
+                        >
+                          <Trash2 size={12} aria-hidden="true" />
+                          Hapus
+                        </button>
+                      </div>
+                    </form>
+
+                    {pexelsKeyFeedback && (
+                      <p
+                        role="status"
+                        className="mt-2 rounded-lg border border-white/[0.08] bg-white/[0.03] px-2.5 py-1.5 text-[11px] leading-4 text-slate-300"
+                      >
+                        {pexelsKeyFeedback}
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
+
               {confirmReset ? (
                 <div
                   role="group"
@@ -1241,9 +1432,24 @@ function OfficeDashboard({
               store={store}
               orchestrator={orchestrator}
               stepDelayMs={stepDelayMs}
+              reducedMotion={reducedMotion}
               onOpenRoleDrawer={(role, taskId) => openRoleDrawer(role, taskId)}
               onOpenAssets={openAssetsForProject}
+              onOpenThumbnailLab={(projectId) => {
+                setFocusedEditorProjectId(projectId);
+                setActiveView("thumbnail");
+              }}
               onCreateNewProduction={openNewProductionInStudio}
+              onOpenSettings={() => setActiveView("settings")}
+            />
+          )}
+
+          {activeView === "thumbnail" && (
+            <ThumbnailLab
+              key={focusedEditorProjectId ?? "thumbnail-default"}
+              initialProjectId={focusedEditorProjectId}
+              store={store}
+              orchestrator={orchestrator}
             />
           )}
 
@@ -1277,12 +1483,12 @@ function OfficeDashboard({
                   Pengaturan Albet AI Studio
                 </h1>
                 <p className="mt-1 text-xs text-slate-400 sm:text-sm">
-                  Kelola kunci Gemini API lokal, preferensi animasi aksesibilitas, dan penyimpanan snapshot studio.
+                  Kelola kunci Gemini, Pixabay, Pexels &amp; ElevenLabs lokal, pemilih mesin suara utama (Gemini AI Voice, Edge Neural TTS, ElevenLabs, Web Speech), animasi aksesibilitas, dan penyimpanan snapshot studio.
                 </p>
               </section>
 
               <div className="grid gap-5 lg:grid-cols-2">
-                <section className="rounded-xl border border-white/[0.07] bg-[#0c1220] p-5">
+                <section className="rounded-xl border border-white/[0.07] bg-[#0c1220] p-5 lg:col-span-2">
                   <div className="flex items-start justify-between gap-3">
                     <div>
                       <h2 className="text-sm font-semibold text-white">
@@ -1353,6 +1559,478 @@ function OfficeDashboard({
                       {apiKeyFeedback}
                     </p>
                   )}
+                </section>
+
+                <section className="rounded-xl border border-white/[0.07] bg-[#0c1220] p-5">
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <h2 className="text-sm font-semibold text-white">
+                        Pixabay API Key (Visual B-Roll HD · Utama / Opsional)
+                      </h2>
+                      <p className="mt-1 text-xs text-slate-400">
+                        Disimpan aman di localStorage terpisah untuk mencari video HD &amp; fallback foto HD gratis dari Pixabay secara otomatis di Editor (9:16 portrait &amp; 16:9 landscape).
+                      </p>
+                    </div>
+                    <span
+                      className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[10px] font-semibold ${
+                        isPixabayActive
+                          ? "border-emerald-400/30 bg-emerald-400/10 text-emerald-200"
+                          : "border-white/15 bg-white/[0.04] text-slate-300"
+                      }`}
+                    >
+                      {isPixabayActive ? "Pixabay Aktif" : "Opsional · Direkomendasikan"}
+                    </span>
+                  </div>
+
+                  <form onSubmit={handleSavePixabayApiKey} className="mt-4 space-y-3">
+                    <div>
+                      <label
+                        htmlFor="settings-pixabay-api-key"
+                        className="mb-1.5 block text-xs font-medium text-slate-200"
+                      >
+                        API Key Pixabay (pixabay.com/api/docs)
+                      </label>
+                      <input
+                        id="settings-pixabay-api-key"
+                        type="password"
+                        value={pixabayKeyInput}
+                        onChange={(event) =>
+                          setPixabayKeyInput(event.target.value)
+                        }
+                        autoComplete="off"
+                        spellCheck={false}
+                        placeholder={
+                          isPixabayActive
+                            ? "Key tersimpan (ketik key baru untuk mengganti)"
+                            : "Masukkan Pixabay API Key..."
+                        }
+                        className="w-full rounded-lg border border-white/12 bg-[#070b14] px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-emerald-400/60 focus:outline-none focus:ring-2 focus:ring-emerald-400/30"
+                      />
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="submit"
+                        className="rounded-lg bg-emerald-500 px-4 py-2 text-xs font-semibold text-slate-950 transition-colors hover:bg-emerald-400"
+                      >
+                        Simpan Key
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleClearPixabayApiKey}
+                        disabled={!isPixabayActive}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-rose-400/30 bg-rose-500/10 px-3.5 py-2 text-xs font-medium text-rose-200 transition-colors hover:bg-rose-500/20 disabled:cursor-not-allowed disabled:opacity-40"
+                      >
+                        <Trash2 size={13} aria-hidden="true" />
+                        Hapus Key
+                      </button>
+                    </div>
+                  </form>
+
+                  {pixabayKeyFeedback && (
+                    <p
+                      role="status"
+                      className="mt-3 rounded-lg border border-white/[0.08] bg-white/[0.03] px-3 py-2 text-xs text-slate-300"
+                    >
+                      {pixabayKeyFeedback}
+                    </p>
+                  )}
+                </section>
+
+                <section className="rounded-xl border border-white/[0.07] bg-[#0c1220] p-5">
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <h2 className="text-sm font-semibold text-white">
+                        Pexels API Key (Visual B-Roll HD · Alternatif / Opsional)
+                      </h2>
+                      <p className="mt-1 text-xs text-slate-400">
+                        Alternatif B-Roll HD jika Anda sudah memiliki Pexels API Key lama. Jika Pixabay Key juga terisi, Editor otomatis memprioritaskan Pixabay.
+                      </p>
+                    </div>
+                    <span
+                      className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[10px] font-semibold ${
+                        isPexelsActive
+                          ? "border-cyan-400/30 bg-cyan-400/10 text-cyan-200"
+                          : "border-white/15 bg-white/[0.04] text-slate-300"
+                      }`}
+                    >
+                      {isPexelsActive ? "Pexels Aktif" : "Opsional · Alternatif"}
+                    </span>
+                  </div>
+
+                  <form onSubmit={handleSavePexelsApiKey} className="mt-4 space-y-3">
+                    <div>
+                      <label
+                        htmlFor="settings-pexels-api-key"
+                        className="mb-1.5 block text-xs font-medium text-slate-200"
+                      >
+                        API Key Pexels
+                      </label>
+                      <input
+                        id="settings-pexels-api-key"
+                        type="password"
+                        value={pexelsKeyInput}
+                        onChange={(event) =>
+                          setPexelsKeyInput(event.target.value)
+                        }
+                        autoComplete="off"
+                        spellCheck={false}
+                        placeholder={
+                          isPexelsActive
+                            ? "Key tersimpan (ketik key baru untuk mengganti)"
+                            : "Masukkan Pexels API Key..."
+                        }
+                        className="w-full rounded-lg border border-white/12 bg-[#070b14] px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-cyan-400/60 focus:outline-none focus:ring-2 focus:ring-cyan-400/30"
+                      />
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="submit"
+                        className="rounded-lg bg-cyan-500 px-4 py-2 text-xs font-semibold text-slate-950 transition-colors hover:bg-cyan-400"
+                      >
+                        Simpan Key
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleClearPexelsApiKey}
+                        disabled={!isPexelsActive}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-rose-400/30 bg-rose-500/10 px-3.5 py-2 text-xs font-medium text-rose-200 transition-colors hover:bg-rose-500/20 disabled:cursor-not-allowed disabled:opacity-40"
+                      >
+                        <Trash2 size={13} aria-hidden="true" />
+                        Hapus Key
+                      </button>
+                    </div>
+                  </form>
+
+                  {pexelsKeyFeedback && (
+                    <p
+                      role="status"
+                      className="mt-3 rounded-lg border border-white/[0.08] bg-white/[0.03] px-3 py-2 text-xs text-slate-300"
+                    >
+                      {pexelsKeyFeedback}
+                    </p>
+                  )}
+                </section>
+
+                <section className="rounded-xl border border-white/[0.07] bg-[#0c1220] p-5">
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <Mic
+                          size={15}
+                          className="text-emerald-300"
+                          aria-hidden="true"
+                        />
+                        <h2 className="text-sm font-semibold text-white">
+                          Pemilih Mesin Suara (Voice Engine)
+                        </h2>
+                      </div>
+                      <p className="mt-1 text-xs text-slate-400">
+                        Pilih mesin voiceover default untuk Editor &amp; Video Preview: Gemini AI Voice (pakai Gemini Key), Edge Neural TTS (gratis), ElevenLabs (opsional), atau Web Speech.
+                      </p>
+                    </div>
+                    <span className="shrink-0 rounded-full border border-violet-400/30 bg-violet-400/10 px-2.5 py-0.5 text-[10px] font-semibold text-violet-200">
+                      4 Mesin + Suara Sendiri
+                    </span>
+                  </div>
+
+                  <div className="mt-4 space-y-4">
+                    <div>
+                      <label
+                        htmlFor="settings-voice-engine"
+                        className="mb-1.5 block text-xs font-medium text-slate-200"
+                      >
+                        Mesin Suara Utama Default
+                      </label>
+                      <select
+                        id="settings-voice-engine"
+                        value={defaultVoiceEngine}
+                        onChange={(event) =>
+                          saveLastUsedVoicePreferences({
+                            voiceEngine: event.target.value as VoiceEngineId,
+                          })
+                        }
+                        className="w-full rounded-lg border border-violet-400/35 bg-[#070b14] px-3 py-2 text-xs text-white focus:border-violet-400/70 focus:outline-none"
+                      >
+                        {VOICE_ENGINE_OPTIONS.map((opt) => (
+                          <option key={opt.id} value={opt.id}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                      <p className="mt-1.5 text-[10px] text-slate-400">
+                        Pilihan suara terakhir di Editor, Preview, maupun Pengaturan otomatis dipakai sebagai default proyek baru (fallback aman ke Edge Neural TTS / Web Speech bila API key kosong).
+                      </p>
+                    </div>
+
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <div className="rounded-lg border border-violet-400/20 bg-violet-500/[0.05] p-3">
+                        <div className="mb-1.5 flex items-center justify-between gap-2">
+                          <label
+                            htmlFor="settings-gemini-voice"
+                            className="text-[11px] font-semibold text-violet-200"
+                          >
+                            Gemini AI Voice (Bahasa Indonesia)
+                          </label>
+                          <span
+                            className={`rounded-full px-1.5 py-0.5 text-[9px] font-semibold ${
+                              isAiActive
+                                ? "bg-emerald-500/20 text-emerald-200"
+                                : "bg-amber-500/20 text-amber-200"
+                            }`}
+                          >
+                            {isAiActive ? "Key Aktif" : "Butuh Gemini Key"}
+                          </span>
+                        </div>
+                        <select
+                          id="settings-gemini-voice"
+                          value={defaultGeminiVoice}
+                          onChange={(event) =>
+                            saveLastUsedVoicePreferences({
+                              geminiVoice: event.target
+                                .value as GeminiTtsVoiceName,
+                            })
+                          }
+                          className="w-full rounded-md border border-white/12 bg-[#070b14] px-2.5 py-1.5 text-xs text-white focus:border-violet-400/60 focus:outline-none"
+                        >
+                          {GEMINI_TTS_VOICE_PRESETS.map((preset) => (
+                            <option
+                              key={preset.voiceName}
+                              value={preset.voiceName}
+                            >
+                              {preset.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div className="rounded-lg border border-emerald-400/20 bg-emerald-500/[0.05] p-3">
+                        <div className="mb-1.5 flex items-center justify-between gap-2">
+                          <label
+                            htmlFor="settings-neural-voice"
+                            className="text-[11px] font-semibold text-emerald-200"
+                          >
+                            Edge Neural TTS (Gratis)
+                          </label>
+                          <span className="rounded-full bg-emerald-500/20 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-200">
+                            /api/tts
+                          </span>
+                        </div>
+                        <select
+                          id="settings-neural-voice"
+                          value={defaultNeuralVoiceId}
+                          onChange={(event) =>
+                            saveLastUsedVoicePreferences({
+                              edgeVoice: event.target.value as NeuralVoiceId,
+                            })
+                          }
+                          className="w-full rounded-md border border-white/12 bg-[#070b14] px-2.5 py-1.5 text-xs text-white focus:border-emerald-400/60 focus:outline-none"
+                        >
+                          {NEURAL_VOICE_PRESETS.map((preset) => (
+                            <option key={preset.voiceId} value={preset.voiceId}>
+                              {preset.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+
+                    {/* Kecepatan Bicara & Suara Fallback Browser Default */}
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <div className="rounded-lg border border-white/[0.08] bg-[#080d18] p-3">
+                        <div className="mb-1.5 flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-semibold text-slate-200">
+                            Kecepatan Bicara Default
+                          </span>
+                          <span className="font-mono text-[11px] font-semibold text-cyan-200">
+                            {defaultTtsRate.toFixed(1)}x
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-6 gap-1">
+                          {TTS_RATE_PRESETS.map((rate) => {
+                            const active = Math.abs(defaultTtsRate - rate) < 0.01;
+                            return (
+                              <button
+                                key={rate}
+                                type="button"
+                                aria-pressed={active}
+                                onClick={() =>
+                                  saveLastUsedVoicePreferences({
+                                    ttsRate: clampTtsRate(rate),
+                                  })
+                                }
+                                className={`rounded border py-1 font-mono text-[10px] font-medium transition-colors ${
+                                  active
+                                    ? "border-violet-400/50 bg-violet-500/25 text-violet-100"
+                                    : "border-white/[0.08] bg-[#0c1220] text-slate-400 hover:text-slate-200"
+                                }`}
+                              >
+                                {rate.toFixed(1)}x
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      <div className="rounded-lg border border-white/[0.08] bg-[#080d18] p-3">
+                        <label
+                          htmlFor="settings-webspeech-voice"
+                          className="mb-1.5 block text-[11px] font-semibold text-slate-200"
+                        >
+                          Suara Browser Default (Web Speech)
+                        </label>
+                        <select
+                          id="settings-webspeech-voice"
+                          value={defaultWebSpeechVoiceURI}
+                          disabled={!isTtsSupported()}
+                          onChange={(event) =>
+                            saveLastUsedVoicePreferences({
+                              webSpeechVoiceURI:
+                                event.target.value || undefined,
+                            })
+                          }
+                          className="w-full rounded-md border border-white/12 bg-[#070b14] px-2.5 py-1.5 text-xs text-white focus:border-violet-400/60 focus:outline-none disabled:opacity-50"
+                        >
+                          <option value="">Otomatis (Prioritas id-ID)</option>
+                          {browserTtsVoices.map((voice) => (
+                            <option key={voice.voiceURI} value={voice.voiceURI}>
+                              {voice.isIndonesian ? "★ " : ""}
+                              {voice.name} ({voice.lang})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+
+                    {/* Pengaturan Opsional ElevenLabs */}
+                    <div className="rounded-lg border border-cyan-400/20 bg-cyan-500/[0.04] p-3.5 space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-xs font-semibold text-cyan-100">
+                          ElevenLabs AI Voice (Opsional)
+                        </p>
+                        <span
+                          className={`rounded-full border px-2 py-0.5 text-[9px] font-semibold ${
+                            isElevenLabsActive
+                              ? "border-cyan-400/35 bg-cyan-400/15 text-cyan-200"
+                              : "border-white/15 bg-white/[0.04] text-slate-400"
+                          }`}
+                        >
+                          {isElevenLabsActive ? "Key Aktif" : "Opsional"}
+                        </span>
+                      </div>
+
+                      <form
+                        onSubmit={handleSaveElevenLabsApiKey}
+                        className="flex flex-wrap items-center gap-2"
+                      >
+                        <label
+                          htmlFor="settings-elevenlabs-api-key"
+                          className="sr-only"
+                        >
+                          ElevenLabs API Key
+                        </label>
+                        <input
+                          id="settings-elevenlabs-api-key"
+                          type="password"
+                          value={elevenLabsKeyInput}
+                          onChange={(event) =>
+                            setElevenLabsKeyInput(event.target.value)
+                          }
+                          autoComplete="off"
+                          spellCheck={false}
+                          placeholder={
+                            isElevenLabsActive
+                              ? "Key tersimpan (ketik key baru untuk mengganti)"
+                              : "Masukkan ElevenLabs API Key..."
+                          }
+                          className="min-w-[180px] flex-1 rounded-lg border border-white/12 bg-[#070b14] px-3 py-1.5 text-xs text-white placeholder:text-slate-500 focus:border-cyan-400/60 focus:outline-none"
+                        />
+                        <button
+                          type="submit"
+                          className="rounded-lg bg-cyan-500 px-3 py-1.5 text-xs font-semibold text-slate-950 transition-colors hover:bg-cyan-400"
+                        >
+                          Simpan
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleClearElevenLabsApiKey}
+                          disabled={!isElevenLabsActive}
+                          className="inline-flex items-center gap-1 rounded-lg border border-rose-400/30 bg-rose-500/10 px-2.5 py-1.5 text-xs font-medium text-rose-200 transition-colors hover:bg-rose-500/20 disabled:cursor-not-allowed disabled:opacity-40"
+                        >
+                          <Trash2 size={12} aria-hidden="true" />
+                          Hapus
+                        </button>
+                      </form>
+
+                      {elevenLabsKeyFeedback && (
+                        <p
+                          role="status"
+                          className="rounded-md border border-white/[0.08] bg-white/[0.03] px-2.5 py-1.5 text-[11px] text-slate-300"
+                        >
+                          {elevenLabsKeyFeedback}
+                        </p>
+                      )}
+
+                      <div className="grid gap-2 sm:grid-cols-2">
+                        <div>
+                          <label
+                            htmlFor="settings-elevenlabs-voice"
+                            className="mb-1 block text-[10px] text-slate-400"
+                          >
+                            Suara Default ElevenLabs
+                          </label>
+                          <select
+                            id="settings-elevenlabs-voice"
+                            value={defaultElevenLabsVoiceId}
+                            onChange={(event) =>
+                              saveLastUsedVoicePreferences({
+                                elevenLabsVoice: event.target.value,
+                              })
+                            }
+                            className="w-full rounded-md border border-white/12 bg-[#070b14] px-2 py-1.5 text-[11px] text-white focus:border-cyan-400/60 focus:outline-none"
+                          >
+                            {ELEVENLABS_VOICE_PRESETS.map((preset) => (
+                              <option
+                                key={preset.voiceId}
+                                value={preset.voiceId}
+                              >
+                                {preset.label}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div>
+                          <label
+                            htmlFor="settings-elevenlabs-model"
+                            className="mb-1 block text-[10px] text-slate-400"
+                          >
+                            Model ElevenLabs
+                          </label>
+                          <select
+                            id="settings-elevenlabs-model"
+                            value={defaultElevenLabsModelId}
+                            onChange={(event) =>
+                              saveLastUsedVoicePreferences({
+                                elevenLabsModel: event.target
+                                  .value as ElevenLabsModelId,
+                              })
+                            }
+                            className="w-full rounded-md border border-white/12 bg-[#070b14] px-2 py-1.5 text-[11px] text-white focus:border-cyan-400/60 focus:outline-none"
+                          >
+                            {ELEVENLABS_MODELS.map((model) => (
+                              <option key={model.id} value={model.id}>
+                                {model.label}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
+                    </div>
+
+                    <p className="rounded-lg border border-white/[0.06] bg-[#080d18] px-3 py-2 text-[11px] leading-4 text-slate-400">
+                      Audio hasil Gemini AI Voice (.wav), Edge/ElevenLabs (.mp3), serta rekaman mic atau upload suara sendiri per scene disimpan di memori sesi dan otomatis digabung ke ekspor video{" "}
+                      <span className="font-mono text-slate-200">.webm</span>.
+                    </p>
+                  </div>
                 </section>
 
                 <section className="space-y-4 rounded-xl border border-white/[0.07] bg-[#0c1220] p-5">
@@ -1518,208 +2196,16 @@ function OfficeDashboard({
                 activeMobileTab === "office" ? "block" : "hidden xl:block"
               }`}
             >
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.06] px-4 py-3.5 sm:px-5">
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <h2
-                      id="office-title"
-                      className="text-sm font-semibold text-white"
-                    >
-                      Office floor
-                    </h2>
-                    <DemoLabel />
-                  </div>
-                  <p className="mt-1 text-[11px] text-slate-400">
-                    Klik badge workstation untuk detail tugas. Gunakan zoom &amp; geser saat diperbesar.
-                  </p>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <div
-                    role="group"
-                    aria-label="Kontrol zoom area kantor"
-                    className="flex items-center rounded-lg border border-white/[0.08] bg-[#080d18] p-0.5"
-                  >
-                    <button
-                      type="button"
-                      onClick={handleZoomOut}
-                      disabled={officeZoom <= MIN_OFFICE_ZOOM}
-                      aria-label="Perkecil tampilan kantor"
-                      title="Perkecil (Zoom Out)"
-                      className="flex size-7 items-center justify-center rounded-md text-slate-300 transition-colors hover:bg-white/[0.06] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/70 disabled:cursor-not-allowed disabled:opacity-40"
-                    >
-                      <ZoomOut size={14} aria-hidden="true" />
-                    </button>
-                    <span
-                      aria-live="polite"
-                      className="min-w-[44px] px-1.5 text-center text-[11px] font-medium tabular-nums text-slate-200"
-                    >
-                      {zoomPercent}%
-                    </span>
-                    <button
-                      type="button"
-                      onClick={handleZoomIn}
-                      disabled={officeZoom >= MAX_OFFICE_ZOOM}
-                      aria-label="Perbesar tampilan kantor"
-                      title="Perbesar (Zoom In)"
-                      className="flex size-7 items-center justify-center rounded-md text-slate-300 transition-colors hover:bg-white/[0.06] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/70 disabled:cursor-not-allowed disabled:opacity-40"
-                    >
-                      <ZoomIn size={14} aria-hidden="true" />
-                    </button>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={handleFitToView}
-                    disabled={isViewDefault}
-                    aria-label="Sesuaikan tampilan kantor ke layar"
-                    className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/[0.08] bg-[#080d18] px-2.5 text-[11px] font-medium text-slate-300 transition-colors hover:border-white/20 hover:bg-white/[0.05] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/70 disabled:cursor-not-allowed disabled:opacity-40"
-                  >
-                    <Maximize2 size={12} aria-hidden="true" />
-                    <span>Fit to view</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    aria-pressed={reducedMotion}
-                    onClick={() => setUserReducedMotion(!reducedMotion)}
-                    title={
-                      reducedMotion
-                        ? "Animasi dikurangi aktif (menghormati prefers-reduced-motion)"
-                        : "Kurangi animasi indikator status kantor"
-                    }
-                    className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/70 ${
-                      reducedMotion
-                        ? "border-violet-400/40 bg-violet-500/20 text-violet-100"
-                        : "border-white/[0.08] bg-[#080d18] text-slate-300 hover:border-white/20 hover:bg-white/[0.05] hover:text-white"
-                    }`}
-                  >
-                    {reducedMotion ? (
-                      <Play size={12} aria-hidden="true" />
-                    ) : (
-                      <Pause size={12} aria-hidden="true" />
-                    )}
-                    <span>Kurangi Animasi</span>
-                  </button>
-                </div>
-              </div>
-
-              <div
-                ref={officeViewportRef}
-                tabIndex={0}
-                role="region"
-                aria-label="Area kantor isometrik interaktif. Gunakan tombol plus, minus, nol untuk zoom, dan tombol panah saat diperbesar."
-                onPointerDown={handleOfficePointerDown}
-                onPointerMove={handleOfficePointerMove}
-                onPointerUp={handleOfficePointerEnd}
-                onPointerCancel={handleOfficePointerEnd}
-                onKeyDown={handleOfficeCanvasKeyDown}
-                className={`relative isolate aspect-[16/9] min-h-[240px] select-none overflow-hidden bg-[#10182a] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-violet-400/70 sm:min-h-[300px] ${
-                  officeZoom > MIN_OFFICE_ZOOM
-                    ? isPanning
-                      ? "cursor-grabbing touch-none"
-                      : "cursor-grab touch-none"
-                    : "cursor-default"
-                }`}
-              >
-                <div
-                  style={{
-                    transform: `translate3d(${officePan.x}px, ${officePan.y}px, 0) scale(${officeZoom})`,
-                    transformOrigin: "center center",
-                  }}
-                  className={`relative size-full will-change-transform ${
-                    !isPanning && animationsActive
-                      ? "transition-transform duration-200 ease-out"
-                      : ""
-                  }`}
-                >
-                  <img
-                    src="/assets/office-bg.png"
-                    alt="Ilustrasi kantor isometrik Albet AI Studio"
-                    draggable={false}
-                    className="pointer-events-none absolute inset-0 size-full object-cover"
-                  />
-                  <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#080d18]/55 via-transparent to-[#080d18]/15" />
-
-                  {OFFICE_SEATS.map(({ role, shortLabel, position }) => {
-                    const summary = roleSummaryMap.get(role);
-                    const status: RoleAggregateStatus =
-                      summary?.status ?? "idle";
-                    const meta = AGGREGATE_STATUS_META[status];
-                    const isSelected = selectedRole === role;
-                    const isRunning = status === "running";
-
-                    return (
-                      <button
-                        key={role}
-                        type="button"
-                        onClick={() => openRoleDrawer(role, summary?.activeTaskId)}
-                        style={position}
-                        title={`${ROLE_LABELS[role]}: ${meta.label}`}
-                        aria-label={`Buka detail ${ROLE_LABELS[role]}, status ${meta.label}`}
-                        className={`absolute flex -translate-x-1/2 -translate-y-1/2 items-center gap-1.5 rounded-md border bg-[#090e1b]/92 px-2 py-1 text-left shadow-lg shadow-black/40 backdrop-blur-sm transition-colors hover:bg-[#11192e] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400 sm:gap-2 sm:px-2.5 sm:py-1.5 ${
-                          isSelected
-                            ? "border-violet-300 ring-2 ring-violet-400/40"
-                            : meta.seatBorderClass
-                        }`}
-                      >
-                        <span className="relative flex items-center justify-center">
-                          {isRunning && animationsActive && (
-                            <span
-                              aria-hidden="true"
-                              className="absolute inline-flex size-3 animate-ping rounded-full bg-emerald-400/50"
-                            />
-                          )}
-                          {renderAggregateStatusIcon(status, animationsActive)}
-                        </span>
-                        <span className="whitespace-nowrap text-[9px] font-semibold leading-none text-white sm:text-[10px]">
-                          {shortLabel}
-                        </span>
-                        <span className="hidden whitespace-nowrap text-[9px] leading-none text-slate-300 sm:inline">
-                          · {meta.label}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-
-                <div className="pointer-events-none absolute bottom-2 left-2 flex items-center gap-1.5 rounded-md border border-white/10 bg-[#080d18]/85 px-2.5 py-1 text-[9px] text-slate-300 backdrop-blur-sm sm:bottom-3 sm:left-3 sm:text-[10px]">
-                  <span className="size-1.5 rounded-full bg-violet-300" />
-                  {OFFICE_SEATS.length} workstation
-                  <span className="text-slate-600">·</span>
-                  {runningRolesCount} aktif
-                  {officeZoom > MIN_OFFICE_ZOOM && (
-                    <>
-                      <span className="text-slate-600">·</span>
-                      <span className="text-violet-200">Geser untuk pan</span>
-                    </>
-                  )}
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-white/[0.06] px-4 py-3 text-[10px] text-slate-400 sm:px-5">
-                <span className="flex items-center gap-1.5">
-                  <span className="size-1.5 rounded-full bg-emerald-300" />
-                  Aktif / Selesai
-                </span>
-                <span className="flex items-center gap-1.5">
-                  <span className="size-1.5 rounded-full bg-amber-300" />
-                  Menunggu Review
-                </span>
-                <span className="flex items-center gap-1.5">
-                  <span className="size-1.5 rounded-full bg-rose-400" />
-                  Gagal / Terhambat
-                </span>
-                <span className="flex items-center gap-1.5">
-                  <span className="size-1.5 rounded-full bg-slate-400" />
-                  Siaga / Antrean
-                </span>
-                <span className="ml-auto text-slate-500">
-                  {reducedMotion
-                    ? "Animasi dikurangi · TaskStore nyata"
-                    : "Sumber: TaskStore nyata"}
-                </span>
-              </div>
+              <PixelOfficeScene
+                tasks={snapshot.tasks}
+                roleSummaries={roleSummaries}
+                selectedRole={selectedRole}
+                activePresetId={activePresetId}
+                reducedMotion={reducedMotion}
+                isPageVisible={isPageVisible}
+                onToggleReducedMotion={() => setUserReducedMotion(!reducedMotion)}
+                onSelectRole={(role, taskId) => openRoleDrawer(role, taskId)}
+              />
             </section>
 
             <section
@@ -1797,6 +2283,8 @@ function OfficeDashboard({
                         activeTask?.title ??
                         "Siaga — belum ada tugas");
                     const isSelected = selectedRole === summary.role;
+                    const isAnimatorCard = summary.role === "animator";
+                    const skillMeta = EMPLOYEE_SKILL_PROFILES[summary.role];
 
                     return (
                       <button
@@ -1808,12 +2296,29 @@ function OfficeDashboard({
                         className={`w-full rounded-lg border px-3 py-2.5 text-left transition-colors focus:outline-none focus:ring-2 focus:ring-violet-400/50 ${
                           isSelected
                             ? "border-violet-400/50 bg-violet-500/10"
-                            : "border-white/[0.06] bg-[#080d18] hover:border-white/15 hover:bg-white/[0.03]"
+                            : isAnimatorCard
+                              ? "border-cyan-400/25 bg-[#080d18] hover:border-fuchsia-400/45 hover:bg-cyan-500/[0.04]"
+                              : "border-white/[0.06] bg-[#080d18] hover:border-white/15 hover:bg-white/[0.03]"
                         }`}
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <span className="truncate text-xs font-medium text-white">
-                            {ROLE_LABELS[summary.role]}
+                          <span className="flex min-w-0 items-center gap-1.5">
+                            <span
+                              className={`truncate text-xs font-medium ${
+                                isAnimatorCard ? "text-cyan-100" : "text-white"
+                              }`}
+                            >
+                              {ROLE_LABELS[summary.role]}
+                            </span>
+                            {isAnimatorCard ? (
+                              <span className="shrink-0 rounded border border-fuchsia-400/35 bg-fuchsia-500/15 px-1 py-0.2 text-[8px] font-bold tracking-wider text-fuchsia-200">
+                                MOTION
+                              </span>
+                            ) : (
+                              <span className="shrink-0 rounded border border-emerald-400/25 bg-emerald-500/10 px-1 py-0.2 text-[8px] font-semibold text-emerald-200">
+                                Rp 0
+                              </span>
+                            )}
                           </span>
                           <span
                             className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium ${meta.badgeClass}`}
@@ -1825,7 +2330,10 @@ function OfficeDashboard({
                             {meta.label}
                           </span>
                         </div>
-                        <p className="mt-1 truncate text-[11px] text-slate-400">
+                        <p className="mt-0.5 truncate text-[10px] text-cyan-200/75">
+                          {skillMeta.specialtyTitle}
+                        </p>
+                        <p className="mt-0.5 truncate text-[11px] text-slate-400">
                           {stepLabel}
                         </p>
                         {summary.totalTasks > 0 && (
@@ -1879,10 +2387,12 @@ function OfficeDashboard({
       <EmployeeDetailDrawer
         role={selectedRole}
         initialTaskId={selectedTaskId}
+        activePresetId={activePresetId}
         onClose={() => {
           setSelectedRole(null);
           setSelectedTaskId(null);
         }}
+        onSwitchRole={(nextRole) => openRoleDrawer(nextRole)}
         onOpenEditor={openEditorForProject}
         store={store}
         orchestrator={orchestrator}
