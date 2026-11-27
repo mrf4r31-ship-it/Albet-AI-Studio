@@ -845,7 +845,7 @@ function OfficeDashboard({
 
         <main
           id="workspace-main"
-          className="mx-auto max-w-[1740px] space-y-5 px-4 py-5 sm:px-6 xl:px-8 xl:py-7"
+          className="mx-auto w-full max-w-[1740px] space-y-5 px-4 py-5 sm:px-6 xl:px-8 xl:py-7"
         >
           <section className="flex flex-wrap items-end justify-between gap-3">
             <div>
@@ -1206,7 +1206,7 @@ function OfficeDashboard({
                 })}
               </div>
 
-              <div className="max-h-[420px] space-y-2 overflow-y-auto p-3.5">
+              <div className="office-scrollbar max-h-[420px] space-y-2 overflow-y-auto p-3.5">
                 {filteredRoleSummaries.length === 0 ? (
                   <div className="rounded-lg border border-dashed border-white/[0.09] px-3 py-6 text-center">
                     <p className="text-xs font-medium text-slate-300">

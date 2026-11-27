@@ -30,3 +30,26 @@ textarea {
 #root {
   min-height: 100vh;
 }
+
+.office-scrollbar {
+  scrollbar-color: #3b465b #0c1220;
+  scrollbar-width: thin;
+}
+
+.office-scrollbar::-webkit-scrollbar {
+  width: 7px;
+}
+
+.office-scrollbar::-webkit-scrollbar-track {
+  background: #0c1220;
+}
+
+.office-scrollbar::-webkit-scrollbar-thumb {
+  border: 2px solid #0c1220;
+  border-radius: 9999px;
+  background: #3b465b;
+}
+
+.office-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: #58667e;
+}
