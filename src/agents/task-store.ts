@@ -283,6 +283,21 @@ export class TaskStore {
     this.emit();
   }
 
+  hydrate(tasks: readonly WorkTask[]): void {
+    this.tasksMap.clear();
+    for (const task of tasks) {
+      this.tasksMap.set(task.id, {
+        ...task,
+        dependsOn: [...task.dependsOn],
+        outputRefs: [...task.outputRefs],
+        ...(task.progress ? { progress: { ...task.progress } } : {}),
+        ...(task.error ? { error: { ...task.error } } : {}),
+      });
+    }
+    this.rebuildSnapshot();
+    this.emit();
+  }
+
   private requireTask(taskId: string): WorkTask {
     const task = this.tasksMap.get(taskId);
     if (!task) {

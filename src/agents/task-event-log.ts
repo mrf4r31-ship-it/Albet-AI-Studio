@@ -128,6 +128,21 @@ export class TaskEventLog {
     this.emit();
   }
 
+  hydrate(events: readonly TaskEvent[]): void {
+    this.events = events.map((event) => {
+      const sanitizedMetadata = sanitizeEventMetadata(event.metadata);
+      return {
+        id: event.id,
+        taskId: event.taskId,
+        timestamp: event.timestamp,
+        type: event.type,
+        message: event.message.replace(SENSITIVE_VALUE_PATTERN, "[REDACTED]"),
+        ...(sanitizedMetadata !== undefined ? { metadata: sanitizedMetadata } : {}),
+      };
+    });
+    this.emit();
+  }
+
   private emit(): void {
     for (const listener of this.listeners) {
       listener();

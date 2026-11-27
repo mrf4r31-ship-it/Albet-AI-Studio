@@ -122,6 +122,15 @@ interface ProjectContext {
   artifacts: ProjectArtifacts;
 }
 
+export interface PersistedProjectContext {
+  projectId: string;
+  brief: NormalizedProductionBrief;
+  approvedTaskIds: readonly string[];
+  artifacts: ProjectArtifacts;
+}
+
+export type OrchestratorListener = () => void;
+
 const TONE_LABELS: Record<BriefTone, string> = {
   edukatif: "Edukatif",
   santai: "Santai",
@@ -302,6 +311,7 @@ export class TaskOrchestrator {
   private readonly workerAdapter: OrchestratorWorkerAdapter;
   private readonly projects = new Map<string, ProjectContext>();
   private readonly activeTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private readonly listeners = new Set<OrchestratorListener>();
 
   constructor(
     store: TaskStore = taskStore,
@@ -365,6 +375,7 @@ export class TaskOrchestrator {
       approvedTaskIds: new Set<string>(),
       artifacts: {},
     });
+    this.emit();
 
     return {
       projectId,
@@ -379,6 +390,42 @@ export class TaskOrchestrator {
 
   getProjectArtifacts(projectId: string): Readonly<ProjectArtifacts> | undefined {
     return this.projects.get(projectId)?.artifacts;
+  }
+
+  getProjectsSnapshot(): readonly PersistedProjectContext[] {
+    return Array.from(this.projects.values()).map((context) => ({
+      projectId: context.projectId,
+      brief: { ...context.brief },
+      approvedTaskIds: Array.from(context.approvedTaskIds),
+      artifacts: { ...context.artifacts },
+    }));
+  }
+
+  hydrateProjects(projects: readonly PersistedProjectContext[]): void {
+    this.dispose();
+    this.projects.clear();
+    for (const item of projects) {
+      this.projects.set(item.projectId, {
+        projectId: item.projectId,
+        brief: { ...item.brief },
+        approvedTaskIds: new Set(item.approvedTaskIds),
+        artifacts: { ...item.artifacts },
+      });
+    }
+    this.emit();
+  }
+
+  subscribe(listener: OrchestratorListener): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  reset(): void {
+    this.dispose();
+    this.projects.clear();
+    this.emit();
   }
 
   promoteReadyTasks(projectId?: string): WorkTask[] {
@@ -433,6 +480,7 @@ export class TaskOrchestrator {
           ...context.artifacts,
           ...outcome.artifactsPatch,
         };
+        this.emit();
       }
 
       if (outcome.outputRef) {
@@ -592,6 +640,7 @@ export class TaskOrchestrator {
     const context = this.projects.get(task.projectId);
     if (context) {
       context.approvedTaskIds.add(task.id);
+      this.emit();
     }
 
     const approvedMessage = note?.trim()
@@ -690,6 +739,12 @@ export class TaskOrchestrator {
       clearTimeout(timer);
     }
     this.activeTimers.clear();
+  }
+
+  private emit(): void {
+    for (const listener of this.listeners) {
+      listener();
+    }
   }
 
   private getRunningStepLabel(role: EmployeeRole, isApproved: boolean): string {

@@ -28,6 +28,7 @@ import {
   Maximize2,
   Pause,
   Play,
+  RotateCcw,
   Settings,
   ShieldCheck,
   Sparkles,
@@ -43,6 +44,7 @@ import type {
   WorkTask,
 } from "../../agents/agent-types.ts";
 import { TaskEventLog, taskEventLog } from "../../agents/task-event-log.ts";
+import { resetStudioState } from "../../agents/studio-persistence.ts";
 import {
   TaskOrchestrator,
   taskOrchestrator,
@@ -325,6 +327,7 @@ function OfficeDashboard({
     useState<WorkforceFilter>("all");
   const [selectedRole, setSelectedRole] = useState<EmployeeRole | null>(null);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
+  const [confirmReset, setConfirmReset] = useState<boolean>(false);
   const [activeMobileTab, setActiveMobileTab] =
     useState<MobileSectionTab>("office");
 
@@ -700,6 +703,14 @@ function OfficeDashboard({
     setSelectedTaskId(taskId ?? null);
   };
 
+  const handleConfirmResetStudio = () => {
+    resetStudioState({ store, eventLog, orchestrator });
+    setSelectedRole(null);
+    setSelectedTaskId(null);
+    setWorkforceFilter("all");
+    setConfirmReset(false);
+  };
+
   return (
     <div className="min-h-screen bg-[#070b14] text-slate-100 lg:flex">
       <aside className="hidden w-[228px] shrink-0 flex-col border-r border-white/[0.07] bg-[#0a0f1b] px-4 py-5 lg:flex">
@@ -798,6 +809,41 @@ function OfficeDashboard({
               <span className="rounded-full border border-emerald-400/15 px-2.5 py-1 text-[10px] text-emerald-200 sm:hidden">
                 Online · DEMO
               </span>
+              {confirmReset ? (
+                <div
+                  role="group"
+                  aria-label="Konfirmasi reset studio"
+                  className="flex items-center gap-1.5 rounded-lg border border-rose-400/35 bg-rose-500/10 px-2.5 py-1"
+                >
+                  <span className="hidden text-[11px] font-medium text-rose-200 sm:inline">
+                    Hapus semua riwayat lokal?
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleConfirmResetStudio}
+                    className="rounded-md bg-rose-500/80 px-2 py-1 text-[11px] font-semibold text-white transition-colors hover:bg-rose-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-300"
+                  >
+                    Ya, Reset
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmReset(false)}
+                    className="rounded-md border border-white/15 px-2 py-1 text-[11px] font-medium text-slate-300 transition-colors hover:bg-white/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/70"
+                  >
+                    Batal
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmReset(true)}
+                  title="Hapus data localStorage dan reset seluruh studio ke kondisi awal"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-white/[0.09] bg-white/[0.03] px-2.5 text-[11px] font-medium text-slate-300 transition-colors hover:border-rose-400/35 hover:bg-rose-500/10 hover:text-rose-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/70"
+                >
+                  <RotateCcw size={13} aria-hidden="true" />
+                  <span className="hidden sm:inline">Reset Studio</span>
+                </button>
+              )}
               <div className="relative flex size-9 items-center justify-center rounded-lg border border-white/[0.08] bg-white/[0.025] text-slate-400">
                 <Bell size={16} />
                 {waitingReviewCount > 0 && (
