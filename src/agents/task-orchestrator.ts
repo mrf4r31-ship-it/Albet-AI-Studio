@@ -611,6 +611,59 @@ export class TaskOrchestrator {
     return updated;
   }
 
+  retryTask(taskId: string, options: AutoRunOptions = {}): WorkTask {
+    const task = this.store.getTask(taskId);
+    if (!task) {
+      throw new Error(`Task "${taskId}" tidak ditemukan.`);
+    }
+
+    if (task.status !== "failed" || !canTransition(task, "ready")) {
+      throw new Error(
+        `Task "${taskId}" tidak dapat diulang (status: ${task.status}, retryable: ${String(task.error?.retryable ?? false)}).`,
+      );
+    }
+
+    const updated = this.store.transitionTask(task.id, "ready", {
+      currentStep: "Dijadwalkan ulang oleh CEO — siap dijalankan",
+      message: `CEO menjalankan ulang task "${task.title}" (retry).`,
+    });
+
+    if (this.projects.has(task.projectId)) {
+      this.startAutoRunner(task.projectId, options);
+    }
+
+    return updated;
+  }
+
+  cancelTask(taskId: string, reason?: string): WorkTask {
+    const task = this.store.getTask(taskId);
+    if (!task) {
+      throw new Error(`Task "${taskId}" tidak ditemukan.`);
+    }
+
+    const message = reason?.trim()
+      ? `Task dibatalkan oleh CEO: ${reason.trim()}`
+      : `Task "${task.title}" dibatalkan oleh CEO.`;
+
+    const updated = this.store.transitionTask(task.id, "cancelled", {
+      currentStep: "Dibatalkan",
+      message,
+    });
+
+    const remainingTasks = this.store.getTasksByProject(task.projectId);
+    const hasRunnable = remainingTasks.some(
+      (item) =>
+        item.status === "running" ||
+        item.status === "ready" ||
+        item.status === "queued",
+    );
+    if (!hasRunnable || task.status === "running") {
+      this.stopAutoRunner(task.projectId);
+    }
+
+    return updated;
+  }
+
   cancelProject(projectId: string, reason?: string): WorkTask[] {
     this.stopAutoRunner(projectId);
     const projectTasks = this.store.getTasksByProject(projectId);
