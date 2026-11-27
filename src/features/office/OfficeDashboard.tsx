@@ -5,6 +5,7 @@ import {
   useState,
   useSyncExternalStore,
   type CSSProperties,
+  type FormEvent,
   type KeyboardEvent,
   type PointerEvent,
 } from "react";
@@ -22,6 +23,7 @@ import {
   FolderOpen,
   History,
   Image,
+  KeyRound,
   LayoutDashboard,
   ListChecks,
   Loader2,
@@ -32,8 +34,10 @@ import {
   Settings,
   ShieldCheck,
   Sparkles,
+  Trash2,
   UsersRound,
   Wifi,
+  X,
   Zap,
   ZoomIn,
   ZoomOut,
@@ -43,6 +47,12 @@ import type {
   RoleAggregateStatus,
   WorkTask,
 } from "../../agents/agent-types.ts";
+import {
+  clearGeminiApiKey,
+  hasGeminiApiKey,
+  setGeminiApiKey,
+  subscribeGeminiApiKey,
+} from "../../agents/gemini-client.ts";
 import { TaskEventLog, taskEventLog } from "../../agents/task-event-log.ts";
 import { resetStudioState } from "../../agents/studio-persistence.ts";
 import {
@@ -328,6 +338,9 @@ function OfficeDashboard({
   const [selectedRole, setSelectedRole] = useState<EmployeeRole | null>(null);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [confirmReset, setConfirmReset] = useState<boolean>(false);
+  const [apiKeyPopoverOpen, setApiKeyPopoverOpen] = useState<boolean>(false);
+  const [apiKeyInput, setApiKeyInput] = useState<string>("");
+  const [apiKeyFeedback, setApiKeyFeedback] = useState<string | null>(null);
   const [activeMobileTab, setActiveMobileTab] =
     useState<MobileSectionTab>("office");
 
@@ -351,6 +364,7 @@ function OfficeDashboard({
   const [isPanning, setIsPanning] = useState<boolean>(false);
 
   const officeViewportRef = useRef<HTMLDivElement | null>(null);
+  const apiKeyPopoverRef = useRef<HTMLDivElement | null>(null);
   const mobileTabRefs = useRef<
     Partial<Record<MobileSectionTab, HTMLButtonElement | null>>
   >({});
@@ -586,6 +600,67 @@ function OfficeDashboard({
     officeZoom === MIN_OFFICE_ZOOM && officePan.x === 0 && officePan.y === 0;
   const zoomPercent = Math.round(officeZoom * 100);
 
+  const isAiActive = useSyncExternalStore(
+    (listener) => subscribeGeminiApiKey(listener),
+    () => hasGeminiApiKey(),
+    () => false,
+  );
+
+  useEffect(() => {
+    if (!apiKeyPopoverOpen || typeof document === "undefined") {
+      return;
+    }
+
+    const handleOutsideClick = (event: MouseEvent) => {
+      const target = event.target as Node | null;
+      if (
+        apiKeyPopoverRef.current &&
+        target &&
+        !apiKeyPopoverRef.current.contains(target)
+      ) {
+        setApiKeyPopoverOpen(false);
+      }
+    };
+
+    const handleEscape = (event: globalThis.KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setApiKeyPopoverOpen(false);
+      }
+    };
+
+    document.addEventListener("mousedown", handleOutsideClick);
+    document.addEventListener("keydown", handleEscape);
+    return () => {
+      document.removeEventListener("mousedown", handleOutsideClick);
+      document.removeEventListener("keydown", handleEscape);
+    };
+  }, [apiKeyPopoverOpen]);
+
+  const handleSaveGeminiApiKey = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const trimmed = apiKeyInput.trim();
+    if (!trimmed) {
+      setApiKeyFeedback("Masukkan Gemini API Key terlebih dahulu.");
+      return;
+    }
+
+    const saved = setGeminiApiKey(trimmed);
+    if (saved) {
+      setApiKeyInput("");
+      setApiKeyFeedback(
+        "API Key tersimpan lokal. Scriptwriter sekarang menggunakan Gemini AI.",
+      );
+    } else {
+      setApiKeyFeedback("Gagal mengakses localStorage browser.");
+    }
+  };
+
+  const handleClearGeminiApiKey = () => {
+    clearGeminiApiKey();
+    setApiKeyInput("");
+    setApiKeyFeedback("API Key dihapus. Scriptwriter kembali ke Mode DEMO.");
+  };
+
   const snapshot = useSyncExternalStore(
     (listener) => store.subscribe(listener),
     () => store.getSnapshot(),
@@ -795,20 +870,169 @@ function OfficeDashboard({
               <ChevronDown size={14} className="hidden text-slate-500 sm:block" />
             </div>
 
-            <div className="flex items-center gap-2 sm:gap-4">
-              <div className="hidden items-center gap-2 rounded-full border border-emerald-400/15 bg-emerald-400/[0.06] px-3 py-1.5 sm:flex">
-                <Wifi size={13} className="text-emerald-300" />
-                <span className="text-[11px] font-medium text-emerald-200">
-                  Online
+            <div className="flex items-center gap-2 sm:gap-3">
+              <div
+                className={`hidden items-center gap-2 rounded-full border px-3 py-1.5 sm:flex ${
+                  isAiActive
+                    ? "border-emerald-400/25 bg-emerald-400/[0.08]"
+                    : "border-violet-400/20 bg-violet-400/[0.07]"
+                }`}
+              >
+                <Wifi
+                  size={13}
+                  className={isAiActive ? "text-emerald-300" : "text-violet-300"}
+                />
+                <span
+                  className={`text-[11px] font-medium ${
+                    isAiActive ? "text-emerald-200" : "text-violet-200"
+                  }`}
+                >
+                  {isAiActive ? "AI Aktif" : "Mode DEMO"}
                 </span>
                 <span className="text-slate-700">/</span>
                 <span className="text-[11px] text-slate-400">
-                  Runner Deterministik · DEMO
+                  {isAiActive ? "Scriptwriter · Gemini" : "Runner Deterministik"}
                 </span>
               </div>
-              <span className="rounded-full border border-emerald-400/15 px-2.5 py-1 text-[10px] text-emerald-200 sm:hidden">
-                Online · DEMO
+              <span
+                className={`rounded-full border px-2.5 py-1 text-[10px] font-medium sm:hidden ${
+                  isAiActive
+                    ? "border-emerald-400/25 bg-emerald-400/10 text-emerald-200"
+                    : "border-violet-400/25 bg-violet-400/10 text-violet-200"
+                }`}
+              >
+                {isAiActive ? "AI Aktif" : "Mode DEMO"}
               </span>
+
+              <div ref={apiKeyPopoverRef} className="relative">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setApiKeyPopoverOpen((prev) => !prev);
+                    setApiKeyFeedback(null);
+                  }}
+                  aria-expanded={apiKeyPopoverOpen}
+                  aria-haspopup="dialog"
+                  title="Atur Gemini API Key lokal untuk Scriptwriter"
+                  className={`inline-flex h-9 items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/70 ${
+                    isAiActive
+                      ? "border-emerald-400/30 bg-emerald-400/10 text-emerald-100 hover:bg-emerald-400/15"
+                      : "border-white/[0.09] bg-white/[0.03] text-slate-200 hover:border-violet-400/35 hover:bg-violet-400/10 hover:text-violet-100"
+                  }`}
+                >
+                  <KeyRound size={13} aria-hidden="true" />
+                  <span className="hidden md:inline">Gemini API Key</span>
+                  <span
+                    className={`size-1.5 rounded-full ${
+                      isAiActive ? "bg-emerald-300" : "bg-violet-300"
+                    }`}
+                    aria-hidden="true"
+                  />
+                </button>
+
+                {apiKeyPopoverOpen && (
+                  <div
+                    role="dialog"
+                    aria-label="Pengaturan Gemini API Key"
+                    className="absolute right-0 top-full z-40 mt-2 w-[320px] max-w-[calc(100vw-2rem)] rounded-xl border border-white/12 bg-[#0d1322] p-4 shadow-2xl"
+                  >
+                    <div className="mb-3 flex items-start justify-between gap-2">
+                      <div>
+                        <p className="text-xs font-semibold text-white">
+                          Gemini API Key
+                        </p>
+                        <div className="mt-1 inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10px] font-medium border-white/10 bg-white/[0.04]">
+                          {isAiActive ? (
+                            <>
+                              <CheckCircle2
+                                size={11}
+                                aria-hidden="true"
+                                className="text-emerald-300"
+                              />
+                              <span className="text-emerald-200">AI Aktif</span>
+                            </>
+                          ) : (
+                            <>
+                              <Sparkles
+                                size={11}
+                                aria-hidden="true"
+                                className="text-violet-300"
+                              />
+                              <span className="text-violet-200">Mode DEMO</span>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setApiKeyPopoverOpen(false)}
+                        aria-label="Tutup pengaturan Gemini API Key"
+                        className="rounded-md p-1 text-slate-400 transition-colors hover:bg-white/[0.06] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/70"
+                      >
+                        <X size={14} aria-hidden="true" />
+                      </button>
+                    </div>
+
+                    <p className="mb-3 text-[11px] leading-4 text-slate-400">
+                      Disimpan lokal di browser secara terpisah (tidak masuk snapshot
+                      studio maupun Activity Feed). Kosongkan untuk fallback otomatis
+                      ke Mode DEMO.
+                    </p>
+
+                    <form onSubmit={handleSaveGeminiApiKey} className="space-y-3">
+                      <div>
+                        <label
+                          htmlFor="gemini-api-key-input"
+                          className="mb-1 block text-[11px] font-medium text-slate-300"
+                        >
+                          API Key Gemini (gemini-3.8-flash)
+                        </label>
+                        <input
+                          id="gemini-api-key-input"
+                          type="password"
+                          value={apiKeyInput}
+                          onChange={(event) => setApiKeyInput(event.target.value)}
+                          autoComplete="off"
+                          spellCheck={false}
+                          placeholder={
+                            isAiActive
+                              ? "Key tersimpan (ketik key baru untuk mengganti)"
+                              : "Masukkan Gemini API Key..."
+                          }
+                          className="w-full rounded-lg border border-white/12 bg-[#070b14] px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-violet-400/60 focus:outline-none focus:ring-2 focus:ring-violet-400/30"
+                        />
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="submit"
+                          className="flex-1 rounded-lg bg-violet-500 px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-violet-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-300"
+                        >
+                          Simpan Key
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleClearGeminiApiKey}
+                          disabled={!isAiActive}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-rose-400/30 bg-rose-500/10 px-3 py-2 text-xs font-medium text-rose-200 transition-colors hover:bg-rose-500/20 disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-300"
+                        >
+                          <Trash2 size={12} aria-hidden="true" />
+                          Hapus Key
+                        </button>
+                      </div>
+                    </form>
+
+                    {apiKeyFeedback && (
+                      <p
+                        role="status"
+                        className="mt-2.5 rounded-lg border border-white/[0.08] bg-white/[0.03] px-2.5 py-1.5 text-[11px] leading-4 text-slate-300"
+                      >
+                        {apiKeyFeedback}
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
               {confirmReset ? (
                 <div
                   role="group"

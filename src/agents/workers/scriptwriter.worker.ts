@@ -1,4 +1,10 @@
-import type { WorkTask } from "../agent-types.ts";
+import type { TaskError, WorkTask } from "../agent-types.ts";
+import {
+  generateScriptWithGemini,
+  getGeminiApiKey,
+  toGeminiTaskError,
+  type GenerateScriptWithGeminiOptions,
+} from "../gemini-client.ts";
 
 export type WorkerBriefDuration = 15 | 30 | 45 | 60;
 
@@ -34,8 +40,12 @@ export interface ScriptScene {
   visualCue: string;
 }
 
+export type ScriptArtifactMode = "AI" | "DEMO";
+
 export interface ScriptDraftArtifact {
-  mode: "DEMO";
+  mode: ScriptArtifactMode;
+  model?: string;
+  modelUsed?: string;
   projectId: string;
   topic: string;
   durationSeconds: WorkerBriefDuration;
@@ -54,20 +64,24 @@ export interface ScriptwriterWorkerInput {
   brief: WorkerBriefInput;
   isApproved: boolean;
   existingScript?: ScriptDraftArtifact;
+  geminiOptions?: GenerateScriptWithGeminiOptions;
 }
 
 export interface ScriptwriterWorkerResult {
-  nextStatus: "waiting_user" | "completed";
+  nextStatus: "waiting_user" | "completed" | "failed";
   stepLabel: string;
-  outputRef: string;
-  outputMessage: string;
+  outputRef?: string;
+  outputMessage?: string;
   transitionMessage: string;
-  artifact: ScriptDraftArtifact;
+  artifact?: ScriptDraftArtifact;
+  error?: TaskError;
 }
 
 // TODO: connect to Albet AI Studio v5.0 (ai/director-client.ts)
 export interface ScriptwriterV5Adapter {
-  generateScript(input: ScriptwriterWorkerInput): ScriptDraftArtifact;
+  generateScript(
+    input: ScriptwriterWorkerInput,
+  ): ScriptDraftArtifact | Promise<ScriptDraftArtifact>;
 }
 
 interface SceneBlueprint {
@@ -289,32 +303,24 @@ export function buildHookAlternatives(
   ];
 }
 
-export function runScriptwriterWorker(
+function buildOutputRef(
+  mode: ScriptArtifactMode,
+  projectId: string,
+  slug: string,
+  isApproved: boolean,
+): string {
+  const scheme = mode === "AI" ? "ai" : "demo";
+  return isApproved
+    ? `${scheme}://script/${projectId}/${slug}-approved.md`
+    : `${scheme}://script/${projectId}/${slug}-draft.md`;
+}
+
+function buildDeterministicDemoResult(
   input: ScriptwriterWorkerInput,
 ): ScriptwriterWorkerResult {
-  const { task, brief, isApproved, existingScript } = input;
+  const { task, brief, isApproved } = input;
   const slug = slugifyTopic(brief.topic);
-  const outputRef = isApproved
-    ? `demo://script/${task.projectId}/${slug}-approved.md`
-    : `demo://script/${task.projectId}/${slug}-draft.md`;
-
-  if (isApproved && existingScript) {
-    const approvedArtifact: ScriptDraftArtifact = {
-      ...existingScript,
-      approved: true,
-      outputRef,
-    };
-
-    return {
-      nextStatus: "completed",
-      stepLabel: `DEMO: Hook & ${approvedArtifact.scenes.length} scene naskah final disetujui CEO`,
-      outputRef,
-      outputMessage: `DEMO: Naskah final (${approvedArtifact.hooks.length} alternatif hook, ${approvedArtifact.scenes.length} scene, ${approvedArtifact.totalDurationSeconds}d) terkunci setelah persetujuan CEO.`,
-      transitionMessage:
-        "DEMO: Scriptwriter mengunci 3 alternatif hook dan naskah final yang disetujui CEO.",
-      artifact: approvedArtifact,
-    };
-  }
+  const outputRef = buildOutputRef("DEMO", task.projectId, slug, isApproved);
 
   const hooks = buildHookAlternatives(brief);
   const primaryHook = hooks[0];
@@ -374,4 +380,99 @@ export function runScriptwriterWorker(
       "DEMO: Scriptwriter mengunci naskah final yang telah disetujui CEO.",
     artifact,
   };
+}
+
+export async function runScriptwriterWorker(
+  input: ScriptwriterWorkerInput,
+): Promise<ScriptwriterWorkerResult> {
+  const { task, brief, isApproved, existingScript, geminiOptions } = input;
+  const slug = slugifyTopic(brief.topic);
+
+  if (isApproved && existingScript) {
+    const modePrefix = existingScript.mode;
+    const outputRef = buildOutputRef(
+      existingScript.mode,
+      task.projectId,
+      slug,
+      true,
+    );
+    const approvedArtifact: ScriptDraftArtifact = {
+      ...existingScript,
+      approved: true,
+      outputRef,
+    };
+
+    return {
+      nextStatus: "completed",
+      stepLabel: `${modePrefix}: Hook & ${approvedArtifact.scenes.length} scene naskah final disetujui CEO`,
+      outputRef,
+      outputMessage: `${modePrefix}: Naskah final (${approvedArtifact.hooks.length} alternatif hook, ${approvedArtifact.scenes.length} scene, ${approvedArtifact.totalDurationSeconds}d) terkunci setelah persetujuan CEO.`,
+      transitionMessage: `${modePrefix}: Scriptwriter mengunci 3 alternatif hook dan naskah final yang disetujui CEO.`,
+      artifact: approvedArtifact,
+    };
+  }
+
+  const resolvedApiKey =
+    geminiOptions?.apiKey?.trim() || getGeminiApiKey(geminiOptions?.storage);
+
+  if (!resolvedApiKey) {
+    return buildDeterministicDemoResult(input);
+  }
+
+  try {
+    const aiResult = await generateScriptWithGemini(brief, {
+      ...geminiOptions,
+      apiKey: resolvedApiKey,
+    });
+    const outputRef = buildOutputRef("AI", task.projectId, slug, isApproved);
+    const primaryHook = aiResult.hooks[0];
+
+    const modelUsed = aiResult.modelUsed;
+    const artifact: ScriptDraftArtifact = {
+      mode: "AI",
+      model: modelUsed,
+      modelUsed,
+      projectId: task.projectId,
+      topic: brief.topic.trim(),
+      durationSeconds: brief.durationSeconds,
+      tone: brief.tone,
+      format: brief.format,
+      hooks: aiResult.hooks,
+      selectedHookId: primaryHook.id,
+      scenes: aiResult.scenes,
+      totalDurationSeconds: aiResult.totalDurationSeconds,
+      approved: isApproved,
+      outputRef,
+    };
+
+    if (!isApproved) {
+      return {
+        nextStatus: "waiting_user",
+        stepLabel: `AI: 3 alternatif hook & draf ${aiResult.scenes.length} scene (${modelUsed}) siap ditinjau CEO`,
+        outputRef,
+        outputMessage: `AI (${modelUsed}): Scriptwriter menghasilkan 3 alternatif hook dan ${aiResult.scenes.length} scene (${aiResult.totalDurationSeconds}d, gaya ${TONE_LABELS[brief.tone]}).`,
+        transitionMessage:
+          `AI (${modelUsed}): Draf 3 alternatif hook & naskah scene dari Gemini siap. Menunggu persetujuan CEO sebelum lanjut ke editing.`,
+        artifact,
+      };
+    }
+
+    return {
+      nextStatus: "completed",
+      stepLabel: `AI: Hook & ${aiResult.scenes.length} scene naskah final (${modelUsed}) disetujui CEO`,
+      outputRef,
+      outputMessage: `AI (${modelUsed}): Naskah final (${aiResult.hooks.length} alternatif hook, ${aiResult.scenes.length} scene, ${aiResult.totalDurationSeconds}d) terkunci.`,
+      transitionMessage:
+        `AI (${modelUsed}): Scriptwriter mengunci naskah final dari Gemini yang telah disetujui CEO.`,
+      artifact,
+    };
+  } catch (error) {
+    const taskError = toGeminiTaskError(error, resolvedApiKey);
+    return {
+      nextStatus: "failed",
+      stepLabel: `AI: Gagal menyusun naskah (${taskError.code})`,
+      transitionMessage: `AI: Scriptwriter gagal menghasilkan naskah via Gemini API — ${taskError.message}`,
+      error: taskError,
+    };
+  }
 }

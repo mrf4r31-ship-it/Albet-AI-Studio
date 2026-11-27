@@ -1,4 +1,5 @@
 import type { EmployeeRole, TaskError, WorkTask } from "./agent-types.ts";
+import { hasGeminiApiKey } from "./gemini-client.ts";
 import { canTransition } from "./task-state-machine.ts";
 import { TaskStore, taskStore } from "./task-store.ts";
 import {
@@ -100,7 +101,7 @@ export interface OrchestratorWorkerAdapter {
       isApproved: boolean;
       artifacts: Readonly<ProjectArtifacts>;
     },
-  ): WorkerExecutionOutcome;
+  ): WorkerExecutionOutcome | Promise<WorkerExecutionOutcome>;
 }
 
 export interface AutoRunOptions {
@@ -231,16 +232,16 @@ function runManagerCoordinator(
   };
 }
 
-// Adapter worker deterministik inti untuk Sesi 4 (D3) — seluruh output bertanda DEMO.
+// Adapter worker inti: Scriptwriter mendukung Gemini AI (atau fallback DEMO jika key kosong).
 // TODO: connect to Albet AI Studio v5.0 (ai/director-client.ts, audio/*, render/*, export/*)
 export const deterministicCoreWorkerAdapter: OrchestratorWorkerAdapter = {
-  execute(task, { brief, projectTasks, isApproved, artifacts }) {
+  async execute(task, { brief, projectTasks, isApproved, artifacts }) {
     switch (task.role) {
       case "manager":
         return runManagerCoordinator(task, brief);
 
       case "scriptwriter": {
-        const result = runScriptwriterWorker({
+        const result = await runScriptwriterWorker({
           task,
           brief,
           isApproved,
@@ -252,7 +253,8 @@ export const deterministicCoreWorkerAdapter: OrchestratorWorkerAdapter = {
           outputRef: result.outputRef,
           outputMessage: result.outputMessage,
           transitionMessage: result.transitionMessage,
-          artifactsPatch: { script: result.artifact },
+          error: result.error,
+          ...(result.artifact ? { artifactsPatch: { script: result.artifact } } : {}),
         };
       }
 
@@ -311,6 +313,8 @@ export class TaskOrchestrator {
   private readonly workerAdapter: OrchestratorWorkerAdapter;
   private readonly projects = new Map<string, ProjectContext>();
   private readonly activeTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private readonly inFlightProjects = new Set<string>();
+  private readonly runnerTokens = new Map<string, number>();
   private readonly listeners = new Set<OrchestratorListener>();
 
   constructor(
@@ -457,23 +461,43 @@ export class TaskOrchestrator {
     return promoted;
   }
 
-  runNextStep(projectId: string): RunnerStepAction {
+  async runNextStep(projectId: string): Promise<RunnerStepAction> {
     const context = this.projects.get(projectId);
     if (!context) {
       throw new Error(`Project "${projectId}" tidak ditemukan di TaskOrchestrator.`);
     }
 
+    if (this.inFlightProjects.has(projectId)) {
+      return { kind: "idle", reason: "no_runnable_task" };
+    }
+
     const projectTasks = this.store.getTasksByProject(projectId);
 
-    // 1. Jika ada task sedang running, selesaikan tahap deterministiknya.
+    // 1. Jika ada task sedang running, jalankan worker (mendukung eksekusi async).
     const runningTask = projectTasks.find((task) => task.status === "running");
     if (runningTask) {
-      const outcome = this.workerAdapter.execute(runningTask, {
-        brief: context.brief,
-        projectTasks,
-        isApproved: context.approvedTaskIds.has(runningTask.id),
-        artifacts: context.artifacts,
-      });
+      this.inFlightProjects.add(projectId);
+      let outcome: WorkerExecutionOutcome;
+      try {
+        outcome = await this.workerAdapter.execute(runningTask, {
+          brief: context.brief,
+          projectTasks,
+          isApproved: context.approvedTaskIds.has(runningTask.id),
+          artifacts: context.artifacts,
+        });
+      } finally {
+        this.inFlightProjects.delete(projectId);
+      }
+
+      // Pastikan proyek & task belum dibatalkan atau direset saat menunggu worker async.
+      const latestTask = this.store.getTask(runningTask.id);
+      if (
+        this.projects.get(projectId) !== context ||
+        !latestTask ||
+        latestTask.status !== "running"
+      ) {
+        return { kind: "idle", reason: "no_runnable_task" };
+      }
 
       if (outcome.artifactsPatch) {
         context.artifacts = {
@@ -546,6 +570,7 @@ export class TaskOrchestrator {
     const runningStepLabel = this.getRunningStepLabel(
       readyTask.role,
       context.approvedTaskIds.has(readyTask.id),
+      context.artifacts,
     );
     const started = this.store.transitionTask(readyTask.id, "running", {
       currentStep: runningStepLabel,
@@ -555,14 +580,17 @@ export class TaskOrchestrator {
     return { kind: "started", task: started };
   }
 
-  runUntilPauseOrDone(projectId: string, maxSteps = 50): RunnerStepAction {
+  async runUntilPauseOrDone(
+    projectId: string,
+    maxSteps = 50,
+  ): Promise<RunnerStepAction> {
     let lastAction: RunnerStepAction = {
       kind: "idle",
       reason: "no_runnable_task",
     };
 
     for (let step = 0; step < maxSteps; step += 1) {
-      lastAction = this.runNextStep(projectId);
+      lastAction = await this.runNextStep(projectId);
       if (
         lastAction.kind === "idle" ||
         lastAction.kind === "waiting_user" ||
@@ -588,16 +616,28 @@ export class TaskOrchestrator {
     const stepDelayMs = options.stepDelayMs ?? 600;
     this.stopAutoRunner(projectId);
 
+    const token = (this.runnerTokens.get(projectId) ?? 0) + 1;
+    this.runnerTokens.set(projectId, token);
+
     if (stepDelayMs <= 0) {
-      this.runUntilPauseOrDone(projectId);
+      void this.runUntilPauseOrDone(projectId);
       return;
     }
 
-    const tick = () => {
+    const tick = async () => {
       this.activeTimers.delete(projectId);
-      const action = this.runNextStep(projectId);
+      if (
+        this.runnerTokens.get(projectId) !== token ||
+        !this.projects.has(projectId)
+      ) {
+        return;
+      }
+
+      const action = await this.runNextStep(projectId);
 
       if (
+        this.runnerTokens.get(projectId) !== token ||
+        !this.projects.has(projectId) ||
         action.kind === "idle" ||
         action.kind === "waiting_user" ||
         action.kind === "failed"
@@ -605,11 +645,15 @@ export class TaskOrchestrator {
         return;
       }
 
-      const timer = setTimeout(tick, stepDelayMs);
+      const timer = setTimeout(() => {
+        void tick();
+      }, stepDelayMs);
       this.activeTimers.set(projectId, timer);
     };
 
-    const initialTimer = setTimeout(tick, stepDelayMs);
+    const initialTimer = setTimeout(() => {
+      void tick();
+    }, stepDelayMs);
     this.activeTimers.set(projectId, initialTimer);
   }
 
@@ -619,6 +663,7 @@ export class TaskOrchestrator {
       clearTimeout(existing);
       this.activeTimers.delete(projectId);
     }
+    this.runnerTokens.set(projectId, (this.runnerTokens.get(projectId) ?? 0) + 1);
   }
 
   approveTask(
@@ -739,6 +784,10 @@ export class TaskOrchestrator {
       clearTimeout(timer);
     }
     this.activeTimers.clear();
+    this.inFlightProjects.clear();
+    for (const [projectId, token] of this.runnerTokens.entries()) {
+      this.runnerTokens.set(projectId, token + 1);
+    }
   }
 
   private emit(): void {
@@ -747,13 +796,21 @@ export class TaskOrchestrator {
     }
   }
 
-  private getRunningStepLabel(role: EmployeeRole, isApproved: boolean): string {
+  private getRunningStepLabel(
+    role: EmployeeRole,
+    isApproved: boolean,
+    artifacts: Readonly<ProjectArtifacts>,
+  ): string {
     switch (role) {
       case "manager":
         return "DEMO: Memetakan brief ke rencana produksi";
       case "scriptwriter":
-        return isApproved
-          ? "DEMO: Mengunci hook & naskah final"
+        if (isApproved) {
+          const modePrefix = artifacts.script?.mode ?? "DEMO";
+          return `${modePrefix}: Mengunci hook & naskah final`;
+        }
+        return hasGeminiApiKey()
+          ? "AI: Menunggu respons provider Gemini"
           : "DEMO: Menyusun draf hook & naskah";
       case "video_editor":
         return "DEMO: Merakit timeline video dari naskah final";

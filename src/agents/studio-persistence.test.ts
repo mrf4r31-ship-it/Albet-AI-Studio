@@ -15,16 +15,15 @@ import { TaskStore } from "./task-store.ts";
 let passed = 0;
 let failed = 0;
 
-function test(name: string, fn: () => void): void {
-  try {
-    fn();
-    passed += 1;
-    console.log(`PASS: ${name}`);
-  } catch (error) {
-    failed += 1;
-    console.error(`FAIL: ${name}`);
-    console.error(" ", error instanceof Error ? error.message : error);
-  }
+interface RegisteredTest {
+  name: string;
+  fn: () => void | Promise<void>;
+}
+
+const tests: RegisteredTest[] = [];
+
+function test(name: string, fn: () => void | Promise<void>): void {
+  tests.push({ name, fn });
 }
 
 function assert(condition: boolean, message: string): void {
@@ -51,7 +50,7 @@ function createMemoryStorage(): StorageLike & { dump(): Record<string, string> }
   };
 }
 
-test("Auto-save & rehydration memulihkan tasks, event log, dan ProjectArtifacts", () => {
+test("Auto-save & rehydration memulihkan tasks, event log, dan ProjectArtifacts", async () => {
   const storage = createMemoryStorage();
   const log1 = new TaskEventLog();
   const store1 = new TaskStore(log1);
@@ -69,7 +68,7 @@ test("Auto-save & rehydration memulihkan tasks, event log, dan ProjectArtifacts"
     tone: "edukatif",
     format: "voice",
   });
-  orchestrator1.runUntilPauseOrDone(plan.projectId);
+  await orchestrator1.runUntilPauseOrDone(plan.projectId);
 
   const waitingScriptTask = store1
     .getTasksByProject(plan.projectId)
@@ -109,7 +108,9 @@ test("Auto-save & rehydration memulihkan tasks, event log, dan ProjectArtifacts"
   );
 
   // Pastikan pipeline tetap bisa dilanjutkan setelah reload (approve -> selesai).
-  orchestrator2.approveTask(waitingScriptTask!.id, "Lanjut produksi", { stepDelayMs: 0 });
+  orchestrator2.approveTask(waitingScriptTask!.id, "Lanjut produksi", { stepDelayMs: 600 });
+  orchestrator2.stopAutoRunner(plan.projectId);
+  await orchestrator2.runUntilPauseOrDone(plan.projectId);
   const finalArtifacts = orchestrator2.getProjectArtifacts(plan.projectId);
   assert(Boolean(finalArtifacts?.timeline), "Artefak timeline harus terbentuk setelah reload");
   assert(Boolean(finalArtifacts?.qcReport), "Artefak qcReport harus terbentuk setelah reload");
@@ -167,7 +168,7 @@ test("Sanitasi menghapus rahasia/API key sebelum tersimpan & fallback aman saat 
   );
 });
 
-test("Task tertinggal pada status running saat reload dipulihkan aman ke failed (retryable: true)", () => {
+test("Task tertinggal pada status running saat reload dipulihkan aman ke failed (retryable: true)", async () => {
   const storage = createMemoryStorage();
   const log1 = new TaskEventLog();
   const store1 = new TaskStore(log1);
@@ -181,8 +182,8 @@ test("Task tertinggal pada status running saat reload dipulihkan aman ke failed 
   });
 
   // Jalankan 2 langkah: promote manager -> start manager (status menjadi running).
-  orchestrator1.runNextStep(plan.projectId);
-  const startedAction = orchestrator1.runNextStep(plan.projectId);
+  await orchestrator1.runNextStep(plan.projectId);
+  const startedAction = await orchestrator1.runNextStep(plan.projectId);
   if (startedAction.kind !== "started") {
     throw new Error("Langkah kedua harus membuat manager running");
   }
@@ -219,7 +220,9 @@ test("Task tertinggal pada status running saat reload dipulihkan aman ke failed 
   );
 
   // Pastikan CEO dapat menjalankan retry dan pipeline berjalan normal sampai waiting_user.
-  orchestrator2.retryTask(runningTaskId, { stepDelayMs: 0 });
+  orchestrator2.retryTask(runningTaskId, { stepDelayMs: 600 });
+  orchestrator2.stopAutoRunner(plan.projectId);
+  await orchestrator2.runUntilPauseOrDone(plan.projectId);
   const afterRetryManager = store2.getTask(runningTaskId);
   assert(
     afterRetryManager?.status === "completed",
@@ -228,7 +231,7 @@ test("Task tertinggal pada status running saat reload dipulihkan aman ke failed 
   orchestrator2.dispose();
 });
 
-test("resetStudioState menghapus storage dan mereset seluruh store tanpa menulis ulang data", () => {
+test("resetStudioState menghapus storage dan mereset seluruh store tanpa menulis ulang data", async () => {
   const storage = createMemoryStorage();
   const log = new TaskEventLog();
   const store = new TaskStore(log);
@@ -245,7 +248,7 @@ test("resetStudioState menghapus storage dan mereset seluruh store tanpa menulis
     tone: "profesional",
     format: "voice",
   });
-  orchestrator.runNextStep(plan.projectId);
+  await orchestrator.runNextStep(plan.projectId);
 
   assert(storage.getItem(STUDIO_STORAGE_KEY) !== null, "Snapshot harus tersimpan sebelum reset");
   assert(store.getAllTasks().length === 4, "Harus ada 4 task sebelum reset");
@@ -262,7 +265,23 @@ test("resetStudioState menghapus storage dan mereset seluruh store tanpa menulis
   binding.unsubscribe();
 });
 
-console.log(`\nRingkasan verifikasi persistensi: ${passed} lulus, ${failed} gagal.`);
-if (failed > 0) {
-  throw new Error(`${failed} pengujian persistensi gagal.`);
+async function runAll(): Promise<void> {
+  for (const item of tests) {
+    try {
+      await item.fn();
+      passed += 1;
+      console.log(`PASS: ${item.name}`);
+    } catch (error) {
+      failed += 1;
+      console.error(`FAIL: ${item.name}`);
+      console.error(" ", error instanceof Error ? error.message : error);
+    }
+  }
+
+  console.log(`\nRingkasan verifikasi persistensi: ${passed} lulus, ${failed} gagal.`);
+  if (failed > 0) {
+    throw new Error(`${failed} pengujian persistensi gagal.`);
+  }
 }
+
+await runAll();

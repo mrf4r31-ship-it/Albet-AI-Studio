@@ -16,16 +16,15 @@ import { runVideoEditorWorker } from "./video-editor.worker.ts";
 let passed = 0;
 let failed = 0;
 
-function test(name: string, fn: () => void): void {
-  try {
-    fn();
-    passed += 1;
-    console.log(`PASS: ${name}`);
-  } catch (error) {
-    failed += 1;
-    console.error(`FAIL: ${name}`);
-    console.error(" ", error instanceof Error ? error.message : error);
-  }
+interface RegisteredTest {
+  name: string;
+  fn: () => void | Promise<void>;
+}
+
+const tests: RegisteredTest[] = [];
+
+function test(name: string, fn: () => void | Promise<void>): void {
+  tests.push({ name, fn });
 }
 
 function assert(condition: unknown, message: string): asserts condition {
@@ -34,7 +33,7 @@ function assert(condition: unknown, message: string): asserts condition {
   }
 }
 
-test("Pipeline lengkap TaskOrchestrator: manager -> scriptwriter (3 hook + approval) -> video_editor (timeline + preview) -> QC lulus", () => {
+test("Pipeline lengkap TaskOrchestrator: manager -> scriptwriter (3 hook + approval) -> video_editor (timeline + preview) -> QC lulus", async () => {
   const log = new TaskEventLog();
   const store = new TaskStore(log);
   const orchestrator = new TaskOrchestrator(store, deterministicCoreWorkerAdapter);
@@ -46,7 +45,7 @@ test("Pipeline lengkap TaskOrchestrator: manager -> scriptwriter (3 hook + appro
     format: "voice",
   });
 
-  const beforeApproval = orchestrator.runUntilPauseOrDone(plan.projectId);
+  const beforeApproval = await orchestrator.runUntilPauseOrDone(plan.projectId);
   assert(
     beforeApproval.kind === "waiting_user" &&
       beforeApproval.task.role === "scriptwriter",
@@ -69,8 +68,10 @@ test("Pipeline lengkap TaskOrchestrator: manager -> scriptwriter (3 hook + appro
   );
 
   orchestrator.approveTask(beforeApproval.task.id, "Hook 1 disetujui", {
-    stepDelayMs: 0,
+    stepDelayMs: 600,
   });
+  orchestrator.stopAutoRunner(plan.projectId);
+  await orchestrator.runUntilPauseOrDone(plan.projectId);
 
   const projectTasks = store.getTasksByProject(plan.projectId);
   assert(
@@ -107,7 +108,7 @@ test("Pipeline lengkap TaskOrchestrator: manager -> scriptwriter (3 hook + appro
   );
 });
 
-test("Scriptwriter, Video Editor, dan QC konsisten untuk semua durasi brief (15, 30, 45, 60 detik)", () => {
+test("Scriptwriter, Video Editor, dan QC konsisten untuk semua durasi brief (15, 30, 45, 60 detik)", async () => {
   for (const durationSeconds of BRIEF_DURATIONS) {
     const log = new TaskEventLog();
     const store = new TaskStore(log);
@@ -120,10 +121,12 @@ test("Scriptwriter, Video Editor, dan QC konsisten untuk semua durasi brief (15,
       format: durationSeconds % 30 === 0 ? "voice" : "text",
     });
 
-    const paused = orchestrator.runUntilPauseOrDone(plan.projectId);
+    const paused = await orchestrator.runUntilPauseOrDone(plan.projectId);
     assert(paused.kind === "waiting_user", `Durasi ${durationSeconds}d harus pause untuk approval`);
 
-    orchestrator.approveTask(paused.task.id, undefined, { stepDelayMs: 0 });
+    orchestrator.approveTask(paused.task.id, undefined, { stepDelayMs: 600 });
+    orchestrator.stopAutoRunner(plan.projectId);
+    await orchestrator.runUntilPauseOrDone(plan.projectId);
     const artifacts = orchestrator.getProjectArtifacts(plan.projectId);
 
     assert(
@@ -145,7 +148,7 @@ test("Scriptwriter, Video Editor, dan QC konsisten untuk semua durasi brief (15,
   }
 });
 
-test("Video Editor gagal jika naskah belum disetujui CEO", () => {
+test("Video Editor gagal jika naskah belum disetujui CEO", async () => {
   const log = new TaskEventLog();
   const store = new TaskStore(log);
   const brief: WorkerBriefInput = {
@@ -160,7 +163,7 @@ test("Video Editor gagal jika naskah belum disetujui CEO", () => {
     role: "scriptwriter",
     title: "Draft Naskah",
   });
-  const draft = runScriptwriterWorker({
+  const draft = await runScriptwriterWorker({
     task: scriptTask,
     brief,
     isApproved: false,
@@ -185,7 +188,7 @@ test("Video Editor gagal jika naskah belum disetujui CEO", () => {
   );
 });
 
-test("Quality Control menandai failed jika durasi, kelengkapan scene, atau status output tidak valid", () => {
+test("Quality Control menandai failed jika durasi, kelengkapan scene, atau status output tidak valid", async () => {
   const log = new TaskEventLog();
   const store = new TaskStore(log);
   const brief: WorkerBriefInput = {
@@ -212,12 +215,13 @@ test("Quality Control menandai failed jika durasi, kelengkapan scene, atau statu
     status: "ready",
   });
   store.transitionTask(scriptTask.id, "running");
-  const approvedScript = runScriptwriterWorker({
+  const approvedScript = await runScriptwriterWorker({
     task: scriptTask,
     brief,
     isApproved: true,
   });
-  store.addTaskOutput(scriptTask.id, approvedScript.outputRef);
+  assert(Boolean(approvedScript.outputRef), "outputRef naskah harus tersedia");
+  store.addTaskOutput(scriptTask.id, approvedScript.outputRef!);
   store.transitionTask(scriptTask.id, "completed");
 
   const editorTask = store.createTask({
@@ -268,13 +272,13 @@ test("Quality Control menandai failed jika durasi, kelengkapan scene, atau statu
   );
 });
 
-test("TaskOrchestrator menghentikan pipeline dan mencatat status failed + error event saat QC gagal", () => {
+test("TaskOrchestrator menghentikan pipeline dan mencatat status failed + error event saat QC gagal", async () => {
   const log = new TaskEventLog();
   const store = new TaskStore(log);
 
   const corruptingAdapter: OrchestratorWorkerAdapter = {
-    execute(task, context) {
-      const baseOutcome = deterministicCoreWorkerAdapter.execute(task, context);
+    async execute(task, context) {
+      const baseOutcome = await deterministicCoreWorkerAdapter.execute(task, context);
       if (task.role === "video_editor" && baseOutcome.artifactsPatch?.timeline) {
         return {
           ...baseOutcome,
@@ -298,10 +302,12 @@ test("TaskOrchestrator menghentikan pipeline dan mencatat status failed + error 
     format: "voice",
   });
 
-  const paused = orchestrator.runUntilPauseOrDone(plan.projectId);
+  const paused = await orchestrator.runUntilPauseOrDone(plan.projectId);
   assert(paused.kind === "waiting_user", "Harus berhenti menunggu persetujuan CEO");
 
-  orchestrator.approveTask(paused.task.id, undefined, { stepDelayMs: 0 });
+  orchestrator.approveTask(paused.task.id, undefined, { stepDelayMs: 600 });
+  orchestrator.stopAutoRunner(plan.projectId);
+  await orchestrator.runUntilPauseOrDone(plan.projectId);
 
   const qcTask = store
     .getTasksByProject(plan.projectId)
@@ -320,7 +326,23 @@ test("TaskOrchestrator menghentikan pipeline dan mencatat status failed + error 
   );
 });
 
-console.log(`\nRingkasan verifikasi core workers: ${passed} lulus, ${failed} gagal.`);
-if (failed > 0) {
-  throw new Error(`${failed} pengujian gagal.`);
+async function runAll(): Promise<void> {
+  for (const item of tests) {
+    try {
+      await item.fn();
+      passed += 1;
+      console.log(`PASS: ${item.name}`);
+    } catch (error) {
+      failed += 1;
+      console.error(`FAIL: ${item.name}`);
+      console.error(" ", error instanceof Error ? error.message : error);
+    }
+  }
+
+  console.log(`\nRingkasan verifikasi core workers: ${passed} lulus, ${failed} gagal.`);
+  if (failed > 0) {
+    throw new Error(`${failed} pengujian gagal.`);
+  }
 }
+
+await runAll();

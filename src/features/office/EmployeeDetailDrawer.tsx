@@ -177,16 +177,25 @@ function renderRoleArtifactSection(
 
   if (task.role === "scriptwriter" && artifacts.script) {
     const { script } = artifacts;
+    const modelUsed = script.modelUsed ?? script.model;
     return (
       <div className="space-y-3 rounded-lg border border-white/[0.08] bg-[#080d18] p-3">
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1.5">
             <Sparkles size={13} className="text-violet-300" />
             <p className="text-xs font-semibold text-white">
               Hook &amp; Naskah ({script.scenes.length} scene · {script.totalDurationSeconds}d)
             </p>
           </div>
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {modelUsed && (
+              <span
+                title="Model Gemini yang berhasil menghasilkan naskah"
+                className="rounded border border-cyan-400/25 bg-cyan-400/10 px-1.5 py-0.5 font-mono text-[9px] font-medium text-cyan-200"
+              >
+                {modelUsed}
+              </span>
+            )}
             <span
               className={`rounded border px-1.5 py-0.5 text-[9px] font-semibold ${
                 script.approved
