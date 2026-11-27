@@ -1,0 +1,553 @@
+import type { EmployeeRole, WorkTask } from "./agent-types.ts";
+import { canTransition } from "./task-state-machine.ts";
+import { TaskStore, taskStore } from "./task-store.ts";
+
+export const BRIEF_DURATIONS = [15, 30, 45, 60] as const;
+export type BriefDurationSeconds = (typeof BRIEF_DURATIONS)[number];
+
+export const BRIEF_TONES = [
+  "edukatif",
+  "santai",
+  "profesional",
+  "energik",
+  "storytelling",
+] as const;
+export type BriefTone = (typeof BRIEF_TONES)[number];
+
+export const BRIEF_FORMATS = ["voice", "text"] as const;
+export type BriefFormat = (typeof BRIEF_FORMATS)[number];
+
+export const CORE_PIPELINE_ROLES: readonly EmployeeRole[] = [
+  "manager",
+  "scriptwriter",
+  "video_editor",
+  "quality_control",
+] as const;
+
+export interface ProductionBrief {
+  topic: string;
+  durationSeconds: BriefDurationSeconds;
+  tone: BriefTone;
+  format: BriefFormat;
+  projectId?: string;
+}
+
+export interface NormalizedProductionBrief {
+  topic: string;
+  durationSeconds: BriefDurationSeconds;
+  tone: BriefTone;
+  format: BriefFormat;
+}
+
+export type BriefValidationResult =
+  | { valid: true; normalized: NormalizedProductionBrief }
+  | { valid: false; errors: readonly string[] };
+
+export interface ProductionPlan {
+  projectId: string;
+  brief: NormalizedProductionBrief;
+  tasks: readonly WorkTask[];
+}
+
+export interface WorkerExecutionOutcome {
+  nextStatus: "completed" | "waiting_user";
+  stepLabel: string;
+  outputRef?: string;
+  outputMessage?: string;
+  transitionMessage: string;
+}
+
+// TODO: connect to Albet AI Studio v5.0 (ai/director-client.ts, audio/*, render/*, export/*)
+export interface OrchestratorWorkerAdapter {
+  execute(
+    task: WorkTask,
+    context: {
+      brief: NormalizedProductionBrief;
+      projectTasks: readonly WorkTask[];
+      isApproved: boolean;
+    },
+  ): WorkerExecutionOutcome;
+}
+
+export interface AutoRunOptions {
+  stepDelayMs?: number;
+}
+
+export type RunnerStepAction =
+  | { kind: "promoted"; task: WorkTask }
+  | { kind: "started"; task: WorkTask }
+  | { kind: "waiting_user"; task: WorkTask }
+  | { kind: "completed"; task: WorkTask }
+  | { kind: "idle"; reason: "waiting_user" | "completed" | "no_runnable_task" };
+
+interface ProjectContext {
+  projectId: string;
+  brief: NormalizedProductionBrief;
+  approvedTaskIds: Set<string>;
+}
+
+const TONE_LABELS: Record<BriefTone, string> = {
+  edukatif: "Edukatif",
+  santai: "Santai",
+  profesional: "Profesional",
+  energik: "Energik",
+  storytelling: "Storytelling",
+};
+
+const FORMAT_LABELS: Record<BriefFormat, string> = {
+  voice: "Voice (Narasi Suara)",
+  text: "Text (Teks Layar)",
+};
+
+function generateProjectId(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return `proj_${crypto.randomUUID().slice(0, 8)}`;
+  }
+  return `proj_${Date.now().toString(36)}`;
+}
+
+function slugifyTopic(topic: string): string {
+  const slug = topic
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 32);
+  return slug || "produksi";
+}
+
+export function validateProductionBrief(
+  brief: Partial<ProductionBrief>,
+): BriefValidationResult {
+  const errors: string[] = [];
+  const topic = typeof brief.topic === "string" ? brief.topic.trim() : "";
+
+  if (topic.length === 0) {
+    errors.push("Topik brief wajib diisi.");
+  } else if (topic.length > 180) {
+    errors.push("Topik brief maksimal 180 karakter.");
+  }
+
+  if (
+    brief.durationSeconds === undefined ||
+    !BRIEF_DURATIONS.includes(brief.durationSeconds)
+  ) {
+    errors.push("Durasi harus salah satu dari 15, 30, 45, atau 60 detik.");
+  }
+
+  if (brief.tone === undefined || !BRIEF_TONES.includes(brief.tone)) {
+    errors.push("Gaya bahasa tidak valid.");
+  }
+
+  if (brief.format === undefined || !BRIEF_FORMATS.includes(brief.format)) {
+    errors.push("Format produksi harus voice atau text.");
+  }
+
+  if (errors.length > 0) {
+    return { valid: false, errors };
+  }
+
+  return {
+    valid: true,
+    normalized: {
+      topic,
+      durationSeconds: brief.durationSeconds as BriefDurationSeconds,
+      tone: brief.tone as BriefTone,
+      format: brief.format as BriefFormat,
+    },
+  };
+}
+
+// Adapter mock deterministik untuk Sesi 3 (D2) — seluruh output bertanda DEMO.
+// TODO: connect to Albet AI Studio v5.0
+export const deterministicDemoWorkerAdapter: OrchestratorWorkerAdapter = {
+  execute(task, { brief, projectTasks, isApproved }) {
+    const slug = slugifyTopic(brief.topic);
+
+    switch (task.role) {
+      case "manager":
+        return {
+          nextStatus: "completed",
+          stepLabel: "DEMO: Struktur produksi selesai disusun",
+          outputRef: `demo://plan/${task.projectId}/${slug}-brief.json`,
+          outputMessage: `DEMO: Rencana produksi "${brief.topic}" (${brief.durationSeconds}d, ${TONE_LABELS[brief.tone]}) dibuat.`,
+          transitionMessage: "DEMO: Manager menyelesaikan pemetaan brief produksi.",
+        };
+
+      case "scriptwriter":
+        if (!isApproved) {
+          return {
+            nextStatus: "waiting_user",
+            stepLabel: "DEMO: Menunggu persetujuan CEO untuk hook & naskah",
+            outputRef: `demo://script/${task.projectId}/${slug}-draft.md`,
+            outputMessage: `DEMO: Draf hook & naskah (${brief.durationSeconds}d, gaya ${TONE_LABELS[brief.tone]}) siap ditinjau CEO.`,
+            transitionMessage:
+              "DEMO: Draf hook & naskah siap. Menunggu persetujuan CEO sebelum lanjut ke editing.",
+          };
+        }
+
+        return {
+          nextStatus: "completed",
+          stepLabel: "DEMO: Hook & naskah final disetujui CEO",
+          outputRef: `demo://script/${task.projectId}/${slug}-approved.md`,
+          outputMessage: "DEMO: Naskah final terkunci setelah persetujuan CEO.",
+          transitionMessage: "DEMO: Scriptwriter mengunci naskah final yang disetujui.",
+        };
+
+      case "video_editor":
+        return {
+          nextStatus: "completed",
+          stepLabel: `DEMO: Timeline ${FORMAT_LABELS[brief.format]} selesai dirakit`,
+          outputRef: `demo://timeline/${task.projectId}/${slug}-${brief.format}.json`,
+          outputMessage: `DEMO: Draft timeline ${brief.durationSeconds}d (${FORMAT_LABELS[brief.format]}) selesai dirakit.`,
+          transitionMessage: "DEMO: Video Editor menyelesaikan perakitan timeline.",
+        };
+
+      case "quality_control": {
+        const upstreamOutputs = projectTasks
+          .filter((item) => item.id !== task.id)
+          .reduce((count, item) => count + item.outputRefs.length, 0);
+
+        return {
+          nextStatus: "completed",
+          stepLabel: `DEMO: Validasi QC lulus (${upstreamOutputs} artefak terverifikasi)`,
+          outputRef: `demo://qc/${task.projectId}/${slug}-qc-report.json`,
+          outputMessage: `DEMO: Laporan QC deterministik lulus untuk ${upstreamOutputs} artefak produksi.`,
+          transitionMessage: "DEMO: Quality Control menyatakan hasil produksi siap.",
+        };
+      }
+
+      default:
+        return {
+          nextStatus: "completed",
+          stepLabel: "DEMO: Tahap selesai",
+          transitionMessage: `DEMO: Peran ${task.role} menyelesaikan tugas.`,
+        };
+    }
+  },
+};
+
+export class TaskOrchestrator {
+  private readonly store: TaskStore;
+  private readonly workerAdapter: OrchestratorWorkerAdapter;
+  private readonly projects = new Map<string, ProjectContext>();
+  private readonly activeTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+  constructor(
+    store: TaskStore = taskStore,
+    workerAdapter: OrchestratorWorkerAdapter = deterministicDemoWorkerAdapter,
+  ) {
+    this.store = store;
+    this.workerAdapter = workerAdapter;
+  }
+
+  createProductionPlan(brief: ProductionBrief): ProductionPlan {
+    const validation = validateProductionBrief(brief);
+    if (!validation.valid) {
+      throw new Error(validation.errors.join(" "));
+    }
+
+    const normalized = validation.normalized;
+    const projectId = brief.projectId?.trim() || generateProjectId();
+
+    const managerTask = this.store.createTask({
+      projectId,
+      role: "manager",
+      title: `Pemetaan Brief: ${normalized.topic}`,
+      status: "queued",
+      dependsOn: [],
+      currentStep: "Menunggu penjadwalan orchestrator",
+    });
+
+    const scriptwriterTask = this.store.createTask({
+      projectId,
+      parentTaskId: managerTask.id,
+      role: "scriptwriter",
+      title: `Hook & Naskah (${normalized.durationSeconds}d · ${TONE_LABELS[normalized.tone]})`,
+      status: "queued",
+      dependsOn: [managerTask.id],
+      currentStep: "Menunggu pemetaan brief selesai",
+    });
+
+    const videoEditorTask = this.store.createTask({
+      projectId,
+      parentTaskId: managerTask.id,
+      role: "video_editor",
+      title: `Perakitan Timeline (${FORMAT_LABELS[normalized.format]})`,
+      status: "queued",
+      dependsOn: [scriptwriterTask.id],
+      currentStep: "Menunggu persetujuan & finalisasi naskah",
+    });
+
+    const qualityControlTask = this.store.createTask({
+      projectId,
+      parentTaskId: managerTask.id,
+      role: "quality_control",
+      title: `Validasi QC Produksi (${normalized.durationSeconds}d)`,
+      status: "queued",
+      dependsOn: [videoEditorTask.id],
+      currentStep: "Menunggu timeline selesai dirakit",
+    });
+
+    this.projects.set(projectId, {
+      projectId,
+      brief: normalized,
+      approvedTaskIds: new Set<string>(),
+    });
+
+    return {
+      projectId,
+      brief: normalized,
+      tasks: [managerTask, scriptwriterTask, videoEditorTask, qualityControlTask],
+    };
+  }
+
+  getProjectBrief(projectId: string): NormalizedProductionBrief | undefined {
+    return this.projects.get(projectId)?.brief;
+  }
+
+  promoteReadyTasks(projectId?: string): WorkTask[] {
+    const tasks = projectId
+      ? this.store.getTasksByProject(projectId)
+      : this.store.getAllTasks();
+
+    const promoted: WorkTask[] = [];
+
+    for (const task of tasks) {
+      if (task.status !== "queued") {
+        continue;
+      }
+
+      const dependenciesMet = task.dependsOn.every((depId) => {
+        const depTask = this.store.getTask(depId);
+        return depTask?.status === "completed";
+      });
+
+      if (dependenciesMet && canTransition(task, "ready")) {
+        const updated = this.store.transitionTask(task.id, "ready", {
+          currentStep: "Siap dieksekusi oleh runner",
+          message: `Dependensi terpenuhi. Task "${task.title}" siap dijalankan.`,
+        });
+        promoted.push(updated);
+      }
+    }
+
+    return promoted;
+  }
+
+  runNextStep(projectId: string): RunnerStepAction {
+    const context = this.projects.get(projectId);
+    if (!context) {
+      throw new Error(`Project "${projectId}" tidak ditemukan di TaskOrchestrator.`);
+    }
+
+    const projectTasks = this.store.getTasksByProject(projectId);
+
+    // 1. Jika ada task sedang running, selesaikan tahap deterministiknya.
+    const runningTask = projectTasks.find((task) => task.status === "running");
+    if (runningTask) {
+      const outcome = this.workerAdapter.execute(runningTask, {
+        brief: context.brief,
+        projectTasks,
+        isApproved: context.approvedTaskIds.has(runningTask.id),
+      });
+
+      if (outcome.outputRef) {
+        this.store.addTaskOutput(
+          runningTask.id,
+          outcome.outputRef,
+          outcome.outputMessage,
+        );
+      }
+
+      const updated = this.store.transitionTask(runningTask.id, outcome.nextStatus, {
+        currentStep: outcome.stepLabel,
+        message: outcome.transitionMessage,
+        ...(outcome.nextStatus === "waiting_user" ? { eventType: "approval" } : {}),
+      });
+
+      return outcome.nextStatus === "waiting_user"
+        ? { kind: "waiting_user", task: updated }
+        : { kind: "completed", task: updated };
+    }
+
+    // 2. Jika ada task menunggu persetujuan CEO, berhenti dengan jujur.
+    if (projectTasks.some((task) => task.status === "waiting_user")) {
+      return { kind: "idle", reason: "waiting_user" };
+    }
+
+    // 3. Promosikan task queued yang dependensinya sudah selesai ke ready.
+    const readyTask = projectTasks.find((task) => task.status === "ready");
+    if (!readyTask) {
+      const promoted = this.promoteReadyTasks(projectId);
+      if (promoted.length > 0) {
+        return { kind: "promoted", task: promoted[0] };
+      }
+
+      const allTerminal =
+        projectTasks.length > 0 &&
+        projectTasks.every(
+          (task) => task.status === "completed" || task.status === "cancelled",
+        );
+
+      return {
+        kind: "idle",
+        reason: allTerminal ? "completed" : "no_runnable_task",
+      };
+    }
+
+    // 4. Jalankan task ready pertama (ready -> running).
+    const runningStepLabel = this.getRunningStepLabel(
+      readyTask.role,
+      context.approvedTaskIds.has(readyTask.id),
+    );
+    const started = this.store.transitionTask(readyTask.id, "running", {
+      currentStep: runningStepLabel,
+      message: `${runningStepLabel} (${readyTask.title})`,
+    });
+
+    return { kind: "started", task: started };
+  }
+
+  runUntilPauseOrDone(projectId: string, maxSteps = 50): RunnerStepAction {
+    let lastAction: RunnerStepAction = {
+      kind: "idle",
+      reason: "no_runnable_task",
+    };
+
+    for (let step = 0; step < maxSteps; step += 1) {
+      lastAction = this.runNextStep(projectId);
+      if (lastAction.kind === "idle" || lastAction.kind === "waiting_user") {
+        return lastAction;
+      }
+    }
+
+    return lastAction;
+  }
+
+  startProduction(
+    brief: ProductionBrief,
+    options: AutoRunOptions = {},
+  ): ProductionPlan {
+    const plan = this.createProductionPlan(brief);
+    this.startAutoRunner(plan.projectId, options);
+    return plan;
+  }
+
+  startAutoRunner(projectId: string, options: AutoRunOptions = {}): void {
+    const stepDelayMs = options.stepDelayMs ?? 600;
+    this.stopAutoRunner(projectId);
+
+    if (stepDelayMs <= 0) {
+      this.runUntilPauseOrDone(projectId);
+      return;
+    }
+
+    const tick = () => {
+      this.activeTimers.delete(projectId);
+      const action = this.runNextStep(projectId);
+
+      if (action.kind === "idle" || action.kind === "waiting_user") {
+        return;
+      }
+
+      const timer = setTimeout(tick, stepDelayMs);
+      this.activeTimers.set(projectId, timer);
+    };
+
+    const initialTimer = setTimeout(tick, stepDelayMs);
+    this.activeTimers.set(projectId, initialTimer);
+  }
+
+  stopAutoRunner(projectId: string): void {
+    const existing = this.activeTimers.get(projectId);
+    if (existing !== undefined) {
+      clearTimeout(existing);
+      this.activeTimers.delete(projectId);
+    }
+  }
+
+  approveTask(
+    taskId: string,
+    note?: string,
+    options: AutoRunOptions = {},
+  ): WorkTask {
+    const task = this.store.getTask(taskId);
+    if (!task) {
+      throw new Error(`Task "${taskId}" tidak ditemukan.`);
+    }
+
+    if (task.status !== "waiting_user") {
+      throw new Error(
+        `Task "${taskId}" tidak sedang menunggu persetujuan (status saat ini: ${task.status}).`,
+      );
+    }
+
+    const context = this.projects.get(task.projectId);
+    if (context) {
+      context.approvedTaskIds.add(task.id);
+    }
+
+    const approvedMessage = note?.trim()
+      ? `CEO menyetujui hook & naskah: ${note.trim()}`
+      : "CEO menyetujui hook & naskah. Melanjutkan pipeline produksi.";
+
+    const updated = this.store.transitionTask(task.id, "ready", {
+      currentStep: "Disetujui CEO — siap dikunci & lanjut produksi",
+      eventType: "approval",
+      message: approvedMessage,
+    });
+
+    if (context) {
+      this.startAutoRunner(task.projectId, options);
+    }
+
+    return updated;
+  }
+
+  cancelProject(projectId: string, reason?: string): WorkTask[] {
+    this.stopAutoRunner(projectId);
+    const projectTasks = this.store.getTasksByProject(projectId);
+    const cancelled: WorkTask[] = [];
+    const message = reason?.trim()
+      ? `Produksi dibatalkan oleh CEO: ${reason.trim()}`
+      : "Produksi dibatalkan oleh CEO.";
+
+    for (const task of projectTasks) {
+      if (canTransition(task, "cancelled")) {
+        const updated = this.store.transitionTask(task.id, "cancelled", {
+          currentStep: "Dibatalkan",
+          message,
+        });
+        cancelled.push(updated);
+      }
+    }
+
+    return cancelled;
+  }
+
+  dispose(): void {
+    for (const timer of this.activeTimers.values()) {
+      clearTimeout(timer);
+    }
+    this.activeTimers.clear();
+  }
+
+  private getRunningStepLabel(role: EmployeeRole, isApproved: boolean): string {
+    switch (role) {
+      case "manager":
+        return "DEMO: Memetakan brief ke rencana produksi";
+      case "scriptwriter":
+        return isApproved
+          ? "DEMO: Mengunci hook & naskah final"
+          : "DEMO: Menyusun draf hook & naskah";
+      case "video_editor":
+        return "DEMO: Merakit timeline video dari naskah final";
+      case "quality_control":
+        return "DEMO: Menjalankan pemeriksaan QC deterministik";
+      default:
+        return "DEMO: Memproses tugas";
+    }
+  }
+}
+
+export const taskOrchestrator = new TaskOrchestrator(taskStore);
