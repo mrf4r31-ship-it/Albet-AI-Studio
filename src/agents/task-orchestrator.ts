@@ -1,6 +1,19 @@
-import type { EmployeeRole, WorkTask } from "./agent-types.ts";
+import type { EmployeeRole, TaskError, WorkTask } from "./agent-types.ts";
 import { canTransition } from "./task-state-machine.ts";
 import { TaskStore, taskStore } from "./task-store.ts";
+import {
+  runQualityControlWorker,
+  type QualityControlReport,
+} from "./workers/quality-control.worker.ts";
+import {
+  getExpectedSceneCount,
+  runScriptwriterWorker,
+  type ScriptDraftArtifact,
+} from "./workers/scriptwriter.worker.ts";
+import {
+  runVideoEditorWorker,
+  type VideoTimelineArtifact,
+} from "./workers/video-editor.worker.ts";
 
 export const BRIEF_DURATIONS = [15, 30, 45, 60] as const;
 export type BriefDurationSeconds = (typeof BRIEF_DURATIONS)[number];
@@ -49,12 +62,32 @@ export interface ProductionPlan {
   tasks: readonly WorkTask[];
 }
 
+export interface ManagerPlanArtifact {
+  mode: "DEMO";
+  projectId: string;
+  brief: NormalizedProductionBrief;
+  plannedRoles: readonly EmployeeRole[];
+  expectedSceneCount: number;
+  targetDurationSeconds: BriefDurationSeconds;
+  outputRef: string;
+}
+
+export interface ProjectArtifacts {
+  plan?: ManagerPlanArtifact;
+  script?: ScriptDraftArtifact;
+  timeline?: VideoTimelineArtifact;
+  qcReport?: QualityControlReport;
+}
+
 export interface WorkerExecutionOutcome {
-  nextStatus: "completed" | "waiting_user";
+  nextStatus: "completed" | "waiting_user" | "failed";
   stepLabel: string;
   outputRef?: string;
   outputMessage?: string;
+  additionalOutputRefs?: readonly { ref: string; message?: string }[];
   transitionMessage: string;
+  error?: TaskError;
+  artifactsPatch?: Partial<ProjectArtifacts>;
 }
 
 // TODO: connect to Albet AI Studio v5.0 (ai/director-client.ts, audio/*, render/*, export/*)
@@ -65,6 +98,7 @@ export interface OrchestratorWorkerAdapter {
       brief: NormalizedProductionBrief;
       projectTasks: readonly WorkTask[];
       isApproved: boolean;
+      artifacts: Readonly<ProjectArtifacts>;
     },
   ): WorkerExecutionOutcome;
 }
@@ -78,12 +112,14 @@ export type RunnerStepAction =
   | { kind: "started"; task: WorkTask }
   | { kind: "waiting_user"; task: WorkTask }
   | { kind: "completed"; task: WorkTask }
+  | { kind: "failed"; task: WorkTask }
   | { kind: "idle"; reason: "waiting_user" | "completed" | "no_runnable_task" };
 
 interface ProjectContext {
   projectId: string;
   brief: NormalizedProductionBrief;
   approvedTaskIds: Set<string>;
+  artifacts: ProjectArtifacts;
 }
 
 const TONE_LABELS: Record<BriefTone, string> = {
@@ -157,62 +193,94 @@ export function validateProductionBrief(
   };
 }
 
-// Adapter mock deterministik untuk Sesi 3 (D2) — seluruh output bertanda DEMO.
-// TODO: connect to Albet AI Studio v5.0
-export const deterministicDemoWorkerAdapter: OrchestratorWorkerAdapter = {
-  execute(task, { brief, projectTasks, isApproved }) {
-    const slug = slugifyTopic(brief.topic);
+function runManagerCoordinator(
+  task: WorkTask,
+  brief: NormalizedProductionBrief,
+): WorkerExecutionOutcome {
+  const slug = slugifyTopic(brief.topic);
+  const expectedSceneCount = getExpectedSceneCount(brief.durationSeconds);
+  const outputRef = `demo://plan/${task.projectId}/${slug}-brief.json`;
 
+  const plan: ManagerPlanArtifact = {
+    mode: "DEMO",
+    projectId: task.projectId,
+    brief,
+    plannedRoles: [...CORE_PIPELINE_ROLES],
+    expectedSceneCount,
+    targetDurationSeconds: brief.durationSeconds,
+    outputRef,
+  };
+
+  return {
+    nextStatus: "completed",
+    stepLabel: `DEMO: Rencana produksi selesai (${expectedSceneCount} scene · ${brief.durationSeconds}d)`,
+    outputRef,
+    outputMessage: `DEMO: Manager menyusun rencana "${brief.topic}" (${brief.durationSeconds}d, ${expectedSceneCount} scene, gaya ${TONE_LABELS[brief.tone]}).`,
+    transitionMessage:
+      "DEMO: Manager menyelesaikan koordinasi rencana produksi dan meneruskan ke Scriptwriter.",
+    artifactsPatch: { plan },
+  };
+}
+
+// Adapter worker deterministik inti untuk Sesi 4 (D3) — seluruh output bertanda DEMO.
+// TODO: connect to Albet AI Studio v5.0 (ai/director-client.ts, audio/*, render/*, export/*)
+export const deterministicCoreWorkerAdapter: OrchestratorWorkerAdapter = {
+  execute(task, { brief, projectTasks, isApproved, artifacts }) {
     switch (task.role) {
       case "manager":
-        return {
-          nextStatus: "completed",
-          stepLabel: "DEMO: Struktur produksi selesai disusun",
-          outputRef: `demo://plan/${task.projectId}/${slug}-brief.json`,
-          outputMessage: `DEMO: Rencana produksi "${brief.topic}" (${brief.durationSeconds}d, ${TONE_LABELS[brief.tone]}) dibuat.`,
-          transitionMessage: "DEMO: Manager menyelesaikan pemetaan brief produksi.",
-        };
+        return runManagerCoordinator(task, brief);
 
-      case "scriptwriter":
-        if (!isApproved) {
-          return {
-            nextStatus: "waiting_user",
-            stepLabel: "DEMO: Menunggu persetujuan CEO untuk hook & naskah",
-            outputRef: `demo://script/${task.projectId}/${slug}-draft.md`,
-            outputMessage: `DEMO: Draf hook & naskah (${brief.durationSeconds}d, gaya ${TONE_LABELS[brief.tone]}) siap ditinjau CEO.`,
-            transitionMessage:
-              "DEMO: Draf hook & naskah siap. Menunggu persetujuan CEO sebelum lanjut ke editing.",
-          };
-        }
-
+      case "scriptwriter": {
+        const result = runScriptwriterWorker({
+          task,
+          brief,
+          isApproved,
+          existingScript: artifacts.script,
+        });
         return {
-          nextStatus: "completed",
-          stepLabel: "DEMO: Hook & naskah final disetujui CEO",
-          outputRef: `demo://script/${task.projectId}/${slug}-approved.md`,
-          outputMessage: "DEMO: Naskah final terkunci setelah persetujuan CEO.",
-          transitionMessage: "DEMO: Scriptwriter mengunci naskah final yang disetujui.",
+          nextStatus: result.nextStatus,
+          stepLabel: result.stepLabel,
+          outputRef: result.outputRef,
+          outputMessage: result.outputMessage,
+          transitionMessage: result.transitionMessage,
+          artifactsPatch: { script: result.artifact },
         };
+      }
 
-      case "video_editor":
+      case "video_editor": {
+        const result = runVideoEditorWorker({
+          task,
+          brief,
+          script: artifacts.script,
+        });
         return {
-          nextStatus: "completed",
-          stepLabel: `DEMO: Timeline ${FORMAT_LABELS[brief.format]} selesai dirakit`,
-          outputRef: `demo://timeline/${task.projectId}/${slug}-${brief.format}.json`,
-          outputMessage: `DEMO: Draft timeline ${brief.durationSeconds}d (${FORMAT_LABELS[brief.format]}) selesai dirakit.`,
-          transitionMessage: "DEMO: Video Editor menyelesaikan perakitan timeline.",
+          nextStatus: result.nextStatus,
+          stepLabel: result.stepLabel,
+          outputRef: result.outputRef,
+          outputMessage: result.outputMessage,
+          additionalOutputRefs: result.additionalOutputRefs,
+          transitionMessage: result.transitionMessage,
+          error: result.error,
+          ...(result.artifact ? { artifactsPatch: { timeline: result.artifact } } : {}),
         };
+      }
 
       case "quality_control": {
-        const upstreamOutputs = projectTasks
-          .filter((item) => item.id !== task.id)
-          .reduce((count, item) => count + item.outputRefs.length, 0);
-
+        const result = runQualityControlWorker({
+          task,
+          brief,
+          projectTasks,
+          script: artifacts.script,
+          timeline: artifacts.timeline,
+        });
         return {
-          nextStatus: "completed",
-          stepLabel: `DEMO: Validasi QC lulus (${upstreamOutputs} artefak terverifikasi)`,
-          outputRef: `demo://qc/${task.projectId}/${slug}-qc-report.json`,
-          outputMessage: `DEMO: Laporan QC deterministik lulus untuk ${upstreamOutputs} artefak produksi.`,
-          transitionMessage: "DEMO: Quality Control menyatakan hasil produksi siap.",
+          nextStatus: result.nextStatus,
+          stepLabel: result.stepLabel,
+          outputRef: result.outputRef,
+          outputMessage: result.outputMessage,
+          transitionMessage: result.transitionMessage,
+          error: result.error,
+          artifactsPatch: { qcReport: result.artifact },
         };
       }
 
@@ -225,6 +293,9 @@ export const deterministicDemoWorkerAdapter: OrchestratorWorkerAdapter = {
     }
   },
 };
+
+export const deterministicDemoWorkerAdapter: OrchestratorWorkerAdapter =
+  deterministicCoreWorkerAdapter;
 
 export class TaskOrchestrator {
   private readonly store: TaskStore;
@@ -292,6 +363,7 @@ export class TaskOrchestrator {
       projectId,
       brief: normalized,
       approvedTaskIds: new Set<string>(),
+      artifacts: {},
     });
 
     return {
@@ -303,6 +375,10 @@ export class TaskOrchestrator {
 
   getProjectBrief(projectId: string): NormalizedProductionBrief | undefined {
     return this.projects.get(projectId)?.brief;
+  }
+
+  getProjectArtifacts(projectId: string): Readonly<ProjectArtifacts> | undefined {
+    return this.projects.get(projectId)?.artifacts;
   }
 
   promoteReadyTasks(projectId?: string): WorkTask[] {
@@ -349,7 +425,15 @@ export class TaskOrchestrator {
         brief: context.brief,
         projectTasks,
         isApproved: context.approvedTaskIds.has(runningTask.id),
+        artifacts: context.artifacts,
       });
+
+      if (outcome.artifactsPatch) {
+        context.artifacts = {
+          ...context.artifacts,
+          ...outcome.artifactsPatch,
+        };
+      }
 
       if (outcome.outputRef) {
         this.store.addTaskOutput(
@@ -359,15 +443,30 @@ export class TaskOrchestrator {
         );
       }
 
+      if (outcome.additionalOutputRefs) {
+        for (const extraOutput of outcome.additionalOutputRefs) {
+          this.store.addTaskOutput(
+            runningTask.id,
+            extraOutput.ref,
+            extraOutput.message,
+          );
+        }
+      }
+
       const updated = this.store.transitionTask(runningTask.id, outcome.nextStatus, {
         currentStep: outcome.stepLabel,
         message: outcome.transitionMessage,
+        ...(outcome.error ? { error: outcome.error } : {}),
         ...(outcome.nextStatus === "waiting_user" ? { eventType: "approval" } : {}),
       });
 
-      return outcome.nextStatus === "waiting_user"
-        ? { kind: "waiting_user", task: updated }
-        : { kind: "completed", task: updated };
+      if (outcome.nextStatus === "waiting_user") {
+        return { kind: "waiting_user", task: updated };
+      }
+      if (outcome.nextStatus === "failed") {
+        return { kind: "failed", task: updated };
+      }
+      return { kind: "completed", task: updated };
     }
 
     // 2. Jika ada task menunggu persetujuan CEO, berhenti dengan jujur.
@@ -416,7 +515,11 @@ export class TaskOrchestrator {
 
     for (let step = 0; step < maxSteps; step += 1) {
       lastAction = this.runNextStep(projectId);
-      if (lastAction.kind === "idle" || lastAction.kind === "waiting_user") {
+      if (
+        lastAction.kind === "idle" ||
+        lastAction.kind === "waiting_user" ||
+        lastAction.kind === "failed"
+      ) {
         return lastAction;
       }
     }
@@ -446,7 +549,11 @@ export class TaskOrchestrator {
       this.activeTimers.delete(projectId);
       const action = this.runNextStep(projectId);
 
-      if (action.kind === "idle" || action.kind === "waiting_user") {
+      if (
+        action.kind === "idle" ||
+        action.kind === "waiting_user" ||
+        action.kind === "failed"
+      ) {
         return;
       }
 
