@@ -12,7 +12,8 @@ export type SceneIllustrationTheme =
   | "storybook_magic"
   | "horror_mystery"
   | "compare_vs"
-  | "news_broadcast";
+  | "news_broadcast"
+  | "stickman_story";
 
 export interface SyncedInfographicStep {
   activeIndex: number;
@@ -65,6 +66,13 @@ export function detectSceneIllustrationTheme(
   const combined =
     `${scene.label} ${scene.onScreenText} ${scene.visualCue} ${scene.narration}`.toLowerCase();
 
+  if (
+    /\b(stickman|stikmen|stick figure|doodle|sketsa tangan|whiteboard sketch|kartun garis)\b/.test(
+      combined,
+    )
+  ) {
+    return "stickman_story";
+  }
   if (
     /\b(dongeng|fabel|kancil|pelangi|peri|hutan|petualangan|pesan moral|anak|cerita rakyat|ajaib)\b/.test(
       combined,
@@ -186,6 +194,8 @@ export function getIllustrationThemeLabel(theme: SceneIllustrationTheme): string
       return "Komparasi A vs B";
     case "news_broadcast":
       return "Siaran Berita Tech";
+    case "stickman_story":
+      return "Animasi Stickman";
   }
 }
 
@@ -598,6 +608,83 @@ export function drawContextualSceneIllustration(
     ctx.fillStyle = "#fbbf24";
     ctx.font = `900 ${Math.round(radius * 0.24)}px Inter, sans-serif`;
     ctx.fillText("VS", cx, cy);
+  } else if (theme === "stickman_story") {
+    // Adegan Stickman Sketsa Beranimasi Progresif (karakter stickman + lampu ide + papan sketsa)
+    const walkWave = Math.sin(sceneElapsedSec * 5.2);
+    const armLift = Math.sin(sceneElapsedSec * 3.8) * radius * 0.14;
+    const figX = cx - radius * 0.22;
+    const figBaseY = cy + radius * 0.56;
+
+    // Papan sketsa kecil di sisi kanan stickman
+    const boardW = radius * 0.78;
+    const boardH = radius * 0.62;
+    const boardX = cx + radius * 0.14;
+    const boardY = cy - radius * 0.34;
+    ctx.fillStyle = "rgba(15, 23, 42, 0.72)";
+    ctx.strokeStyle = accentColor;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.roundRect(boardX, boardY, boardW, boardH, 10);
+    ctx.fill();
+    ctx.stroke();
+
+    // Grafik coretan progresif di atas papan sketsa
+    ctx.strokeStyle = "#fde047";
+    ctx.lineWidth = 3;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    ctx.beginPath();
+    ctx.moveTo(boardX + 12, boardY + boardH - 14);
+    if (p > 0.2) {
+      ctx.lineTo(boardX + boardW * 0.4, boardY + boardH * 0.52);
+    }
+    if (p > 0.5) {
+      ctx.lineTo(boardX + boardW * 0.64, boardY + boardH * 0.66);
+    }
+    if (p > 0.75) {
+      ctx.lineTo(boardX + boardW - 12, boardY + 14);
+    }
+    ctx.stroke();
+
+    // Karakter Stickman
+    ctx.strokeStyle = "#f8fafc";
+    ctx.lineWidth = 4.5;
+    // Kepala
+    ctx.beginPath();
+    ctx.arc(figX, cy - radius * 0.24, radius * 0.2, 0, Math.PI * 2);
+    ctx.fillStyle = "#0f172a";
+    ctx.fill();
+    ctx.stroke();
+    // Mata ekspresif
+    ctx.fillStyle = "#f8fafc";
+    ctx.beginPath();
+    ctx.arc(figX - 6, cy - radius * 0.27, 2.5, 0, Math.PI * 2);
+    ctx.arc(figX + 6, cy - radius * 0.27, 2.5, 0, Math.PI * 2);
+    ctx.fill();
+    // Badan
+    ctx.beginPath();
+    ctx.moveTo(figX, cy - radius * 0.04);
+    ctx.lineTo(figX, cy + radius * 0.3);
+    // Lengan menunjuk papan & lengan ekspresif
+    ctx.moveTo(figX, cy + radius * 0.06);
+    ctx.lineTo(figX + radius * 0.34, cy - radius * 0.04 + armLift);
+    ctx.moveTo(figX, cy + radius * 0.06);
+    ctx.lineTo(figX - radius * 0.26, cy + radius * 0.16 - armLift * 0.6);
+    // Kaki
+    ctx.moveTo(figX, cy + radius * 0.3);
+    ctx.lineTo(figX - radius * 0.18 + walkWave * 4, figBaseY);
+    ctx.moveTo(figX, cy + radius * 0.3);
+    ctx.lineTo(figX + radius * 0.18 - walkWave * 4, figBaseY);
+    ctx.stroke();
+
+    // Bola lampu ide menyala di atas kepala saat progres > 0.3
+    if (p > 0.25) {
+      const bulbY = cy - radius * 0.62;
+      ctx.beginPath();
+      ctx.arc(figX, bulbY, 10 + Math.sin(sceneElapsedSec * 5) * 1.5, 0, Math.PI * 2);
+      ctx.fillStyle = "#fde047";
+      ctx.fill();
+    }
   } else if (theme === "news_broadcast") {
     // Radar gelombang sinyal berita + titik siaran LIVE
     for (let rIdx = 1; rIdx <= 3; rIdx += 1) {

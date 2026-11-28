@@ -2,6 +2,7 @@ import {
   BANNED_AI_CLICHES,
   calculateHumanFeelScore,
   detectAiCliches,
+  evaluateViralProductionChecklist,
   extractInfographicPoints,
   polishScenesAntiAi,
   resolveSceneFoleySfx,
@@ -11,6 +12,7 @@ import {
 } from "./anti-ai-rules.ts";
 import {
   DEFAULT_CINEMATIC_CONFIG,
+  isValidFoleySfxType,
   normalizeCinematicConfig,
 } from "./cinematic-types.ts";
 import {
@@ -24,16 +26,28 @@ import {
   deterministicCoreWorkerAdapter,
 } from "./task-orchestrator.ts";
 import { TaskStore } from "./task-store.ts";
-import { computeJCutVoiceSchedule } from "../features/office/cinematic-audio-engine.ts";
+import {
+  SFX_REFERENCE_LINEAR_GAIN,
+  computeJCutVoiceSchedule,
+  computeSilenceDropWindows,
+  planInteractiveSceneSfxCues,
+  resolveMusicSwitchPresetForProgress,
+  resolveProportionalSfxGain,
+} from "../features/office/cinematic-audio-engine.ts";
 import {
   buildTimedSubtitleWords,
+  computeCameraImpactShake,
   computeHandheldDrift,
+  computePatternInterruptScale,
   computeSpringOvershoot,
   getActiveKineticSubtitleLine,
+  getSubtitleAnchorYRatio,
 } from "../features/office/fx-organic.ts";
 import {
+  computeNaturalBlinkAmount,
   extractAudioLipSyncEnvelope,
   getMouthLevelAt,
+  getPuppetAnchorPosition,
 } from "../features/office/puppet-engine.ts";
 import {
   computeSyncedInfographicStep,
@@ -465,6 +479,213 @@ test("Ilustrasi kontekstual, sinkronisasi poin infografis, 2D Puppet Lip-Sync en
       vars[1].archetype === "depth_text_behind" &&
       vars[2].archetype === "split_vs",
     "Thumbnail Lab harus menghasilkan spec 2-4 kata & 3 variasi archetype A/B",
+  );
+});
+
+test("Standar Produksi Konten Viral: 8-poin QC Checklist, Micro-Shake, Pattern Interrupt, Silence Drop, & Music Switch (>45d)", () => {
+  // 1. Deteksi basa-basi & transisi datar
+  const flatCliches = detectAiCliches(
+    "Halo guys kembali lagi bersama kami! Selanjutnya kita akan membahas rahasia ini. Jangan lupa like dan subscribe!",
+  );
+  assert(
+    flatCliches.length >= 3,
+    `Harus mendeteksi basa-basi pembuka, transisi datar, dan CTA generik (aktual: ${flatCliches.length})`,
+  );
+
+  // 2. Micro-Shake (0.15-0.25s) & Pattern Interrupt (>4.2s)
+  const shakeActive = computeCameraImpactShake(0.08, true);
+  const shakeEnded = computeCameraImpactShake(0.35, true);
+  assert(
+    (shakeActive.xRatio !== 0 || shakeActive.yRatio !== 0) &&
+      shakeEnded.xRatio === 0 &&
+      shakeEnded.yRatio === 0,
+    "Micro-Shake harus aktif singkat (<0.22s) lalu mereda tepat ke 0",
+  );
+
+  const piShort = computePatternInterruptScale(2.0, 3.5);
+  const piLong = computePatternInterruptScale(3.45, 8.0);
+  assert(
+    piShort === 1 && piLong > 1.01,
+    `Pattern Interrupt harus menyuntikkan micro-zoom pada scene >4.2s (short=${piShort}, long=${piLong})`,
+  );
+
+  // 3. Silence Drop sebelum klimaks & Music Switch untuk video > 45 detik
+  const drops = computeSilenceDropWindows(
+    [
+      { start: 0, end: 5, duration: 5 },
+      { start: 5, end: 12, duration: 7 },
+      { start: 12, end: 18, duration: 6 },
+    ],
+    true,
+  );
+  assert(
+    drops.length === 1 && drops[0].startSec < 12 && drops[0].endSec >= 12,
+    "Silence Drop harus tepat menjeda BGM ~0.85s sebelum scene klimaks",
+  );
+
+  const swShort = resolveMusicSwitchPresetForProgress("lofi_vinyl", 0.5, 30, true);
+  const swMid = resolveMusicSwitchPresetForProgress("lofi_vinyl", 0.5, 60, true);
+  const swEnd = resolveMusicSwitchPresetForProgress("tense_minimal", 0.85, 60, true);
+  assert(
+    swShort === "lofi_vinyl" && swMid === "tech_pulse" && swEnd === "cinematic_ambient",
+    `Music Switch harus tetap untuk <=45s (${swShort}) dan berganti nuansa antar babak untuk >45s (${swMid} -> ${swEnd})`,
+  );
+
+  // 4. 8-poin Checklist QC Standar Viral lulus penuh pada produksi rapi
+  const viralScenes = [
+    {
+      sceneNumber: 1,
+      label: "Hook Pembuka",
+      durationSeconds: 4,
+      narration: "Jangan abaikan ketukan pintu jam tiga pagi ini...",
+      onScreenText: "Jangan Tidur Jam 3!",
+      visualCue: "Lorong kos gelap dengan pintu kayu (dark hallway door)",
+      layoutType: "fullscreen" as const,
+    },
+    {
+      sceneNumber: 2,
+      label: "Konflik & Bukti",
+      durationSeconds: 7,
+      narration: "Namun itu baru awalnya... suara langkah pelan makin mendekati kamar.",
+      onScreenText: "Langkah Makin Mendekat",
+      visualCue: "Bayangan di bawah celah pintu (shadow under door)",
+      layoutType: "notes_callout" as const,
+    },
+    {
+      sceneNumber: 3,
+      label: "Payoff & CTA",
+      durationSeconds: 4,
+      narration: "Sampai pagi tak ada jejak sama sekali. Pernah mengalami hal serupa? Tulis di komentar!",
+      onScreenText: "Siapa di Balik Pintu?",
+      visualCue: "Pintu terbuka ke koridor kosong (empty corridor morning)",
+      layoutType: "fullscreen" as const,
+    },
+  ];
+  const qcPass = evaluateViralProductionChecklist({
+    scenes: viralScenes,
+    readyAudioCount: 3,
+    mediaConfig: {
+      aspectRatio: "9:16",
+      ttsRate: 0.95,
+      ttsEnabled: true,
+      showSubtitles: true,
+      cinematic: normalizeCinematicConfig({
+        ...DEFAULT_CINEMATIC_CONFIG,
+        silenceDropEnabled: true,
+        musicSwitchEnabled: true,
+      }),
+    },
+  });
+  assert(
+    qcPass.allPassed && qcPass.passedCount === 8 && qcPass.totalCount === 8,
+    `Produksi sesuai standar viral harus lulus 8/8 QC (aktual: ${qcPass.passedCount}/${qcPass.totalCount}, gagal: ${qcPass.checks
+      .filter((c) => !c.passed)
+      .map((c) => `${c.id}:${c.detail}`)
+      .join(" | ")})`,
+  );
+});
+
+test("SFX Interaktif momen naskah (-12 dB), Subtitle Zona Aman 3-4 kata, dan Avatar Floating + Kedipan Natural", () => {
+  assert(
+    isValidFoleySfxType("riser_impact"),
+    "Tipe SFX riser_impact harus tervalidasi",
+  );
+
+  const defaultSfxGain = resolveProportionalSfxGain(0.55);
+  const maxSfxGain = resolveProportionalSfxGain(1.0);
+  assert(
+    defaultSfxGain > 0.15 &&
+      defaultSfxGain <= SFX_REFERENCE_LINEAR_GAIN * 1.1 &&
+      maxSfxGain <= 0.28,
+    `Volume SFX harus proporsional -12 dB di bawah narator (default=${defaultSfxGain}, max=${maxSfxGain})`,
+  );
+
+  const momentScenes = [
+    {
+      sceneNumber: 1,
+      label: "Hook Pembuka",
+      durationSeconds: 4,
+      narration: "Stop scroll! Rahasia produktif ini jarang dibahas.",
+      onScreenText: "Rahasia Produktif",
+      visualCue: "Hook",
+    },
+    {
+      sceneNumber: 2,
+      label: "Penjelasan",
+      durationSeconds: 5,
+      narration: "Atur jadwal blok fokus selama dua puluh lima menit.",
+      onScreenText: "Blok Fokus 25 Menit",
+      visualCue: "Work",
+    },
+    {
+      sceneNumber: 3,
+      label: "Klimaks & Solusi",
+      durationSeconds: 5,
+      narration: "Hasilnya fokus langsung meningkat tanpa burnout.",
+      onScreenText: "Fokus Meningkat",
+      visualCue: "Climax",
+    },
+  ];
+  const cues = planInteractiveSceneSfxCues({
+    scenes: momentScenes,
+    boundaries: [
+      { sceneNumber: 1, start: 0, end: 4, duration: 4 },
+      { sceneNumber: 2, start: 4, end: 9, duration: 5 },
+      { sceneNumber: 3, start: 9, end: 14, duration: 5 },
+    ],
+    aspectRatio: "9:16",
+    cinematic: normalizeCinematicConfig({
+      ...DEFAULT_CINEMATIC_CONFIG,
+      foleySfxEnabled: true,
+    }),
+  });
+
+  assert(
+    cues.some((c) => c.sceneIndex === 0 && c.type === "riser_impact" && c.reason === "hook_riser_impact"),
+    "Scene 1 (Hook) harus memicu riser_impact",
+  );
+  assert(
+    cues.some((c) => c.sceneIndex === 2 && c.type === "riser_impact" && c.reason === "climax_riser_impact"),
+    "Scene klimaks harus memicu riser_impact",
+  );
+  assert(
+    cues.some((c) => c.sceneIndex === 1 && c.type === "whoosh" && c.reason === "scene_transition_whoosh"),
+    "Pergantian scene normal harus memicu whoosh lembut",
+  );
+  assert(
+    cues.some((c) => c.type === "soft_pop" && (c.reason === "onscreen_text_pop" || c.reason === "keyword_pop")),
+    "Kemunculan onScreenText atau kata kunci penting harus memicu soft_pop halus",
+  );
+
+  // Subtitle zona aman dan maksimal 3-4 kata per baris
+  const y916 = getSubtitleAnchorYRatio(true);
+  const y169 = getSubtitleAnchorYRatio(false);
+  assert(
+    y916 >= 0.62 && y916 <= 0.72 && Math.abs(y169 - 0.78) < 0.001,
+    `Zona aman subtitle harus 62%-72% untuk 9:16 (got ${y916}) dan 78% untuk 16:9 (got ${y169})`,
+  );
+  const compactLine = getActiveKineticSubtitleLine(
+    "Satu dua tiga empat lima enam tujuh delapan",
+    0.5,
+    3,
+  );
+  assert(
+    compactLine !== null && compactLine.words.length <= 3,
+    `Subtitle 9:16 harus dibatasi maksimal 3 kata per baris (aktual: ${compactLine?.words.length})`,
+  );
+
+  // Posisi avatar floating aman (tidak menabrak judul atas maupun subtitle tengah-bawah) & kedipan natural
+  const portraitAnchor = getPuppetAnchorPosition(720, 1280, true);
+  assert(
+    portraitAnchor.cx < 720 * 0.3 &&
+      portraitAnchor.cy > 1280 * 0.42 &&
+      portraitAnchor.cy < 1280 * 0.62,
+    `Avatar 9:16 harus berada di sudut floating aman (cx=${portraitAnchor.cx}, cy=${portraitAnchor.cy})`,
+  );
+  assert(
+    computeNaturalBlinkAmount(1.0) === 0 &&
+      computeNaturalBlinkAmount(3.325) > 0.8,
+    "Kedipan avatar harus 0 saat mata terbuka dan > 0.8 di puncak kedipan",
   );
 });
 

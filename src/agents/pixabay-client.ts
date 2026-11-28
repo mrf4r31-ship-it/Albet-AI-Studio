@@ -164,13 +164,63 @@ export function resolvePixabayOrientationForDuration(
   return resolvePexelsOrientationForDuration(durationSeconds);
 }
 
+const ABSTRACT_PIXABAY_WORDS = new Set<string>([
+  "foundation", "fondasi", "success", "kesuksesan", "keberhasilan", "strategy",
+  "strategi", "pillar", "pilar", "context", "konteks", "system", "sistem",
+  "workflow", "problem", "masalah", "solution", "solusi", "result", "hasil",
+  "growth", "pertumbuhan", "innovation", "inovasi", "future", "concept", "konsep",
+  "process", "proses", "structure", "struktur", "consistency", "konsistensi",
+  "productivity", "produktivitas", "efficiency", "efisiensi", "management",
+  "execution", "eksekusi", "summary", "ringkasan", "conclusion", "kesimpulan",
+  "introduction", "theory", "teori", "principle", "prinsip", "method", "metode",
+  "benefit", "manfaat", "advantage", "quality", "kualitas", "mindset", "habit",
+  "kebiasaan", "discipline", "disiplin", "motivation", "motivasi", "potential",
+  "potensi", "opportunity", "peluang", "impact", "dampak", "value", "nilai",
+  "challenge", "tantangan", "obstacle", "hambatan", "purpose", "tujuan",
+]);
+
+function stripAbstractTokens(query: string): string {
+  const tokens = query
+    .toLowerCase()
+    .replace(/[^a-z0-9\s-]/g, " ")
+    .split(/\s+/)
+    .filter((word) => word.length >= 2 && !ABSTRACT_PIXABAY_WORDS.has(word));
+  return tokens.slice(0, 3).join(" ");
+}
+
 export function buildPixabaySearchQuery(
   visualCue: string,
   fallbackTopic?: string,
   options?: BuildBrollQueryOptions,
 ): string {
+  const rawCueTokens = visualCue
+    .toLowerCase()
+    .replace(/[()]/g, " ")
+    .replace(/[^a-z0-9\s-]/g, " ")
+    .split(/\s+/)
+    .filter(Boolean);
+
+  // Jika visualCue sudah berupa frasa Inggris pendek konkret (2-4 kata tanpa kata abstrak/Indonesia),
+  // pertahankan kata benda/aksi Inggris tersebut secara langsung agar pencarian Pixabay tetap akurat.
+  const mappedCue = buildPexelsSearchQuery(visualCue, undefined, {
+    narration: options?.narration,
+  });
+
+  if (
+    rawCueTokens.length >= 2 &&
+    rawCueTokens.length <= 4 &&
+    rawCueTokens.every((t) => /^[a-z][a-z0-9-]{1,}$/.test(t))
+  ) {
+    const cleanDirect = stripAbstractTokens(visualCue);
+    const directWords = cleanDirect ? cleanDirect.split(" ") : [];
+    if (directWords.length >= 2 && mappedCue === "cinematic technology workspace") {
+      return directWords.slice(0, 3).join(" ").slice(0, PIXABAY_MAX_QUERY_LENGTH).trim();
+    }
+  }
+
   const query = buildPexelsSearchQuery(visualCue, fallbackTopic, options);
-  return query.slice(0, PIXABAY_MAX_QUERY_LENGTH).trim();
+  const cleaned = stripAbstractTokens(query) || query;
+  return cleaned.slice(0, PIXABAY_MAX_QUERY_LENGTH).trim();
 }
 
 export class PixabayClientError extends Error {

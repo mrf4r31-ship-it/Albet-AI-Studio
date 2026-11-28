@@ -1,8 +1,23 @@
+export type VisualStyleMode =
+  | "ai_illustration"
+  | "pexels_broll"
+  | "motion_editorial"
+  | "minimal_kinetic";
+
+export type EditingStylePreset =
+  | "clean_viral"
+  | "story_illustration"
+  | "cinematic_doc"
+  | "vox_editorial";
+
 export type ColorGradePreset =
   | "kodak_warm"
+  | "golden_cinema"
   | "cyber_neon"
+  | "vibrant_pop"
   | "editorial_clean"
   | "documentary_matte"
+  | "noir_thriller"
   | "none";
 
 export type SubtitleStylePreset =
@@ -29,6 +44,7 @@ export type BgmPresetId =
 export type FoleySfxType =
   | "none"
   | "sub_drop"
+  | "riser_impact"
   | "whoosh"
   | "camera_shutter"
   | "marker_scribble"
@@ -40,11 +56,14 @@ export type FoleySfxType =
 
 export type PuppetPresetId =
   | "none"
+  | "stickman_sketch"
   | "creator_hoodie"
   | "mentor_glasses"
   | "cute_bot";
 
 export interface CinematicProductionConfig {
+  visualStyle: VisualStyleMode;
+  editingStyle: EditingStylePreset;
   colorGrade: ColorGradePreset;
   subtitleStyle: SubtitleStylePreset;
   handheldStrength: number;
@@ -61,6 +80,12 @@ export interface CinematicProductionConfig {
   bgmAutoDucking: boolean;
   roomToneEnabled: boolean;
   jCutOverlapMs: number;
+  /** Panduan Safe Zone 9:16 di Live Preview (15% atas, 25% bawah, 15% kanan) */
+  safeZoneOverlay: boolean;
+  /** Jeda hening BGM dramatis (~0.85s) tepat sebelum klimaks / scene penutup */
+  silenceDropEnabled: boolean;
+  /** Pergantian nuansa BGM otomatis antar babak untuk video > 45 detik */
+  musicSwitchEnabled: boolean;
 }
 
 export interface PresetOption<T extends string> {
@@ -68,6 +93,140 @@ export interface PresetOption<T extends string> {
   label: string;
   shortLabel: string;
   description: string;
+}
+
+export const VISUAL_STYLE_OPTIONS: readonly PresetOption<VisualStyleMode>[] = [
+  {
+    id: "ai_illustration",
+    label: "Ilustrasi Gambar AI / Google Flow",
+    shortLabel: "Ilustrasi AI / Flow",
+    description:
+      "Fokus penuh pada gambar ilustrasi AI / Stickman Google Flow dengan gerak kamera halus tanpa partikel pengganggu.",
+  },
+  {
+    id: "pexels_broll",
+    label: "Video & Foto B-Roll (Pexels / Pixabay)",
+    shortLabel: "Video Pexels / B-Roll",
+    description:
+      "Footage video/foto HD layar penuh dengan gradasi bawah halus agar teks tajam tanpa kotak gelap.",
+  },
+  {
+    id: "motion_editorial",
+    label: "Infografis & Motion Editorial",
+    shortLabel: "Motion Editorial",
+    description:
+      "Ilustrasi vektor kanvas progresif + kartu poin editorial bergaya explainer modern (Vox / Kok Bisa).",
+  },
+  {
+    id: "minimal_kinetic",
+    label: "Minimalis Tipografi Kinetik",
+    shortLabel: "Minimalis Kinetik",
+    description:
+      "Latar gradien studio bersih yang menonjolkan tipografi kinetik besar dan ritme suara.",
+  },
+] as const;
+
+export const EDITING_STYLE_OPTIONS: readonly PresetOption<EditingStylePreset>[] =
+  [
+    {
+      id: "clean_viral",
+      label: "Clean Viral (Gaya CapCut / Reels)",
+      shortLabel: "Clean Viral",
+      description:
+        "Bersih tanpa HUD debug & tanpa kotak gelap bertumpuk — judul tajam di atas + subtitle kinetik outline di bawah.",
+    },
+    {
+      id: "story_illustration",
+      label: "Fokus Ilustrasi (Stickman / Cerita)",
+      shortLabel: "Fokus Ilustrasi",
+      description:
+        "Menyisakan 80% area layar bersih untuk gambar AI/Google Flow; judul hanya di Hook & Penutup + subtitle rapi di bawah.",
+    },
+    {
+      id: "cinematic_doc",
+      label: "Sinematik Dokumenter (YouTube / Film)",
+      shortLabel: "Sinematik Doc",
+      description:
+        "Nuansa film bersih dengan gradasi scrim lembut, subtitle lower-third rapi, dan tanpa overlay ramai.",
+    },
+    {
+      id: "vox_editorial",
+      label: "Editorial Majalah (Vox / Explainer)",
+      shortLabel: "Editorial Vox",
+      description:
+        "Penanda bab tipis elegan di atas, kartu poin & catatan terstruktur, serta sorotan stabilo organik.",
+    },
+  ] as const;
+
+export interface EditingStyleRenderBehavior {
+  showTopChapterTag: boolean;
+  showTimecodeInVideo: boolean;
+  showWatermarkInVideo: boolean;
+  framelessHeadline: boolean;
+  hideMiddleSceneHeadline: boolean;
+  framelessSubtitle: boolean;
+  suppressParticlesOnMedia: boolean;
+  bottomScrimStrength: number;
+}
+
+/**
+ * Satu sumber kebenaran perilaku visual untuk Live Preview & Export .webm
+ * agar komposisi bersih, bebas tabrakan, dan sesuai pilihan Gaya Visual + Gaya Editing.
+ */
+export function resolveEditingStyleBehavior(
+  editingStyle: EditingStylePreset,
+  visualStyle: VisualStyleMode,
+): EditingStyleRenderBehavior {
+  const isMediaFocused =
+    visualStyle === "ai_illustration" || visualStyle === "pexels_broll";
+
+  switch (editingStyle) {
+    case "story_illustration":
+      return {
+        showTopChapterTag: false,
+        showTimecodeInVideo: false,
+        showWatermarkInVideo: false,
+        framelessHeadline: true,
+        hideMiddleSceneHeadline: true,
+        framelessSubtitle: true,
+        suppressParticlesOnMedia: true,
+        bottomScrimStrength: 0.62,
+      };
+    case "cinematic_doc":
+      return {
+        showTopChapterTag: false,
+        showTimecodeInVideo: false,
+        showWatermarkInVideo: false,
+        framelessHeadline: true,
+        hideMiddleSceneHeadline: false,
+        framelessSubtitle: true,
+        suppressParticlesOnMedia: true,
+        bottomScrimStrength: 0.68,
+      };
+    case "vox_editorial":
+      return {
+        showTopChapterTag: true,
+        showTimecodeInVideo: false,
+        showWatermarkInVideo: true,
+        framelessHeadline: false,
+        hideMiddleSceneHeadline: false,
+        framelessSubtitle: false,
+        suppressParticlesOnMedia: isMediaFocused,
+        bottomScrimStrength: 0.52,
+      };
+    case "clean_viral":
+    default:
+      return {
+        showTopChapterTag: false,
+        showTimecodeInVideo: false,
+        showWatermarkInVideo: false,
+        framelessHeadline: true,
+        hideMiddleSceneHeadline: false,
+        framelessSubtitle: true,
+        suppressParticlesOnMedia: true,
+        bottomScrimStrength: 0.64,
+      };
+  }
 }
 
 export const COLOR_GRADE_OPTIONS: readonly PresetOption<ColorGradePreset>[] = [
@@ -78,10 +237,22 @@ export const COLOR_GRADE_OPTIONS: readonly PresetOption<ColorGradePreset>[] = [
     description: "Nuansa film hangat dengan kontras bayangan lembut khas dokumenter modern.",
   },
   {
+    id: "golden_cinema",
+    label: "Golden Cinema (Teal & Orange Epik)",
+    shortLabel: "Golden Cinema",
+    description: "Split-tone bayangan teal dalam dan highlight emas hangat untuk sejarah & storytelling.",
+  },
+  {
     id: "cyber_neon",
     label: "Cyber Neon (Kontras Futuristik)",
     shortLabel: "Cyber Neon",
     description: "Highlight cyan & ungu tajam untuk topik AI, teknologi, dan bisnis digital.",
+  },
+  {
+    id: "vibrant_pop",
+    label: "Vibrant Pop (Studio Cerah & Punchy)",
+    shortLabel: "Vibrant Pop",
+    description: "Warna hidup berenergi dengan kontras bersih untuk komedi, dongeng, & iklan UGC.",
   },
   {
     id: "editorial_clean",
@@ -94,6 +265,12 @@ export const COLOR_GRADE_OPTIONS: readonly PresetOption<ColorGradePreset>[] = [
     label: "Documentary Matte (Film Pudar)",
     shortLabel: "Doc Matte",
     description: "Bayangan lifted matte bergaya film dokumenter investigatif.",
+  },
+  {
+    id: "noir_thriller",
+    label: "Noir Thriller (Suspense Gelap & Vignette)",
+    shortLabel: "Noir Thriller",
+    description: "Atmosfer gelap ber-vignette tegas dengan aksen teal-crimson untuk horor & misteri.",
   },
   {
     id: "none",
@@ -211,6 +388,13 @@ export const FOLEY_SFX_OPTIONS: readonly PresetOption<FoleySfxType>[] = [
     description: "Dentuman bass sinematik untuk pembuka dan momen klimaks.",
   },
   {
+    id: "riser_impact",
+    label: "Riser & Impact (Hook / Klimaks)",
+    shortLabel: "Riser & Impact",
+    description:
+      "Swelling riser lembut menuju impact sinematik halus untuk Scene 1 (Hook) dan klimaks.",
+  },
+  {
     id: "whoosh",
     label: "Whoosh (Transisi Cepat)",
     shortLabel: "Whoosh",
@@ -274,6 +458,12 @@ export const PUPPET_PRESET_OPTIONS: readonly PresetOption<PuppetPresetId>[] = [
     description: "Fokus penuh pada visual B-Roll, ilustrasi animasi, dan teks.",
   },
   {
+    id: "stickman_sketch",
+    label: "Stickman Sketsa (Lip-Sync 2D)",
+    shortLabel: "Stickman 2D",
+    description: "Karakter stickman ekspresif bergaya coretan tangan dengan gerak tangan & mulut sinkron suara.",
+  },
+  {
     id: "creator_hoodie",
     label: "Kreator Hoodie (Lip-Sync 2D)",
     shortLabel: "Kreator Hoodie",
@@ -294,6 +484,8 @@ export const PUPPET_PRESET_OPTIONS: readonly PresetOption<PuppetPresetId>[] = [
 ] as const;
 
 export const DEFAULT_CINEMATIC_CONFIG: CinematicProductionConfig = {
+  visualStyle: "pexels_broll",
+  editingStyle: "clean_viral",
   colorGrade: "kodak_warm",
   subtitleStyle: "kinetic_marker",
   handheldStrength: 0.55,
@@ -310,14 +502,40 @@ export const DEFAULT_CINEMATIC_CONFIG: CinematicProductionConfig = {
   bgmAutoDucking: true,
   roomToneEnabled: true,
   jCutOverlapMs: 180,
+  safeZoneOverlay: false,
+  silenceDropEnabled: true,
+  musicSwitchEnabled: true,
 };
+
+export function isValidVisualStyleMode(value: unknown): value is VisualStyleMode {
+  return (
+    value === "ai_illustration" ||
+    value === "pexels_broll" ||
+    value === "motion_editorial" ||
+    value === "minimal_kinetic"
+  );
+}
+
+export function isValidEditingStylePreset(
+  value: unknown,
+): value is EditingStylePreset {
+  return (
+    value === "clean_viral" ||
+    value === "story_illustration" ||
+    value === "cinematic_doc" ||
+    value === "vox_editorial"
+  );
+}
 
 export function isValidColorGradePreset(value: unknown): value is ColorGradePreset {
   return (
     value === "kodak_warm" ||
+    value === "golden_cinema" ||
     value === "cyber_neon" ||
+    value === "vibrant_pop" ||
     value === "editorial_clean" ||
     value === "documentary_matte" ||
+    value === "noir_thriller" ||
     value === "none"
   );
 }
@@ -358,6 +576,7 @@ export function isValidFoleySfxType(value: unknown): value is FoleySfxType {
   return (
     value === "none" ||
     value === "sub_drop" ||
+    value === "riser_impact" ||
     value === "whoosh" ||
     value === "camera_shutter" ||
     value === "marker_scribble" ||
@@ -372,6 +591,7 @@ export function isValidFoleySfxType(value: unknown): value is FoleySfxType {
 export function isValidPuppetPresetId(value: unknown): value is PuppetPresetId {
   return (
     value === "none" ||
+    value === "stickman_sketch" ||
     value === "creator_hoodie" ||
     value === "mentor_glasses" ||
     value === "cute_bot"
@@ -399,6 +619,12 @@ export function normalizeCinematicConfig(
     return { ...DEFAULT_CINEMATIC_CONFIG };
   }
   return {
+    visualStyle: isValidVisualStyleMode(raw.visualStyle)
+      ? raw.visualStyle
+      : DEFAULT_CINEMATIC_CONFIG.visualStyle,
+    editingStyle: isValidEditingStylePreset(raw.editingStyle)
+      ? raw.editingStyle
+      : DEFAULT_CINEMATIC_CONFIG.editingStyle,
     colorGrade: isValidColorGradePreset(raw.colorGrade)
       ? raw.colorGrade
       : DEFAULT_CINEMATIC_CONFIG.colorGrade,
@@ -453,6 +679,18 @@ export function normalizeCinematicConfig(
       raw.jCutOverlapMs,
       DEFAULT_CINEMATIC_CONFIG.jCutOverlapMs,
     ),
+    safeZoneOverlay:
+      typeof raw.safeZoneOverlay === "boolean"
+        ? raw.safeZoneOverlay
+        : DEFAULT_CINEMATIC_CONFIG.safeZoneOverlay,
+    silenceDropEnabled:
+      typeof raw.silenceDropEnabled === "boolean"
+        ? raw.silenceDropEnabled
+        : DEFAULT_CINEMATIC_CONFIG.silenceDropEnabled,
+    musicSwitchEnabled:
+      typeof raw.musicSwitchEnabled === "boolean"
+        ? raw.musicSwitchEnabled
+        : DEFAULT_CINEMATIC_CONFIG.musicSwitchEnabled,
   };
 }
 

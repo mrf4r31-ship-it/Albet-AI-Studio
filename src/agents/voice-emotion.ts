@@ -112,15 +112,15 @@ export interface VoiceDirectionCues {
 }
 
 const DIRECTION_SLOW_CALM_PATTERN =
-  /\b(pelan\w*|lambat\w*|perlahan|tenang\w*|santai|lembut\w*|hangat|syahdu|halus|mendalam|slow\w*|calm\w*|soft\w*|gentle|relax\w*)\b/i;
+  /\b(pelan\w*|lambat\w*|perlahan|tenang\w*|santai|lembut\w*|hangat|syahdu|halus|mendalam|misterius|horor|mencekam|reflektif|puitis|slow\w*|calm\w*|soft\w*|gentle|relax\w*)\b/i;
 const DIRECTION_FAST_ENERGETIC_PATTERN =
-  /\b(cepat\w*|percepat\w*|enerjik|energik|semangat\w*|antusias\w*|ceria|cerah|lincah|heboh|gebu|excited|fast\w*|energetic|upbeat|hype)\b/i;
+  /\b(cepat\w*|percepat\w*|enerjik|energik|semangat\w*|antusias\w*|ceria|cerah|lincah|heboh|gebu|spontan|excited|fast\w*|energetic|upbeat|hype)\b/i;
 const DIRECTION_FIRM_AUTHORITATIVE_PATTERN =
-  /\b(tegas\w*|mantap\w*|serius|wibawa|berwibawa|berat|rendah|dalam|meyakinkan|formal|authoritative|firm\w*|serious|deep|confident)\b/i;
+  /\b(tegas\w*|mantap\w*|serius|wibawa|berwibawa|berat|rendah|dalam|meyakinkan|formal|berita|lugas|objektif|authoritative|firm\w*|serious|deep|confident)\b/i;
 const DIRECTION_CURIOUS_EXPRESSIVE_PATTERN =
-  /\b(penasaran|bertanya|tanya|naik\w*|dramatis|ekspresif|tekankan|menekankan|curious|expressive|dramatic)\b/i;
+  /\b(penasaran|bertanya|tanya|naik\w*|dramatis|ekspresif|tekankan|menekankan|retoris|curious|expressive|dramatic)\b/i;
 const DIRECTION_PAUSE_PATTERN =
-  /\b(jeda|berhenti\s+sejenak|tarik\s+napas|pause)\b/i;
+  /\b(jeda|berhenti\s+sejenak|tarik\s+napas|punchline|pause)\b/i;
 const DIRECTION_WHISPER_PATTERN = /\b(bisik\w*|berbisik|whisper\w*)\b/i;
 
 export function parseVoiceDirectionCues(
@@ -442,9 +442,39 @@ export function resolveEdgeEmotionProsody(
   };
 }
 
+const EDGE_PRONUNCIATION_MAP: ReadonlyArray<readonly [RegExp, string]> = [
+  [/\bUI\/UX\b/gi, "U I dan U X"],
+  [/\bAPI\b/g, "A P I"],
+  [/\bSEO\b/g, "S E O"],
+  [/\bVPN\b/g, "V P N"],
+  [/\bLLM\b/g, "L L M"],
+  [/\bCTR\b/g, "C T R"],
+  [/\bROI\b/g, "R O I"],
+  [/\bKPI\b/g, "K P I"],
+  [/\bUGC\b/g, "U G C"],
+  [/\bUMKM\b/g, "U M K M"],
+  [/\bFYP\b/g, "F Y P"],
+  [/\bPOV\b/g, "P O V"],
+  [/\bWi-?Fi\b/gi, "Waifai"],
+  [/\bB-?Roll\b/gi, "bi-rol"],
+  [/\b(\d+)\s*[xX]\b/g, "$1 kali"],
+];
+
+/**
+ * Merapikan pelafalan akronim & istilah kreator populer agar mesin Edge Neural TTS
+ * membacakannya natural dalam Bahasa Indonesia (tanpa mengubah kata umum).
+ */
+export function normalizeIndonesianTtsPronunciation(text: string): string {
+  let working = text.trim();
+  for (const [pattern, replacement] of EDGE_PRONUNCIATION_MAP) {
+    working = working.replace(pattern, replacement);
+  }
+  return working;
+}
+
 /**
  * Menyiapkan teks SSML aman XML sekaligus menyisipkan jeda mikro alami
- * (<break time="...ms"/>) pada pergantian kalimat dan elipsis agar Edge TTS lebih hidup.
+ * (<break time="...ms"/>) pada pergantian kalimat, elipsis, em-dash, & titik koma agar Edge TTS lebih hidup.
  */
 export function buildEdgeSsmlBody(
   text: string,
@@ -452,16 +482,31 @@ export function buildEdgeSsmlBody(
   includeBreaks = true,
   voiceDirection?: string,
 ): string {
-  const trimmed = text.trim();
-  const escaped = escapeSsmlText(trimmed);
+  const normalized = normalizeIndonesianTtsPronunciation(text);
+  const escaped = escapeSsmlText(normalized);
   if (!includeBreaks) {
     return escaped;
   }
 
   const prosody = resolveEdgeEmotionProsody(emotion, 1.0, voiceDirection);
+  const clauseBreakMs = Math.max(
+    110,
+    Math.min(240, Math.round(prosody.sentenceBreakMs * 0.62)),
+  );
+
   let withPauses = escaped.replace(
     /(\.{3}|…)(\s+)(?=\S)/g,
     `$1<break time="${prosody.ellipsisBreakMs}ms"/> `,
+  );
+
+  withPauses = withPauses.replace(
+    /\s*—\s*(?=\S)/g,
+    `<break time="${clauseBreakMs}ms"/> `,
+  );
+
+  withPauses = withPauses.replace(
+    /(;)(\s+)(?=\S)/g,
+    `$1<break time="${clauseBreakMs}ms"/> `,
   );
 
   withPauses = withPauses.replace(

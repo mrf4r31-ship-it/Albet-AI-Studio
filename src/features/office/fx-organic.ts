@@ -36,6 +36,57 @@ export function computeHandheldDrift(
   return { xRatio, yRatio, rotationRad };
 }
 
+export interface CameraImpactShakeOffset {
+  xRatio: number;
+  yRatio: number;
+  rotationRad: number;
+}
+
+/**
+ * Micro-Shake / Camera Impact singkat (0.15 - 0.25 detik) saat Hook pembuka,
+ * plot twist, atau penekanan SFX berdampak (sub_drop / heartbeat_thud / tape_stop).
+ */
+export function computeCameraImpactShake(
+  sceneElapsedSec: number,
+  enabled: boolean,
+  durationSec = 0.22,
+): CameraImpactShakeOffset {
+  if (!enabled || sceneElapsedSec < 0 || sceneElapsedSec > durationSec) {
+    return { xRatio: 0, yRatio: 0, rotationRad: 0 };
+  }
+  const decay = Math.pow(1 - sceneElapsedSec / durationSec, 1.8);
+  const phase = sceneElapsedSec * 52;
+  return {
+    xRatio: Math.sin(phase) * 0.0085 * decay,
+    yRatio: Math.cos(phase * 1.18) * 0.0065 * decay,
+    rotationRad: Math.sin(phase * 0.7) * 0.011 * decay,
+  };
+}
+
+/**
+ * Pattern Interrupt anti-layar diam: pada scene > 4.2 detik, menyuntikkan micro-punch zoom
+ * halus & kontinu setiap ~3.2 detik (tanpa lompatan/patah saat kembali ke skala dasar).
+ */
+export function computePatternInterruptScale(
+  sceneElapsedSec: number,
+  sceneDurationSec: number,
+): number {
+  if (sceneDurationSec <= 4.2 || sceneElapsedSec < 2.8) {
+    return 1;
+  }
+  const beatIndex = Math.floor(sceneElapsedSec / 3.2);
+  if (beatIndex <= 0) {
+    return 1;
+  }
+  const localT = (sceneElapsedSec - beatIndex * 3.2) / 0.72;
+  if (localT >= 0 && localT <= 1) {
+    // Kurva sin^2 kontinu (turunan 0 di awal & akhir -> bebas patah-patah)
+    const smoothBump = Math.sin(localT * Math.PI);
+    return 1 + smoothBump * smoothBump * 0.026;
+  }
+  return 1;
+}
+
 /**
  * Kurva fisika pegas overshoot organik untuk masuknya teks dan kartu infografis.
  */
@@ -233,12 +284,22 @@ export function buildTimedSubtitleWords(narration: string): TimedSubtitleWord[] 
 }
 
 /**
- * Mengembalikan baris subtitle kinetik aktif + indeks kata yang sedang diucapkan.
+ * Zona vertikal aman subtitle viral (satu sumber kebenaran Live Preview & Ekspor .webm):
+ * - 9:16 Short/Reels/TikTok: 68% tinggi layar (di dalam zona aman 62%–72%, bebas tombol bawah)
+ * - 16:9 YouTube: 78% tinggi layar
+ */
+export function getSubtitleAnchorYRatio(isPortrait: boolean): number {
+  return isPortrait ? 0.68 : 0.78;
+}
+
+/**
+ * Mengembalikan baris subtitle kinetik aktif + indeks kata yang sedang diucapkan
+ * (maksimal `maxWordsPerLine` kata per baris, default 4 kata agar tipografi viral selalu padat).
  */
 export function getActiveKineticSubtitleLine(
   narration: string,
   sceneProgress: number,
-  maxWordsPerLine = 5,
+  maxWordsPerLine = 4,
 ): KineticSubtitleLineState | null {
   const allWords = buildTimedSubtitleWords(narration);
   if (allWords.length === 0) {
@@ -246,23 +307,28 @@ export function getActiveKineticSubtitleLine(
   }
 
   const clamped = Math.max(0, Math.min(0.9999, sceneProgress));
+  const safeMaxWords = Math.max(2, Math.round(maxWordsPerLine));
 
-  // Kelompokkan menjadi baris 4-6 kata agar ritme baca nyaman
+  // Kelompokkan menjadi baris ringkas 3-4 kata agar ritme baca cepat & viral
   const lines: TimedSubtitleWord[][] = [];
   let buffer: TimedSubtitleWord[] = [];
   for (const word of allWords) {
     buffer.push(word);
     const endsPhrase = /[.!?…,:;]$/.test(word.text);
     if (
-      buffer.length >= maxWordsPerLine ||
-      (endsPhrase && buffer.length >= Math.max(3, Math.floor(maxWordsPerLine * 0.6)))
+      buffer.length >= safeMaxWords ||
+      (endsPhrase && buffer.length >= Math.max(2, Math.floor(safeMaxWords * 0.6)))
     ) {
       lines.push(buffer);
       buffer = [];
     }
   }
   if (buffer.length > 0) {
-    if (lines.length > 0 && buffer.length <= 2) {
+    if (
+      lines.length > 0 &&
+      buffer.length === 1 &&
+      lines[lines.length - 1].length + buffer.length <= safeMaxWords
+    ) {
       lines[lines.length - 1] = [...lines[lines.length - 1], ...buffer];
     } else {
       lines.push(buffer);
@@ -378,35 +444,130 @@ export function applyColorGradeOverlay(
     return;
   }
   ctx.save();
+  const maxDim = Math.max(width, height);
+  const minDim = Math.min(width, height);
+
   if (grade === "kodak_warm") {
     const warmGrad = ctx.createLinearGradient(0, 0, width, height);
-    warmGrad.addColorStop(0, "rgba(245, 158, 11, 0.11)");
-    warmGrad.addColorStop(0.55, "rgba(251, 146, 60, 0.04)");
-    warmGrad.addColorStop(1, "rgba(15, 23, 42, 0.16)");
+    warmGrad.addColorStop(0, "rgba(245, 158, 11, 0.13)");
+    warmGrad.addColorStop(0.52, "rgba(251, 146, 60, 0.05)");
+    warmGrad.addColorStop(1, "rgba(15, 23, 42, 0.18)");
     ctx.fillStyle = warmGrad;
+    ctx.fillRect(0, 0, width, height);
+
+    const softVig = ctx.createRadialGradient(
+      width * 0.5,
+      height * 0.48,
+      minDim * 0.34,
+      width * 0.5,
+      height * 0.5,
+      maxDim * 0.78,
+    );
+    softVig.addColorStop(0, "rgba(254, 243, 199, 0.03)");
+    softVig.addColorStop(1, "rgba(24, 16, 12, 0.20)");
+    ctx.fillStyle = softVig;
+    ctx.fillRect(0, 0, width, height);
+  } else if (grade === "golden_cinema") {
+    // Split-tone sinematik Teal & Orange dengan highlight emas lembut di atas
+    const tealOrange = ctx.createLinearGradient(0, 0, width, height);
+    tealOrange.addColorStop(0, "rgba(251, 191, 36, 0.14)");
+    tealOrange.addColorStop(0.48, "rgba(245, 158, 11, 0.04)");
+    tealOrange.addColorStop(1, "rgba(13, 148, 136, 0.17)");
+    ctx.fillStyle = tealOrange;
+    ctx.fillRect(0, 0, width, height);
+
+    const cinemaVig = ctx.createRadialGradient(
+      width * 0.5,
+      height * 0.45,
+      minDim * 0.28,
+      width * 0.5,
+      height * 0.5,
+      maxDim * 0.74,
+    );
+    cinemaVig.addColorStop(0, "rgba(254, 240, 138, 0.04)");
+    cinemaVig.addColorStop(1, "rgba(4, 18, 28, 0.30)");
+    ctx.fillStyle = cinemaVig;
     ctx.fillRect(0, 0, width, height);
   } else if (grade === "cyber_neon") {
     const neonGrad = ctx.createLinearGradient(0, 0, width, height);
-    neonGrad.addColorStop(0, "rgba(34, 211, 238, 0.10)");
-    neonGrad.addColorStop(0.5, "rgba(139, 92, 246, 0.06)");
-    neonGrad.addColorStop(1, "rgba(232, 121, 249, 0.10)");
+    neonGrad.addColorStop(0, "rgba(34, 211, 238, 0.12)");
+    neonGrad.addColorStop(0.5, "rgba(139, 92, 246, 0.07)");
+    neonGrad.addColorStop(1, "rgba(232, 121, 249, 0.12)");
     ctx.fillStyle = neonGrad;
     ctx.fillRect(0, 0, width, height);
+
+    const rim = ctx.createRadialGradient(
+      width * 0.5,
+      height * 0.5,
+      minDim * 0.36,
+      width * 0.5,
+      height * 0.5,
+      maxDim * 0.78,
+    );
+    rim.addColorStop(0, "rgba(56, 189, 248, 0.03)");
+    rim.addColorStop(1, "rgba(10, 8, 28, 0.22)");
+    ctx.fillStyle = rim;
+    ctx.fillRect(0, 0, width, height);
+  } else if (grade === "vibrant_pop") {
+    // Studio cerah & punchy: highlight hangat bersih + kontras tepi ringan
+    const popGrad = ctx.createLinearGradient(0, 0, width, height);
+    popGrad.addColorStop(0, "rgba(251, 113, 133, 0.09)");
+    popGrad.addColorStop(0.5, "rgba(250, 204, 21, 0.06)");
+    popGrad.addColorStop(1, "rgba(56, 189, 248, 0.09)");
+    ctx.fillStyle = popGrad;
+    ctx.fillRect(0, 0, width, height);
+
+    const lift = ctx.createRadialGradient(
+      width * 0.5,
+      height * 0.42,
+      minDim * 0.12,
+      width * 0.5,
+      height * 0.5,
+      maxDim * 0.72,
+    );
+    lift.addColorStop(0, "rgba(255, 255, 255, 0.07)");
+    lift.addColorStop(1, "rgba(15, 23, 42, 0.12)");
+    ctx.fillStyle = lift;
+    ctx.fillRect(0, 0, width, height);
   } else if (grade === "editorial_clean") {
-    ctx.fillStyle = "rgba(248, 250, 252, 0.035)";
+    const cleanGrad = ctx.createLinearGradient(0, 0, 0, height);
+    cleanGrad.addColorStop(0, "rgba(248, 250, 252, 0.05)");
+    cleanGrad.addColorStop(1, "rgba(15, 23, 42, 0.09)");
+    ctx.fillStyle = cleanGrad;
     ctx.fillRect(0, 0, width, height);
   } else if (grade === "documentary_matte") {
     const matte = ctx.createRadialGradient(
       width / 2,
       height / 2,
-      Math.min(width, height) * 0.25,
+      minDim * 0.25,
       width / 2,
       height / 2,
-      Math.max(width, height) * 0.72,
+      maxDim * 0.72,
     );
-    matte.addColorStop(0, "rgba(148, 163, 184, 0.05)");
-    matte.addColorStop(1, "rgba(2, 6, 23, 0.26)");
+    matte.addColorStop(0, "rgba(148, 163, 184, 0.06)");
+    matte.addColorStop(1, "rgba(2, 6, 23, 0.28)");
     ctx.fillStyle = matte;
+    ctx.fillRect(0, 0, width, height);
+  } else if (grade === "noir_thriller") {
+    // Suspense gelap ber-vignette tebal dengan aksen teal-crimson halus
+    const suspenseSplit = ctx.createLinearGradient(0, 0, width, height);
+    suspenseSplit.addColorStop(0, "rgba(15, 118, 110, 0.12)");
+    suspenseSplit.addColorStop(0.55, "rgba(2, 6, 23, 0.16)");
+    suspenseSplit.addColorStop(1, "rgba(159, 18, 57, 0.15)");
+    ctx.fillStyle = suspenseSplit;
+    ctx.fillRect(0, 0, width, height);
+
+    const deepVig = ctx.createRadialGradient(
+      width * 0.5,
+      height * 0.46,
+      minDim * 0.18,
+      width * 0.5,
+      height * 0.5,
+      maxDim * 0.68,
+    );
+    deepVig.addColorStop(0, "rgba(148, 163, 184, 0.02)");
+    deepVig.addColorStop(1, "rgba(2, 4, 14, 0.44)");
+    ctx.fillStyle = deepVig;
     ctx.fillRect(0, 0, width, height);
   }
   ctx.restore();
@@ -912,7 +1073,10 @@ export function drawNotesCalloutLayer(
 }
 
 /**
- * Menggambar Word-by-Word Kinetic Subtitle langsung di Canvas (untuk ekspor .webm).
+ * Menggambar Word-by-Word Kinetic Karaoke Subtitle langsung di Canvas (ekspor .webm):
+ * - Tepat di tengah horizontal (`textAlign = "center"`, `x = width / 2`)
+ * - Zona aman vertikal 68% (9:16, dalam rentang 62%–72%) dan 78% (16:9)
+ * - Maksimal 3–4 kata per baris dengan outline hitam tipis + shadow lembut + pop scale kata aktif
  */
 export function drawKineticSubtitle(
   ctx: CanvasRenderingContext2D,
@@ -925,6 +1089,7 @@ export function drawKineticSubtitle(
     sceneProgress: number;
     style: SubtitleStylePreset;
     accentColor: string;
+    frameless?: boolean;
   },
 ): void {
   const {
@@ -936,16 +1101,11 @@ export function drawKineticSubtitle(
     sceneProgress,
     style,
     accentColor,
+    frameless = false,
   } = params;
 
-  const maxWords =
-    style === "lower_third_clean"
-      ? isPortrait
-        ? 7
-        : 11
-      : isPortrait
-        ? 5
-        : 8;
+  // Maksimal 3 kata/baris pada 9:16 dan 4 kata/baris pada 16:9 untuk keterbacaan viral optimal
+  const maxWords = isPortrait ? 3 : 4;
   const lineState = getActiveKineticSubtitleLine(
     narration,
     sceneProgress,
@@ -959,19 +1119,22 @@ export function drawKineticSubtitle(
   const isKinetic = style === "kinetic_marker" || style === "kinetic_glow";
   const fontSize = isKinetic
     ? isPortrait
-      ? 36
-      : 34
+      ? 40
+      : 38
     : isPortrait
-      ? 26
-      : 25;
-  ctx.font = `${isKinetic ? 800 : 600} ${fontSize}px Inter, system-ui, sans-serif`;
+      ? 30
+      : 28;
+  ctx.font = `${isKinetic ? 900 : 700} ${fontSize}px Inter, system-ui, sans-serif`;
   ctx.textBaseline = "middle";
-  ctx.textAlign = "left";
+  ctx.textAlign = "center";
 
-  const spaceW = ctx.measureText(" ").width * 1.15;
-  const maxBoxW = width - padX * 2 - 48;
+  const spaceW = ctx.measureText(" ").width * 1.18;
+  // Center simetris horizontal di tengah frame (`width / 2`) dengan margin aman kanan-kiri simetris
+  const horizontalPad = isPortrait ? Math.round(width * 0.1) : Math.max(padX, 72);
+  const safeSpanW = width - horizontalPad * 2;
+  const maxRowW = safeSpanW - 28;
 
-  // Susun kata menjadi 1-2 baris terpusat
+  // Susun kata menjadi maksimal 2 baris padat (tetap <= 3–4 kata)
   type MeasuredWord = TimedSubtitleWord & { width: number; index: number };
   const rows: MeasuredWord[][] = [];
   let currentRow: MeasuredWord[] = [];
@@ -980,7 +1143,7 @@ export function drawKineticSubtitle(
   lineState.words.forEach((w, index) => {
     const ww = ctx.measureText(w.text).width;
     const needed = currentRow.length === 0 ? ww : currentRowW + spaceW + ww;
-    if (needed > maxBoxW && currentRow.length > 0 && rows.length < 2) {
+    if (needed > maxRowW && currentRow.length > 0 && rows.length < 1) {
       rows.push(currentRow);
       currentRow = [{ ...w, width: ww, index }];
       currentRowW = ww;
@@ -993,119 +1156,129 @@ export function drawKineticSubtitle(
     rows.push(currentRow);
   }
 
-  const lineH = Math.round(fontSize * 1.38);
-  const padBoxX = isKinetic ? 28 : 26;
-  const padBoxY = isKinetic ? 18 : 16;
+  const lineH = Math.round(fontSize * 1.32);
+  const padBoxX = isKinetic ? 26 : 24;
+  const padBoxY = isKinetic ? 15 : 14;
   const rowWidths = rows.map(
     (row) =>
       row.reduce((sum, item) => sum + item.width, 0) +
       Math.max(0, row.length - 1) * spaceW,
   );
   const widest = Math.max(...rowWidths);
-  const boxW = Math.min(width - padX * 2, widest + padBoxX * 2);
+  const boxW = Math.min(safeSpanW, widest + padBoxX * 2);
   const boxH = rows.length * lineH + padBoxY * 2;
-  const boxX = (width - boxW) / 2;
-  const bottomMargin =
-    style === "lower_third_clean"
-      ? isPortrait
-        ? 110
-        : 62
-      : isPortrait
-        ? 168
-        : 92;
-  const boxY = height - bottomMargin - boxH;
+  const centerX = width / 2;
+  const anchorCenterY = height * getSubtitleAnchorYRatio(isPortrait);
+  const boxX = centerX - boxW / 2;
+  const boxY = anchorCenterY - boxH / 2;
 
-  // Latar belakang kotak subtitle
-  drawRoundedBox(
-    ctx,
-    boxX,
-    boxY,
-    boxW,
-    boxH,
-    style === "lower_third_clean" ? 12 : 18,
-  );
-  ctx.fillStyle =
-    style === "lower_third_clean"
-      ? "rgba(6, 10, 20, 0.88)"
-      : "rgba(5, 9, 18, 0.78)";
-  ctx.fill();
-  ctx.strokeStyle =
-    style === "kinetic_glow"
-      ? "rgba(34, 211, 238, 0.35)"
-      : "rgba(255, 255, 255, 0.14)";
-  ctx.lineWidth = 1.5;
-  ctx.stroke();
-
-  if (style === "lower_third_clean") {
-    drawRoundedBox(ctx, boxX, boxY + 8, 5, boxH - 16, 3);
-    ctx.fillStyle = accentColor;
+  // Latar belakang kotak subtitle opsional (untuk gaya ber-bingkai seperti Editorial Vox / Lower-Third)
+  if (!frameless) {
+    drawRoundedBox(
+      ctx,
+      boxX,
+      boxY,
+      boxW,
+      boxH,
+      style === "lower_third_clean" ? 12 : 16,
+    );
+    ctx.fillStyle =
+      style === "lower_third_clean"
+        ? "rgba(6, 10, 20, 0.84)"
+        : "rgba(5, 9, 18, 0.72)";
     ctx.fill();
+    ctx.strokeStyle =
+      style === "kinetic_glow"
+        ? "rgba(34, 211, 238, 0.34)"
+        : "rgba(255, 255, 255, 0.14)";
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+
+    if (style === "lower_third_clean") {
+      drawRoundedBox(ctx, boxX, boxY + 8, 4, boxH - 16, 2);
+      ctx.fillStyle = accentColor;
+      ctx.fill();
+    }
   }
 
-  // Gambar tiap kata dengan efek sorotan real-time
+  // Kurva pop-scale ringan (1.0 -> ~1.12 -> ~1.06) saat kata menjadi aktif
+  const popPhase = Math.min(1, lineState.activeWordProgress * 2.6);
+  const popEase = Math.sin(popPhase * Math.PI * 0.5);
+  const activePopScale = 1 + popEase * (0.12 - lineState.activeWordProgress * 0.04);
+
+  // Gambar tiap kata terpusat secara presisi dengan karaoke highlight + outline hitam tipis + shadow lembut
   rows.forEach((row, rIdx) => {
     const rowW = rowWidths[rIdx];
-    let x = width / 2 - rowW / 2;
+    let cursorX = centerX - rowW / 2;
     const y = boxY + padBoxY + rIdx * lineH + lineH / 2;
 
     for (const item of row) {
       const isActive = item.index === lineState.activeWordIndex;
       const isSpoken = item.index < lineState.activeWordIndex;
+      const wordCenterX = cursorX + item.width / 2;
 
-      if (style === "kinetic_marker" && isActive) {
-        const markerColor =
-          item.highlight === "danger" ? "#f43f5e" : "#facc15";
-        drawHandHighlighter(
-          ctx,
-          x - 3,
-          y - fontSize * 0.52,
-          item.width + 6,
-          fontSize * 1.06,
-          markerColor,
-          Math.min(1, 0.4 + lineState.activeWordProgress * 1.4),
-        );
-      } else if (style === "kinetic_glow" && isActive) {
-        drawRoundedBox(
-          ctx,
-          x - 6,
-          y - fontSize * 0.56,
-          item.width + 12,
-          fontSize * 1.12,
-          10,
-        );
-        ctx.fillStyle =
-          item.highlight === "danger"
-            ? "rgba(244, 63, 94, 0.35)"
-            : "rgba(34, 211, 238, 0.28)";
-        ctx.fill();
-      } else if (
-        isKinetic &&
-        item.highlight === "underline" &&
-        (isActive || isSpoken)
-      ) {
-        drawHandUnderline(ctx, x, y + fontSize * 0.45, item.width, "#facc15", 1);
-      }
+      const activeColor =
+        item.highlight === "danger"
+          ? "#fb7185"
+          : style === "kinetic_glow"
+            ? "#22d3ee"
+            : "#facc15";
 
       const shakeX =
         isKinetic && isActive && item.highlight === "danger"
-          ? Math.sin(lineState.activeWordProgress * Math.PI * 6) * 3
+          ? Math.sin(lineState.activeWordProgress * Math.PI * 5) * 2.2
           : 0;
 
-      ctx.fillStyle =
-        style === "kinetic_marker" && isActive
-          ? item.highlight === "danger"
-            ? "#ffffff"
-            : "#090c12"
-          : style === "kinetic_glow" && isActive
-            ? "#67e8f9"
-            : isActive
-              ? "#ffffff"
-              : isSpoken
-                ? "#f1f5f9"
-                : "rgba(226, 232, 240, 0.72)";
+      ctx.save();
+      ctx.translate(wordCenterX + shakeX, y);
+      if (isActive) {
+        ctx.scale(activePopScale, activePopScale);
+      }
 
-      ctx.fillText(item.text, x + shakeX, y);
-      x += item.width + spaceW;
+      // Garis bawah organik untuk kata penekanan (! / ?)
+      if (isKinetic && item.highlight === "underline" && (isActive || isSpoken)) {
+        drawHandUnderline(
+          ctx,
+          -item.width / 2,
+          fontSize * 0.44,
+          item.width,
+          activeColor,
+          1,
+        );
+      }
+
+      // Outline hitam tipis + shadow lembut agar kontras tajam di atas B-Roll gelap maupun terang
+      ctx.lineJoin = "round";
+      ctx.lineWidth = isKinetic ? (isPortrait ? 5.2 : 4.6) : 3.8;
+      ctx.strokeStyle = "rgba(2, 6, 23, 0.95)";
+      ctx.shadowColor = isActive
+        ? style === "kinetic_glow"
+          ? "rgba(34, 211, 238, 0.48)"
+          : "rgba(0, 0, 0, 0.78)"
+        : "rgba(0, 0, 0, 0.72)";
+      ctx.shadowBlur = isActive ? 14 : 10;
+      ctx.shadowOffsetY = 3;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.strokeText(item.text, 0, 0);
+
+      // Isi warna teks karaoke: kata aktif menyala kuning/cyan, kata sudah diucap putih bersih, kata berikutnya putih lembut
+      ctx.shadowColor = isActive
+        ? style === "kinetic_glow"
+          ? "rgba(34, 211, 238, 0.42)"
+          : "rgba(250, 204, 21, 0.34)"
+        : "transparent";
+      ctx.shadowBlur = isActive ? 10 : 0;
+      ctx.shadowOffsetY = 0;
+      ctx.fillStyle = isActive
+        ? activeColor
+        : isSpoken
+          ? "#ffffff"
+          : "rgba(241, 245, 249, 0.86)";
+      ctx.fillText(item.text, 0, 0);
+
+      ctx.restore();
+      cursorX += item.width + spaceW;
     }
   });
 

@@ -50,8 +50,50 @@ export function getMouthLevelAt(
 }
 
 /**
- * Menggambar karakter Kartun 2D Prosedural (0 KB aset eksternal) dengan
- * Real-Time Lip-Sync 4 fase mulut, auto-blink natural, dan ekspresi mata/alis sesuai `voiceEmotion`.
+ * Menghitung posisi floating aman avatar agar TIDAK PERNAH menabrak judul atas (top headline),
+ * subtitle tengah-bawah, maupun kolom ikon kanan TikTok/Reels (9:16).
+ */
+export function getPuppetAnchorPosition(
+  width: number,
+  height: number,
+  isPortrait: boolean,
+): { cx: number; cy: number; size: number } {
+  if (isPortrait) {
+    const size = Math.min(width * 0.175, 122);
+    return {
+      cx: width * 0.165,
+      cy: height * 0.535,
+      size,
+    };
+  }
+  const size = Math.min(height * 0.21, 144);
+  return {
+    cx: width * 0.895,
+    cy: height * 0.77,
+    size,
+  };
+}
+
+/**
+ * Kurva kedipan mata natural (0 = terbuka penuh, 1 = tertutup penuh) dengan variasi ritme organik.
+ */
+export function computeNaturalBlinkAmount(elapsedSec: number): number {
+  const safeT = Math.max(0, elapsedSec);
+  const period = 3.55;
+  const phase = safeT % period;
+  const blinkStart = 3.24;
+  const blinkDur = 0.17;
+  if (phase < blinkStart || phase > blinkStart + blinkDur) {
+    return 0;
+  }
+  const u = (phase - blinkStart) / blinkDur;
+  return Math.sin(u * Math.PI);
+}
+
+/**
+ * Menggambar karakter Avatar Vektor 2D Prosedural (0 KB aset eksternal) dengan
+ * proporsi vektor halus, kedipan mata natural, gerakan kepala mengikuti ritme volume audio,
+ * lip-sync multi-fase, dan posisi floating aman tanpa menabrak judul atau subtitle.
  */
 export function drawProceduralPuppet(
   ctx: CanvasRenderingContext2D,
@@ -82,179 +124,505 @@ export function drawProceduralPuppet(
   }
 
   const level = Math.max(0, Math.min(1, mouthLevel));
-  const size = isPortrait ? Math.min(width * 0.24, 175) : Math.min(height * 0.25, 175);
-  const cx = isPortrait ? width * 0.82 : width * 0.87;
-  const baseY = isPortrait ? height * 0.67 : height * 0.72;
-  const bounceY = Math.sin(elapsedSec * 9.5) * 3.5 * level;
-  const cy = baseY - bounceY;
+  const { cx, cy: baseY, size } = getPuppetAnchorPosition(
+    width,
+    height,
+    isPortrait,
+  );
 
-  // Kedipan mata pseudo-acak organik setiap ~3.6 detik
-  const blinkCycle = elapsedSec % 3.6;
-  const isBlinking = blinkCycle > 3.44 && blinkCycle < 3.56;
+  // Floating breathing lembut + anggukan halus mengikuti ritme volume audio
+  const breatheY = Math.sin(elapsedSec * 2.15) * 2.4;
+  const speechNodY =
+    -level * 4.2 * (0.55 + 0.45 * Math.sin(elapsedSec * 7.8));
+  const headTiltRad =
+    Math.sin(elapsedSec * 1.9) * 0.028 +
+    Math.sin(elapsedSec * 5.2) * 0.042 * level;
+  const cy = baseY + breatheY;
+  const blinkAmount = computeNaturalBlinkAmount(elapsedSec);
+  const radius = size * 0.54;
 
   ctx.save();
   ctx.translate(cx, cy);
 
-  // Badge lingkaran gelap tempat duduk karakter (PiP Host)
+  // Floating ambient shadow + glassmorphic medallion backdrop
+  ctx.save();
+  ctx.shadowColor = "rgba(2, 6, 23, 0.72)";
+  ctx.shadowBlur = 18;
+  ctx.shadowOffsetY = 6;
   ctx.beginPath();
-  ctx.arc(0, 0, size * 0.56, 0, Math.PI * 2);
-  ctx.fillStyle = "rgba(7, 11, 20, 0.88)";
+  ctx.arc(0, 0, radius, 0, Math.PI * 2);
+  const bgGrad = ctx.createRadialGradient(
+    -radius * 0.25,
+    -radius * 0.3,
+    radius * 0.1,
+    0,
+    0,
+    radius,
+  );
+  bgGrad.addColorStop(0, "rgba(22, 33, 58, 0.92)");
+  bgGrad.addColorStop(1, "rgba(7, 11, 22, 0.94)");
+  ctx.fillStyle = bgGrad;
   ctx.fill();
-  ctx.strokeStyle = level > 0.15 ? accentColor : "rgba(255,255,255,0.22)";
-  ctx.lineWidth = level > 0.15 ? 4 : 2.5;
-  ctx.stroke();
+  ctx.restore();
 
-  if (preset === "cute_bot") {
-    // Antena neon
+  // Audio-reactive subtle neon outer ring
+  if (level > 0.08) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(0, 0, radius + 2.5 + level * 2.5, 0, Math.PI * 2);
     ctx.strokeStyle = accentColor;
-    ctx.lineWidth = 3.5;
-    ctx.beginPath();
-    ctx.moveTo(0, -size * 0.32);
-    ctx.lineTo(0, -size * 0.48);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.arc(0, -size * 0.5, 6 + level * 3, 0, Math.PI * 2);
-    ctx.fillStyle = "#22d3ee";
-    ctx.fill();
-
-    // Kepala robot rounded
-    const rw = size * 0.68;
-    const rh = size * 0.56;
-    ctx.fillStyle = "#1e293b";
-    ctx.strokeStyle = "#94a3b8";
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.roundRect(-rw / 2, -rh / 2, rw, rh, 18);
-    ctx.fill();
-    ctx.stroke();
-
-    // Visor LED
-    ctx.fillStyle = "#090c12";
-    ctx.beginPath();
-    ctx.roundRect(-rw * 0.38, -rh * 0.28, rw * 0.76, rh * 0.54, 12);
-    ctx.fill();
-
-    // Mata LED ekspresif
-    const eyeY = -rh * 0.06;
-    const eyeOffset = rw * 0.16;
-    ctx.fillStyle = emotion === "empathetic" ? "#fbbf24" : "#22d3ee";
-    for (const dir of [-1, 1]) {
-      if (isBlinking) {
-        ctx.fillRect(dir * eyeOffset - 9, eyeY - 1.5, 18, 3);
-      } else {
-        ctx.beginPath();
-        ctx.arc(dir * eyeOffset, eyeY, 7.5, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    }
-
-    // Mulut equalizer LED sinkron mouthLevel
-    const barW = 5;
-    const barGap = 4;
-    for (let i = -2; i <= 2; i += 1) {
-      const centerBoost = 1 - Math.abs(i) * 0.22;
-      const bh = Math.max(3, (4 + level * 18) * centerBoost);
-      ctx.fillStyle = accentColor;
-      ctx.fillRect(i * (barW + barGap) - barW / 2, rh * 0.12 - bh / 2, barW, bh);
-    }
-  } else {
-    // creator_hoodie atau mentor_glasses
-    const isMentor = preset === "mentor_glasses";
-
-    // Bahu & Hoodie / Blazer
-    ctx.beginPath();
-    ctx.ellipse(0, size * 0.36, size * 0.42, size * 0.25, 0, Math.PI, Math.PI * 2);
-    ctx.fillStyle = isMentor ? "#334155" : "#4c1d95";
-    ctx.fill();
-    ctx.strokeStyle = accentColor;
+    ctx.globalAlpha = 0.22 + level * 0.35;
     ctx.lineWidth = 2.5;
     ctx.stroke();
+    ctx.restore();
+  }
 
-    // Kepala
+  // Clip seluruh karakter dengan rapi di dalam lingkaran floating
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(0, 0, radius - 1.5, 0, Math.PI * 2);
+  ctx.clip();
+
+  // Sub-transform untuk gerakan kepala & badan yang organik
+  ctx.translate(0, speechNodY * 0.45);
+
+  if (preset === "stickman_sketch") {
+    const handWave = Math.sin(elapsedSec * 6.2) * (4 + level * 11);
+    ctx.strokeStyle = "#f8fafc";
+    ctx.lineWidth = Math.max(2.6, size * 0.032);
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+
+    // Torso melengkung ringan & ekspresif
     ctx.beginPath();
-    ctx.arc(0, -size * 0.04, size * 0.29, 0, Math.PI * 2);
-    ctx.fillStyle = "#f1c27d";
-    ctx.fill();
-    ctx.strokeStyle = "#0f172a";
-    ctx.lineWidth = 2.5;
+    ctx.moveTo(0, size * 0.12);
+    ctx.quadraticCurveTo(size * 0.02, size * 0.28, 0, size * 0.48);
     ctx.stroke();
 
-    // Rambut
+    // Lengan kiri & kanan bergerak halus sesuai ritme suara
     ctx.beginPath();
-    ctx.arc(0, -size * 0.09, size * 0.3, Math.PI * 1.05, Math.PI * 1.95);
-    ctx.fillStyle = isMentor ? "#1e293b" : "#0f172a";
-    ctx.fill();
+    ctx.moveTo(0, size * 0.21);
+    ctx.quadraticCurveTo(
+      -size * 0.17,
+      size * 0.25 - handWave * 0.32,
+      -size * 0.28,
+      size * 0.15 - handWave * 0.55,
+    );
+    ctx.moveTo(0, size * 0.21);
+    ctx.quadraticCurveTo(
+      size * 0.17,
+      size * 0.25 + handWave * 0.22,
+      size * 0.28,
+      size * 0.12 - handWave * 0.48,
+    );
+    ctx.stroke();
 
-    // Alis mengikuti emosi
-    const browTilt =
+    // Kepala dengan rotasi/anggukan audio-reactive
+    ctx.save();
+    ctx.translate(0, -size * 0.11 + speechNodY * 0.55);
+    ctx.rotate(headTiltRad);
+
+    const headR = size * 0.23;
+    const headGrad = ctx.createRadialGradient(
+      -headR * 0.3,
+      -headR * 0.3,
+      headR * 0.1,
+      0,
+      0,
+      headR,
+    );
+    headGrad.addColorStop(0, "#ffffff");
+    headGrad.addColorStop(1, "#e2e8f0");
+    ctx.beginPath();
+    ctx.arc(0, 0, headR, 0, Math.PI * 2);
+    ctx.fillStyle = headGrad;
+    ctx.fill();
+    ctx.strokeStyle = accentColor;
+    ctx.lineWidth = Math.max(2.6, size * 0.028);
+    ctx.stroke();
+
+    // Alis ekspresif
+    const browOffset =
       emotion === "authoritative"
-        ? 4
+        ? 3.2
         : emotion === "empathetic"
-          ? -3
+          ? -2.4
           : emotion === "curious"
-            ? -2
+            ? -2.0
             : 0;
     ctx.strokeStyle = "#0f172a";
-    ctx.lineWidth = 3;
-    ctx.lineCap = "round";
+    ctx.lineWidth = Math.max(2.0, size * 0.022);
     for (const dir of [-1, 1]) {
       ctx.beginPath();
-      ctx.moveTo(dir * size * 0.16, -size * 0.14);
-      ctx.lineTo(dir * size * 0.05, -size * 0.14 + browTilt);
+      ctx.moveTo(dir * headR * 0.55, -headR * 0.42);
+      ctx.quadraticCurveTo(
+        dir * headR * 0.35,
+        -headR * 0.5 + browOffset * 0.4,
+        dir * headR * 0.16,
+        -headR * 0.42 + browOffset,
+      );
       ctx.stroke();
     }
 
-    // Mata + auto-blink
-    const eyeY = -size * 0.06;
+    // Mata ekspresif dengan kedipan kelopak natural
+    const eyeY = -headR * 0.1;
+    const eyeOpenScale = Math.max(0.08, 1 - blinkAmount);
     for (const dir of [-1, 1]) {
-      const ex = dir * size * 0.11;
-      if (isBlinking) {
+      const ex = dir * headR * 0.38;
+      ctx.save();
+      ctx.translate(ex, eyeY);
+      ctx.scale(1, eyeOpenScale);
+      ctx.beginPath();
+      ctx.arc(0, 0, Math.max(2.6, headR * 0.16), 0, Math.PI * 2);
+      ctx.fillStyle = "#0f172a";
+      ctx.fill();
+      if (blinkAmount < 0.4) {
         ctx.beginPath();
-        ctx.moveTo(ex - 6, eyeY);
-        ctx.lineTo(ex + 6, eyeY);
-        ctx.stroke();
-      } else {
-        ctx.beginPath();
-        ctx.arc(ex, eyeY, 4.8, 0, Math.PI * 2);
-        ctx.fillStyle = "#0f172a";
-        ctx.fill();
-        ctx.beginPath();
-        ctx.arc(ex - 1.5, eyeY - 1.5, 1.6, 0, Math.PI * 2);
+        ctx.arc(-1, -1, Math.max(1, headR * 0.055), 0, Math.PI * 2);
         ctx.fillStyle = "#ffffff";
         ctx.fill();
       }
+      ctx.restore();
     }
 
-    // Kacamata untuk Mentor
-    if (isMentor) {
-      ctx.strokeStyle = "#e2e8f0";
-      ctx.lineWidth = 2.4;
-      ctx.strokeRect(-size * 0.2, eyeY - 9, size * 0.17, 18);
-      ctx.strokeRect(size * 0.03, eyeY - 9, size * 0.17, 18);
-      ctx.beginPath();
-      ctx.moveTo(-size * 0.03, eyeY);
-      ctx.lineTo(size * 0.03, eyeY);
-      ctx.stroke();
-    }
-
-    // 4-Fase Mulut Lip-Sync (diam -> sedikit terbuka -> sedang -> lebar)
-    const mouthY = size * 0.09;
-    ctx.fillStyle = "#7f1d1d";
+    // Mulut Stickman Lip-Sync halus
+    const mouthY = headR * 0.36;
     ctx.strokeStyle = "#0f172a";
-    ctx.lineWidth = 2.2;
-    if (level < 0.08) {
+    ctx.fillStyle = "#1e293b";
+    ctx.lineWidth = Math.max(2, size * 0.02);
+    if (level < 0.07) {
       ctx.beginPath();
-      ctx.arc(0, mouthY - 3, 9, 0.15 * Math.PI, 0.85 * Math.PI);
+      ctx.moveTo(-headR * 0.28, mouthY);
+      ctx.quadraticCurveTo(
+        0,
+        emotion === "empathetic" ? mouthY - 2.5 : mouthY + 5,
+        headR * 0.28,
+        mouthY,
+      );
       ctx.stroke();
     } else {
-      const openH = Math.min(14, 3 + level * 14);
-      const openW = Math.min(15, 7 + level * 8);
+      const openH = Math.min(headR * 0.42, 2.5 + level * headR * 0.38);
+      const openW = Math.min(headR * 0.46, 5 + level * headR * 0.25);
       ctx.beginPath();
-      ctx.ellipse(0, mouthY, openW, openH, 0, 0, Math.PI * 2);
+      ctx.ellipse(0, mouthY, openW, openH * 0.65, 0, 0, Math.PI * 2);
       ctx.fill();
+    }
+    ctx.restore();
+  } else if (preset === "cute_bot") {
+    ctx.save();
+    ctx.translate(0, speechNodY * 0.5);
+    ctx.rotate(headTiltRad);
+
+    // Antena neon lembut
+    ctx.strokeStyle = accentColor;
+    ctx.lineWidth = Math.max(2.4, size * 0.025);
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(0, -size * 0.26);
+    ctx.lineTo(0, -size * 0.4);
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(0, -size * 0.42, 4.5 + level * 2.2, 0, Math.PI * 2);
+    ctx.fillStyle = "#22d3ee";
+    ctx.fill();
+
+    // Kepala robot rounded dengan gradasi metallic halus
+    const rw = size * 0.64;
+    const rh = size * 0.5;
+    const shellGrad = ctx.createLinearGradient(-rw / 2, -rh / 2, rw / 2, rh / 2);
+    shellGrad.addColorStop(0, "#334155");
+    shellGrad.addColorStop(1, "#0f172a");
+    ctx.fillStyle = shellGrad;
+    ctx.strokeStyle = "rgba(148, 163, 184, 0.72)";
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.roundRect(-rw / 2, -rh / 2, rw, rh, 16);
+    ctx.fill();
+    ctx.stroke();
+
+    // Visor kaca gelap
+    ctx.fillStyle = "#060a14";
+    ctx.beginPath();
+    ctx.roundRect(-rw * 0.4, -rh * 0.32, rw * 0.8, rh * 0.62, 11);
+    ctx.fill();
+
+    // Mata LED dengan kedipan natural
+    const eyeY = -rh * 0.06;
+    const eyeOffset = rw * 0.17;
+    const eyeColor = emotion === "empathetic" ? "#fbbf24" : "#22d3ee";
+    const eyeH = Math.max(2, rw * 0.11 * (1 - blinkAmount * 0.88));
+    ctx.fillStyle = eyeColor;
+    for (const dir of [-1, 1]) {
+      ctx.beginPath();
+      ctx.roundRect(
+        dir * eyeOffset - rw * 0.075,
+        eyeY - eyeH / 2,
+        rw * 0.15,
+        eyeH,
+        eyeH / 2,
+      );
+      ctx.fill();
+    }
+
+    // Equalizer LED halus sinkron volume audio
+    const barW = Math.max(3, size * 0.036);
+    const barGap = Math.max(2.5, size * 0.026);
+    for (let i = -2; i <= 2; i += 1) {
+      const centerBoost = 1 - Math.abs(i) * 0.2;
+      const harmonic = 0.78 + 0.22 * Math.sin(elapsedSec * 11 + i * 1.4);
+      const bh = Math.max(2.5, (3 + level * 14 * harmonic) * centerBoost);
+      ctx.fillStyle = accentColor;
+      ctx.beginPath();
+      ctx.roundRect(
+        i * (barW + barGap) - barW / 2,
+        rh * 0.16 - bh / 2,
+        barW,
+        bh,
+        barW / 2,
+      );
+      ctx.fill();
+    }
+    ctx.restore();
+  } else {
+    // creator_hoodie atau mentor_glasses — proporsi vektor modern halus
+    const isMentor = preset === "mentor_glasses";
+
+    // Bahu & pakaian dengan gradasi halus + kerah
+    const shoulderGrad = ctx.createLinearGradient(0, size * 0.16, 0, size * 0.56);
+    if (isMentor) {
+      shoulderGrad.addColorStop(0, "#334155");
+      shoulderGrad.addColorStop(1, "#0f172a");
+    } else {
+      shoulderGrad.addColorStop(0, "#6d28d9");
+      shoulderGrad.addColorStop(1, "#312e81");
+    }
+    ctx.beginPath();
+    ctx.moveTo(-size * 0.44, size * 0.56);
+    ctx.quadraticCurveTo(-size * 0.4, size * 0.24, -size * 0.14, size * 0.2);
+    ctx.lineTo(size * 0.14, size * 0.2);
+    ctx.quadraticCurveTo(size * 0.4, size * 0.24, size * 0.44, size * 0.56);
+    ctx.closePath();
+    ctx.fillStyle = shoulderGrad;
+    ctx.fill();
+
+    // Detail kerah / baju dalam
+    ctx.beginPath();
+    ctx.moveTo(-size * 0.11, size * 0.2);
+    ctx.lineTo(0, size * 0.34);
+    ctx.lineTo(size * 0.11, size * 0.2);
+    ctx.closePath();
+    ctx.fillStyle = isMentor ? "#e2e8f0" : "rgba(255,255,255,0.2)";
+    ctx.fill();
+
+    // Leher lembut + bayangan dagu
+    ctx.fillStyle = "#dfb082";
+    ctx.beginPath();
+    ctx.roundRect(-size * 0.085, size * 0.08, size * 0.17, size * 0.16, 6);
+    ctx.fill();
+    ctx.fillStyle = "rgba(120, 53, 15, 0.22)";
+    ctx.beginPath();
+    ctx.ellipse(0, size * 0.15, size * 0.09, size * 0.04, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Grup Kepala (miring & mengangguk halus mengikuti ritme volume audio)
+    ctx.save();
+    ctx.translate(0, -size * 0.06 + speechNodY * 0.55);
+    ctx.rotate(headTiltRad);
+
+    const headRx = size * 0.235;
+    const headRy = size * 0.265;
+
+    // Telinga kiri & kanan proporsional
+    ctx.fillStyle = "#e6b88a";
+    for (const dir of [-1, 1]) {
+      ctx.beginPath();
+      ctx.ellipse(dir * headRx * 0.96, headRy * 0.06, headRx * 0.16, headRy * 0.22, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Rambut belakang
+    ctx.fillStyle = isMentor ? "#1e293b" : "#0f172a";
+    ctx.beginPath();
+    ctx.ellipse(0, -headRy * 0.16, headRx * 1.12, headRy * 0.98, 0, Math.PI * 0.95, Math.PI * 2.05);
+    ctx.fill();
+
+    // Bentuk wajah oval halus dengan gradasi kulit hangat
+    const skinGrad = ctx.createRadialGradient(
+      -headRx * 0.25,
+      -headRy * 0.25,
+      headRx * 0.12,
+      0,
+      headRy * 0.1,
+      headRy * 1.15,
+    );
+    skinGrad.addColorStop(0, "#fad6b0");
+    skinGrad.addColorStop(0.72, "#f0bd8d");
+    skinGrad.addColorStop(1, "#dfa470");
+    ctx.beginPath();
+    ctx.ellipse(0, 0, headRx, headRy, 0, 0, Math.PI * 2);
+    ctx.fillStyle = skinGrad;
+    ctx.fill();
+
+    // Sentuhan rona pipi sangat lembut
+    ctx.fillStyle = "rgba(244, 114, 182, 0.14)";
+    for (const dir of [-1, 1]) {
+      ctx.beginPath();
+      ctx.ellipse(dir * headRx * 0.54, headRy * 0.2, headRx * 0.2, headRy * 0.11, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Rambut poni / gaya atas dengan kurva organik
+    ctx.fillStyle = isMentor ? "#1e293b" : "#111827";
+    ctx.beginPath();
+    ctx.moveTo(-headRx * 1.04, -headRy * 0.12);
+    ctx.quadraticCurveTo(-headRx * 0.96, -headRy * 1.08, 0, -headRy * 1.08);
+    ctx.quadraticCurveTo(headRx * 0.98, -headRy * 1.04, headRx * 1.04, -headRy * 0.12);
+    ctx.quadraticCurveTo(headRx * 0.45, -headRy * 0.62, -headRx * 0.1, -headRy * 0.52);
+    ctx.quadraticCurveTo(-headRx * 0.65, -headRy * 0.45, -headRx * 1.04, -headRy * 0.12);
+    ctx.closePath();
+    ctx.fill();
+
+    // Highlight kilau rambut tipis
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.14)";
+    ctx.lineWidth = Math.max(1.5, size * 0.015);
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.arc(-headRx * 0.12, -headRy * 0.32, headRx * 0.64, Math.PI * 1.18, Math.PI * 1.62);
+    ctx.stroke();
+
+    // Alis melengkung natural mengikuti emosi
+    const browLift =
+      emotion === "curious"
+        ? -2.2
+        : emotion === "enthusiastic"
+          ? -1.6
+          : emotion === "authoritative"
+            ? 2.2
+            : 0;
+    ctx.strokeStyle = "#1e293b";
+    ctx.lineWidth = Math.max(2, size * 0.019);
+    ctx.lineCap = "round";
+    for (const dir of [-1, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(dir * headRx * 0.58, -headRy * 0.24);
+      ctx.quadraticCurveTo(
+        dir * headRx * 0.36,
+        -headRy * 0.33 + browLift * 0.5,
+        dir * headRx * 0.16,
+        -headRy * 0.24 + browLift,
+      );
       ctx.stroke();
     }
+
+    // Mata ekspresif (sklera + iris + pupil + catchlight + kelopak kedip natural)
+    const eyeY = -headRy * 0.04;
+    const eyeRx = headRx * 0.17;
+    const eyeRy = Math.max(1.2, headRy * 0.13 * (1 - blinkAmount * 0.92));
+    for (const dir of [-1, 1]) {
+      const ex = dir * headRx * 0.38;
+      if (blinkAmount > 0.78) {
+        ctx.strokeStyle = "#1e293b";
+        ctx.lineWidth = Math.max(1.8, size * 0.018);
+        ctx.beginPath();
+        ctx.moveTo(ex - eyeRx, eyeY);
+        ctx.quadraticCurveTo(ex, eyeY + 2.4, ex + eyeRx, eyeY);
+        ctx.stroke();
+      } else {
+        // Sklera lembut
+        ctx.beginPath();
+        ctx.ellipse(ex, eyeY, eyeRx, eyeRy, 0, 0, Math.PI * 2);
+        ctx.fillStyle = "#ffffff";
+        ctx.fill();
+
+        // Iris & pupil
+        const pupilR = Math.min(eyeRy * 0.85, headRx * 0.115);
+        ctx.beginPath();
+        ctx.arc(ex, eyeY, pupilR, 0, Math.PI * 2);
+        ctx.fillStyle = "#0f172a";
+        ctx.fill();
+
+        // Kilau mata (catchlight)
+        ctx.beginPath();
+        ctx.arc(ex - pupilR * 0.32, eyeY - pupilR * 0.32, Math.max(1, pupilR * 0.34), 0, Math.PI * 2);
+        ctx.fillStyle = "#ffffff";
+        ctx.fill();
+
+        // Garis kelopak atas halus
+        ctx.strokeStyle = "#1e293b";
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(ex, eyeY, eyeRx, Math.PI * 1.08, Math.PI * 1.92);
+        ctx.stroke();
+      }
+    }
+
+    // Hidung minimalis halus
+    ctx.strokeStyle = "rgba(146, 64, 14, 0.32)";
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(0, headRy * 0.16, headRx * 0.08, 0.15 * Math.PI, 0.85 * Math.PI);
+    ctx.stroke();
+
+    // Kacamata modern rounded untuk Mentor
+    if (isMentor) {
+      ctx.strokeStyle = "#cbd5e1";
+      ctx.lineWidth = Math.max(1.8, size * 0.016);
+      const gw = headRx * 0.62;
+      const gh = headRy * 0.44;
+      ctx.beginPath();
+      ctx.roundRect(-headRx * 0.7, eyeY - gh / 2, gw, gh, 6);
+      ctx.roundRect(headRx * 0.08, eyeY - gh / 2, gw, gh, 6);
+      ctx.moveTo(-headRx * 0.08, eyeY - 1);
+      ctx.lineTo(headRx * 0.08, eyeY - 1);
+      ctx.stroke();
+    }
+
+    // Mulut Lip-Sync Artikulasi Halus (diam -> senyum natural; bicara -> oval hangat + aksen gigi/lidah)
+    const mouthY = headRy * 0.44;
+    if (level < 0.07) {
+      ctx.strokeStyle = "#7c2d12";
+      ctx.lineWidth = Math.max(1.8, size * 0.018);
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(-headRx * 0.25, mouthY);
+      ctx.quadraticCurveTo(0, mouthY + headRy * 0.14, headRx * 0.25, mouthY);
+      ctx.stroke();
+    } else {
+      const openH = Math.min(headRy * 0.28, 2.2 + level * headRy * 0.26);
+      const openW = Math.min(headRx * 0.34, headRx * 0.18 + level * headRx * 0.15);
+      ctx.beginPath();
+      ctx.ellipse(0, mouthY + openH * 0.15, openW, openH, 0, 0, Math.PI * 2);
+      ctx.fillStyle = "#7f1d1d";
+      ctx.fill();
+
+      // Aksen lidah lembut saat terbuka sedang-lebar
+      if (openH > 4.5) {
+        ctx.beginPath();
+        ctx.ellipse(0, mouthY + openH * 0.62, openW * 0.62, openH * 0.36, 0, 0, Math.PI * 2);
+        ctx.fillStyle = "#f43f5e";
+        ctx.fill();
+      }
+      // Garis tipis gigi atas
+      if (openH > 3.2) {
+        ctx.fillStyle = "rgba(255, 255, 255, 0.9)";
+        ctx.beginPath();
+        ctx.roundRect(-openW * 0.62, mouthY - openH * 0.68, openW * 1.24, Math.min(3.2, openH * 0.38), 1.5);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
   }
+
+  ctx.restore(); // end clip
+
+  // Bingkai lingkaran floating tipis elegan
+  ctx.beginPath();
+  ctx.arc(0, 0, radius, 0, Math.PI * 2);
+  ctx.strokeStyle =
+    level > 0.14 ? accentColor : "rgba(255, 255, 255, 0.24)";
+  ctx.lineWidth = level > 0.14 ? 2.8 : 1.8;
+  ctx.stroke();
 
   ctx.restore();
 }

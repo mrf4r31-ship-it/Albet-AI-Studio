@@ -152,6 +152,25 @@ test("resolvePixabayOrientationForDuration & buildPixabaySearchQuery bekerja kon
     q2 === "cinematic technology workspace",
     `Fallback default harus aman jika keduanya kosong, aktual: "${q2}"`,
   );
+
+  // Pastikan kata abstrak seperti foundation/success dibersihkan dan cue konkret 2-3 kata dipertahankan
+  const q3 = buildPixabaySearchQuery(
+    "foundation success strategy",
+    "Tips Menabung Uang Koin",
+  );
+  assert(
+    !q3.includes("foundation") &&
+      !q3.includes("success") &&
+      !q3.includes("strategy") &&
+      (q3.includes("coins") || q3.includes("money") || q3.includes("jar")),
+    `Query Pixabay wajib membuang kata abstrak dan mengambil subjek visual konkret, aktual: "${q3}"`,
+  );
+
+  const q4 = buildPixabaySearchQuery("counting coins wallet", "Strategi Sukses");
+  assert(
+    q4 === "counting coins wallet",
+    `Cue konkret 3 kata harus dipertahankan apa adanya tanpa ditimpa kata abstrak, aktual: "${q4}"`,
+  );
 });
 
 test("searchPixabayVideos memanggil endpoint video Pixabay, menjaga per_page >= 3, dan memilih rendisi HD terbaik", async () => {

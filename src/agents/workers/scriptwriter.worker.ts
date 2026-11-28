@@ -48,7 +48,13 @@ export interface ScriptHookOption {
 }
 
 export type SceneMediaKind = "video" | "image" | "gradient";
-export type SceneMediaSource = "pexels" | "pixabay" | "upload" | "gradient";
+export type SceneMediaSource =
+  | "pexels"
+  | "pixabay"
+  | "upload"
+  | "ai_generated"
+  | "google_flow"
+  | "gradient";
 export type VideoAspectRatio = "9:16" | "16:9";
 
 export interface SceneVisualMedia {
@@ -63,6 +69,8 @@ export interface SceneVisualMedia {
   query?: string;
   fileName?: string;
   gradientPresetId?: string;
+  aiStyle?: string;
+  aiModel?: string;
 }
 
 export interface WorkspaceMediaConfig {
@@ -384,8 +392,8 @@ const SCENE_BLUEPRINTS_BY_DURATION: Record<
       label: "Ringkasan & CTA Penutup",
       durationSeconds: 15,
       buildNarration: (topic) =>
-        `Itulah panduan lengkap 3 menit tentang ${topic}. Simpan video ini sebagai referensi, tulis pertanyaan di komentar, dan subscribe untuk pembahasan mendalam berikutnya.`,
-      buildOnScreenText: () => "Simpan, Komentar & Subscribe",
+        `Itulah peta lengkap 3 menit tentang ${topic}. Simpan video ini buat referensi, dan tulis bagian mana yang paling ingin kamu coba dulu di komentar!`,
+      buildOnScreenText: () => "Simpan & Diskusi Komentar",
       visualCue: "End-screen YouTube Albet AI Studio dengan slot video rekomendasi",
     },
   ],
@@ -481,8 +489,8 @@ const SCENE_BLUEPRINTS_BY_DURATION: Record<
       label: "Ringkasan Utama & CTA Penutup",
       durationSeconds: 20,
       buildNarration: (topic) =>
-        `Tiga hal yang wajib Anda ingat tentang ${topic}: mulai dari brief tajam, jaga struktur bab, dan validasi sebelum publikasi. Like, subscribe, dan tulis topik lanjutan di kolom komentar.`,
-      buildOnScreenText: () => "Ringkasan · Subscribe & Komentar",
+        `Tiga hal yang wajib kamu pegang soal ${topic}: mulai dari brief tajam, jaga struktur bab, dan cek QC sebelum rilis. Menurut kamu, langkah mana yang paling menantang? Tulis di komentar!`,
+      buildOnScreenText: () => "3 Kunci · Tulis Pendapatmu",
       visualCue: "End-screen YouTube Albet AI Studio dengan 3 poin rangkuman dan CTA",
     },
   ],
@@ -501,6 +509,141 @@ export function getExpectedSceneCount(durationSeconds: WorkerBriefDuration): num
   return SCENE_BLUEPRINTS_BY_DURATION[durationSeconds].length;
 }
 
+interface ConcreteVisualMatcher {
+  pattern: RegExp;
+  cues: readonly [string, string, string];
+}
+
+const CONCRETE_VISUAL_MATCHERS: readonly ConcreteVisualMatcher[] = [
+  {
+    pattern: /\b(horor|misteri|seram|teror|ketukan|pintu|lorong|hantu|bayangan|kamar kos|saksi|mencekam)\b/i,
+    cues: ["dark hallway door", "shadow under door", "flashlight foggy night"],
+  },
+  {
+    pattern: /\b(dongeng|fabel|kancil|pelangi|jembatan|peri|hutan|petualangan|pesan moral|tokoh kecil)\b/i,
+    cues: ["deer forest nature", "wooden bridge forest", "colorful rainbow sky"],
+  },
+  {
+    pattern: /\b(menabung|tabungan|celengan|uang|gaji|dompet|koin|hemat|utang|cicilan|keuangan|investasi|saham|omzet|cuan|budget|bisnis|jualan)\b/i,
+    cues: ["counting coins wallet", "piggy bank coins", "person calculator desk"],
+  },
+  {
+    pattern: /\b(tidur|begadang|kasur|ngantuk|scroll|ponsel|hp|notifikasi|layar|sosmed|jam 2|jam 3)\b/i,
+    cues: ["person scrolling phone", "sleepy person bed", "putting phone desk"],
+  },
+  {
+    pattern: /\b(masak|dapur|mie|kopi|kafe|makan|kuliner|gas habis|kompor)\b/i,
+    cues: ["cooking noodles pot", "pouring coffee cup", "person cooking kitchen"],
+  },
+  {
+    pattern: /\b(sejarah|biografi|cetak|mesin uap|peradaban|peta|klasik|kuno|warisan|arsip|tokoh)\b/i,
+    cues: ["vintage map library", "ancient stone architecture", "old books candle"],
+  },
+  {
+    pattern: /\b(sains|ilmiah|laboratorium|mikroskop|planet|bintang|angkasa|luar angkasa|reaksi|kimia|fisika|hujan|langit)\b/i,
+    cues: ["science lab microscope", "earth space stars", "pouring water glass"],
+  },
+  {
+    pattern: /\b(olahraga|lari|gym|sehat|jantung|workout|pagi)\b/i,
+    cues: ["runner morning sunrise", "athlete workout gym", "healthy food table"],
+  },
+  {
+    pattern: /\b(otak|fokus|belajar|sekolah|kuliah|buku|baca|membaca|catatan|menulis|tugas|deadline|menunda)\b/i,
+    cues: ["student reading book", "writing notebook desk", "person thinking desk"],
+  },
+  {
+    pattern: /\b(ai|teknologi|laptop|komputer|coding|kode|server|robot|otomasi|aplikasi|website|vpn|privasi|hacker|gadget|tablet|review|berita)\b/i,
+    cues: ["person typing laptop", "coding computer screen", "hands holding smartphone"],
+  },
+  {
+    pattern: /\b(kamera|video|edit|editing|mikrofon|suara|audio|youtube|tiktok|kreator|konten|storyboard|thumbnail|studio)\b/i,
+    cues: ["filmmaker camera studio", "person speaking microphone", "editing video monitor"],
+  },
+  {
+    pattern: /\b(komedi|lucu|absurd|kos|kamar|panik|plot twist|kacau|ngakak)\b/i,
+    cues: ["surprised person bedroom", "laughing friends couch", "person holding phone"],
+  },
+];
+
+const FALLBACK_CONCRETE_CUES: readonly string[] = [
+  "person typing laptop",
+  "writing notebook desk",
+  "person holding coffee",
+  "team talking office",
+  "smiling person desk",
+];
+
+const STICKMAN_CONCRETE_CUES: readonly string[] = [
+  "stickman checking phone",
+  "stickman writing whiteboard",
+  "stickman thinking desk",
+  "stickman holding lightbulb",
+  "stickman thumbsup idea",
+];
+
+/**
+ * Menghasilkan 2-3 kata benda/aksi visual konkret dalam Bahasa Inggris yang cocok dengan narasi scene
+ * untuk pencarian B-Roll (Pixabay/Pexels) dan prompt ilustrasi AI — bebas kata abstrak.
+ */
+export function buildConcreteVisualCue(input: {
+  narration: string;
+  label?: string;
+  topic?: string;
+  contentPresetId?: ContentPresetId;
+  sceneIndex?: number;
+  totalScenes?: number;
+}): string {
+  const idx = Math.max(0, input.sceneIndex ?? 0);
+  const isLast =
+    typeof input.totalScenes === "number" &&
+    input.totalScenes > 1 &&
+    idx === input.totalScenes - 1;
+
+  if (input.contentPresetId === "stickman_ai") {
+    const combined = `${input.narration} ${input.topic ?? ""}`.toLowerCase();
+    if (/\b(tidur|begadang|ngantuk|kasur|scroll|ponsel|hp)\b/.test(combined)) {
+      return isLast
+        ? "stickman holding lightbulb"
+        : idx === 0
+          ? "stickman scrolling phone"
+          : "stickman sleepy bed";
+    }
+    if (/\b(uang|menabung|celengan|gaji|koin|dompet|hemat)\b/.test(combined)) {
+      return isLast
+        ? "stickman piggy bank"
+        : idx === 0
+          ? "stickman empty wallet"
+          : "stickman counting coins";
+    }
+    if (isLast) {
+      return "stickman holding lightbulb";
+    }
+    return STICKMAN_CONCRETE_CUES[idx % STICKMAN_CONCRETE_CUES.length];
+  }
+
+  // Prioritaskan kecocokan konkret pada narasi scene ini dulu, lalu topik utama sebagai konteks cadangan.
+  const narrationLower = input.narration.toLowerCase();
+  const topicLower = (input.topic ?? "").toLowerCase();
+
+  for (const matcher of CONCRETE_VISUAL_MATCHERS) {
+    if (matcher.pattern.test(narrationLower)) {
+      return matcher.cues[idx % matcher.cues.length];
+    }
+  }
+
+  for (const matcher of CONCRETE_VISUAL_MATCHERS) {
+    if (matcher.pattern.test(topicLower)) {
+      return matcher.cues[idx % matcher.cues.length];
+    }
+  }
+
+  if (isLast) {
+    return "smiling person writing";
+  }
+
+  return FALLBACK_CONCRETE_CUES[idx % FALLBACK_CONCRETE_CUES.length];
+}
+
 export function formatBriefDurationLabel(durationSeconds: number): string {
   if (durationSeconds >= 180 && durationSeconds % 60 === 0) {
     return `${durationSeconds / 60} menit`;
@@ -514,6 +657,122 @@ export function buildHookAlternatives(
   const hookSeconds = SCENE_BLUEPRINTS_BY_DURATION[brief.durationSeconds][0].durationSeconds;
   const topic = brief.topic.trim();
   const durationPhrase = formatBriefDurationLabel(brief.durationSeconds);
+  const preset = getContentPresetById(brief.contentPresetId);
+
+  if (preset?.id === "stickman_ai") {
+    return [
+      {
+        id: "hook_1_pertanyaan",
+        angle: "Situasi stickman relatable",
+        text: `Pernah nggak kamu ngalamin momen absurd soal ${topic} persis kayak stickman ini?`,
+        estimatedSeconds: hookSeconds,
+      },
+      {
+        id: "hook_2_kontras",
+        angle: "Kontras logika vs kebiasaan",
+        text: `Otak kita bilang berhenti, tapi tangan tetap lanjut soal ${topic}—kenapa bisa gitu?`,
+        estimatedSeconds: hookSeconds,
+      },
+      {
+        id: "hook_3_manfaat",
+        angle: "Analogi stickman cepat",
+        text: `Lihat ilustrasi stickman ${durationPhrase} ini biar paham trik simpel menghadapi ${topic}.`,
+        estimatedSeconds: hookSeconds,
+      },
+    ];
+  }
+
+  if (preset?.id === "horor_misteri") {
+    return [
+      {
+        id: "hook_1_pertanyaan",
+        angle: "Open loop misteri",
+        text: `Malam itu hening... lalu satu suara ganjil memulai misteri ${topic}...`,
+        estimatedSeconds: hookSeconds,
+      },
+      {
+        id: "hook_2_kontras",
+        angle: "Peringatan tegang",
+        text: `Kalau kamu mendengar suara aneh soal ${topic} lewat tengah malam, jangan langsung buka pintu...`,
+        estimatedSeconds: hookSeconds,
+      },
+      {
+        id: "hook_3_manfaat",
+        angle: "Fakta janggal",
+        text: `Ada satu detail kecil di balik ${topic} yang bikin semua saksi memilih bungkam.`,
+        estimatedSeconds: hookSeconds,
+      },
+    ];
+  }
+
+  if (preset?.id === "bedah_kasus" || preset?.id === "sejarah_biografi") {
+    return [
+      {
+        id: "hook_1_pertanyaan",
+        angle: "Fakta mengejutkan",
+        text: `Di balik ${topic}, ada satu keputusan krusial yang mengubah segalanya.`,
+        estimatedSeconds: hookSeconds,
+      },
+      {
+        id: "hook_2_kontras",
+        angle: "Kontras data",
+        text: `Banyak yang melihat hasil akhirnya saja, padahal akar cerita ${topic} justru dimulai dari sini.`,
+        estimatedSeconds: hookSeconds,
+      },
+      {
+        id: "hook_3_manfaat",
+        angle: "Pelajaran strategis",
+        text: `Kita bedah pola nyata di balik ${topic} dalam ${durationPhrase} agar pelajarannya bisa langsung kamu pakai.`,
+        estimatedSeconds: hookSeconds,
+      },
+    ];
+  }
+
+  if (preset?.id === "fakta_sains" || preset?.id === "animasi_edukasi") {
+    return [
+      {
+        id: "hook_1_pertanyaan",
+        angle: "Pertanyaan pemicu penasaran",
+        text: `Pernah kepikiran nggak, apa yang sebenarnya terjadi di balik ${topic}?`,
+        estimatedSeconds: hookSeconds,
+      },
+      {
+        id: "hook_2_kontras",
+        angle: "Mitos vs Fakta",
+        text: `Kebanyakan orang salah paham soal ${topic}—ternyata cara kerjanya jauh lebih unik!`,
+        estimatedSeconds: hookSeconds,
+      },
+      {
+        id: "hook_3_manfaat",
+        angle: "Analogi cepat",
+        text: `Dalam ${durationPhrase}, analogi sederhana ini bakal bikin ${topic} langsung masuk akal.`,
+        estimatedSeconds: hookSeconds,
+      },
+    ];
+  }
+
+  if (preset?.id === "motivasi_filosofi") {
+    return [
+      {
+        id: "hook_1_pertanyaan",
+        angle: "Refleksi tajam",
+        text: `Bukan kamu yang kurang mampu soal ${topic}... mungkin cuma sistem harianmu yang keliru.`,
+        estimatedSeconds: hookSeconds,
+      },
+      {
+        id: "hook_2_kontras",
+        angle: "Tamparan halus",
+        text: `Semakin lama kamu menunggu mood datang untuk ${topic}, semakin jauh hasilnya menjauh.`,
+        estimatedSeconds: hookSeconds,
+      },
+      {
+        id: "hook_3_manfaat",
+        angle: "Pergeseran pola pikir",
+        text: `Coba ubah satu sudut pandang kecil ini tentang ${topic}, dan lihat bedanya minggu ini.`,
+        estimatedSeconds: hookSeconds,
+      },
+    ];
+  }
 
   return [
     {
@@ -547,6 +806,18 @@ function buildOutputRef(
   return isApproved
     ? `${scheme}://script/${projectId}/${slug}-approved.md`
     : `${scheme}://script/${projectId}/${slug}-draft.md`;
+}
+
+function compactOnScreenHook(text: string, maxWords = 5): string {
+  const words = text
+    .replace(/\s+/g, " ")
+    .trim()
+    .split(" ")
+    .filter(Boolean);
+  if (words.length <= maxWords) {
+    return words.join(" ");
+  }
+  return `${words.slice(0, maxWords).join(" ")}...`;
 }
 
 function buildDeterministicDemoResult(
@@ -585,54 +856,106 @@ function buildDeterministicDemoResult(
     const isShort15 = brief.durationSeconds <= 15;
     const shortTopic = topicClean.split(/\s+/).slice(0, 4).join(" ");
     let narration = baseNarration;
-    let onScreenText = blueprint.buildOnScreenText(topicClean, index + 1);
+    let onScreenText = compactOnScreenHook(
+      blueprint.buildOnScreenText(shortTopic, index + 1),
+      6,
+    );
     let slidePoints: readonly string[] | undefined;
 
     if (preset) {
-      if (preset.id === "dongeng_anak") {
+      if (preset.id === "stickman_ai") {
         narration = isShort15
           ? isFirst
-            ? `Pagi cerah, dimulailah dongeng ${shortTopic}!`
+            ? `Pernah nggak kamu kejebak situasi ${shortTopic} kayak gini?`
             : isLast
-              ? `Ingat ya, pesan baik dari ${shortTopic}: selalu jujur dan berani!`
-              : `Dengan gembira, tokoh kecil melangkah menghadapi ${shortTopic} tanpa menyerah.`
+              ? `Cukup ubah satu kebiasaan kecil ini! Kamu tim mana di komentar?`
+              : `Masalahnya, otak kita suka cari jalan pintas—eh malah bikin ${shortTopic} makin ribet!`
           : isFirst
-            ? `Suatu pagi yang cerah, mulailah kisah ${topicClean}. "Yuk, ikut petualangan ini!"`
+            ? `Pernah nggak kamu ngalamin momen absurd soal ${topicClean} persis kayak karakter stickman ini?`
             : isLast
-              ? `Akhirnya semuanya tersenyum lega. Ingat ya, pesan moral dari ${topicClean} adalah selalu jujur dan berani menolong.`
-              : `${presetStageLabel ?? blueprint.label}: Dengan hati gembira, tokoh kecil itu melangkah pelan menghadapi ${topicClean} tanpa menyerah.`;
-        onScreenText = isFirst
-          ? `Dongeng: ${topicClean}`
-          : isLast
-            ? "Pesan Moral & Akhir Bahagia"
-            : `${presetStageLabel ?? blueprint.label}`;
+              ? `Ternyata kuncinya simpel banget: ubah satu pemicu kecil sebelum mulai. Kamu paling sering kejebak di bagian mana? Tulis di komentar!`
+              : index === 1
+                ? `Masalahnya, awalnya niat cuma sebentar—eh situasi ${topicClean} malah bikin otak panik dan muter di tempat!`
+                : `Bayangkan otak kita kayak stickman yang rebutan tombol fokus dan tombol rebahan saat menghadapi ${topicClean}.`;
+        onScreenText = compactOnScreenHook(
+          isFirst
+            ? `Kenapa ${shortTopic}?`
+            : isLast
+              ? "Trik Simpel · Komentar Yuk!"
+              : `${presetStageLabel ?? blueprint.label}`,
+          5,
+        );
+        if (!isFirst && !isLast) {
+          slidePoints = [
+            "Pemicu kebiasaan otomatis",
+            "Reaksi spontan di kepala",
+            "Trik 10 detik memutus pola",
+          ];
+        }
+      } else if (preset.id === "dongeng_anak") {
+        narration = isShort15
+          ? isFirst
+            ? `Pagi itu, rahasia kecil soal ${shortTopic} pun dimulai!`
+            : isLast
+              ? `Ternyata keberanian jadi kuncinya! Pelajaran apa yang kamu suka?`
+              : `Namun itu baru awalnya... tokoh kecil melangkah menghadapi ${shortTopic} tanpa takut.`
+          : isFirst
+            ? `Suatu pagi yang cerah, rahasia kecil tentang ${topicClean} baru saja dimulai...`
+            : isLast
+              ? `Ternyata kejujuran dan berani menolong adalah jawabannya. Menurutmu, bagian mana yang paling seru?`
+              : `Namun itu baru awalnya... dengan berani, tokoh kecil itu menghadapi ${topicClean} tanpa menyerah.`;
+        onScreenText = compactOnScreenHook(
+          isFirst
+            ? /^(kisah|dongeng)\b/i.test(shortTopic)
+              ? shortTopic
+              : `Kisah ${shortTopic}`
+            : isLast
+              ? "Pesan Moral & Akhir Bahagia"
+              : `${presetStageLabel ?? blueprint.label}`,
+          5,
+        );
       } else if (preset.id === "horor_misteri") {
         narration = isShort15
           ? isFirst
-            ? `Malam itu hening... lalu terjadi ${shortTopic}...`
+            ? `Jangan abaikan suara di balik ${shortTopic}...`
             : isLast
-              ? `Sampai pagi, rahasia ${shortTopic} tak pernah terjawab.`
-              : `Suara langkah pelan mendekat... membuat ${shortTopic} makin mencekam.`
+              ? `Sampai pagi, siapa pelakunya? Pernah mengalami hal serupa?`
+              : `Namun itu baru awalnya... langkah pelan makin mendekati pintu.`
           : isFirst
-            ? `Malam itu hening... angin dingin menusuk, lalu terdengar kejanggalan soal ${topicClean}...`
+            ? `Malam itu hening... lalu satu suara ganjil memulai misteri ${topicClean}...`
             : isLast
-              ? `Sampai pagi tiba... tidak ada satu pun yang berani memastikan kebenaran di balik ${topicClean}.`
-              : `${presetStageLabel ?? blueprint.label}... suara langkah pelan mendekat, membuat suasana sekitar ${topicClean} makin mencekam...`;
-        onScreenText = isLast
-          ? "Misteri Belum Terjawab..."
-          : `${presetStageLabel ?? blueprint.label}`;
+              ? `Sampai pagi tiba, misteri ${topicClean} belum terjawab. Menurutmu, apa yang sebenarnya mengetuk?`
+              : `Namun itu baru awalnya... suara langkah pelan mendekat, membuat suasana ${topicClean} makin mencekam...`;
+        onScreenText = compactOnScreenHook(
+          isFirst
+            ? /^misteri\b/i.test(shortTopic)
+              ? shortTopic
+              : `Misteri ${shortTopic}`
+            : isLast
+              ? "Siapa di Balik Pintu?"
+              : `${presetStageLabel ?? blueprint.label}`,
+          5,
+        );
       } else if (preset.id === "komedi_storytime") {
         narration = isShort15
           ? isFirst
             ? `Serius, kamu nggak bakal percaya kejadian ${shortTopic} ini!`
             : isLast
-              ? `Plot twist-nya? Cuma hal sepele, auto ngakak!`
-              : `Awalnya santai, eh situasi ${shortTopic} malah makin absurd!`
+              ? `Plot twist-nya? Cuma hal sepele! Pernah ngalamin juga?`
+              : `Masalahnya, awalnya santai—eh malah makin kacau!`
           : isFirst
             ? `Serius deh, kamu nggak bakal percaya kejadian absurd soal ${topicClean} ini!`
             : isLast
-              ? `Plot twist-nya? Ternyata masalah ${topicClean} cuma gara-gara hal sepele—auto ngakak campur pasrah!`
-              : `${presetStageLabel ?? blueprint.label}: Awalnya santai aja, eh tiba-tiba situasi ${topicClean} malah makin kacau!`;
+              ? `Plot twist-nya? Ternyata ${topicClean} cuma gara-gara hal sepele! Kamu pernah mengalami hal begini?`
+              : `Masalahnya, awalnya kelihatan santai—eh situasi ${topicClean} tiba-tiba makin kacau!`;
+        onScreenText = compactOnScreenHook(
+          isFirst
+            ? `Kejadian Absurd ${shortTopic}`
+            : isLast
+              ? "Plot Twist Tak Terduga!"
+              : `${presetStageLabel ?? blueprint.label}`,
+          5,
+        );
       } else if (preset.id === "listicle") {
         const num = String(index).padStart(2, "0");
         narration = isFirst
@@ -692,12 +1015,111 @@ function buildDeterministicDemoResult(
         onScreenText = isFirst
           ? `BREAKING: ${topicClean}`
           : `${presetStageLabel ?? blueprint.label}`;
+      } else if (preset.id === "animasi_edukasi") {
+        narration = isFirst
+          ? `Pernah kepikiran nggak, apa yang sebenarnya terjadi di balik ${topicClean}?`
+          : isLast
+            ? `Sekarang polanya jelas: ${topicClean} bekerja lewat sebab-akibat sederhana. Menurutmu, topik sains apa lagi yang seru dibedah?`
+            : `Bayangkan begini—di tahap ${presetStageLabel ?? blueprint.label}, ${topicClean} bekerja persis seperti mesin yang punya pemicu utamanya.`;
+        onScreenText = compactOnScreenHook(
+          isFirst
+            ? `Kenapa ${shortTopic}?`
+            : isLast
+              ? "Kesimpulan & Diskusi"
+              : `${presetStageLabel ?? blueprint.label}`,
+          5,
+        );
+        if (!isFirst && !isLast) {
+          slidePoints = [
+            `Konsep: ${presetStageLabel ?? blueprint.label}`,
+            "Analogi harian yang konkret",
+            "Dampak langsung yang sering terlewat",
+          ];
+        }
+      } else if (preset.id === "bedah_kasus") {
+        narration = isFirst
+          ? `Di balik ${topicClean}, ada satu keputusan penting yang sering luput dari perhatian.`
+          : isLast
+            ? `Pelajaran utamanya jelas: strategi kecil yang konsisten selalu menang. Kalau kamu di posisi mereka, langkah apa yang kamu ambil?`
+            : `Namun di balik itu, data ${presetStageLabel ?? blueprint.label} pada ${topicClean} menunjukkan akar masalah yang jauh lebih dalam.`;
+        onScreenText = compactOnScreenHook(
+          isFirst
+            ? `Bedah Kasus ${shortTopic}`
+            : isLast
+              ? "Pelajaran Strategis Utama"
+              : `${presetStageLabel ?? blueprint.label}`,
+          5,
+        );
+        if (!isFirst && !isLast) {
+          slidePoints = [
+            "Fakta & konteks pemicu",
+            "Titik balik keputusan kunci",
+            "Pelajaran praktis untuk diterapkan",
+          ];
+        }
+      } else if (preset.id === "sejarah_biografi") {
+        narration = isFirst
+          ? `Satu momen tak terduga dalam ${topicClean} mengubah arah sejarah selamanya...`
+          : isLast
+            ? `Warisan dari ${topicClean} masih terasa sampai hari ini. Tokoh atau peristiwa sejarah mana lagi yang ingin kamu dengar?`
+            : `Kembali ke fase ${presetStageLabel ?? blueprint.label}, tantangan besar justru menempa arah perjalanan ${topicClean}.`;
+        onScreenText = compactOnScreenHook(
+          isFirst
+            ? `Sejarah ${shortTopic}`
+            : isLast
+              ? "Warisan Sepanjang Masa"
+              : `${presetStageLabel ?? blueprint.label}`,
+          5,
+        );
+      } else if (preset.id === "fakta_sains") {
+        narration = isFirst
+          ? `Terdengar mustahil, tapi ada fakta sains unik di balik ${topicClean}!`
+          : isLast
+            ? `Keren banget kan mekanismenya? Tulis di komentar fakta sains lain yang bikin kamu penasaran!`
+            : `Namun itu baru awalnya—secara ilmiah di bagian ${presetStageLabel ?? blueprint.label}, ${topicClean} memicu reaksi menakjubkan.`;
+        onScreenText = compactOnScreenHook(
+          isFirst
+            ? `Fakta Unik ${shortTopic}`
+            : isLast
+              ? "Fakta yang Bikin Mikir!"
+              : `${presetStageLabel ?? blueprint.label}`,
+          5,
+        );
+        if (!isFirst && !isLast) {
+          slidePoints = [
+            "Mekanisme ilmiah ringkas",
+            "Analogi visual cepat paham",
+            "Bukti di kehidupan sehari-hari",
+          ];
+        }
+      } else if (preset.id === "motivasi_filosofi") {
+        narration = isFirst
+          ? `Bukan kamu yang kurang mampu soal ${topicClean}... mungkin cuma caramu memulainya yang terlalu rumit.`
+          : isLast
+            ? `Mulai dari satu langkah kecil hari ini, bukan menunggu sempurna. Kebiasaan kecil apa yang mau kamu kunci hari ini?`
+            : `Berhenti sejenak... di titik ${presetStageLabel ?? blueprint.label}, kejernihan muncul saat kamu menyederhanakan ${topicClean}.`;
+        onScreenText = compactOnScreenHook(
+          isFirst
+            ? `Ubah Pola ${shortTopic}`
+            : isLast
+              ? "Mulai Satu Langkah Hari Ini"
+              : `${presetStageLabel ?? blueprint.label}`,
+          5,
+        );
       } else if (preset.id === "iklan_ugc") {
         narration = isFirst
           ? `Jujur, dulu aku juga sering kesel banget gara-gara masalah ${topicClean}...`
           : isLast
             ? `Beneran ngebantu banget! Cobain sekarang solusi ${topicClean} ini sebelum kelewatan!`
             : `${presetStageLabel ?? blueprint.label}: Sejak nemu cara praktis ${topicClean}, kerjaan jadi jauh lebih cepat dan ringan!`;
+        onScreenText = compactOnScreenHook(
+          isFirst
+            ? `Solusi Praktis ${shortTopic}`
+            : isLast
+              ? "Cobain Sekarang Sebelum Telat!"
+              : `${presetStageLabel ?? blueprint.label}`,
+          5,
+        );
       } else if (!isFirst && !isLast && presetStageLabel) {
         narration = `${presetStageLabel}: ${baseNarration}`;
         if (preset.preferredLayout === "infographic_slide") {
@@ -710,27 +1132,48 @@ function buildDeterministicDemoResult(
       }
     }
 
+    const resolvedPresetLayout = preset
+      ? isFirst
+        ? "fullscreen"
+        : isLast
+          ? preset.preferredLayout === "fullscreen"
+            ? "notes_callout"
+            : "fullscreen"
+          : preset.preferredLayout === "fullscreen" && index % 2 === 1
+            ? "notes_callout"
+            : preset.preferredLayout
+      : undefined;
+
     return {
       sceneNumber: index + 1,
       label: presetStageLabel && !isFirst && !isLast ? presetStageLabel : blueprint.label,
       durationSeconds: blueprint.durationSeconds,
       narration,
-      onScreenText,
-      visualCue: preset
-        ? `${topicClean} — ${presetStageLabel ?? blueprint.label} (${preset.visualSignature})`
-        : brief.format === "text"
-          ? `${topicClean} — ${blueprint.visualCue} (fokus tipografi teks layar)`
-          : `${topicClean} — ${blueprint.visualCue} (sinkron ritme narasi suara)`,
+      onScreenText: compactOnScreenHook(onScreenText, 6),
+      visualCue: buildConcreteVisualCue({
+        narration,
+        label: presetStageLabel && !isFirst && !isLast ? presetStageLabel : blueprint.label,
+        topic: topicClean,
+        contentPresetId: preset?.id,
+        sceneIndex: index,
+        totalScenes: blueprints.length,
+      }),
       ...(preset
         ? {
             voiceEmotion: presetEmotion,
             voiceDirection: `${preset.shortLabel}: ${preset.languageStyle}`,
-            layoutType: isFirst ? "fullscreen" : preset.preferredLayout,
+            layoutType: resolvedPresetLayout,
             sfxTrigger: isFirst
               ? preset.id === "berita_tech"
                 ? "news_sting"
-                : "whoosh"
-              : preset.defaultSfx,
+                : preset.id === "horor_misteri" || preset.id === "motivasi_filosofi"
+                  ? "sub_drop"
+                  : "whoosh"
+              : isLast
+                ? preset.id === "komedi_storytime"
+                  ? "tape_stop"
+                  : "sparkle_chime"
+                : preset.defaultSfx,
             ...(slidePoints ? { slidePoints } : {}),
             media: {
               kind: "gradient" as const,
@@ -834,24 +1277,41 @@ export async function runScriptwriterWorker(
     const modelUsed = aiResult.modelUsed;
     const preset = getContentPresetById(brief.contentPresetId);
     const enrichedAiScenes: ScriptScene[] = preset
-      ? aiResult.scenes.map((scene, index) => ({
-          ...scene,
-          voiceEmotion:
-            scene.voiceEmotion ??
-            preset.voiceEmotions[index % preset.voiceEmotions.length],
-          voiceDirection:
-            scene.voiceDirection ?? `${preset.shortLabel}: ${preset.languageStyle}`,
-          layoutType:
-            scene.layoutType ??
-            (index === 0 ? "fullscreen" : preset.preferredLayout),
-          sfxTrigger:
-            scene.sfxTrigger ?? (index === 0 ? "whoosh" : preset.defaultSfx),
-          media: scene.media ?? {
-            kind: "gradient",
-            source: "gradient",
-            gradientPresetId: preset.gradientPresetId,
-          },
-        }))
+      ? aiResult.scenes.map((scene, index, arr) => {
+          const isFirst = index === 0;
+          const isLast = index === arr.length - 1;
+          const fallbackLayout = isFirst
+            ? "fullscreen"
+            : isLast
+              ? preset.preferredLayout === "fullscreen"
+                ? "notes_callout"
+                : "fullscreen"
+              : preset.preferredLayout === "fullscreen" && index % 2 === 1
+                ? "notes_callout"
+                : preset.preferredLayout;
+          const fallbackSfx = isFirst
+            ? preset.id === "berita_tech"
+              ? "news_sting"
+              : "sub_drop"
+            : isLast
+              ? "sparkle_chime"
+              : preset.defaultSfx;
+          return {
+            ...scene,
+            voiceEmotion:
+              scene.voiceEmotion ??
+              preset.voiceEmotions[index % preset.voiceEmotions.length],
+            voiceDirection:
+              scene.voiceDirection ?? `${preset.shortLabel}: ${preset.languageStyle}`,
+            layoutType: scene.layoutType ?? fallbackLayout,
+            sfxTrigger: scene.sfxTrigger ?? fallbackSfx,
+            media: scene.media ?? {
+              kind: "gradient",
+              source: "gradient",
+              gradientPresetId: preset.gradientPresetId,
+            },
+          };
+        })
       : [...aiResult.scenes];
 
     const artifact: ScriptDraftArtifact = {

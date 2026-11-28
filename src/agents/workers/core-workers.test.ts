@@ -652,6 +652,47 @@ test("Animator AI: analisis deterministik DEMO, Mode AI via Gemini, fallback ins
   );
 });
 
+test("Scriptwriter menghasilkan visualCue 2-3 kata benda/aksi visual konkret Bahasa Inggris tanpa kata abstrak", async () => {
+  const log = new TaskEventLog();
+  const store = new TaskStore(log);
+  const brief: WorkerBriefInput = {
+    topic: "Cara Menabung Uang Koin Untuk Anak Kos",
+    durationSeconds: 45,
+    tone: "santai",
+    format: "voice",
+  };
+  const task = store.createTask({
+    projectId: "proj-visual-cue",
+    role: "scriptwriter",
+    title: "Draft Visual Cue Konkret",
+  });
+  const res = await runScriptwriterWorker({
+    task,
+    brief,
+    isApproved: false,
+  });
+  const scenes = res.artifact?.scenes ?? [];
+  assert(scenes.length === 5, "Harus menghasilkan 5 scene");
+  const abstractWords = ["foundation", "success", "strategy", "pillar", "concept", "workflow"];
+  for (const scene of scenes) {
+    const words = scene.visualCue.trim().split(/\s+/);
+    assert(
+      words.length >= 2 && words.length <= 3,
+      `visualCue harus terdiri dari 2-3 kata Inggris konkret, aktual: "${scene.visualCue}"`,
+    );
+    assert(
+      /^[a-z\s]+$/.test(scene.visualCue),
+      `visualCue harus huruf kecil Bahasa Inggris konkret, aktual: "${scene.visualCue}"`,
+    );
+    for (const banned of abstractWords) {
+      assert(
+        !words.includes(banned),
+        `visualCue tidak boleh mengandung kata abstrak "${banned}", aktual: "${scene.visualCue}"`,
+      );
+    }
+  }
+});
+
 async function runAll(): Promise<void> {
   for (const item of tests) {
     try {

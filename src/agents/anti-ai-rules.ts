@@ -160,8 +160,58 @@ export const BANNED_AI_CLICHES: readonly AntiAiClicheRule[] = [
   },
   {
     phrase: "jangan lupa untuk like comment dan subscribe",
-    pattern: /\bjangan lupa untuk like[,]?\s*comment[,]?\s*dan subscribe\b/gi,
-    replacement: "Simpan & ikuti untuk bahasan berikutnya",
+    pattern: /\bjangan lupa(?: untuk)? like[,]?\s*(?:comment|komen)?[,]?\s*dan subscribe\b[!,.]?/gi,
+    replacement: "Menurut kamu gimana? Tulis di komentar!",
+  },
+  {
+    phrase: "halo guys kembali lagi",
+    pattern: /\bhalo\s+(?:guys|teman-teman|sobat)[!,.]?\s*(?:kembali lagi(?: bersama| di)?)?\b/gi,
+    replacement: "Perhatikan ini baik-baik:",
+  },
+  {
+    phrase: "selanjutnya kita akan membahas",
+    pattern: /\bselanjutnya[,]?\s+kita akan membahas\b/gi,
+    replacement: "Namun, itu baru awalnya — lihat",
+  },
+  {
+    phrase: "nomor dua adalah",
+    pattern: /\bnomor (?:dua|tiga|empat) adalah\b/gi,
+    replacement: "Masalahnya, bagian ini sering bikin gagal:",
+  },
+  {
+    phrase: "di dunia yang serba cepat",
+    pattern: /\bdi dunia yang serba cepat(?: ini| saat ini)?\b,?/gi,
+    replacement: "Sekarang,",
+  },
+  {
+    phrase: "tidak bisa dipungkiri",
+    pattern: /\btidak bisa dipungkiri(?: bahwa)?\b/gi,
+    replacement: "Faktanya,",
+  },
+  {
+    phrase: "hal ini dikarenakan",
+    pattern: /\bhal ini dikarenakan\b/gi,
+    replacement: "Alasannya sederhana:",
+  },
+  {
+    phrase: "mari kita bahas lebih lanjut",
+    pattern: /\bmari kita bahas(?: lebih lanjut| bersama| satu per satu)?\b[!,.]?/gi,
+    replacement: "Lihat langsung polanya:",
+  },
+  {
+    phrase: "sebagai penutup",
+    pattern: /\bsebagai penutup[,]?\b/gi,
+    replacement: "Intinya,",
+  },
+  {
+    phrase: "itulah beberapa",
+    pattern: /\bitulah beberapa\b/gi,
+    replacement: "Itu dia",
+  },
+  {
+    phrase: "poin berikutnya adalah",
+    pattern: /\b(?:poin|langkah)\s+berikutnya\s+adalah\b/gi,
+    replacement: "Yang bikin beda justru ini:",
   },
 ] as const;
 
@@ -213,16 +263,48 @@ export function sanitizeAntiAiText(text: string): {
 
 const SPOKEN_PHONETIC_REPLACEMENTS: ReadonlyArray<readonly [RegExp, string]> = [
   [/\bAI\b/g, "A I"],
+  [/\bAPI\b/g, "A P I"],
   [/\bCTA\b/g, "ajakan aksi"],
   [/\bUI\/UX\b/gi, "U I dan U X"],
+  [/\bUI\b/g, "U I"],
+  [/\bUX\b/g, "U X"],
   [/\bSEO\b/g, "S E O"],
   [/\bVPN\b/g, "V P N"],
+  [/\bLLM\b/g, "L L M"],
+  [/\bCTR\b/g, "C T R"],
+  [/\bROI\b/g, "R O I"],
+  [/\bKPI\b/g, "K P I"],
+  [/\bUGC\b/g, "U G C"],
+  [/\bUMKM\b/g, "U M K M"],
+  [/\bFYP\b/g, "F Y P"],
+  [/\bPOV\b/g, "P O V"],
   [/\bWi-?Fi\b/gi, "Waifai"],
   [/\bYouTube\b/gi, "Yutub"],
   [/\bTikTok\b/gi, "Tik-Tok"],
+  [/\bChatGPT\b/gi, "Cet G P T"],
+  [/\bB-?Roll\b/gi, "bi-rol"],
+  [/\bShorts\b/g, "Syorts"],
+  [/\bReels\b/g, "Rils"],
+  [/\bWhatsApp\b/gi, "Watsap"],
   [/\bworkflow\b/gi, "alur kerja"],
   [/\bfeedback\b/gi, "masukan"],
+  [/\b(\d+)\s*[xX]\b/g, "$1 kali"],
 ];
+
+export function compactSafeZoneOnScreenText(
+  text: string,
+  maxWords = 6,
+): string {
+  const words = text
+    .replace(/\s+/g, " ")
+    .trim()
+    .split(" ")
+    .filter(Boolean);
+  if (words.length <= maxWords) {
+    return words.join(" ");
+  }
+  return words.slice(0, maxWords).join(" ");
+}
 
 /**
  * Mengubah teks narasi tertulis menjadi versi lisan yang lebih natural untuk TTS
@@ -383,27 +465,72 @@ export function polishScenesAntiAi(scenes: readonly ScriptScene[]): {
   scenes: ScriptScene[];
   totalClichesFixed: number;
   affectedSceneNumbers: number[];
+  safeZoneFixedCount: number;
+  layoutDiversified: boolean;
 } {
   let totalClichesFixed = 0;
-  const affectedSceneNumbers: number[] = [];
+  let safeZoneFixedCount = 0;
+  const affectedSet = new Set<number>();
 
-  const polished = scenes.map((scene) => {
+  const polished: ScriptScene[] = scenes.map((scene) => {
     const nar = sanitizeAntiAiText(scene.narration);
     const ost = sanitizeAntiAiText(scene.onScreenText);
     const count = nar.removedCliches.length + ost.removedCliches.length;
-    if (count > 0) {
+    let nextOnScreen = ost.sanitized || scene.onScreenText;
+
+    const wordCount = nextOnScreen.trim().split(/\s+/).filter(Boolean).length;
+    let safeZoneChanged = false;
+    if (wordCount > 7) {
+      nextOnScreen = compactSafeZoneOnScreenText(nextOnScreen, 6);
+      safeZoneFixedCount += 1;
+      safeZoneChanged = true;
+    }
+
+    if (count > 0 || safeZoneChanged) {
       totalClichesFixed += count;
-      affectedSceneNumbers.push(scene.sceneNumber);
+      affectedSet.add(scene.sceneNumber);
       return {
         ...scene,
         narration: nar.sanitized || scene.narration,
-        onScreenText: ost.sanitized || scene.onScreenText,
+        onScreenText: nextOnScreen,
       };
     }
     return scene;
   });
 
-  return { scenes: polished, totalClichesFixed, affectedSceneNumbers };
+  // Pastikan variasi layout minimal 2 jenis untuk video >= 3 scene agar lolos QC Dinamika Anti-Statis
+  let layoutDiversified = false;
+  if (polished.length >= 3) {
+    const resolvedLayouts = polished.map((s, idx) =>
+      resolveSceneLayoutType(s, idx, polished.length),
+    );
+    if (new Set(resolvedLayouts).size < 2) {
+      const midIdx = Math.floor(polished.length / 2);
+      const midScene = polished[midIdx];
+      const nextLayout: SceneLayoutType =
+        resolvedLayouts[midIdx] === "infographic_slide"
+          ? "notes_callout"
+          : "infographic_slide";
+      polished[midIdx] = {
+        ...midScene,
+        layoutType: nextLayout,
+        ...(nextLayout === "infographic_slide" &&
+        (!midScene.slidePoints || midScene.slidePoints.length === 0)
+          ? { slidePoints: extractInfographicPoints(midScene) }
+          : {}),
+      };
+      affectedSet.add(midScene.sceneNumber);
+      layoutDiversified = true;
+    }
+  }
+
+  return {
+    scenes: polished,
+    totalClichesFixed,
+    affectedSceneNumbers: Array.from(affectedSet).sort((a, b) => a - b),
+    safeZoneFixedCount,
+    layoutDiversified,
+  };
 }
 
 export interface HumanFeelReport {
@@ -464,7 +591,7 @@ export function calculateHumanFeelScore(input: {
 
   if (cinematic.foleySfxEnabled) {
     score += 5;
-    strengths.push("6 Foley SFX transisi aktif");
+    strengths.push("9 Foley SFX transisi aktif");
   } else {
     suggestions.push("Aktifkan Foley SFX agar setiap potongan terasa hidup.");
   }
@@ -538,5 +665,196 @@ export function calculateHumanFeelScore(input: {
     clichesFound: Array.from(clichesFoundSet),
     strengths,
     suggestions,
+  };
+}
+
+export type ViralQcCheckId =
+  | "triple_hook"
+  | "bridging_coherence"
+  | "audio_sync"
+  | "voice_consistency"
+  | "audio_balance"
+  | "safe_zone_readability"
+  | "visual_dynamics"
+  | "payoff_cta";
+
+export interface ViralQcCheckItem {
+  id: ViralQcCheckId;
+  label: string;
+  passed: boolean;
+  detail: string;
+}
+
+export interface ViralProductionChecklistReport {
+  passedCount: number;
+  totalCount: number;
+  allPassed: boolean;
+  checks: readonly ViralQcCheckItem[];
+}
+
+function countWordsSimple(text: string): number {
+  const clean = text.trim();
+  if (!clean) return 0;
+  return clean.split(/\s+/).filter(Boolean).length;
+}
+
+/**
+ * Mengevaluasi 8 poin Checklist Quality Control (QC) Standar Produksi Konten Viral
+ * secara deterministik sebelum pengguna mengekspor `.webm`.
+ */
+export function evaluateViralProductionChecklist(input: {
+  scenes: readonly ScriptScene[];
+  mediaConfig: WorkspaceMediaConfig;
+  readyAudioCount: number;
+  hasMixedVoiceFallback?: boolean;
+  staleCharacterAudioCount?: number;
+}): ViralProductionChecklistReport {
+  const {
+    scenes,
+    mediaConfig,
+    readyAudioCount,
+    hasMixedVoiceFallback = false,
+    staleCharacterAudioCount = 0,
+  } = input;
+  const cinematic = normalizeCinematicConfig(mediaConfig.cinematic);
+  const firstScene = scenes[0];
+  const lastScene = scenes[scenes.length - 1];
+
+  // 1. Hook 3 Detik (bebas basa-basi pembuka & Text Hook ringkas 2–7 kata)
+  const firstNarCliches = firstScene ? detectAiCliches(firstScene.narration) : [];
+  const firstTextWords = firstScene ? countWordsSimple(firstScene.onScreenText) : 0;
+  const hookOk =
+    Boolean(firstScene) &&
+    firstNarCliches.length === 0 &&
+    firstTextWords >= 2 &&
+    firstTextWords <= 7 &&
+    cinematic.showHookBanner;
+
+  // 2. Alur & Koherensi Bridging (tidak memakai kata transisi datar & bebas klise)
+  const flatTransitionRegex = /^\s*(selanjutnya|berikutnya|nomor\s+\d+|poin\s+berikutnya)\b/i;
+  const flatSceneCount = scenes
+    .slice(1)
+    .filter((s) => flatTransitionRegex.test(s.narration)).length;
+  const totalCliches = scenes.reduce(
+    (sum, s) => sum + detectAiCliches(s.narration).length,
+    0,
+  );
+  const bridgingOk = scenes.length >= 2 && flatSceneCount === 0 && totalCliches === 0;
+
+  // 3. Sinkronisasi Durasi Audio (voiceover siap & tidak terpotong)
+  const audioSyncOk =
+    scenes.length > 0 &&
+    (readyAudioCount >= scenes.length || mediaConfig.voiceEngine === "web_speech");
+
+  // 4. Konsistensi Suara (1 mesin & 1 karakter seragam seluruh scene)
+  const voiceConsistencyOk =
+    !hasMixedVoiceFallback && staleCharacterAudioCount === 0;
+
+  // 5. Keseimbangan Audio 3 Lapis (VO Mic EQ + BGM Ducking + Foley SFX)
+  const audioBalanceOk =
+    cinematic.studioVoiceEq &&
+    cinematic.foleySfxEnabled &&
+    (cinematic.bgmPreset === "none" || cinematic.bgmAutoDucking);
+
+  // 6. Keterbacaan Teks & Safe Zone (onScreenText padat <= 7 kata + subtitle aktif)
+  const longTextScenes = scenes.filter(
+    (s) => countWordsSimple(s.onScreenText) > 7,
+  ).length;
+  const safeZoneOk = longTextScenes === 0 && mediaConfig.showSubtitles;
+
+  // 7. Dinamika Visual Anti-Statis (Handheld/Parallax + Ilustrasi atau B-Roll + variasi layout)
+  const distinctLayouts = new Set(
+    scenes.map((s, idx) =>
+      resolveSceneLayoutType(s, idx, scenes.length, mediaConfig.aspectRatio),
+    ),
+  );
+  const visualDynamicsOk =
+    cinematic.handheldStrength >= 0.2 &&
+    (cinematic.illustrationsEnabled ||
+      scenes.some((s) => Boolean(s.media && s.media.source !== "gradient"))) &&
+    (distinctLayouts.size >= 2 || scenes.length <= 2);
+
+  // 8. Payoff & CTA Alami (scene penutup jelas, bukan "jangan lupa like dan subscribe" generik)
+  const genericCtaRegex = /\bjangan lupa(?: untuk)? like\b/i;
+  const payoffOk =
+    Boolean(lastScene) &&
+    lastScene.narration.trim().length >= 16 &&
+    !genericCtaRegex.test(lastScene.narration);
+
+  const checks: ViralQcCheckItem[] = [
+    {
+      id: "triple_hook",
+      label: "Hook 3 Detik",
+      passed: hookOk,
+      detail: hookOk
+        ? `Text Hook ringkas (${firstTextWords} kata), bebas basa-basi, & Hook Banner aktif.`
+        : `Pastikan Text Hook Scene 1 maksimal 6–7 kata (saat ini ${firstTextWords}), bebas basa-basi, dan Hook Banner aktif.`,
+    },
+    {
+      id: "bridging_coherence",
+      label: "Alur & Bridging",
+      passed: bridgingOk,
+      detail: bridgingOk
+        ? "Transisi antar-adegan natural tanpa klise AI atau kata datar."
+        : `Ditemukan ${flatSceneCount} transisi datar & ${totalCliches} frasa klise AI.`,
+    },
+    {
+      id: "audio_sync",
+      label: "Sinkronisasi Audio",
+      passed: audioSyncOk,
+      detail: audioSyncOk
+        ? readyAudioCount >= scenes.length
+          ? `${readyAudioCount}/${scenes.length} scene terkunci ke durasi asli audio.`
+          : "Mode Web Speech aktif (sinkron onBoundary)."
+        : `Baru ${readyAudioCount}/${scenes.length} scene memiliki audio — generate suara agar durasi terkunci penuh.`,
+    },
+    {
+      id: "voice_consistency",
+      label: "Konsistensi Suara",
+      passed: voiceConsistencyOk,
+      detail: voiceConsistencyOk
+        ? "1 mesin & 1 karakter suara seragam dari Scene 1 hingga akhir."
+        : "Ada campuran mesin/karakter suara — klik Samakan Semua Scene.",
+    },
+    {
+      id: "audio_balance",
+      label: "Keseimbangan 3 Lapis",
+      passed: audioBalanceOk,
+      detail: audioBalanceOk
+        ? "VO Mic EQ (0/-3dB), 9 Foley SFX (-10dB), & BGM Auto-Ducking (-20dB) aktif."
+        : "Aktifkan Studio Mic EQ, 9 Foley SFX, dan BGM Auto-Ducking.",
+    },
+    {
+      id: "safe_zone_readability",
+      label: "Teks & Safe Zone",
+      passed: safeZoneOk,
+      detail: safeZoneOk
+        ? "Teks layar ≤ 7 kata & Kinetic Subtitle 3–5 kata/baris berada di Safe Zone."
+        : `${longTextScenes} scene memiliki teks layar > 7 kata atau subtitle dimatikan.`,
+    },
+    {
+      id: "visual_dynamics",
+      label: "Dinamika Anti-Statis",
+      passed: visualDynamicsOk,
+      detail: visualDynamicsOk
+        ? "Parallax 2.5D, Handheld, Pattern Interrupt, & Ilustrasi/B-Roll aktif."
+        : "Aktifkan Handheld + Ilustrasi/B-Roll agar tidak ada layar statis.",
+    },
+    {
+      id: "payoff_cta",
+      label: "Payoff & CTA Alami",
+      passed: payoffOk,
+      detail: payoffOk
+        ? "Akhir video memberikan payoff jelas & ajakan interaksi alami."
+        : "Ganti CTA generik dengan pertanyaan pemicu komentar atau payoff kuat.",
+    },
+  ];
+
+  const passedCount = checks.filter((c) => c.passed).length;
+  return {
+    passedCount,
+    totalCount: checks.length,
+    allPassed: passedCount === checks.length,
+    checks,
   };
 }

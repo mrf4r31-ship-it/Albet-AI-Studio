@@ -227,14 +227,23 @@ const ID_TO_EN_VISUAL_MAP: Readonly<Record<string, string>> = {
   bangkrut: "empty office stress",
   jualan: "retail store",
   belanja: "shopping",
-  produk: "product showcase",
-  pemasaran: "marketing",
-  strategi: "business strategy",
-  produktivitas: "productive desk",
-  produktif: "productive workspace",
-  kebiasaan: "morning routine",
+  produk: "product box",
+  pemasaran: "marketing meeting",
+  strategi: "whiteboard planning",
+  produktivitas: "person typing desk",
+  produktif: "person typing desk",
+  kebiasaan: "morning coffee routine",
   pagi: "morning sunrise",
-  rutinitas: "daily routine",
+  rutinitas: "morning coffee routine",
+  menabung: "counting coins jar",
+  tabungan: "piggy bank coins",
+  celengan: "piggy bank coins",
+  dompet: "leather wallet cash",
+  koin: "stacking coins",
+  gaji: "counting money desk",
+  hemat: "piggy bank coins",
+  utang: "calculator bills desk",
+  cicilan: "calculator bills desk",
   // Teknologi, AI, berita, gadget
   teknologi: "technology",
   komputer: "computer",
@@ -357,14 +366,50 @@ const ID_TO_EN_VISUAL_MAP: Readonly<Record<string, string>> = {
   rapat: "meeting",
   checklist: "checklist",
   perbandingan: "workspace",
-  review: "product review",
+  review: "unboxing gadget",
   orang: "people portrait",
-  sukses: "success celebration",
+  sukses: "celebration trophy",
   waktu: "clock wristwatch",
   jam: "clock night",
+  kasur: "bedroom sleeping",
+  bantal: "cozy bedroom",
+  ngantuk: "tired person desk",
+  domisil: "apartment building",
+  pelajar: "student reading book",
+  mahasiswa: "university student laptop",
+  dokter: "doctor hospital",
+  obat: "medicine bottle",
+  jantung: "running athlete",
+  sehat: "fresh healthy food",
+  api: "burning fire sparks",
+  air: "pouring water glass",
+  es: "ice cubes glass",
+  listrik: "glowing lightbulb",
+  lampu: "lightbulb idea",
+  cermin: "person mirror",
+  jendela: "rainy window",
+  kereta: "moving train",
+  pesawat: "airplane clouds",
+  roket: "rocket launch space",
+  pabrik: "industrial factory",
+  uap: "steam engine train",
+  koran: "reading newspaper",
+  papan: "writing whiteboard",
+  spidol: "drawing whiteboard",
+  catatan: "writing notebook pen",
+  menulis: "hands writing notebook",
+  membaca: "person reading book",
+  mengetik: "hands typing laptop",
+  tiduran: "person lying bed",
+  scroll: "person scrolling smartphone",
+  notifikasi: "smartphone notification",
+  payung: "umbrella rain street",
+  jalan: "walking city street",
+  tangga: "climbing stairs",
 };
 
 const PRESET_FALLBACK_QUERIES: Readonly<Record<ContentPresetId, string>> = {
+  stickman_ai: "minimalist whiteboard sketch drawing illustration",
   dongeng_anak: "magical colorful forest fairytale sunrise",
   komedi_storytime: "funny expressive young adult apartment",
   animasi_edukasi: "abstract science geometry infographic",
@@ -385,16 +430,27 @@ const VALID_EN_VISUAL_TERMS = new Set<string>(
     .flatMap((phrase) => phrase.split(" "))
     .concat([
       "office", "workspace", "team", "business", "technology", "computer", "laptop",
-      "smartphone", "camera", "studio", "nature", "forest", "city", "night", "sunrise",
-      "sunset", "mountain", "ocean", "rain", "coffee", "food", "kitchen", "bedroom",
-      "dark", "fog", "shadow", "door", "hallway", "space", "galaxy", "stars", "sky",
-      "science", "microscope", "brain", "books", "library", "vintage", "history",
-      "architecture", "runner", "fitness", "money", "finance", "chart", "analytics",
-      "coding", "robot", "futuristic", "neon", "abstract", "minimal", "desk", "hands",
-      "writing", "notebook", "microphone", "headphones", "editing", "screen", "people",
-      "portrait", "happy", "thinking", "clock", "time", "rainbow", "magical", "animal",
-      "deer", "cat", "product", "shopping", "startup", "meeting", "cybersecurity",
-      "news", "broadcast", "gadget", "tablet", "travel", "road", "car", "light",
+      "smartphone", "phone", "camera", "studio", "nature", "forest", "city", "night", "sunrise",
+      "sunset", "mountain", "ocean", "rain", "rainy", "coffee", "food", "kitchen", "bedroom",
+      "dark", "fog", "foggy", "misty", "eerie", "shadow", "door", "wooden", "hallway", "corridor",
+      "space", "galaxy", "stars", "sky", "clouds", "science", "microscope", "brain", "books",
+      "book", "library", "vintage", "history", "ancient", "architecture", "runner", "fitness",
+      "money", "cash", "coins", "wallet", "piggy", "bank", "jar", "bills", "calculator",
+      "finance", "chart", "analytics", "coding", "robot", "futuristic", "neon", "abstract",
+      "minimal", "desk", "hands", "writing", "typing", "reading", "scrolling", "counting",
+      "pouring", "cooking", "eating", "drinking", "walking", "running", "climbing", "sleeping",
+      "holding", "pointing", "smiling", "laughing", "thinking", "notebook", "whiteboard",
+      "pen", "pencil", "paper", "lightbulb", "microphone", "headphones", "headset", "keyboard",
+      "monitor", "editing", "screen", "people", "person", "student", "worker", "doctor", "chef",
+      "portrait", "happy", "tired", "sleepy", "shocked", "clock", "stopwatch", "hourglass",
+      "calendar", "time", "rainbow", "magical", "animal", "deer", "cat", "dog", "bird",
+      "product", "shopping", "box", "unboxing", "startup", "meeting", "cybersecurity",
+      "news", "broadcast", "gadget", "tablet", "travel", "road", "street", "car", "train",
+      "airplane", "rocket", "factory", "engine", "steam", "light", "candle", "flashlight",
+      "key", "lock", "shield", "water", "glass", "cup", "mug", "fire", "sparks", "bottle",
+      "hospital", "bed", "pillow", "mirror", "window", "stairs", "umbrella", "newspaper",
+      "trophy", "celebration", "stickman", "sketch", "drawing", "doodle", "cartoon", "room",
+      "earth", "globe", "planet", "sunlight", "battery", "charger", "noodles", "bowl",
     ]),
 );
 
@@ -408,6 +464,20 @@ const STOPWORDS = new Set<string>([
   "tapi", "juga", "hanya", "lebih", "paling", "sangat", "harus", "wajib", "kamu",
   "kita", "mereka", "saya", "aku", "nya", "ada", "oleh", "sebagai", "seperti",
   "the", "with", "and", "for", "of", "in", "on", "to", "is", "are", "from", "by",
+  "a", "an", "at", "as", "into", "over", "under",
+  // Kata abstrak yang membuat Pixabay/Pexels mengembalikan pemandangan acak
+  "foundation", "fondasi", "success", "kesuksesan", "keberhasilan", "strategy",
+  "strategi", "pillar", "pilar", "context", "konteks", "system", "sistem",
+  "workflow", "problem", "masalah", "solution", "solusi", "result", "hasil",
+  "growth", "pertumbuhan", "innovation", "inovasi", "future", "concept", "konsep",
+  "process", "proses", "structure", "struktur", "consistency", "konsistensi",
+  "productivity", "produktivitas", "efficiency", "efisiensi", "management",
+  "execution", "eksekusi", "summary", "ringkasan", "conclusion", "kesimpulan",
+  "introduction", "theory", "teori", "principle", "prinsip", "method", "metode",
+  "benefit", "manfaat", "advantage", "quality", "kualitas", "mindset", "habit",
+  "kebiasaan", "discipline", "disiplin", "motivation", "motivasi", "potential",
+  "potensi", "opportunity", "peluang", "impact", "dampak", "value", "nilai",
+  "challenge", "tantangan", "obstacle", "hambatan", "purpose", "tujuan",
   // Kata dekorasi UI / motion / efek (BUKAN subjek B-Roll!)
   "warna", "cerah", "hangat", "ilustrasi", "karakter", "ekspresif", "tipografi",
   "bulat", "ramah", "dibaca", "animasi", "pop", "bounce", "wiggle", "slow", "zoom",
@@ -421,15 +491,22 @@ const STOPWORDS = new Set<string>([
   "mencolok", "terkurasi", "bergerak", "serif", "tajam", "elegan", "serius",
   "natural", "bersih", "terang", "gelap", "moody", "aksen", "sorotan", "daftar",
   "panduan", "cara", "tips", "rahasia", "fakta", "kisah", "cerita", "langkah",
-  "nomor", "contoh", "hasil", "akhir", "mulai", "sekarang", "penting", "kunci",
-  "pola", "sistem", "proses", "tahap", "solusi", "masalah", "hook", "penutup",
-  "pembuka", "flat", "vector", "modern", "kinetic", "infografis", "overlay",
-  "callout", "split", "screen", "ikon", "centang", "silang", "badge", "subtitle", "broll",
-  "hd", "close", "up", "closeup", "gambar", "foto", "visual", "gaya", "nuansa",
+  "nomor", "contoh", "akhir", "mulai", "sekarang", "penting", "kunci",
+  "pola", "tahap", "hook", "penutup", "pembuka", "flat", "vector", "modern",
+  "kinetic", "infografis", "overlay", "callout", "split", "screen", "ikon",
+  "centang", "silang", "badge", "subtitle", "broll", "hd", "close", "up",
+  "closeup", "gambar", "foto", "visual", "gaya", "nuansa",
 ]);
 
 function extractEnglishVisualKeywords(sourceText: string): string[] {
-  const cleaned = sourceText
+  // Jika ada bagian dalam kurung seperti "... (dark hallway wooden door)", prioritaskan frasa Inggris di dalamnya lebih dulu.
+  const parenMatches = [...sourceText.matchAll(/\(([^)]+)\)/g)].map((m) => m[1]);
+  const orderedSource =
+    parenMatches.length > 0
+      ? `${parenMatches.join(" ")} ${sourceText.replace(/\([^)]*\)/g, " ")}`
+      : sourceText;
+
+  const cleaned = orderedSource
     .toLowerCase()
     .replace(/[()]/g, " ")
     .replace(/[^a-z0-9\s-]/g, " ")
@@ -450,13 +527,13 @@ function extractEnglishVisualKeywords(sourceText: string): string[] {
     const translated = ID_TO_EN_VISUAL_MAP[word];
     if (translated) {
       for (const part of translated.split(" ")) {
-        if (!mapped.includes(part)) {
+        if (!STOPWORDS.has(part) && !mapped.includes(part)) {
           mapped.push(part);
         }
       }
       continue;
     }
-    // Hanya terima kata Inggris yang sudah dikenali — JANGAN kirim kata Indonesia mentah ke Pixabay/Pexels!
+    // Hanya terima kata Inggris konkret yang dikenali — JANGAN kirim kata Indonesia/abstrak ke Pixabay/Pexels!
     if (VALID_EN_VISUAL_TERMS.has(word) && !mapped.includes(word)) {
       mapped.push(word);
     }
@@ -475,25 +552,19 @@ export function buildPexelsSearchQuery(
   fallbackTopic?: string,
   options: BuildBrollQueryOptions = {},
 ): string {
-  // Prioritaskan subjek nyata dari topik utama + subjek dari visualCue + narasi scene
-  const fromTopic = fallbackTopic ? extractEnglishVisualKeywords(fallbackTopic) : [];
+  // Prioritaskan subjek konkret dari visualCue scene (2-3 kata benda/aksi), lalu narasi scene, baru topik sebagai pelengkap!
   const fromCue = extractEnglishVisualKeywords(visualCue);
   const fromNarration = options.narration
     ? extractEnglishVisualKeywords(options.narration)
     : [];
+  const fromTopic = fallbackTopic ? extractEnglishVisualKeywords(fallbackTopic) : [];
 
   const combined: string[] = [];
-  // Ambil maksimal 2 kata inti dari topik agar tema konsisten, lalu lengkapi dengan subjek unik tiap scene!
-  for (const word of fromTopic.slice(0, 2)) {
+  for (const word of [...fromCue, ...fromNarration, ...fromTopic]) {
     if (!combined.includes(word)) {
       combined.push(word);
     }
-  }
-  for (const word of [...fromCue, ...fromNarration, ...fromTopic.slice(2)]) {
-    if (!combined.includes(word)) {
-      combined.push(word);
-    }
-    if (combined.length >= 4) {
+    if (combined.length >= 3) {
       break;
     }
   }

@@ -13,6 +13,8 @@ import {
   ChevronRight,
   Clock3,
   Copy,
+  Download,
+  ExternalLink,
   FileAudio,
   Film,
   FolderOpen,
@@ -68,6 +70,28 @@ import {
   hasGeminiApiKey,
   subscribeGeminiApiKey,
 } from "../../agents/gemini-client.ts";
+import { getContentPresetById } from "../../agents/content-presets.ts";
+import {
+  AI_IMAGE_STYLE_PRESETS,
+  aiImageAssetToSceneVisual,
+  generateBatchSceneAiImages,
+  generateSceneAiImage,
+  getAiImageStylePreset,
+  resolveDefaultAiImageStyleForPreset,
+  toAiImageTaskError,
+  type AiImageStyleId,
+} from "../../agents/ai-image-client.ts";
+import {
+  DEFAULT_GOOGLE_FLOW_STYLE,
+  GOOGLE_FLOW_STICKMAN_STYLES,
+  GOOGLE_FLOW_STUDIO_URL,
+  buildGoogleFlowCharacterAnchor,
+  buildGoogleFlowPromptPackMarkdown,
+  buildGoogleFlowSceneMedia,
+  buildGoogleFlowScenePrompt,
+  mapGoogleFlowFilesToScenes,
+  type GoogleFlowStickmanStyleId,
+} from "../../agents/google-flow-bridge.ts";
 import {
   DEFAULT_GEMINI_TTS_VOICE,
   GEMINI_TTS_BATCH_DELAY_MS,
@@ -281,6 +305,21 @@ function describeSceneMediaBadge(media?: SceneVisualMedia): {
     return {
       label: media.kind === "video" ? "Pexels Video" : "Pexels Foto",
       className: "border-cyan-400/30 bg-cyan-500/15 text-cyan-200",
+    };
+  }
+  if (media.source === "google_flow") {
+    return {
+      label: media.kind === "video" ? "Google Flow Video" : "Google Flow",
+      className: "border-sky-400/40 bg-sky-500/20 text-sky-100",
+    };
+  }
+  if (media.source === "ai_generated") {
+    const styleLabel = media.aiStyle
+      ? getAiImageStylePreset(media.aiStyle).shortLabel
+      : null;
+    return {
+      label: styleLabel ? `Ilustrasi AI · ${styleLabel}` : "Ilustrasi AI",
+      className: "border-fuchsia-400/35 bg-fuchsia-500/15 text-fuchsia-200",
     };
   }
   return {
@@ -534,6 +573,229 @@ function StoryboardEditorWorkspace({
         ? "Pexels"
         : "Pixabay / Pexels";
 
+  const activeContentPreset = getContentPresetById(script.contentPresetId);
+  const [flowStyle, setFlowStyle] = useState<GoogleFlowStickmanStyleId>(
+    DEFAULT_GOOGLE_FLOW_STYLE,
+  );
+  const [flowCopyFeedback, setFlowCopyFeedback] = useState<string | null>(null);
+  const flowSingleInputRef = useRef<HTMLInputElement | null>(null);
+  const flowBatchInputRef = useRef<HTMLInputElement | null>(null);
+
+  const copyFlowText = async (text: string, successLabel: string) => {
+    try {
+      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        setFlowCopyFeedback(successLabel);
+        setTimeout(() => setFlowCopyFeedback(null), 2600);
+        return;
+      }
+      setFlowCopyFeedback("Clipboard tidak tersedia di browser ini.");
+    } catch {
+      setFlowCopyFeedback("Gagal menyalin otomatis — pilih teks lalu tekan Ctrl+C.");
+    }
+  };
+
+  const handleDownloadFlowPromptPack = () => {
+    const markdown = buildGoogleFlowPromptPackMarkdown({
+      topic: record.topic,
+      scenes: draftScenes,
+      styleId: flowStyle,
+      aspectRatio: mediaConfig.aspectRatio,
+    });
+    const blob = new Blob([markdown], { type: "text/markdown;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    triggerUrlDownload(
+      url,
+      `google-flow-stickman-${buildExportSlug(record.topic, record.projectId)}.md`,
+    );
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+    setFlowCopyFeedback("Paket prompt Google Flow (.md) diunduh!");
+    setTimeout(() => setFlowCopyFeedback(null), 2600);
+  };
+
+  const handleImportFlowSingleFile = (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) {
+      return;
+    }
+    const isVideo =
+      file.type.startsWith("video/") || /\.(mp4|webm|mov)$/i.test(file.name);
+    const isImage =
+      file.type.startsWith("image/") ||
+      /\.(png|jpe?g|webp|gif)$/i.test(file.name);
+    if (!isVideo && !isImage) {
+      setBrollError("File Google Flow harus berupa gambar (PNG/JPG/WebP) atau video (MP4/WebM).");
+      return;
+    }
+    const objectUrl = URL.createObjectURL(file);
+    uploadedBlobUrlsRef.current.add(objectUrl);
+    const visual = buildGoogleFlowSceneMedia({
+      objectUrl,
+      kind: isVideo ? "video" : "image",
+      fileName: file.name,
+      aspectRatio: mediaConfig.aspectRatio,
+      styleId: flowStyle,
+    });
+    const targetIdx = Math.min(activeSceneIndex, Math.max(0, draftScenes.length - 1));
+    setDraftScenes((prev) =>
+      prev.map((scene, idx) =>
+        idx === targetIdx ? { ...scene, media: visual } : scene,
+      ),
+    );
+    setIsDirty(true);
+    setBrollError(null);
+    setSaveMessage(
+      `Aset Google Flow "${file.name}" terpasang di Scene #${targetIdx + 1}. Klik "Simpan ke TaskStore" untuk mengunci.`,
+    );
+  };
+
+  const handleImportFlowBatchFiles = (event: ChangeEvent<HTMLInputElement>) => {
+    const fileList = event.target.files;
+    if (!fileList || fileList.length === 0) {
+      return;
+    }
+    const files = Array.from(fileList);
+    event.target.value = "";
+    const assignments = mapGoogleFlowFilesToScenes(files, draftScenes.length);
+    if (assignments.length === 0) {
+      setBrollError(
+        "Tidak ada file gambar (PNG/JPG/WebP) atau video (MP4/WebM) yang valid untuk diimpor dari Google Flow.",
+      );
+      return;
+    }
+
+    const byIndex = new Map<number, ReturnType<typeof buildGoogleFlowSceneMedia>>();
+    for (const item of assignments) {
+      const objectUrl = URL.createObjectURL(item.file);
+      uploadedBlobUrlsRef.current.add(objectUrl);
+      byIndex.set(
+        item.sceneIndex,
+        buildGoogleFlowSceneMedia({
+          objectUrl,
+          kind: item.kind,
+          fileName: item.file.name,
+          aspectRatio: mediaConfig.aspectRatio,
+          styleId: flowStyle,
+        }),
+      );
+    }
+
+    setDraftScenes((prev) =>
+      prev.map((scene, idx) => {
+        const nextMedia = byIndex.get(idx);
+        return nextMedia ? { ...scene, media: nextMedia } : scene;
+      }),
+    );
+    setIsDirty(true);
+    setBrollError(null);
+    const mappedNums = assignments.map((a) => `#${a.sceneNumber}`).join(", ");
+    setSaveMessage(
+      `Berhasil mengimpor ${assignments.length} aset Google Flow ke Scene ${mappedNums}! Klik "Simpan ke TaskStore" lalu cek Video Preview.`,
+    );
+  };
+
+  const [aiImageStyle, setAiImageStyle] = useState<AiImageStyleId>(() =>
+    resolveDefaultAiImageStyleForPreset(activeContentPreset?.id),
+  );
+  const [aiImageLoadingScene, setAiImageLoadingScene] = useState<number | null>(
+    null,
+  );
+  const [batchAiImageStatus, setBatchAiImageStatus] = useState<string | null>(
+    null,
+  );
+
+  const handleGenerateAiIllustrationForScene = async (
+    sceneIndex: number,
+    forceRegenerate = false,
+  ) => {
+    const targetScene = draftScenes[sceneIndex];
+    if (!targetScene) {
+      return;
+    }
+    setAiImageLoadingScene(targetScene.sceneNumber);
+    setBrollError(null);
+    setBrollFeedback(null);
+    setSaveMessage(null);
+    try {
+      const result = await generateSceneAiImage(targetScene, {
+        projectId: record.projectId,
+        topic: record.topic,
+        styleId: aiImageStyle,
+        aspectRatio: mediaConfig.aspectRatio,
+        forceRegenerate,
+      });
+      updateSceneAt(sceneIndex, { media: result.visual }, true);
+      const styleLabel = getAiImageStylePreset(result.asset.styleId).shortLabel;
+      const providerLabel =
+        result.asset.provider === "gemini" ? "Gemini Image" : "Pollinations.ai";
+      setBrollFeedback(
+        result.cached
+          ? `Ilustrasi AI (${styleLabel}) Scene #${targetScene.sceneNumber} dimuat dari cache sesi.`
+          : `Ilustrasi AI (${styleLabel} · ${providerLabel}) Scene #${targetScene.sceneNumber} berhasil dibuat (${result.asset.width}x${result.asset.height}).`,
+      );
+    } catch (error) {
+      const taskErr = toAiImageTaskError(error);
+      setBrollError(taskErr.message);
+    } finally {
+      setAiImageLoadingScene(null);
+    }
+  };
+
+  const handleGenerateAllAiIllustrations = async (forceRegenerate = false) => {
+    setBatchAiImageStatus("Menyiapkan pembuatan ilustrasi AI gratis (Pollinations.ai)...");
+    setBrollError(null);
+    setBrollFeedback(null);
+    setSaveMessage(null);
+    try {
+      const styleLabel = getAiImageStylePreset(aiImageStyle).shortLabel;
+      const batchRes = await generateBatchSceneAiImages(draftScenes, {
+        projectId: record.projectId,
+        topic: record.topic,
+        styleId: aiImageStyle,
+        aspectRatio: mediaConfig.aspectRatio,
+        forceRegenerate,
+        onProgress: (ev) => {
+          setBatchAiImageStatus(
+            ev.stage === "throttle_wait"
+              ? `Menunggu jeda aman sebelum Scene ${ev.sceneIndex + 1}/${ev.totalScenes}...`
+              : `Membuat ilustrasi AI (${styleLabel}) Scene ${ev.sceneIndex + 1}/${ev.totalScenes}...`,
+          );
+        },
+      });
+      const updated = draftScenes.map((scene) => {
+        const asset = batchRes.assetsByScene[scene.sceneNumber];
+        return asset ? { ...scene, media: aiImageAssetToSceneVisual(asset) } : scene;
+      });
+      setDraftScenes(updated);
+      if (batchRes.generatedCount + batchRes.cachedCount > 0) {
+        try {
+          orchestrator.updateProjectScriptScenes(record.projectId, updated, {
+            selectedHookId,
+            mediaConfig,
+          });
+          setIsDirty(false);
+        } catch {
+          setIsDirty(true);
+        }
+      }
+      if (batchRes.failedCount > 0) {
+        const firstErr = batchRes.failedScenes[0]?.error.message ?? "";
+        setBrollError(
+          `Sebagian ilustrasi AI gagal (${batchRes.failedCount}/${batchRes.totalScenes}): ${firstErr}`,
+        );
+      } else {
+        setBrollFeedback(
+          `Ilustrasi AI (${styleLabel}) siap untuk ${batchRes.generatedCount + batchRes.cachedCount}/${batchRes.totalScenes} scene (${batchRes.generatedCount} baru, ${batchRes.cachedCount} cache).`,
+        );
+      }
+    } catch (error) {
+      setBrollError(toAiImageTaskError(error).message);
+    } finally {
+      setBatchAiImageStatus(null);
+    }
+  };
+
   const geminiAudioSnapshot = useSyncExternalStore(
     (listener) => geminiTtsAudioCacheStore.subscribe(listener),
     () => geminiTtsAudioCacheStore.getSnapshot(),
@@ -645,17 +907,31 @@ function StoryboardEditorWorkspace({
 
   const handlePolishAntiAi = () => {
     const result = polishScenesAntiAi(draftScenes);
-    if (result.totalClichesFixed === 0) {
+    const hasChanges =
+      result.totalClichesFixed > 0 ||
+      result.safeZoneFixedCount > 0 ||
+      result.layoutDiversified;
+    if (!hasChanges) {
       setSaveMessage(
-        "Naskah sudah bersih dari klise AI! Human-Feel Meter dalam kondisi optimal.",
+        "Naskah, teks Safe Zone, & variasi layout sudah optimal! Human-Feel Meter dalam kondisi prima.",
       );
       return;
+    }
+    const notes: string[] = [];
+    if (result.totalClichesFixed > 0) {
+      notes.push(`${result.totalClichesFixed} klise AI dibersihkan`);
+    }
+    if (result.safeZoneFixedCount > 0) {
+      notes.push(`${result.safeZoneFixedCount} teks layar dipadatkan ke Safe Zone`);
+    }
+    if (result.layoutDiversified) {
+      notes.push("variasi layout anti-statis ditambahkan");
     }
     setDraftScenes(result.scenes);
     setIsDirty(true);
     setSaveError(null);
     setSaveMessage(
-      `Poles Anti-AI menghapus ${result.totalClichesFixed} frasa klise pada Scene ${result.affectedSceneNumbers.join(", ")}. Klik "Simpan ke TaskStore" untuk mengunci.`,
+      `Poles Anti-AI selesai (${notes.join(" · ")}) pada Scene ${result.affectedSceneNumbers.join(", ")}. Klik "Simpan ke TaskStore" untuk mengunci.`,
     );
   };
 
@@ -2096,16 +2372,48 @@ function StoryboardEditorWorkspace({
     setSaveError(null);
 
     try {
-      // Tahap 1: Poles Anti-AI otomatis
+      // Tahap 1: Poles Anti-AI otomatis (klise + Safe Zone + variasi layout)
       setAutoProduceStatus("1/4 Memoles naskah Anti-AI & menyusun layout scene...");
       const polished = polishScenesAntiAi(draftScenes);
       let workingScenes = polished.scenes;
-      if (polished.totalClichesFixed > 0) {
+      if (
+        polished.totalClichesFixed > 0 ||
+        polished.safeZoneFixedCount > 0 ||
+        polished.layoutDiversified
+      ) {
         setDraftScenes(workingScenes);
       }
 
-      // Tahap 2: Cari B-Roll HD otomatis untuk scene yang masih gradien bila provider aktif
-      if (activeBrollProvider) {
+      // Tahap 2: Buat Ilustrasi AI otomatis (jika preset bergaya ilustrasi/tanpa key B-Roll)
+      // atau cari B-Roll HD otomatis untuk scene yang masih gradien bila provider aktif.
+      if (activeContentPreset?.preferredAiImageStyle || !activeBrollProvider) {
+        const targetStyle =
+          aiImageStyle ??
+          resolveDefaultAiImageStyleForPreset(activeContentPreset?.id);
+        const scenesNeedingArt = workingScenes.filter(
+          (s) => !s.media || s.media.source === "gradient",
+        );
+        if (scenesNeedingArt.length > 0) {
+          const batchArt = await generateBatchSceneAiImages(scenesNeedingArt, {
+            projectId: record.projectId,
+            topic: record.topic,
+            styleId: targetStyle,
+            aspectRatio: mediaConfig.aspectRatio,
+            onProgress: (ev) => {
+              setAutoProduceStatus(
+                `2/4 Membuat ilustrasi AI Scene ${ev.sceneIndex + 1}/${ev.totalScenes}...`,
+              );
+            },
+          });
+          workingScenes = workingScenes.map((scene) => {
+            const asset = batchArt.assetsByScene[scene.sceneNumber];
+            return asset
+              ? { ...scene, media: aiImageAssetToSceneVisual(asset) }
+              : scene;
+          });
+          setDraftScenes(workingScenes);
+        }
+      } else if (activeBrollProvider) {
         const orientation = resolveActiveOrientation();
         const updatedScenes = cloneScenes(workingScenes);
         for (let i = 0; i < updatedScenes.length; i += 1) {
@@ -2530,7 +2838,11 @@ function StoryboardEditorWorkspace({
             <button
               type="button"
               onClick={() => void handleSearchBrollAllScenes()}
-              disabled={Boolean(batchBrollStatus) || brollLoadingScene !== null}
+              disabled={
+                Boolean(batchBrollStatus) ||
+                brollLoadingScene !== null ||
+                Boolean(batchAiImageStatus)
+              }
               title={
                 brollConfigured
                   ? `Cari B-Roll HD ${activeBrollProviderLabel} otomatis untuk seluruh scene`
@@ -2548,6 +2860,28 @@ function StoryboardEditorWorkspace({
                 <Wand2 size={13} aria-hidden="true" />
               )}
               Cari B-Roll Semua Scene
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleGenerateAllAiIllustrations(false)}
+              disabled={
+                Boolean(batchAiImageStatus) ||
+                aiImageLoadingScene !== null ||
+                Boolean(batchBrollStatus)
+              }
+              title="Buat gambar ilustrasi AI otomatis gratis (Pollinations.ai + fallback Gemini) untuk seluruh scene"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-fuchsia-400/35 bg-fuchsia-500/15 px-3 py-2 text-xs font-medium text-fuchsia-100 transition-colors hover:bg-fuchsia-500/25 disabled:cursor-not-allowed disabled:opacity-45"
+            >
+              {batchAiImageStatus ? (
+                <Loader2
+                  size={13}
+                  aria-hidden="true"
+                  className={reducedMotion ? "" : "animate-spin"}
+                />
+              ) : (
+                <Sparkles size={13} aria-hidden="true" />
+              )}
+              Buat Ilustrasi AI (Semua Scene)
             </button>
             {animatorTask && (
               <button
@@ -2783,6 +3117,20 @@ function StoryboardEditorWorkspace({
               className={reducedMotion ? "" : "animate-spin"}
             />
             {batchBrollStatus}
+          </p>
+        )}
+
+        {batchAiImageStatus && (
+          <p
+            role="status"
+            className="mt-3 flex items-center gap-2 rounded-lg border border-fuchsia-400/30 bg-fuchsia-500/10 px-3 py-2 text-xs text-fuchsia-100"
+          >
+            <Loader2
+              size={14}
+              aria-hidden="true"
+              className={reducedMotion ? "" : "animate-spin"}
+            />
+            {batchAiImageStatus}
           </p>
         )}
 
@@ -3370,7 +3718,8 @@ function StoryboardEditorWorkspace({
                   onClick={() => void handleSearchBrollForScene(safeIndex, "auto")}
                   disabled={
                     brollLoadingScene === currentScene.sceneNumber ||
-                    Boolean(batchBrollStatus)
+                    Boolean(batchBrollStatus) ||
+                    Boolean(batchAiImageStatus)
                   }
                   className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-500/20 border border-cyan-400/40 px-3 py-1.5 text-xs font-semibold text-cyan-100 transition-colors hover:bg-cyan-500/30 disabled:opacity-45"
                 >
@@ -3388,6 +3737,77 @@ function StoryboardEditorWorkspace({
                     : activeBrollProvider === "pexels"
                       ? "Cari B-Roll Otomatis (Pexels)"
                       : "Cari B-Roll Otomatis"}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => void handleGenerateAllAiIllustrations(false)}
+                  disabled={
+                    aiImageLoadingScene !== null ||
+                    Boolean(batchAiImageStatus) ||
+                    Boolean(batchBrollStatus)
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-fuchsia-400/40 bg-fuchsia-500/20 px-3 py-1.5 text-xs font-semibold text-fuchsia-100 transition-colors hover:bg-fuchsia-500/30 disabled:opacity-45"
+                >
+                  {batchAiImageStatus ? (
+                    <Loader2
+                      size={13}
+                      aria-hidden="true"
+                      className={reducedMotion ? "" : "animate-spin"}
+                    />
+                  ) : (
+                    <Sparkles size={13} aria-hidden="true" />
+                  )}
+                  Buat Ilustrasi AI (Semua Scene)
+                </button>
+
+                <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-fuchsia-200">
+                  <span>Gaya Ilustrasi:</span>
+                  <select
+                    aria-label="Pilih Gaya Ilustrasi AI"
+                    value={aiImageStyle}
+                    onChange={(event) =>
+                      setAiImageStyle(event.target.value as AiImageStyleId)
+                    }
+                    disabled={
+                      aiImageLoadingScene !== null || Boolean(batchAiImageStatus)
+                    }
+                    className="rounded-lg border border-fuchsia-400/35 bg-[#080d18] px-2.5 py-1.5 text-xs text-fuchsia-100 outline-none focus:border-fuchsia-400"
+                  >
+                    {AI_IMAGE_STYLE_PRESETS.map((styleOpt) => (
+                      <option key={styleOpt.id} value={styleOpt.id}>
+                        {styleOpt.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    void handleGenerateAiIllustrationForScene(
+                      safeIndex,
+                      currentScene.media?.source === "ai_generated",
+                    )
+                  }
+                  disabled={
+                    aiImageLoadingScene === currentScene.sceneNumber ||
+                    Boolean(batchAiImageStatus)
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-violet-400/40 bg-violet-500/20 px-3 py-1.5 text-xs font-semibold text-violet-100 transition-colors hover:bg-violet-500/30 disabled:opacity-45"
+                >
+                  {aiImageLoadingScene === currentScene.sceneNumber ? (
+                    <Loader2
+                      size={13}
+                      aria-hidden="true"
+                      className={reducedMotion ? "" : "animate-spin"}
+                    />
+                  ) : (
+                    <RotateCcw size={13} aria-hidden="true" />
+                  )}
+                  {currentScene.media?.source === "ai_generated"
+                    ? "Regenerate Gambar Scene Ini"
+                    : "Buat Ilustrasi AI (Scene Ini)"}
                 </button>
 
                 <button
@@ -3434,6 +3854,155 @@ function StoryboardEditorWorkspace({
                 )}
               </div>
 
+              {/* Panel Google Flow Studio Bridge — Aset Visual Stickman */}
+              <div className="mt-3 space-y-2.5 rounded-lg border border-sky-400/30 bg-sky-500/[0.07] px-3 py-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-sky-100">
+                      <Sparkles size={13} className="text-sky-300" aria-hidden="true" />
+                      Google Flow — Aset Visual Stickman
+                    </span>
+                    <select
+                      aria-label="Pilih gaya Stickman untuk Google Flow"
+                      value={flowStyle}
+                      onChange={(event) =>
+                        setFlowStyle(event.target.value as GoogleFlowStickmanStyleId)
+                      }
+                      className="rounded-md border border-sky-400/35 bg-[#080d18] px-2 py-1 text-[11px] text-sky-100 outline-none focus:border-sky-400"
+                    >
+                      {GOOGLE_FLOW_STICKMAN_STYLES.map((st) => (
+                        <option key={st.id} value={st.id}>
+                          {st.shortLabel}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <a
+                    href={GOOGLE_FLOW_STUDIO_URL}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 rounded-md border border-sky-400/40 bg-sky-500/20 px-2.5 py-1 text-[11px] font-semibold text-sky-100 transition-colors hover:bg-sky-500/30"
+                  >
+                    Buka Google Flow
+                    <ExternalLink size={11} aria-hidden="true" />
+                  </a>
+                </div>
+
+                <p className="rounded-md border border-white/[0.06] bg-[#080d18] p-2 font-mono text-[10px] leading-relaxed text-slate-300 select-all">
+                  {buildGoogleFlowScenePrompt({
+                    scene: currentScene,
+                    topic: record.topic,
+                    styleId: flowStyle,
+                    aspectRatio: mediaConfig.aspectRatio,
+                  })}
+                </p>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void copyFlowText(
+                        buildGoogleFlowScenePrompt({
+                          scene: currentScene,
+                          topic: record.topic,
+                          styleId: flowStyle,
+                          aspectRatio: mediaConfig.aspectRatio,
+                        }),
+                        `Prompt Google Flow Scene #${currentScene.sceneNumber} tersalin!`,
+                      )
+                    }
+                    className="inline-flex items-center gap-1 rounded-md border border-sky-400/40 bg-sky-500/20 px-2.5 py-1 text-[11px] font-semibold text-sky-100 transition-colors hover:bg-sky-500/30"
+                  >
+                    <Copy size={11} aria-hidden="true" />
+                    Salin Prompt Scene #{currentScene.sceneNumber}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void copyFlowText(
+                        buildGoogleFlowCharacterAnchor(flowStyle, record.topic),
+                        "Master Character Anchor (Ingredients) tersalin!",
+                      )
+                    }
+                    className="inline-flex items-center gap-1 rounded-md border border-white/15 bg-[#080d18] px-2.5 py-1 text-[11px] font-medium text-slate-200 transition-colors hover:border-sky-400/40 hover:text-white"
+                  >
+                    <Copy size={11} aria-hidden="true" />
+                    Salin Character Anchor
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void copyFlowText(
+                        buildGoogleFlowPromptPackMarkdown({
+                          topic: record.topic,
+                          scenes: draftScenes,
+                          styleId: flowStyle,
+                          aspectRatio: mediaConfig.aspectRatio,
+                        }),
+                        `Seluruh paket prompt (${draftScenes.length} scene) tersalin!`,
+                      )
+                    }
+                    className="inline-flex items-center gap-1 rounded-md border border-white/15 bg-[#080d18] px-2.5 py-1 text-[11px] font-medium text-slate-200 transition-colors hover:border-sky-400/40 hover:text-white"
+                  >
+                    <Copy size={11} aria-hidden="true" />
+                    Salin Semua ({draftScenes.length} Scene)
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleDownloadFlowPromptPack}
+                    className="inline-flex items-center gap-1 rounded-md border border-white/15 bg-[#080d18] px-2.5 py-1 text-[11px] font-medium text-slate-200 transition-colors hover:border-sky-400/40 hover:text-white"
+                  >
+                    <Download size={11} aria-hidden="true" />
+                    Unduh Prompt Pack (.md)
+                  </button>
+
+                  <input
+                    ref={flowSingleInputRef}
+                    type="file"
+                    accept="image/*,video/*"
+                    onChange={handleImportFlowSingleFile}
+                    className="hidden"
+                    aria-label="Impor satu file gambar atau video hasil Google Flow"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => flowSingleInputRef.current?.click()}
+                    className="inline-flex items-center gap-1 rounded-md border border-emerald-400/40 bg-emerald-500/20 px-2.5 py-1 text-[11px] font-semibold text-emerald-100 transition-colors hover:bg-emerald-500/30"
+                  >
+                    <Upload size={11} aria-hidden="true" />
+                    Impor Flow (Scene #{currentScene.sceneNumber})
+                  </button>
+
+                  <input
+                    ref={flowBatchInputRef}
+                    type="file"
+                    multiple
+                    accept="image/*,video/*"
+                    onChange={handleImportFlowBatchFiles}
+                    className="hidden"
+                    aria-label="Impor batch semua file gambar atau video hasil Google Flow"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => flowBatchInputRef.current?.click()}
+                    className="inline-flex items-center gap-1 rounded-md border border-emerald-400/50 bg-emerald-500/25 px-2.5 py-1 text-[11px] font-semibold text-emerald-50 transition-colors hover:bg-emerald-500/35"
+                  >
+                    <FolderOpen size={11} aria-hidden="true" />
+                    Impor Batch Semua Scene (Multi-File)
+                  </button>
+                </div>
+
+                {flowCopyFeedback && (
+                  <p className="text-[10px] font-medium text-emerald-300">
+                    ✓ {flowCopyFeedback}
+                  </p>
+                )}
+              </div>
+
               {/* Status Media Aktif + Fallback Gradien Swatches */}
               <div className="mt-3.5 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-white/[0.06] bg-[#080d18] px-3 py-2.5">
                 <div className="min-w-0 text-[11px] text-slate-300">
@@ -3457,6 +4026,23 @@ function StoryboardEditorWorkspace({
                       <span className="font-mono text-slate-400">
                         "{currentScene.media.query}"
                       </span>
+                    </p>
+                  ) : currentScene.media?.source === "google_flow" ? (
+                    <p className="truncate">
+                      <span className="font-semibold text-sky-200">
+                        Google Flow ({currentScene.media.kind === "video" ? "Video" : "Gambar"}):
+                      </span>{" "}
+                      {currentScene.media.fileName ?? currentScene.media.photographer ?? "Aset Stickman"}
+                    </p>
+                  ) : currentScene.media?.source === "ai_generated" ? (
+                    <p className="truncate">
+                      <span className="font-semibold text-fuchsia-200">
+                        Ilustrasi AI ({currentScene.media.aiStyle ? getAiImageStylePreset(currentScene.media.aiStyle).shortLabel : "Otomatis"}):
+                      </span>{" "}
+                      {currentScene.media.photographer ?? "Pollinations AI"}{" "}
+                      {currentScene.media.aiModel
+                        ? `(${currentScene.media.aiModel})`
+                        : ""}
                     </p>
                   ) : currentScene.media?.source === "upload" ? (
                     <p className="truncate">

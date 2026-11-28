@@ -11,6 +11,7 @@ import {
 } from "../../agents/audio-duration.ts";
 import {
   normalizeCinematicConfig,
+  resolveEditingStyleBehavior,
   type CinematicProductionConfig,
 } from "../../agents/cinematic-types.ts";
 import {
@@ -29,14 +30,19 @@ import type {
 } from "../../agents/workers/scriptwriter.worker.ts";
 import {
   computeJCutVoiceSchedule,
+  computeSilenceDropWindows,
+  createSfxMasterBus,
   createStudioVoiceChain,
+  planInteractiveSceneSfxCues,
   scheduleCinematicBgmAndRoomTone,
   scheduleFoleySfx,
   type SpeechIntervalSec,
 } from "./cinematic-audio-engine.ts";
 import {
   applyColorGradeOverlay,
+  computeCameraImpactShake,
   computeHandheldDrift,
+  computePatternInterruptScale,
   computeVoiceSyncedProgress,
   detectAudioSpeechBounds,
   drawChapterBumperLayer,
@@ -46,6 +52,8 @@ import {
   drawInfographicSlideLayer,
   drawKineticSubtitle,
   drawNotesCalloutLayer,
+  getActiveKineticSubtitleLine,
+  getSubtitleAnchorYRatio,
   type SpeechAudioBounds,
 } from "./fx-organic.ts";
 import {
@@ -63,7 +71,7 @@ import {
 } from "./scene-illustrations.ts";
 import { formatTimecode } from "./office-utils.ts";
 
-export const SCENE_TRANSITION_DURATION_SEC = 0.45;
+export const SCENE_TRANSITION_DURATION_SEC = 0.52;
 
 export interface CameraMotionTransform {
   scale: number;
@@ -71,12 +79,10 @@ export interface CameraMotionTransform {
   panYRatio: number;
 }
 
-function easeInOutSine(t: number): number {
-  return -(Math.cos(Math.PI * t) - 1) / 2;
-}
-
-function easeOutExpo(t: number): number {
-  return t >= 1 ? 1 : 1 - Math.pow(2, -10 * t);
+/** Kurva Ken Perlin C^2 smootherstep: kecepatan awal & akhir 0 sehingga gerak kamera bebas patah. */
+function smootherstep(t: number): number {
+  const x = Math.max(0, Math.min(1, t));
+  return x * x * x * (x * (x * 6 - 15) + 10);
 }
 
 export function computeCameraMotionTransform(
@@ -85,43 +91,45 @@ export function computeCameraMotionTransform(
   sceneElapsedSec: number,
 ): CameraMotionTransform {
   const p = Math.max(0, Math.min(1, sceneProgress));
-  const smoothP = easeInOutSine(p);
-  // Opening cinematic punch-in settle (0.48s pertama terasa seperti cut editor pro)
-  const punchT = Math.min(1, sceneElapsedSec / 0.48);
-  const punchBoost = (1 - easeOutExpo(punchT)) * 0.045;
-  const microVert = Math.sin(smoothP * Math.PI) * 0.012;
+  const smoothP = smootherstep(p);
+  // Opening cinematic settle super halus (0.65d) tanpa diskontinuitas percepatan
+  const settleT = smootherstep(Math.min(1, Math.max(0, sceneElapsedSec) / 0.65));
+  const punchBoost = (1 - settleT) * 0.032;
+  const microVert = Math.sin(smoothP * Math.PI) * 0.009;
 
   switch (cameraMotion) {
     case "ken-burns-in":
       return {
-        scale: 1.02 + smoothP * 0.13 + punchBoost,
-        panXRatio: Math.sin(smoothP * Math.PI) * 0.012,
+        scale: 1.02 + smoothP * 0.115 + punchBoost,
+        panXRatio: Math.sin(smoothP * Math.PI) * 0.01,
         panYRatio: -microVert,
       };
     case "ken-burns-out":
       return {
-        scale: 1.15 - smoothP * 0.12 + punchBoost * 0.6,
-        panXRatio: -Math.sin(smoothP * Math.PI) * 0.01,
-        panYRatio: microVert * 0.8,
+        scale: 1.14 - smoothP * 0.105 + punchBoost * 0.5,
+        panXRatio: -Math.sin(smoothP * Math.PI) * 0.009,
+        panYRatio: microVert * 0.75,
       };
     case "pan-left":
       return {
-        scale: 1.13 + punchBoost * 0.7,
-        panXRatio: 0.052 - smoothP * 0.104,
-        panYRatio: -microVert * 0.6,
+        scale: 1.12 + punchBoost * 0.55,
+        panXRatio: 0.046 - smoothP * 0.092,
+        panYRatio: -microVert * 0.5,
       };
     case "pan-right":
       return {
-        scale: 1.13 + punchBoost * 0.7,
-        panXRatio: -0.052 + smoothP * 0.104,
-        panYRatio: microVert * 0.6,
+        scale: 1.12 + punchBoost * 0.55,
+        panXRatio: -0.046 + smoothP * 0.092,
+        panYRatio: microVert * 0.5,
       };
     case "pulse": {
-      const beat = Math.pow(Math.abs(Math.sin(sceneElapsedSec * 2.4)), 1.6);
+      // Kurva sin^2 kontinu agar zoom berdenyut organik tanpa sudut tajam
+      const s = Math.sin(sceneElapsedSec * 1.9);
+      const beat = s * s;
       return {
-        scale: 1.05 + beat * 0.045 + punchBoost,
-        panXRatio: Math.sin(sceneElapsedSec * 1.3) * 0.008,
-        panYRatio: Math.cos(sceneElapsedSec * 1.1) * 0.006,
+        scale: 1.045 + beat * 0.036 + punchBoost,
+        panXRatio: Math.sin(sceneElapsedSec * 1.15) * 0.007,
+        panYRatio: Math.cos(sceneElapsedSec * 0.95) * 0.005,
       };
     }
   }
@@ -248,6 +256,46 @@ export const SCENE_GRADIENT_PRESETS: readonly SceneGradientPreset[] = [
     orbPrimary: "rgba(244, 63, 94, 0.24)",
     orbSecondary: "rgba(99, 102, 241, 0.22)",
     accent: "#fb7185",
+  },
+  {
+    id: "crimson-noir",
+    label: "Crimson Noir",
+    from: "#05060d",
+    via: "#150714",
+    to: "#07131a",
+    orbPrimary: "rgba(225, 29, 72, 0.30)",
+    orbSecondary: "rgba(20, 184, 166, 0.22)",
+    accent: "#f43f5e",
+  },
+  {
+    id: "golden-archive",
+    label: "Golden Archive",
+    from: "#1c130a",
+    via: "#261a10",
+    to: "#0b1d24",
+    orbPrimary: "rgba(245, 158, 11, 0.36)",
+    orbSecondary: "rgba(45, 212, 191, 0.26)",
+    accent: "#f59e0b",
+  },
+  {
+    id: "studio-coral",
+    label: "Studio Coral",
+    from: "#27102a",
+    via: "#321432",
+    to: "#11203b",
+    orbPrimary: "rgba(251, 113, 133, 0.40)",
+    orbSecondary: "rgba(250, 204, 21, 0.32)",
+    accent: "#fb7185",
+  },
+  {
+    id: "sketch-paper",
+    label: "Sketch Studio",
+    from: "#111827",
+    via: "#1e293b",
+    to: "#0f172a",
+    orbPrimary: "rgba(56, 189, 248, 0.34)",
+    orbSecondary: "rgba(250, 204, 21, 0.28)",
+    accent: "#38bdf8",
   },
 ] as const;
 
@@ -469,7 +517,9 @@ type LoadedSceneMedia =
 function loadImageWithCors(url: string): Promise<HTMLImageElement | null> {
   return new Promise((resolve) => {
     const img = new Image();
-    img.crossOrigin = "anonymous";
+    if (!url.startsWith("blob:") && !url.startsWith("data:")) {
+      img.crossOrigin = "anonymous";
+    }
     const timer = setTimeout(() => {
       resolve(null);
     }, 8_000);
@@ -601,7 +651,41 @@ function drawMediaCover(
 
   const dx = (canvasWidth - drawW) / 2 + panXRatio * canvasWidth;
   const dy = (canvasHeight - drawH) / 2 + panYRatio * canvasHeight;
+  ctx.save();
+  ctx.imageSmoothingEnabled = true;
+  if ("imageSmoothingQuality" in ctx) {
+    ctx.imageSmoothingQuality = "high";
+  }
   ctx.drawImage(source, dx, dy, drawW, drawH);
+  ctx.restore();
+}
+
+/**
+ * Vignette radial sinematik halus di tepi frame agar fokus mata tertuju ke subjek tengah & subtitle.
+ */
+function drawCinematicVignette(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+): void {
+  const minDim = Math.min(width, height);
+  const maxDim = Math.max(width, height);
+  ctx.save();
+  const radial = ctx.createRadialGradient(
+    width * 0.5,
+    height * 0.46,
+    minDim * 0.26,
+    width * 0.5,
+    height * 0.5,
+    maxDim * 0.76,
+  );
+  radial.addColorStop(0, "rgba(2, 6, 23, 0)");
+  radial.addColorStop(0.58, "rgba(2, 6, 23, 0.14)");
+  radial.addColorStop(0.84, "rgba(2, 6, 23, 0.34)");
+  radial.addColorStop(1, "rgba(2, 6, 23, 0.58)");
+  ctx.fillStyle = radial;
+  ctx.fillRect(0, 0, width, height);
+  ctx.restore();
 }
 
 function drawMotionOverlay(
@@ -938,18 +1022,34 @@ function drawSceneFrame(
     sceneElapsedSec,
   );
   const drift = computeHandheldDrift(totalElapsedSec, cinematic.handheldStrength);
-  const combinedPanX = camera.panXRatio + drift.xRatio;
-  const combinedPanY = camera.panYRatio + drift.yRatio;
-  const combinedScale = camera.scale + (cinematic.handheldStrength > 0 ? 0.02 : 0);
+  const sceneSfx = resolveSceneFoleySfx(scene, sceneIndex, totalScenes, aspectRatio);
+  const hasImpactShake =
+    cinematic.chromaticImpact &&
+    (sceneIndex === 0 ||
+      sceneIndex === totalScenes - 1 ||
+      sceneSfx === "sub_drop" ||
+      sceneSfx === "heartbeat_thud" ||
+      sceneSfx === "tape_stop");
+  const impactShake = computeCameraImpactShake(sceneElapsedSec, hasImpactShake);
+  const patternInterruptBoost = computePatternInterruptScale(
+    sceneElapsedSec,
+    sceneDurationSec,
+  );
+  const combinedPanX = camera.panXRatio + drift.xRatio + impactShake.xRatio;
+  const combinedPanY = camera.panYRatio + drift.yRatio + impactShake.yRatio;
+  const combinedRotation = drift.rotationRad + impactShake.rotationRad;
+  const combinedScale =
+    (camera.scale + (cinematic.handheldStrength > 0 ? 0.02 : 0)) *
+    patternInterruptBoost;
 
-  // 1. Visual background (video / image / fallback gradient) dengan kamera Animator AI + Handheld Drift
+  // 1. Visual background (video / image / fallback gradient) dengan kamera Animator AI + Handheld + Micro-Shake + Pattern Interrupt
   ctx.save();
   ctx.translate(
     width / 2 + combinedPanX * width,
     height / 2 + combinedPanY * height,
   );
-  if (drift.rotationRad !== 0) {
-    ctx.rotate(drift.rotationRad);
+  if (combinedRotation !== 0) {
+    ctx.rotate(combinedRotation);
   }
   ctx.scale(combinedScale, combinedScale);
   ctx.translate(-width / 2, -height / 2);
@@ -994,12 +1094,13 @@ function drawSceneFrame(
 
   // 2. Cinematic vignette & readability scrim + Audio-Reactive Light Leak
   const scrim = ctx.createLinearGradient(0, 0, 0, height);
-  scrim.addColorStop(0, "rgba(7, 11, 20, 0.72)");
-  scrim.addColorStop(0.35, "rgba(7, 11, 20, 0.24)");
-  scrim.addColorStop(0.68, "rgba(7, 11, 20, 0.40)");
-  scrim.addColorStop(1, "rgba(7, 11, 20, 0.88)");
+  scrim.addColorStop(0, "rgba(7, 11, 20, 0.64)");
+  scrim.addColorStop(0.32, "rgba(7, 11, 20, 0.16)");
+  scrim.addColorStop(0.68, "rgba(7, 11, 20, 0.34)");
+  scrim.addColorStop(1, "rgba(7, 11, 20, 0.82)");
   ctx.fillStyle = scrim;
   ctx.fillRect(0, 0, width, height);
+  drawCinematicVignette(ctx, width, height);
 
   // Anamorphic light-leak halus di awal cut + denyut cahaya audio-reactive agar visual terasa hidup
   const introLeakAlpha = Math.max(0, 1 - sceneElapsedSec / 0.55) * 0.22;
@@ -1023,19 +1124,50 @@ function drawSceneFrame(
     ctx.restore();
   }
 
+  const editBehavior = resolveEditingStyleBehavior(
+    cinematic.editingStyle,
+    cinematic.visualStyle,
+  );
+
   applyColorGradeOverlay(ctx, width, height, cinematic.colorGrade);
 
-  // 2b. Motion Overlay dari Animator AI (particles / tech-grid / audio-wave / spotlight)
-  drawMotionOverlay(
-    ctx,
-    width,
-    height,
-    animation.motionOverlay,
-    sceneIndex,
-    sceneElapsedSec,
-    totalElapsedSec,
-    preset.accent,
+  // 2a-scrim. Gradasi bawah halus (Cinematic Scrim) agar subtitle tanpa kotak tetap tajam terbaca
+  if (editBehavior.bottomScrimStrength > 0.05) {
+    ctx.save();
+    const scrimTop = height * 0.56;
+    const scrim = ctx.createLinearGradient(0, scrimTop, 0, height);
+    scrim.addColorStop(0, "rgba(2, 6, 23, 0)");
+    scrim.addColorStop(
+      0.55,
+      `rgba(2, 6, 23, ${(editBehavior.bottomScrimStrength * 0.55).toFixed(2)})`,
+    );
+    scrim.addColorStop(
+      1,
+      `rgba(2, 6, 23, ${editBehavior.bottomScrimStrength.toFixed(2)})`,
+    );
+    ctx.fillStyle = scrim;
+    ctx.fillRect(0, scrimTop, width, height - scrimTop);
+    ctx.restore();
+  }
+
+  // 2b. Motion Overlay dari Animator AI (sembunyikan partikel acak saat media gambar/video aktif pada gaya bersih)
+  const shouldDrawOverlay = !(
+    editBehavior.suppressParticlesOnMedia &&
+    media.kind !== "gradient" &&
+    animation.motionOverlay === "floating-particles"
   );
+  if (shouldDrawOverlay) {
+    drawMotionOverlay(
+      ctx,
+      width,
+      height,
+      animation.motionOverlay,
+      sceneIndex,
+      sceneElapsedSec,
+      totalElapsedSec,
+      preset.accent,
+    );
+  }
 
   // 2c. 35mm Organic Film Grain & Chromatic Impact Flash
   drawFilmGrain(ctx, width, height, frameIndex, cinematic.filmGrainStrength);
@@ -1043,12 +1175,21 @@ function drawSceneFrame(
     drawChromaticImpactFlash(ctx, width, height, sceneElapsedSec);
   }
 
-  // 2d. Ilustrasi Vektor Editorial Kontekstual yang sinkron dengan progres bicara nyata (syncedSpeechProgress)
-  if (cinematic.illustrationsEnabled && media.kind === "gradient") {
+  // 2d. Ilustrasi Vektor Editorial Kontekstual (hanya pada latar gradien & bukan mode minimal_kinetic)
+  if (
+    cinematic.illustrationsEnabled &&
+    media.kind === "gradient" &&
+    cinematic.visualStyle !== "minimal_kinetic"
+  ) {
     const illustrationTheme = detectSceneIllustrationTheme(
       scene,
       sceneIndex,
       totalScenes,
+    );
+    ctx.save();
+    ctx.translate(
+      combinedPanX * width * 0.42,
+      combinedPanY * height * 0.42,
     );
     drawContextualSceneIllustration(ctx, {
       width,
@@ -1060,52 +1201,45 @@ function drawSceneFrame(
       isPortrait,
       opacity: 0.9,
     });
+    ctx.restore();
   }
 
   const padX = isPortrait ? 44 : 64;
   const padTop = isPortrait ? 48 : 38;
 
-  // 3. Top HUD: Scene pill & brand / timecode
-  ctx.save();
-  ctx.font = `600 ${isPortrait ? 20 : 18}px Inter, system-ui, sans-serif`;
-  const sceneBadgeText = `SCENE ${String(sceneIndex + 1).padStart(2, "0")}/${String(totalScenes).padStart(2, "0")} · ${scene.label.toUpperCase()}`.slice(
-    0,
-    46,
-  );
-  const badgeTextW = ctx.measureText(sceneBadgeText).width;
-  const badgeW = Math.min(width - padX * 2 - 150, badgeTextW + 32);
-  const badgeH = 38;
+  // 3. Top HUD: Hanya tampil pada gaya Editorial Vox (bersih tanpa HUD debug pada Clean Viral / Story / Doc)
+  if (editBehavior.showTopChapterTag) {
+    ctx.save();
+    ctx.font = `700 ${isPortrait ? 18 : 16}px Inter, system-ui, sans-serif`;
+    const sceneBadgeText = `${String(sceneIndex + 1).padStart(2, "0")} · ${scene.label.toUpperCase()}`.slice(
+      0,
+      36,
+    );
+    const badgeTextW = ctx.measureText(sceneBadgeText).width;
+    const badgeW = Math.min(width - padX * 2 - 120, badgeTextW + 28);
+    const badgeH = 34;
 
-  drawRoundedRect(ctx, padX, padTop, badgeW, badgeH, 19);
-  ctx.fillStyle = "rgba(10, 15, 27, 0.78)";
-  ctx.fill();
-  ctx.strokeStyle = "rgba(167, 139, 250, 0.55)";
-  ctx.lineWidth = 1.5;
-  ctx.stroke();
+    drawRoundedRect(ctx, padX, padTop, badgeW, badgeH, 10);
+    ctx.fillStyle = "rgba(10, 15, 27, 0.72)";
+    ctx.fill();
+    ctx.strokeStyle = `${preset.accent}88`;
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
 
-  ctx.fillStyle = "#ede9fe";
-  ctx.textBaseline = "middle";
-  ctx.textAlign = "left";
-  ctx.fillText(sceneBadgeText, padX + 16, padTop + badgeH / 2, badgeW - 32);
+    ctx.fillStyle = "#f8fafc";
+    ctx.textBaseline = "middle";
+    ctx.textAlign = "left";
+    ctx.fillText(sceneBadgeText, padX + 14, padTop + badgeH / 2, badgeW - 28);
+    ctx.restore();
+  }
 
-  // Top-right timecode pill
-  const timeText = `${formatTimecode(totalElapsedSec)} / ${formatTimecode(totalDurationSec)}`;
-  ctx.font = `600 ${isPortrait ? 20 : 18}px ui-monospace, SFMono-Regular, monospace`;
-  const timeW = ctx.measureText(timeText).width + 28;
-  drawRoundedRect(ctx, width - padX - timeW, padTop, timeW, badgeH, 19);
-  ctx.fillStyle = "rgba(10, 15, 27, 0.78)";
-  ctx.fill();
-  ctx.strokeStyle = "rgba(34, 211, 238, 0.45)";
-  ctx.lineWidth = 1.5;
-  ctx.stroke();
-
-  ctx.fillStyle = "#a5f3fc";
-  ctx.textAlign = "center";
-  ctx.fillText(timeText, width - padX - timeW / 2, padTop + badgeH / 2);
-  ctx.restore();
-
-  // 3b. Hook Banner Retensi pada Scene 1 (0 - 2.4 detik · badge hook unik tanpa duplikasi teks utama)
-  if (sceneIndex === 0 && cinematic.showHookBanner && scene.onScreenText.trim()) {
+  // 3b. Hook Banner Retensi pada Scene 1 (hanya pada gaya editorial atau saat diminta)
+  if (
+    sceneIndex === 0 &&
+    cinematic.showHookBanner &&
+    scene.onScreenText.trim() &&
+    cinematic.editingStyle === "vox_editorial"
+  ) {
     drawHookBannerOverlay(
       ctx,
       width,
@@ -1124,6 +1258,11 @@ function drawSceneFrame(
     totalScenes,
     aspectRatio,
   );
+  const isMiddleScene = sceneIndex > 0 && sceneIndex < totalScenes - 1;
+  const shouldSkipHeadline =
+    editBehavior.hideMiddleSceneHeadline &&
+    isMiddleScene &&
+    layoutType === "fullscreen";
 
   if (layoutType === "infographic_slide") {
     drawInfographicSlideLayer(ctx, {
@@ -1161,7 +1300,7 @@ function drawSceneFrame(
       accentColor: preset.accent,
       sceneElapsedSec,
     });
-  } else if (scene.onScreenText.trim()) {
+  } else if (scene.onScreenText.trim() && !shouldSkipHeadline) {
     const textAnimState = computeTextEntranceState(
       animation.textAnimation,
       sceneElapsedSec,
@@ -1181,67 +1320,83 @@ function drawSceneFrame(
     ctx.save();
     ctx.globalAlpha = Math.max(0, Math.min(1, textAnimState.alpha));
     const titleFontSize = isPortrait ? 44 : 46;
-    ctx.font = `800 ${titleFontSize}px Inter, system-ui, sans-serif`;
+    ctx.font = `900 ${titleFontSize}px Inter, system-ui, sans-serif`;
     const maxCardW = width - padX * 2;
-    const textMaxW = maxCardW - 56;
-    const lines = wrapCanvasText(ctx, displayHeadline, textMaxW, 4);
-    const lineHeight = Math.round(titleFontSize * 1.24);
-    const cardPaddingY = isPortrait ? 34 : 28;
-    const cardH = lines.length * lineHeight + cardPaddingY * 2 + 24;
-    const centerY = isPortrait ? height * 0.36 : height * 0.34;
+    const textMaxW = maxCardW - 44;
+    const lines = wrapCanvasText(ctx, displayHeadline, textMaxW, 3);
+    const lineHeight = Math.round(titleFontSize * 1.22);
 
-    ctx.translate(
-      width / 2 + textAnimState.offsetX,
-      centerY + textAnimState.offsetY,
-    );
-    ctx.scale(textAnimState.scale, textAnimState.scale);
-    ctx.translate(-width / 2, -centerY);
+    if (editBehavior.framelessHeadline) {
+      // Gaya Clean Viral / Story / Cinematic: tipografi bersih di zona atas tanpa kotak hitam di tengah gambar!
+      const topCenterY = isPortrait ? height * 0.20 : height * 0.17;
+      ctx.translate(
+        width / 2 + textAnimState.offsetX,
+        topCenterY + textAnimState.offsetY,
+      );
+      ctx.scale(textAnimState.scale, textAnimState.scale);
+      ctx.translate(-width / 2, -topCenterY);
 
-    const cardY = centerY - cardH / 2;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      const startY = topCenterY - ((lines.length - 1) * lineHeight) / 2;
 
-    drawRoundedRect(ctx, padX, cardY, maxCardW, cardH, 24);
-    ctx.fillStyle = "rgba(8, 13, 24, 0.68)";
-    ctx.fill();
-    ctx.strokeStyle =
-      textAnimState.glitchStrength > 0.1
-        ? "rgba(34, 211, 238, 0.72)"
-        : "rgba(167, 139, 250, 0.42)";
-    ctx.lineWidth = 2;
-    ctx.stroke();
+      lines.forEach((line, idx) => {
+        const y = startY + idx * lineHeight;
+        ctx.save();
+        ctx.lineJoin = "round";
+        ctx.lineWidth = 7;
+        ctx.strokeStyle = "rgba(2, 6, 23, 0.94)";
+        ctx.shadowColor = "rgba(0, 0, 0, 0.85)";
+        ctx.shadowBlur = 16;
+        ctx.shadowOffsetY = 4;
+        ctx.strokeText(line, width / 2, y, textMaxW);
+        ctx.restore();
 
-    // Accent bar wipe-in mengikuti progres bicara
-    drawRoundedRect(ctx, width / 2 - 48, cardY + 18, 96, 5, 3);
-    ctx.fillStyle = "rgba(255,255,255,0.14)";
-    ctx.fill();
-    drawRoundedRect(
-      ctx,
-      width / 2 - 48,
-      cardY + 18,
-      Math.max(18, 96 * Math.min(1, 0.2 + syncedSpeechProgress * 0.8)),
-      5,
-      3,
-    );
-    ctx.fillStyle = preset.accent;
-    ctx.fill();
+        ctx.fillStyle = "#ffffff";
+        ctx.fillText(line, width / 2, y, textMaxW);
+      });
 
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    lines.forEach((line, idx) => {
-      const y = cardY + cardPaddingY + 22 + lineHeight * idx + lineHeight / 2;
-      if (textAnimState.glitchStrength > 0.05) {
-        const shift = 5 * textAnimState.glitchStrength;
-        ctx.fillStyle = "rgba(34, 211, 238, 0.8)";
-        ctx.fillText(line, width / 2 - shift, y, textMaxW);
-        ctx.fillStyle = "rgba(232, 121, 249, 0.8)";
-        ctx.fillText(line, width / 2 + shift, y, textMaxW);
-      }
-      ctx.fillStyle = "#ffffff";
-      ctx.fillText(line, width / 2, y, textMaxW);
-    });
+      // Garis aksen tipis di bawah headline
+      const barY = startY + lines.length * lineHeight - lineHeight * 0.25;
+      drawRoundedRect(ctx, width / 2 - 40, barY, 80, 4, 2);
+      ctx.fillStyle = preset.accent;
+      ctx.fill();
+    } else {
+      const cardPaddingY = isPortrait ? 28 : 24;
+      const cardH = lines.length * lineHeight + cardPaddingY * 2 + 18;
+      const centerY = isPortrait ? height * 0.26 : height * 0.24;
+
+      ctx.translate(
+        width / 2 + textAnimState.offsetX,
+        centerY + textAnimState.offsetY,
+      );
+      ctx.scale(textAnimState.scale, textAnimState.scale);
+      ctx.translate(-width / 2, -centerY);
+
+      const cardY = centerY - cardH / 2;
+      drawRoundedRect(ctx, padX, cardY, maxCardW, cardH, 20);
+      ctx.fillStyle = "rgba(8, 13, 24, 0.70)";
+      ctx.fill();
+      ctx.strokeStyle = `${preset.accent}66`;
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+
+      drawRoundedRect(ctx, width / 2 - 44, cardY + 16, 88, 4, 2);
+      ctx.fillStyle = preset.accent;
+      ctx.fill();
+
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      lines.forEach((line, idx) => {
+        const y = cardY + cardPaddingY + 18 + lineHeight * idx + lineHeight / 2;
+        ctx.fillStyle = "#ffffff";
+        ctx.fillText(line, width / 2, y, textMaxW);
+      });
+    }
     ctx.restore();
   }
 
-  // 5. Subtitle (Kinetic Word-by-Word Editorial / Glow / Lower-Third / Classic Pill — 100% sinkron suara!)
+  // 5. Subtitle (Kinetic Word-by-Word / Lower-Third / Classic Pill — 100% sinkron suara & bersih!)
   if (showSubtitles && scene.narration.trim()) {
     if (cinematic.subtitleStyle !== "classic_pill") {
       drawKineticSubtitle(ctx, {
@@ -1253,51 +1408,84 @@ function drawSceneFrame(
         sceneProgress: syncedSpeechProgress,
         style: cinematic.subtitleStyle,
         accentColor: preset.accent,
+        frameless: editBehavior.framelessSubtitle,
       });
     } else {
-      const activeSubtitle = getActiveSubtitleChunk(
+      const lineState = getActiveKineticSubtitleLine(
         scene.narration,
         syncedSpeechProgress,
-        isPortrait ? 7 : 11,
+        isPortrait ? 3 : 4,
       );
-      if (activeSubtitle) {
+      if (lineState && lineState.words.length > 0) {
         ctx.save();
-        const subFontSize = isPortrait ? 28 : 26;
-        ctx.font = `600 ${subFontSize}px Inter, system-ui, sans-serif`;
-        const maxSubW = width - padX * 2 - 48;
-        const subLines = wrapCanvasText(ctx, activeSubtitle, maxSubW, 3);
-        const subLineHeight = Math.round(subFontSize * 1.32);
-        const pillPadX = 30;
-        const pillPadY = 20;
-        const measuredMax = Math.max(
-          ...subLines.map((line) => ctx.measureText(line).width),
-        );
-        const pillW = Math.min(width - padX * 2, measuredMax + pillPadX * 2);
-        const pillH = subLines.length * subLineHeight + pillPadY * 2;
-        const pillX = (width - pillW) / 2;
-        const pillY = height - (isPortrait ? 150 : 96) - pillH;
-
-        drawRoundedRect(ctx, pillX, pillY, pillW, pillH, 18);
-        ctx.fillStyle = "rgba(5, 9, 18, 0.84)";
-        ctx.fill();
-        ctx.strokeStyle = "rgba(255, 255, 255, 0.16)";
-        ctx.lineWidth = 1.5;
-        ctx.stroke();
-
-        ctx.fillStyle = "#f8fafc";
+        const subFontSize = isPortrait ? 32 : 30;
+        ctx.font = `800 ${subFontSize}px Inter, system-ui, sans-serif`;
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
-        subLines.forEach((line, idx) => {
-          const y = pillY + pillPadY + subLineHeight * idx + subLineHeight / 2;
-          ctx.fillText(line, width / 2, y, maxSubW);
-        });
+        const spaceW = ctx.measureText(" ").width * 1.15;
+        const measuredWords = lineState.words.map((w, idx) => ({
+          ...w,
+          index: idx,
+          width: ctx.measureText(w.text).width,
+        }));
+        const rowW =
+          measuredWords.reduce((sum, w) => sum + w.width, 0) +
+          Math.max(0, measuredWords.length - 1) * spaceW;
+        const pillPadX = 28;
+        const pillPadY = 16;
+        const pillW = Math.min(width - padX * 1.6, rowW + pillPadX * 2);
+        const pillH = Math.round(subFontSize * 1.32) + pillPadY * 2;
+        const centerX = width / 2;
+        const centerY = height * getSubtitleAnchorYRatio(isPortrait);
+        const pillX = centerX - pillW / 2;
+        const pillY = centerY - pillH / 2;
+
+        drawRoundedRect(ctx, pillX, pillY, pillW, pillH, 16);
+        ctx.fillStyle = "rgba(5, 9, 18, 0.80)";
+        ctx.fill();
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.16)";
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+
+        const popPhase = Math.min(1, lineState.activeWordProgress * 2.5);
+        const activeScale = 1 + Math.sin(popPhase * Math.PI * 0.5) * 0.1;
+
+        let cursorX = centerX - rowW / 2;
+        for (const item of measuredWords) {
+          const isActive = item.index === lineState.activeWordIndex;
+          const wordCenterX = cursorX + item.width / 2;
+          ctx.save();
+          ctx.translate(wordCenterX, centerY);
+          if (isActive) {
+            ctx.scale(activeScale, activeScale);
+          }
+          ctx.lineJoin = "round";
+          ctx.lineWidth = 3.8;
+          ctx.strokeStyle = "rgba(2, 6, 23, 0.94)";
+          ctx.shadowColor = "rgba(0, 0, 0, 0.72)";
+          ctx.shadowBlur = 10;
+          ctx.shadowOffsetY = 2;
+          ctx.strokeText(item.text, 0, 0);
+          ctx.fillStyle = isActive
+            ? item.highlight === "danger"
+              ? "#fb7185"
+              : "#facc15"
+            : "#f8fafc";
+          ctx.fillText(item.text, 0, 0);
+          ctx.restore();
+          cursorX += item.width + spaceW;
+        }
         ctx.restore();
       }
     }
   }
 
-  // 5b. Karakter Kartun 2D Lip-Sync (jika diaktifkan)
-  if (cinematic.puppetPreset !== "none") {
+  // 5b. Karakter Kartun 2D Lip-Sync (hindari menumpuk Stickman 2D di atas aset AI / Google Flow)
+  const skipRedundantStickmanPuppet =
+    (scene.media?.source === "google_flow" ||
+      scene.media?.source === "ai_generated") &&
+    cinematic.puppetPreset === "stickman_sketch";
+  if (cinematic.puppetPreset !== "none" && !skipRedundantStickmanPuppet) {
     const emotion = resolveSceneVoiceEmotion(scene, tone);
     drawProceduralPuppet(ctx, {
       preset: cinematic.puppetPreset,
@@ -1311,33 +1499,51 @@ function drawSceneFrame(
     });
   }
 
-  // 6. Brand footer & timeline progress hairline
+  // 6. Brand footer (hanya tampil pada mode Editorial Vox; mode Clean Viral/Story/Doc bersih siap upload!)
   ctx.save();
-  ctx.font = `600 ${isPortrait ? 18 : 15}px Inter, system-ui, sans-serif`;
-  ctx.fillStyle = "rgba(226, 232, 240, 0.72)";
-  ctx.textAlign = "left";
-  ctx.textBaseline = "bottom";
-  ctx.fillText("ALBET AI STUDIO", padX, height - 30);
+  if (editBehavior.showWatermarkInVideo) {
+    ctx.font = `600 ${isPortrait ? 18 : 15}px Inter, system-ui, sans-serif`;
+    ctx.fillStyle = "rgba(226, 232, 240, 0.68)";
+    ctx.textAlign = "left";
+    ctx.textBaseline = "bottom";
+    ctx.fillText("ALBET AI STUDIO", padX, height - 30);
 
-  if (
-    (scene.media?.source === "pexels" || scene.media?.source === "pixabay") &&
-    scene.media.photographer
-  ) {
-    const providerLabel =
-      scene.media.source === "pixabay" ? "Pixabay" : "Pexels";
-    ctx.textAlign = "right";
-    ctx.fillStyle = "rgba(148, 163, 184, 0.72)";
-    ctx.fillText(
-      `B-Roll: ${scene.media.photographer} / ${providerLabel}`,
-      width - padX,
-      height - 30,
-    );
+    if (
+      (scene.media?.source === "pexels" || scene.media?.source === "pixabay") &&
+      scene.media.photographer
+    ) {
+      const providerLabel =
+        scene.media.source === "pixabay" ? "Pixabay" : "Pexels";
+      ctx.textAlign = "right";
+      ctx.fillStyle = "rgba(148, 163, 184, 0.72)";
+      ctx.fillText(
+        `B-Roll: ${scene.media.photographer} / ${providerLabel}`,
+        width - padX,
+        height - 30,
+      );
+    } else if (scene.media?.source === "google_flow") {
+      ctx.textAlign = "right";
+      ctx.fillStyle = "rgba(125, 211, 252, 0.88)";
+      ctx.fillText(
+        scene.media.photographer ?? "Visual: Google Flow",
+        width - padX,
+        height - 30,
+      );
+    } else if (scene.media?.source === "ai_generated") {
+      ctx.textAlign = "right";
+      ctx.fillStyle = "rgba(196, 181, 253, 0.82)";
+      ctx.fillText(
+        scene.media.photographer ?? "Ilustrasi AI · Gemini",
+        width - padX,
+        height - 30,
+      );
+    }
   }
 
-  // Timeline bar at bottom edge
-  const barH = 8;
+  // Timeline bar tipis di tepi bawah
+  const barH = 6;
   const barY = height - barH;
-  ctx.fillStyle = "rgba(255, 255, 255, 0.14)";
+  ctx.fillStyle = "rgba(255, 255, 255, 0.12)";
   ctx.fillRect(0, barY, width, barH);
 
   const totalRatio =
@@ -1359,23 +1565,46 @@ function compositeSceneTransition(
 ): void {
   const { width, height } = ctx.canvas;
   const p = Math.max(0, Math.min(1, progress));
-  const eased =
-    p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2;
+  // Kurva C^2 smootherstep agar transisi masuk & keluar mulus tanpa sentakan
+  const eased = smootherstep(p);
+  const midPeak = Math.sin(p * Math.PI);
 
   ctx.save();
   ctx.clearRect(0, 0, width, height);
 
   if (transition === "crossfade") {
-    ctx.globalAlpha = 1;
-    ctx.drawImage(fromCanvas, 0, 0, width, height);
+    // Soft cinematic crossfade + micro depth scale (1.0 -> 1.022 / 1.022 -> 1.0)
+    const outScale = 1 + eased * 0.022;
+    const outW = width * outScale;
+    const outH = height * outScale;
+    ctx.globalAlpha = 1 - eased * 0.85;
+    ctx.drawImage(fromCanvas, (width - outW) / 2, (height - outH) / 2, outW, outH);
+
+    const inScale = 1.022 - eased * 0.022;
+    const inW = width * inScale;
+    const inH = height * inScale;
     ctx.globalAlpha = eased;
-    ctx.drawImage(toCanvas, 0, 0, width, height);
+    ctx.drawImage(toCanvas, (width - inW) / 2, (height - inH) / 2, inW, inH);
   } else if (transition === "slide-left") {
+    // Slide-Blur sinematik: geser halus dengan motion blur memuncak di tengah transisi
     const shiftX = eased * width;
+    const blurPx = midPeak * 6.5;
+    if ("filter" in ctx && blurPx > 0.3) {
+      ctx.filter = `blur(${blurPx.toFixed(1)}px)`;
+    }
+    ctx.globalAlpha = Math.max(0.15, 1 - eased * 0.35);
     ctx.drawImage(fromCanvas, -shiftX, 0, width, height);
+    ctx.globalAlpha = Math.min(1, 0.65 + eased * 0.35);
     ctx.drawImage(toCanvas, width - shiftX, 0, width, height);
+    if ("filter" in ctx) {
+      ctx.filter = "none";
+    }
   } else if (transition === "zoom-blur") {
-    const outScale = 1 + eased * 0.16;
+    const blurPx = midPeak * 8.0;
+    if ("filter" in ctx && blurPx > 0.3) {
+      ctx.filter = `blur(${blurPx.toFixed(1)}px)`;
+    }
+    const outScale = 1 + eased * 0.14;
     const outW = width * outScale;
     const outH = height * outScale;
     ctx.globalAlpha = 1 - eased;
@@ -1387,7 +1616,7 @@ function compositeSceneTransition(
       outH,
     );
 
-    const inScale = 0.94 + eased * 0.06;
+    const inScale = 0.95 + eased * 0.05;
     const inW = width * inScale;
     const inH = height * inScale;
     ctx.globalAlpha = eased;
@@ -1398,9 +1627,12 @@ function compositeSceneTransition(
       inW,
       inH,
     );
+    if ("filter" in ctx) {
+      ctx.filter = "none";
+    }
 
     // Subtle neon bloom peak at transition midpoint
-    const bloomAlpha = Math.sin(p * Math.PI) * 0.24;
+    const bloomAlpha = midPeak * 0.18;
     if (bloomAlpha > 0.01) {
       ctx.globalAlpha = 1;
       const bloom = ctx.createRadialGradient(
@@ -1422,7 +1654,7 @@ function compositeSceneTransition(
     } else {
       ctx.drawImage(toCanvas, 0, 0, width, height);
     }
-    const flashAlpha = Math.sin(p * Math.PI) * 0.85;
+    const flashAlpha = midPeak * 0.65;
     if (flashAlpha > 0.01) {
       ctx.fillStyle = `rgba(224, 242, 254, ${flashAlpha.toFixed(2)})`;
       ctx.fillRect(0, 0, width, height);
@@ -1525,6 +1757,7 @@ export async function renderStoryboardToWebm(
   const decodedAudioBySceneIndex = new Map<number, AudioBuffer>();
   const activeAudioSources: AudioScheduledSourceNode[] = [];
   let disposeVoiceChain: (() => void) | null = null;
+  let disposeSfxBus: (() => void) | null = null;
   let disposeBgmChain: (() => void) | null = null;
 
   const AudioContextCtor =
@@ -1750,6 +1983,10 @@ export async function renderStoryboardToWebm(
       disposeVoiceChain();
       disposeVoiceChain = null;
     }
+    if (disposeSfxBus) {
+      disposeSfxBus();
+      disposeSfxBus = null;
+    }
     if (disposeBgmChain) {
       disposeBgmChain();
       disposeBgmChain = null;
@@ -1931,58 +2168,36 @@ export async function renderStoryboardToWebm(
         });
       }
 
-      // Jadwalkan 9 Foley SFX per scene + Soft-Pop sinkron pada kemunculan poin Infographic Slide!
+      // Jadwalkan SFX Interaktif sinkron momen naskah via Master SFX Bus (-12 dB di bawah narator):
+      // Hook & Klimaks (riser_impact), pergantian scene (whoosh lembut), onScreenText & kata kunci (soft_pop)
       if (cinematic.foleySfxEnabled) {
-        for (let i = 0; i < scenes.length; i += 1) {
-          const bound = boundaries[i];
-          if (!bound) {
-            continue;
-          }
-          const sfxType = resolveSceneFoleySfx(
-            scenes[i],
-            i,
-            scenes.length,
-            aspectRatio,
+        const sfxBus = createSfxMasterBus(audioCtx, audioDestination);
+        disposeSfxBus = sfxBus.dispose;
+        const interactiveCues = planInteractiveSceneSfxCues({
+          scenes,
+          boundaries,
+          aspectRatio,
+          cinematic,
+          speechBoundsBySceneIndex,
+        });
+        for (const cue of interactiveCues) {
+          scheduleFoleySfx(
+            audioCtx,
+            sfxBus.input,
+            cue.type,
+            baseAudioTime + cue.atSec,
+            cinematic.sfxVolume,
+            activeAudioSources,
+            cue.relativeWeight,
           );
-          if (sfxType !== "none") {
-            scheduleFoleySfx(
-              audioCtx,
-              audioDestination,
-              sfxType,
-              baseAudioTime + bound.start,
-              cinematic.sfxVolume,
-              activeAudioSources,
-            );
-          }
-
-          // Poin infografis ke-2, ke-3, ke-4 juga mendapat tactile soft_pop halus tepat saat muncul
-          const layout = resolveSceneLayoutType(scenes[i], i, scenes.length, aspectRatio);
-          if (layout === "infographic_slide") {
-            const pts = extractInfographicPoints(scenes[i]);
-            const bounds = speechBoundsBySceneIndex.get(i);
-            const speechStart = bounds?.speechStartSec ?? 0.08;
-            const speechSpan = bounds
-              ? Math.max(0.5, bounds.speechEndSec - bounds.speechStartSec)
-              : Math.max(0.6, bound.duration - 0.35);
-            for (let pIdx = 1; pIdx < pts.length; pIdx += 1) {
-              const pointWhen =
-                bound.start + speechStart + (pIdx / pts.length) * speechSpan * 0.82;
-              if (pointWhen < bound.end - 0.15) {
-                scheduleFoleySfx(
-                  audioCtx,
-                  audioDestination,
-                  "soft_pop",
-                  baseAudioTime + pointWhen,
-                  Math.min(0.6, cinematic.sfxVolume * 0.65),
-                  activeAudioSources,
-                );
-              }
-            }
-          }
         }
       }
 
-      // Jadwalkan BGM Prosedural + Dynamic Auto-Ducking + Room Tone (-37 dB)
+      // Jadwalkan BGM Prosedural + Dynamic Auto-Ducking + Silence Drop + Music Switch (>45d) + Ambience (-28..-34 dB)
+      const silenceDropWindows = computeSilenceDropWindows(
+        boundaries,
+        cinematic.silenceDropEnabled,
+      );
       const bgmSession = scheduleCinematicBgmAndRoomTone({
         audioCtx,
         destination: audioDestination,
@@ -1990,18 +2205,21 @@ export async function renderStoryboardToWebm(
         totalDurationSec: totalDurationSeconds,
         config: cinematic,
         speechIntervals,
+        silenceDropWindows,
         registry: activeAudioSources,
       });
       disposeBgmChain = bgmSession.dispose;
     }
 
+    let lastFrameRenderMs = performance.now();
     const renderTick = () => {
       if (aborted) {
         return;
       }
 
-      frameCounter += 1;
       const nowMs = performance.now();
+      lastFrameRenderMs = nowMs;
+      frameCounter += 1;
       const elapsedSec = (nowMs - startTimeMs) / 1000;
 
       if (elapsedSec >= totalDurationSeconds) {
@@ -2161,7 +2379,12 @@ export async function renderStoryboardToWebm(
     };
 
     scheduleRaf();
-    // Cadangan interval ringan jika rAF melambat saat tab tidak fokus.
-    fallbackTimer = setInterval(renderTick, Math.round(1000 / Math.min(fps, 15)));
+    // Cadangan interval ringan HANYA aktif jika rAF melambat (mis. tab di latar belakang) agar tidak double-draw patah-patah.
+    const fallbackIntervalMs = Math.round(1000 / Math.min(fps, 15));
+    fallbackTimer = setInterval(() => {
+      if (performance.now() - lastFrameRenderMs >= fallbackIntervalMs * 1.4) {
+        renderTick();
+      }
+    }, fallbackIntervalMs);
   });
 }

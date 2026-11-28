@@ -1,0 +1,438 @@
+import {
+  AI_IMAGE_STYLE_PRESETS,
+  AiImageClientError,
+  POLLINATIONS_IMAGE_BASE_URL,
+  SceneAiImageCacheStore,
+  buildAiImagePrompt,
+  buildPollinationsImageUrl,
+  computeStableSceneSeed,
+  generateBatchSceneAiImages,
+  generateSceneAiImage,
+  resolveAiImageDimensions,
+  resolveDefaultAiImageStyleForPreset,
+  toAiImageTaskError,
+} from "./ai-image-client.ts";
+import { TaskEventLog } from "./task-event-log.ts";
+import { TaskOrchestrator } from "./task-orchestrator.ts";
+import { TaskStore } from "./task-store.ts";
+
+let passed = 0;
+let failed = 0;
+
+function assert(condition: unknown, message: string): asserts condition {
+  if (!condition) {
+    throw new Error(message);
+  }
+}
+
+async function runCase(name: string, fn: () => void | Promise<void>) {
+  try {
+    await fn();
+    passed += 1;
+    console.log(`PASS: ${name}`);
+  } catch (err) {
+    failed += 1;
+    console.error(`FAIL: ${name}`);
+    console.error(err);
+  }
+}
+
+const TINY_PNG_BASE64 =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+
+function createTinyPngBytes(): Uint8Array {
+  const binary = atob(TINY_PNG_BASE64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+await runCase(
+  "Gaya Ilustrasi AI (Stickman, Kartun 2D, Editorial, Sinematik) memodifikasi prompt dan rasio 9:16 vs 16:9",
+  () => {
+    assert(
+      AI_IMAGE_STYLE_PRESETS.length === 4,
+      `Harus ada tepat 4 gaya ilustrasi AI, aktual: ${AI_IMAGE_STYLE_PRESETS.length}`,
+    );
+
+    const dimsPortrait = resolveAiImageDimensions("9:16");
+    const dimsLandscape = resolveAiImageDimensions("16:9");
+    assert(
+      dimsPortrait.width === 720 && dimsPortrait.height === 1280,
+      `Rasio 9:16 wajib 720x1280, aktual: ${dimsPortrait.width}x${dimsPortrait.height}`,
+    );
+    assert(
+      dimsLandscape.width === 1280 && dimsLandscape.height === 720,
+      `Rasio 16:9 wajib 1280x720, aktual: ${dimsLandscape.width}x${dimsLandscape.height}`,
+    );
+
+    const baseScene = {
+      sceneNumber: 1,
+      label: "Hook",
+      narration: "Kenapa otak selalu minta scroll ponsel padahal jam 2 pagi?",
+      visualCue: "person scrolling smartphone",
+      voiceEmotion: "curious" as const,
+    };
+
+    const stickmanPrompt = buildAiImagePrompt({
+      scene: baseScene,
+      topic: "Kebiasaan Scroll Malam",
+      styleId: "stickman",
+      aspectRatio: "9:16",
+    });
+    assert(
+      stickmanPrompt.toLowerCase().includes("stickman") &&
+        stickmanPrompt.includes("720x1280") &&
+        stickmanPrompt.includes("9:16") &&
+        stickmanPrompt.includes("person scrolling smartphone") &&
+        stickmanPrompt.includes("no text"),
+      `Prompt Stickman harus menyertakan gaya stickman, ukuran 720x1280, cue, dan aturan tanpa teks: ${stickmanPrompt}`,
+    );
+
+    const cartoonPrompt = buildAiImagePrompt({
+      scene: baseScene,
+      styleId: "cartoon_2d",
+      aspectRatio: "16:9",
+    });
+    assert(
+      cartoonPrompt.toLowerCase().includes("2d cartoon") &&
+        cartoonPrompt.includes("1280x720") &&
+        cartoonPrompt.includes("16:9"),
+      `Prompt Kartun 2D harus menyertakan gaya cartoon dan ukuran 1280x720: ${cartoonPrompt}`,
+    );
+
+    const editorialPrompt = buildAiImagePrompt({
+      scene: baseScene,
+      styleId: "editorial_kurzgesagt",
+      aspectRatio: "16:9",
+    });
+    assert(
+      editorialPrompt.toLowerCase().includes("kurzgesagt") &&
+        editorialPrompt.toLowerCase().includes("flat vector") &&
+        editorialPrompt.includes("1280x720"),
+      `Prompt Editorial harus menyertakan gaya Kurzgesagt flat vector: ${editorialPrompt}`,
+    );
+
+    const cinematicPrompt = buildAiImagePrompt({
+      scene: baseScene,
+      styleId: "cinematic",
+      aspectRatio: "9:16",
+    });
+    assert(
+      cinematicPrompt.toLowerCase().includes("photorealistic") &&
+        cinematicPrompt.toLowerCase().includes("volumetric lighting") &&
+        cinematicPrompt.includes("720x1280"),
+      `Prompt Sinematik harus menyertakan gaya photorealistic & ukuran 720x1280: ${cinematicPrompt}`,
+    );
+
+    assert(
+      resolveDefaultAiImageStyleForPreset("stickman_ai") === "stickman" &&
+        resolveDefaultAiImageStyleForPreset("dongeng_anak") === "cartoon_2d" &&
+        resolveDefaultAiImageStyleForPreset("animasi_edukasi") ===
+          "editorial_kurzgesagt" &&
+        resolveDefaultAiImageStyleForPreset("horor_misteri") === "cinematic",
+      "Pemetaan gaya default per preset konten harus tepat",
+    );
+  },
+);
+
+await runCase(
+  "computeStableSceneSeed konsisten per scene & generateSceneAiImage memanggil Pollinations.ai sesuai dimensi kanvas serta menyimpan cache",
+  async () => {
+    const seedA1 = computeStableSceneSeed({
+      projectId: "proj_1",
+      sceneNumber: 2,
+      styleId: "stickman",
+      aspectRatio: "9:16",
+    });
+    const seedA2 = computeStableSceneSeed({
+      projectId: "proj_1",
+      sceneNumber: 2,
+      styleId: "stickman",
+      aspectRatio: "9:16",
+    });
+    const seedB = computeStableSceneSeed({
+      projectId: "proj_1",
+      sceneNumber: 2,
+      styleId: "stickman",
+      aspectRatio: "9:16",
+      variantOffset: 1,
+    });
+    assert(
+      seedA1 === seedA2 && seedA1 > 0 && seedA1 !== seedB,
+      "Seed harus deterministik untuk scene sama dan berubah saat regenerate",
+    );
+
+    const previewUrl = buildPollinationsImageUrl("stickman reading book", {
+      width: 720,
+      height: 1280,
+      seed: seedA1,
+    });
+    assert(
+      previewUrl.startsWith(POLLINATIONS_IMAGE_BASE_URL) &&
+        previewUrl.includes("width=720") &&
+        previewUrl.includes("height=1280") &&
+        previewUrl.includes(`seed=${seedA1}`),
+      `URL Pollinations harus memuat dimensi & seed stabil: ${previewUrl}`,
+    );
+
+    const cache = new SceneAiImageCacheStore();
+    const capturedUrls: string[] = [];
+    let fetchCount = 0;
+    const getFetchCount = () => fetchCount;
+    const pngBytes = createTinyPngBytes();
+
+    const mockFetch: typeof fetch = async (input) => {
+      capturedUrls.push(String(input));
+      fetchCount += 1;
+      return new Response(new Blob([new Uint8Array(pngBytes)], { type: "image/png" }), {
+        status: 200,
+        headers: { "Content-Type": "image/png" },
+      });
+    };
+
+    const scene = {
+      sceneNumber: 1,
+      label: "Hook",
+      narration: "Menabung koin di celengan setiap pagi.",
+      onScreenText: "Mulai Menabung",
+      visualCue: "counting coins jar",
+      voiceEmotion: "enthusiastic" as const,
+    };
+
+    const first = await generateSceneAiImage(scene, {
+      projectId: "proj_pollinations",
+      topic: "Tips Menabung Harian",
+      styleId: "cartoon_2d",
+      aspectRatio: "16:9",
+      fetchImpl: mockFetch,
+      cache,
+    });
+
+    assert(
+      capturedUrls.length === 1 &&
+        capturedUrls[0].startsWith(POLLINATIONS_IMAGE_BASE_URL) &&
+        capturedUrls[0].includes("width=1280") &&
+        capturedUrls[0].includes("height=720") &&
+        capturedUrls[0].includes("nologo=true"),
+      `Request Pollinations 16:9 harus memakai width=1280&height=720: ${capturedUrls[0]}`,
+    );
+    assert(
+      first.cached === false &&
+        first.asset.provider === "pollinations" &&
+        first.asset.width === 1280 &&
+        first.asset.height === 720 &&
+        first.visual.source === "ai_generated" &&
+        first.visual.kind === "image" &&
+        first.visual.orientation === "landscape" &&
+        first.visual.aiStyle === "cartoon_2d",
+      "Hasil generate Pollinations harus membentuk SceneVisualMedia ai_generated lengkap",
+    );
+
+    // Panggilan kedua memakai cache
+    const second = await generateSceneAiImage(scene, {
+      projectId: "proj_pollinations",
+      topic: "Tips Menabung Harian",
+      styleId: "cartoon_2d",
+      aspectRatio: "16:9",
+      fetchImpl: mockFetch,
+      cache,
+    });
+    assert(
+      second.cached === true && getFetchCount() === 1,
+      "Panggilan kedua harus memakai cache tanpa fetch ulang",
+    );
+
+    // Regenerate memicu seed baru & request baru
+    const regen = await generateSceneAiImage(scene, {
+      projectId: "proj_pollinations",
+      topic: "Tips Menabung Harian",
+      styleId: "cartoon_2d",
+      aspectRatio: "16:9",
+      forceRegenerate: true,
+      fetchImpl: mockFetch,
+      cache,
+    });
+    assert(
+      regen.cached === false &&
+        getFetchCount() === 2 &&
+        regen.asset.seed !== first.asset.seed,
+      "Regenerate harus menghasilkan seed baru dan memanggil fetch ulang",
+    );
+
+    // Pastikan TaskOrchestrator menyimpan visual ai_generated utuh
+    const log = new TaskEventLog();
+    const store = new TaskStore(log);
+    const orchestrator = new TaskOrchestrator(store);
+    const plan = orchestrator.createProductionPlan({
+      topic: "Tips Menabung Harian",
+      durationSeconds: 30,
+      tone: "santai",
+      format: "voice",
+    });
+    await orchestrator.runUntilPauseOrDone(plan.projectId);
+    const script = orchestrator.getProjectArtifacts(plan.projectId)!.script!;
+    const saved = orchestrator.updateProjectScriptScenes(
+      plan.projectId,
+      script.scenes.map((s, idx) => (idx === 0 ? { ...s, media: regen.visual } : s)),
+    );
+    assert(
+      saved.scenes[0].media?.source === "ai_generated" &&
+        saved.scenes[0].media?.aiStyle === "cartoon_2d",
+      "TaskOrchestrator harus menyimpan media ai_generated secara utuh",
+    );
+
+    cache.clearAll();
+  },
+);
+
+await runCase(
+  "Fallback otomatis ke Gemini Image saat Pollinations gagal & batch generation semua scene",
+  async () => {
+    const cache = new SceneAiImageCacheStore();
+    const fakeGeminiKey = "AIzaSyAiImageFallbackSecret998877";
+    const calls: string[] = [];
+
+    const fallbackFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      calls.push(url);
+      if (url.startsWith(POLLINATIONS_IMAGE_BASE_URL)) {
+        return new Response("Service Unavailable", { status: 503 });
+      }
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    inlineData: {
+                      mimeType: "image/png",
+                      data: TINY_PNG_BASE64,
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    };
+
+    const res = await generateSceneAiImage(
+      {
+        sceneNumber: 1,
+        label: "Hook",
+        narration: "Lorong gelap jam 3 pagi.",
+        onScreenText: "Misteri Malam",
+        visualCue: "dark hallway door",
+      },
+      {
+        projectId: "proj_fallback",
+        styleId: "cinematic",
+        aspectRatio: "9:16",
+        geminiApiKey: fakeGeminiKey,
+        fetchImpl: fallbackFetch,
+        cache,
+      },
+    );
+
+    assert(
+      calls.length === 2 &&
+        calls[0].startsWith(POLLINATIONS_IMAGE_BASE_URL) &&
+        calls[1].includes(":generateContent"),
+      "Harus mencoba Pollinations lebih dulu lalu fallback ke Gemini Image saat tersedia API key",
+    );
+    assert(
+      res.asset.provider === "gemini" &&
+        res.asset.width === 720 &&
+        res.asset.height === 1280 &&
+        res.visual.aiStyle === "cinematic",
+      "Fallback Gemini Image harus menghasilkan aset 9:16 dengan gaya cinematic",
+    );
+
+    // Uji sanitasi error tanpa API key bocor saat keduanya gagal
+    let caught: unknown = null;
+    try {
+      await generateSceneAiImage(
+        {
+          sceneNumber: 2,
+          label: "Uji Error",
+          narration: "Tes error",
+          onScreenText: "Tes",
+          visualCue: "person desk",
+        },
+        {
+          projectId: "proj_err",
+          geminiApiKey: fakeGeminiKey,
+          fetchImpl: async () =>
+            new Response(`Denied for ${fakeGeminiKey}`, { status: 403 }),
+          cache,
+        },
+      );
+    } catch (err) {
+      caught = err;
+    }
+    assert(caught instanceof AiImageClientError, "Harus melempar AiImageClientError");
+    const taskErr = toAiImageTaskError(caught, fakeGeminiKey);
+    assert(
+      !taskErr.message.includes(fakeGeminiKey),
+      `Pesan error tidak boleh membocorkan API key: ${taskErr.message}`,
+    );
+
+    // Uji batch 2 scene via Pollinations
+    const pngBytes = createTinyPngBytes();
+    const batch = await generateBatchSceneAiImages(
+      [
+        {
+          sceneNumber: 1,
+          label: "Scene 1",
+          durationSeconds: 5,
+          narration: "Satu",
+          onScreenText: "Satu",
+          visualCue: "stickman checking phone",
+        },
+        {
+          sceneNumber: 2,
+          label: "Scene 2",
+          durationSeconds: 6,
+          narration: "Dua",
+          onScreenText: "Dua",
+          visualCue: "stickman writing whiteboard",
+        },
+      ],
+      {
+        projectId: "proj_batch",
+        styleId: "stickman",
+        aspectRatio: "9:16",
+        batchDelayMs: 0,
+        fetchImpl: async () =>
+          new Response(new Blob([new Uint8Array(pngBytes)], { type: "image/png" }), {
+            status: 200,
+            headers: { "Content-Type": "image/png" },
+          }),
+        cache,
+      },
+    );
+
+    assert(
+      batch.generatedCount === 2 &&
+        batch.failedCount === 0 &&
+        Boolean(batch.assetsByScene[1]) &&
+        Boolean(batch.assetsByScene[2]),
+      "Batch AI image harus menghasilkan aset untuk seluruh scene",
+    );
+
+    cache.clearAll();
+  },
+);
+
+console.log(
+  `\nRingkasan verifikasi AI Image Client: ${passed} lulus, ${failed} gagal.`,
+);
+if (failed > 0) {
+  throw new Error(`${failed} kasus uji ai-image-client gagal.`);
+}

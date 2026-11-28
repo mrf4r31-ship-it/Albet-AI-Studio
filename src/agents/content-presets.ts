@@ -4,7 +4,11 @@ import type {
   FoleySfxType,
   PuppetPresetId,
   SceneLayoutType,
+  SubtitleStylePreset,
 } from "./cinematic-types.ts";
+import type { AiIllustrationStyleId } from "./gemini-image-client.ts";
+import type { GeminiTtsVoiceName } from "./gemini-tts-client.ts";
+import type { NeuralVoiceId } from "./neural-tts-client.ts";
 import type { VoiceEmotion } from "./voice-emotion.ts";
 import type {
   CameraMotionPreset,
@@ -20,6 +24,7 @@ export type ContentPresetCategoryId =
   | "trend_commercial";
 
 export type ContentPresetId =
+  | "stickman_ai"
   | "dongeng_anak"
   | "komedi_storytime"
   | "animasi_edukasi"
@@ -40,6 +45,15 @@ export type PresetThumbnailArchetype =
   | "split_vs"
   | "proof_magnifier";
 
+export interface PresetVisualFxProfile {
+  handheldStrength: number;
+  filmGrainStrength: number;
+  chromaticImpact: boolean;
+  bgmVolume: number;
+  sfxVolume: number;
+  jCutOverlapMs: number;
+}
+
 export interface ContentPresetDefinition {
   id: ContentPresetId;
   category: ContentPresetCategoryId;
@@ -58,6 +72,11 @@ export interface ContentPresetDefinition {
     | "storytelling";
   voiceEmotions: readonly VoiceEmotion[];
   recommendedTtsRate: number;
+  recommendedGeminiVoice: GeminiTtsVoiceName;
+  recommendedNeuralVoice: NeuralVoiceId;
+  recommendedSubtitleStyle: SubtitleStylePreset;
+  preferredAiImageStyle?: AiIllustrationStyleId;
+  visualFxProfile: PresetVisualFxProfile;
   languageStyle: string;
   visualSignature: string;
   bgmDescription: string;
@@ -108,6 +127,63 @@ export const CONTENT_PRESET_CATEGORIES: readonly {
 
 export const CONTENT_PRESETS: readonly ContentPresetDefinition[] = [
   {
+    id: "stickman_ai",
+    category: "animated_storytelling",
+    categoryLabel: "Cerita Animasi & Kartun",
+    label: "Animasi Stickman (Google Flow + AI)",
+    shortLabel: "Stickman Flow",
+    description:
+      "Konten karakter stickman ekspresif dengan paket prompt konsisten siap-tempel untuk Google Flow (gambar/klip) + impor batch 1-klik ke timeline.",
+    storyStructure: [
+      "Hook Situasi Stickman",
+      "Konflik & Reaksi Ekspresif",
+      "Analogi Visual Stickman",
+      "Solusi & Punchline Penutup",
+    ],
+    recommendedAspectRatio: "9:16",
+    recommendedDurationSeconds: 45,
+    recommendedTone: "santai",
+    voiceEmotions: ["curious", "conversational", "enthusiastic"],
+    recommendedTtsRate: 1.05,
+    recommendedGeminiVoice: "Puck",
+    recommendedNeuralVoice: "id-ID-ArdiNeural",
+    recommendedSubtitleStyle: "kinetic_marker",
+    preferredAiImageStyle: "stickman_whiteboard",
+    visualFxProfile: {
+      handheldStrength: 0.42,
+      filmGrainStrength: 0.20,
+      chromaticImpact: true,
+      bgmVolume: 0.28,
+      sfxVolume: 0.56,
+      jCutOverlapMs: 190,
+    },
+    languageStyle:
+      "Santai, lincah, penuh analogi visual yang lucu & mudah dibayangkan, dengan jeda kecil sebelum punchline.",
+    visualSignature:
+      "Aset gambar/video Stickman konsisten buatan Google Flow (Character Anchor + prompt per scene tanpa teks) + SFX goresan spidol.",
+    bgmDescription: "Playful acoustic / lo-fi ritmis ringan",
+    sfxDescription: "Marker scribble spidol, soft pop ide, tape stop punchline",
+    bgmPreset: "playful_acoustic",
+    colorGrade: "editorial_clean",
+    defaultSfx: "marker_scribble",
+    preferredLayout: "fullscreen",
+    puppetPreset: "stickman_sketch",
+    gradientPresetId: "sketch-paper",
+    thumbnailArchetype: "editorial_cutout",
+    animatorDefaults: {
+      cameraMotion: "ken-burns-in",
+      textAnimation: "pop-bounce",
+      transitionOut: "slide-left",
+      motionOverlay: "floating-particles",
+    },
+    zeroCostWorkflow: [
+      "Salin Master Character Anchor & Prompt Scene siap-tempel ke Google Flow (labs.google/fx/tools/flow)",
+      "Impor Batch gambar/klip hasil Google Flow sekali klik -> otomatis terpasang ke Scene 1..N",
+      "Otomatis dipadukan dengan Voiceover, Subtitle Kinetik, BGM Auto-Ducking, & Ekspor .webm",
+    ],
+    exampleTopic: "Kenapa Otak Selalu Minta Scroll 5 Menit Lagi Padahal Sudah Ngantuk?",
+  },
+  {
     id: "dongeng_anak",
     category: "animated_storytelling",
     categoryLabel: "Cerita Animasi & Kartun",
@@ -126,6 +202,17 @@ export const CONTENT_PRESETS: readonly ContentPresetDefinition[] = [
     recommendedTone: "storytelling",
     voiceEmotions: ["enthusiastic", "curious", "empathetic"],
     recommendedTtsRate: 0.95,
+    recommendedGeminiVoice: "Aoede",
+    recommendedNeuralVoice: "id-ID-GadisNeural",
+    recommendedSubtitleStyle: "kinetic_marker",
+    visualFxProfile: {
+      handheldStrength: 0.35,
+      filmGrainStrength: 0.22,
+      chromaticImpact: false,
+      bgmVolume: 0.30,
+      sfxVolume: 0.50,
+      jCutOverlapMs: 140,
+    },
     languageStyle:
       "Kalimat pendek, hangat, ramah anak, menyertakan dialog singkat & pesan moral lembut.",
     visualSignature:
@@ -133,11 +220,11 @@ export const CONTENT_PRESETS: readonly ContentPresetDefinition[] = [
     bgmDescription: "Playful / orkestra ringan akustik ceria",
     sfxDescription: "Sparkle chime, pop lembut, lonceng pesan moral",
     bgmPreset: "playful_acoustic",
-    colorGrade: "kodak_warm",
+    colorGrade: "vibrant_pop",
     defaultSfx: "sparkle_chime",
     preferredLayout: "fullscreen",
     puppetPreset: "cute_bot",
-    gradientPresetId: "sunset-ember",
+    gradientPresetId: "studio-coral",
     thumbnailArchetype: "editorial_cutout",
     animatorDefaults: {
       cameraMotion: "ken-burns-in",
@@ -171,6 +258,17 @@ export const CONTENT_PRESETS: readonly ContentPresetDefinition[] = [
     recommendedTone: "santai",
     voiceEmotions: ["conversational", "enthusiastic", "curious"],
     recommendedTtsRate: 1.1,
+    recommendedGeminiVoice: "Puck",
+    recommendedNeuralVoice: "id-ID-ArdiNeural",
+    recommendedSubtitleStyle: "kinetic_glow",
+    visualFxProfile: {
+      handheldStrength: 0.62,
+      filmGrainStrength: 0.20,
+      chromaticImpact: true,
+      bgmVolume: 0.32,
+      sfxVolume: 0.62,
+      jCutOverlapMs: 210,
+    },
     languageStyle:
       "Bahasa percakapan kasual natural, retoris, spontan, dengan jeda sepersekian detik sebelum punchline.",
     visualSignature:
@@ -178,11 +276,11 @@ export const CONTENT_PRESETS: readonly ContentPresetDefinition[] = [
     bgmDescription: "Upbeat santai / quirky akustik",
     sfxDescription: "Tape stop punchline, whoosh cepat, pop komedi",
     bgmPreset: "playful_acoustic",
-    colorGrade: "editorial_clean",
+    colorGrade: "vibrant_pop",
     defaultSfx: "tape_stop",
     preferredLayout: "fullscreen",
     puppetPreset: "creator_hoodie",
-    gradientPresetId: "neon-violet",
+    gradientPresetId: "studio-coral",
     thumbnailArchetype: "editorial_cutout",
     animatorDefaults: {
       cameraMotion: "pulse",
@@ -216,6 +314,17 @@ export const CONTENT_PRESETS: readonly ContentPresetDefinition[] = [
     recommendedTone: "edukatif",
     voiceEmotions: ["curious", "conversational", "authoritative"],
     recommendedTtsRate: 1.0,
+    recommendedGeminiVoice: "Kore",
+    recommendedNeuralVoice: "id-ID-GadisNeural",
+    recommendedSubtitleStyle: "kinetic_marker",
+    visualFxProfile: {
+      handheldStrength: 0.40,
+      filmGrainStrength: 0.22,
+      chromaticImpact: false,
+      bgmVolume: 0.26,
+      sfxVolume: 0.50,
+      jCutOverlapMs: 160,
+    },
     languageStyle:
       "Informatif, ramah, terstruktur, menggunakan analogi kehidupan nyata yang mudah dibayangkan.",
     visualSignature:
@@ -261,6 +370,17 @@ export const CONTENT_PRESETS: readonly ContentPresetDefinition[] = [
     recommendedTone: "storytelling",
     voiceEmotions: ["empathetic", "curious", "authoritative"],
     recommendedTtsRate: 0.9,
+    recommendedGeminiVoice: "Charon",
+    recommendedNeuralVoice: "id-ID-ArdiNeural",
+    recommendedSubtitleStyle: "lower_third_clean",
+    visualFxProfile: {
+      handheldStrength: 0.45,
+      filmGrainStrength: 0.48,
+      chromaticImpact: true,
+      bgmVolume: 0.34,
+      sfxVolume: 0.58,
+      jCutOverlapMs: 120,
+    },
     languageStyle:
       "Deskriptif pancaindra (suara, suhu dingin, bayangan), jeda dramatis (...), ritme lambat meresap.",
     visualSignature:
@@ -268,11 +388,11 @@ export const CONTENT_PRESETS: readonly ContentPresetDefinition[] = [
     bgmDescription: "Dark ambient / piano minor menegangkan",
     sfxDescription: "Heartbeat thud halus & sub drop (tanpa jumpscare keras)",
     bgmPreset: "tense_minimal",
-    colorGrade: "documentary_matte",
+    colorGrade: "noir_thriller",
     defaultSfx: "heartbeat_thud",
     preferredLayout: "chapter_bumper",
     puppetPreset: "none",
-    gradientPresetId: "midnight-indigo",
+    gradientPresetId: "crimson-noir",
     thumbnailArchetype: "depth_text_behind",
     animatorDefaults: {
       cameraMotion: "ken-burns-in",
@@ -306,6 +426,17 @@ export const CONTENT_PRESETS: readonly ContentPresetDefinition[] = [
     recommendedTone: "energik",
     voiceEmotions: ["enthusiastic", "conversational", "authoritative"],
     recommendedTtsRate: 1.1,
+    recommendedGeminiVoice: "Puck",
+    recommendedNeuralVoice: "id-ID-ArdiNeural",
+    recommendedSubtitleStyle: "kinetic_glow",
+    visualFxProfile: {
+      handheldStrength: 0.58,
+      filmGrainStrength: 0.24,
+      chromaticImpact: true,
+      bgmVolume: 0.30,
+      sfxVolume: 0.58,
+      jCutOverlapMs: 220,
+    },
     languageStyle:
       "To the point, kalimat singkat padat, tanpa basa-basi pembuka, langsung angka dan manfaat.",
     visualSignature:
@@ -351,6 +482,17 @@ export const CONTENT_PRESETS: readonly ContentPresetDefinition[] = [
     recommendedTone: "edukatif",
     voiceEmotions: ["conversational", "authoritative"],
     recommendedTtsRate: 1.0,
+    recommendedGeminiVoice: "Kore",
+    recommendedNeuralVoice: "id-ID-GadisNeural",
+    recommendedSubtitleStyle: "lower_third_clean",
+    visualFxProfile: {
+      handheldStrength: 0.30,
+      filmGrainStrength: 0.18,
+      chromaticImpact: false,
+      bgmVolume: 0.22,
+      sfxVolume: 0.48,
+      jCutOverlapMs: 140,
+    },
     languageStyle:
       "Sistematis, sabar, instruktif ('Langkah pertama...', 'Pastikan kamu...'), jelas tanpa jargon rumit.",
     visualSignature:
@@ -396,6 +538,17 @@ export const CONTENT_PRESETS: readonly ContentPresetDefinition[] = [
     recommendedTone: "profesional",
     voiceEmotions: ["curious", "authoritative"],
     recommendedTtsRate: 0.95,
+    recommendedGeminiVoice: "Charon",
+    recommendedNeuralVoice: "id-ID-ArdiNeural",
+    recommendedSubtitleStyle: "kinetic_marker",
+    visualFxProfile: {
+      handheldStrength: 0.42,
+      filmGrainStrength: 0.36,
+      chromaticImpact: true,
+      bgmVolume: 0.28,
+      sfxVolume: 0.54,
+      jCutOverlapMs: 170,
+    },
     languageStyle:
       "Analitis, tajam, berbasis bukti sebab-akibat ('Namun di balik itu...', 'Akibatnya...').",
     visualSignature:
@@ -441,6 +594,17 @@ export const CONTENT_PRESETS: readonly ContentPresetDefinition[] = [
     recommendedTone: "storytelling",
     voiceEmotions: ["authoritative", "empathetic"],
     recommendedTtsRate: 0.9,
+    recommendedGeminiVoice: "Charon",
+    recommendedNeuralVoice: "id-ID-ArdiNeural",
+    recommendedSubtitleStyle: "lower_third_clean",
+    visualFxProfile: {
+      handheldStrength: 0.36,
+      filmGrainStrength: 0.42,
+      chromaticImpact: false,
+      bgmVolume: 0.32,
+      sfxVolume: 0.48,
+      jCutOverlapMs: 150,
+    },
     languageStyle:
       "Puitis namun tetap lugas dan jelas, bergaya narator dokumenter sejarah yang berwibawa.",
     visualSignature:
@@ -448,11 +612,11 @@ export const CONTENT_PRESETS: readonly ContentPresetDefinition[] = [
     bgmDescription: "Orkestra sinematik emosional lembut",
     sfxDescription: "Sub drop pergantian era, camera shutter arsip",
     bgmPreset: "epic_orchestral",
-    colorGrade: "kodak_warm",
+    colorGrade: "golden_cinema",
     defaultSfx: "sub_drop",
     preferredLayout: "chapter_bumper",
     puppetPreset: "none",
-    gradientPresetId: "sunset-ember",
+    gradientPresetId: "golden-archive",
     thumbnailArchetype: "depth_text_behind",
     animatorDefaults: {
       cameraMotion: "pan-left",
@@ -486,6 +650,17 @@ export const CONTENT_PRESETS: readonly ContentPresetDefinition[] = [
     recommendedTone: "edukatif",
     voiceEmotions: ["curious", "enthusiastic"],
     recommendedTtsRate: 1.05,
+    recommendedGeminiVoice: "Puck",
+    recommendedNeuralVoice: "id-ID-ArdiNeural",
+    recommendedSubtitleStyle: "kinetic_glow",
+    visualFxProfile: {
+      handheldStrength: 0.54,
+      filmGrainStrength: 0.25,
+      chromaticImpact: true,
+      bgmVolume: 0.30,
+      sfxVolume: 0.55,
+      jCutOverlapMs: 200,
+    },
     languageStyle:
       "Penuh rasa ingin tahu, mengajak penonton berpikir ('Pernah nggak sih kamu mikir...').",
     visualSignature:
@@ -531,6 +706,17 @@ export const CONTENT_PRESETS: readonly ContentPresetDefinition[] = [
     recommendedTone: "storytelling",
     voiceEmotions: ["empathetic", "authoritative"],
     recommendedTtsRate: 0.9,
+    recommendedGeminiVoice: "Aoede",
+    recommendedNeuralVoice: "id-ID-GadisNeural",
+    recommendedSubtitleStyle: "kinetic_marker",
+    visualFxProfile: {
+      handheldStrength: 0.38,
+      filmGrainStrength: 0.40,
+      chromaticImpact: false,
+      bgmVolume: 0.34,
+      sfxVolume: 0.42,
+      jCutOverlapMs: 140,
+    },
     languageStyle:
       "Kalimat pendek, padat, retoris, penuh jeda bernapas dan penekanan emosi yang tulus.",
     visualSignature:
@@ -538,11 +724,11 @@ export const CONTENT_PRESETS: readonly ContentPresetDefinition[] = [
     bgmDescription: "Piano emosional berkembang jadi orkestra epik",
     sfxDescription: "Minim SFX — cukup sub drop halus di titik balik cerita",
     bgmPreset: "epic_orchestral",
-    colorGrade: "documentary_matte",
+    colorGrade: "golden_cinema",
     defaultSfx: "sub_drop",
     preferredLayout: "notes_callout",
     puppetPreset: "none",
-    gradientPresetId: "midnight-indigo",
+    gradientPresetId: "golden-archive",
     thumbnailArchetype: "depth_text_behind",
     animatorDefaults: {
       cameraMotion: "ken-burns-out",
@@ -576,6 +762,17 @@ export const CONTENT_PRESETS: readonly ContentPresetDefinition[] = [
     recommendedTone: "profesional",
     voiceEmotions: ["authoritative", "curious"],
     recommendedTtsRate: 1.05,
+    recommendedGeminiVoice: "Kore",
+    recommendedNeuralVoice: "id-ID-GadisNeural",
+    recommendedSubtitleStyle: "kinetic_glow",
+    visualFxProfile: {
+      handheldStrength: 0.48,
+      filmGrainStrength: 0.20,
+      chromaticImpact: true,
+      bgmVolume: 0.28,
+      sfxVolume: 0.56,
+      jCutOverlapMs: 200,
+    },
     languageStyle:
       "Lugas, objektif, aktual, ritmis seperti pembawa berita teknologi modern.",
     visualSignature:
@@ -621,6 +818,17 @@ export const CONTENT_PRESETS: readonly ContentPresetDefinition[] = [
     recommendedTone: "santai",
     voiceEmotions: ["conversational", "authoritative"],
     recommendedTtsRate: 1.0,
+    recommendedGeminiVoice: "Kore",
+    recommendedNeuralVoice: "id-ID-GadisNeural",
+    recommendedSubtitleStyle: "kinetic_marker",
+    visualFxProfile: {
+      handheldStrength: 0.42,
+      filmGrainStrength: 0.20,
+      chromaticImpact: false,
+      bgmVolume: 0.24,
+      sfxVolume: 0.52,
+      jCutOverlapMs: 170,
+    },
     languageStyle:
       "Jujur, seimbang, praktis, membantu penonton mengambil keputusan sesuai budget.",
     visualSignature:
@@ -666,6 +874,17 @@ export const CONTENT_PRESETS: readonly ContentPresetDefinition[] = [
     recommendedTone: "energik",
     voiceEmotions: ["empathetic", "enthusiastic"],
     recommendedTtsRate: 1.1,
+    recommendedGeminiVoice: "Aoede",
+    recommendedNeuralVoice: "id-ID-GadisNeural",
+    recommendedSubtitleStyle: "kinetic_glow",
+    visualFxProfile: {
+      handheldStrength: 0.60,
+      filmGrainStrength: 0.20,
+      chromaticImpact: true,
+      bgmVolume: 0.32,
+      sfxVolume: 0.60,
+      jCutOverlapMs: 210,
+    },
     languageStyle:
       "Persuasif namun terasa seperti rekomendasi teman akrab, hindari bahasa sales kaku.",
     visualSignature:
@@ -673,11 +892,11 @@ export const CONTENT_PRESETS: readonly ContentPresetDefinition[] = [
     bgmDescription: "Playful commercial upbeat enerjik",
     sfxDescription: "Sparkle chime fitur unggulan, whoosh cepat di CTA",
     bgmPreset: "playful_acoustic",
-    colorGrade: "kodak_warm",
+    colorGrade: "vibrant_pop",
     defaultSfx: "sparkle_chime",
     preferredLayout: "fullscreen",
     puppetPreset: "creator_hoodie",
-    gradientPresetId: "sunset-ember",
+    gradientPresetId: "studio-coral",
     thumbnailArchetype: "editorial_cutout",
     animatorDefaults: {
       cameraMotion: "pulse",

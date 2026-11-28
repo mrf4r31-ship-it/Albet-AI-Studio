@@ -289,6 +289,8 @@ function sanitizeSceneMediaForPersistence(
     (source !== "pexels" &&
       source !== "pixabay" &&
       source !== "upload" &&
+      source !== "ai_generated" &&
+      source !== "google_flow" &&
       source !== "gradient")
   ) {
     return undefined;
@@ -343,6 +345,12 @@ function sanitizeSceneMediaForPersistence(
     ...(typeof media.gradientPresetId === "string" &&
     media.gradientPresetId.trim()
       ? { gradientPresetId: media.gradientPresetId.trim() }
+      : {}),
+    ...(typeof media.aiStyle === "string" && media.aiStyle.trim()
+      ? { aiStyle: media.aiStyle.trim() }
+      : {}),
+    ...(typeof media.aiModel === "string" && media.aiModel.trim()
+      ? { aiModel: media.aiModel.trim() }
       : {}),
   };
 }

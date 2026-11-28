@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
   CheckCircle2,
+  ChevronDown,
   Download,
   Film,
   FolderOpen,
@@ -12,14 +13,17 @@ import {
   RotateCcw,
   SkipBack,
   SkipForward,
+  Sliders,
   Sparkles,
   Square,
   Subtitles,
+  UserRound,
   Volume2,
   VolumeX,
   Wand2,
 } from "lucide-react";
 import {
+  evaluateViralProductionChecklist,
   extractInfographicPoints,
   resolveSceneFoleySfx,
   resolveSceneLayoutType,
@@ -33,16 +37,21 @@ import {
 import {
   BGM_PRESET_OPTIONS,
   COLOR_GRADE_OPTIONS,
+  EDITING_STYLE_OPTIONS,
   PUPPET_PRESET_OPTIONS,
   SUBTITLE_STYLE_OPTIONS,
+  VISUAL_STYLE_OPTIONS,
   getFoleySfxLabel,
   getSceneLayoutLabel,
   normalizeCinematicConfig,
+  resolveEditingStyleBehavior,
   type BgmPresetId,
   type CinematicProductionConfig,
   type ColorGradePreset,
+  type EditingStylePreset,
   type PuppetPresetId,
   type SubtitleStylePreset,
+  type VisualStyleMode,
 } from "../../agents/cinematic-types.ts";
 import {
   DEFAULT_ELEVENLABS_MODEL,
@@ -91,11 +100,17 @@ import type {
   WorkerBriefTone,
   WorkspaceMediaConfig,
 } from "../../agents/workers/scriptwriter.worker.ts";
-import { CinematicLiveAudioController } from "./cinematic-audio-engine.ts";
 import {
+  CinematicLiveAudioController,
+  planInteractiveSceneSfxCues,
+} from "./cinematic-audio-engine.ts";
+import {
+  computeCameraImpactShake,
   computeHandheldDrift,
+  computePatternInterruptScale,
   computeVoiceSyncedProgress,
   getActiveKineticSubtitleLine,
+  getSubtitleAnchorYRatio,
 } from "./fx-organic.ts";
 import { drawProceduralPuppet } from "./puppet-engine.ts";
 import {
@@ -129,7 +144,6 @@ import {
   SCENE_TRANSITION_DURATION_SEC,
   computeCameraMotionTransform,
   computeTypewriterText,
-  getActiveSubtitleChunk,
   getSceneGradientPreset,
   isBrowserWebmExportSupported,
   renderStoryboardToWebm,
@@ -514,6 +528,9 @@ export function VideoPreviewPlayer({
     [voiceConfigSignature],
   );
 
+  const [activeControlTab, setActiveControlTab] = useState<
+    "voice" | "visual" | "audio_export"
+  >("voice");
   const [isRendering, setIsRendering] = useState(false);
   const [renderProgress, setRenderProgress] =
     useState<WebmRenderProgress | null>(null);
@@ -527,7 +544,10 @@ export function VideoPreviewPlayer({
   const liveCinematicAudioRef = useRef<CinematicLiveAudioController | null>(
     null,
   );
-  const lastSfxSceneRef = useRef<number | null>(null);
+  const firedSfxCueIdsRef = useRef<Set<string>>(new Set());
+  const lastAvatarPresetRef = useRef<Exclude<PuppetPresetId, "none">>(
+    "mentor_glasses",
+  );
   const speakingSceneRef = useRef<number | null>(null);
   const audioPreRollPendingRef = useRef(false);
   const renderAbortRef = useRef<AbortController | null>(null);
@@ -539,6 +559,29 @@ export function VideoPreviewPlayer({
   const cinematic = useMemo(
     () => normalizeCinematicConfig(mediaConfig.cinematic),
     [mediaConfig.cinematic],
+  );
+
+  // Ingat preset avatar terakhir saat pengguna mematikan/menyalakan kembali Avatar Lip-Sync
+  useEffect(() => {
+    if (cinematic.puppetPreset !== "none") {
+      lastAvatarPresetRef.current = cinematic.puppetPreset;
+    }
+  }, [cinematic.puppetPreset]);
+
+  const interactiveSfxCues = useMemo(
+    () =>
+      planInteractiveSceneSfxCues({
+        scenes,
+        boundaries: sceneRanges.map((r) => ({
+          sceneNumber: r.sceneNumber,
+          start: r.startSecond,
+          end: r.endSecond,
+          duration: r.durationSeconds,
+        })),
+        aspectRatio: mediaConfig.aspectRatio,
+        cinematic,
+      }),
+    [scenes, sceneRanges, mediaConfig.aspectRatio, cinematic],
   );
 
   const updateCinematicConfig = useCallback(
@@ -586,7 +629,7 @@ export function VideoPreviewPlayer({
   const stopAllVoiceover = useCallback(() => {
     stopVoiceoverOnly();
     liveCinematicAudioRef.current?.stopSession();
-    lastSfxSceneRef.current = null;
+    firedSfxCueIdsRef.current.clear();
   }, [stopVoiceoverOnly]);
 
   const playNeuralAudioAsset = useCallback(
@@ -709,7 +752,7 @@ export function VideoPreviewPlayer({
   useEffect(() => {
     if (!isPlaying || !mediaConfig.ttsEnabled) {
       liveCinematicAudioRef.current?.stopSession();
-      lastSfxSceneRef.current = null;
+      firedSfxCueIdsRef.current.clear();
       return;
     }
     if (!liveCinematicAudioRef.current) {
@@ -729,39 +772,42 @@ export function VideoPreviewPlayer({
     liveCinematicAudioRef.current?.setSpeechActive(speakingSceneNumber !== null);
   }, [speakingSceneNumber]);
 
-  // Trigger 9 Foley SFX prosedural real-time setiap kali memasuki scene baru saat Preview
+  // Trigger SFX Interaktif tepat pada momen naskah (Hook/Klimaks riser+impact, transisi whoosh, pop onScreenText & kata kunci)
   useEffect(() => {
     if (
       !isPlaying ||
       !mediaConfig.ttsEnabled ||
       !cinematic.foleySfxEnabled ||
-      !currentScene
+      interactiveSfxCues.length === 0
     ) {
       return;
     }
-    if (lastSfxSceneRef.current === currentScene.sceneNumber) {
-      return;
-    }
-    lastSfxSceneRef.current = currentScene.sceneNumber;
     if (!liveCinematicAudioRef.current) {
       liveCinematicAudioRef.current = new CinematicLiveAudioController();
     }
-    const sfxType = resolveSceneFoleySfx(
-      currentScene,
-      safeSceneIndex,
-      scenes.length,
-      mediaConfig.aspectRatio,
-    );
-    liveCinematicAudioRef.current.triggerSfx(sfxType, cinematic.sfxVolume);
+    for (const cue of interactiveSfxCues) {
+      if (firedSfxCueIdsRef.current.has(cue.id)) {
+        continue;
+      }
+      if (displayTimeSec >= cue.atSec - 0.03 && displayTimeSec <= cue.atSec + 0.38) {
+        firedSfxCueIdsRef.current.add(cue.id);
+        liveCinematicAudioRef.current.triggerSfx(
+          cue.type,
+          cinematic.sfxVolume,
+          cue.relativeWeight,
+        );
+      } else if (displayTimeSec > cue.atSec + 0.38) {
+        // Lewati cue yang sudah terlewati akibat seek agar tidak menumpuk saat lompat timeline
+        firedSfxCueIdsRef.current.add(cue.id);
+      }
+    }
   }, [
     isPlaying,
     mediaConfig.ttsEnabled,
-    mediaConfig.aspectRatio,
     cinematic.foleySfxEnabled,
     cinematic.sfxVolume,
-    currentScene,
-    safeSceneIndex,
-    scenes.length,
+    interactiveSfxCues,
+    displayTimeSec,
   ]);
 
   // Hentikan playback bila tab browser tidak aktif (hormati efisiensi performa AGENTS.md).
@@ -1114,6 +1160,7 @@ export function VideoPreviewPlayer({
     setSpeakingSceneNumber(null);
     setRenderError(null);
     setLastExportedAsset(null);
+    setActiveControlTab("audio_export");
 
     const controller = new AbortController();
     renderAbortRef.current = controller;
@@ -1236,14 +1283,31 @@ export function VideoPreviewPlayer({
   const activeIllustrationTheme = currentScene
     ? detectSceneIllustrationTheme(currentScene, safeSceneIndex, scenes.length)
     : "workflow_pipeline";
+  const editBehavior = useMemo(
+    () =>
+      resolveEditingStyleBehavior(
+        cinematic.editingStyle,
+        cinematic.visualStyle,
+      ),
+    [cinematic.editingStyle, cinematic.visualStyle],
+  );
+  const hasRealVisualMedia = Boolean(
+    currentScene?.media?.url && currentScene.media.source !== "gradient",
+  );
   const showPreviewIllustration = Boolean(
     currentScene &&
       cinematic.illustrationsEnabled &&
-      (!currentScene.media?.url || currentScene.media.source === "gradient"),
+      cinematic.visualStyle !== "minimal_kinetic" &&
+      !hasRealVisualMedia,
   );
+  const hideRedundantStickmanPuppet =
+    (currentScene?.media?.source === "google_flow" ||
+      currentScene?.media?.source === "ai_generated") &&
+    cinematic.puppetPreset === "stickman_sketch";
   const showPreviewArtCanvas = Boolean(
     currentScene &&
-      (showPreviewIllustration || cinematic.puppetPreset !== "none"),
+      (showPreviewIllustration ||
+        (cinematic.puppetPreset !== "none" && !hideRedundantStickmanPuppet)),
   );
 
   // Sinkronkan kanvas ilustrasi animasi kontekstual & 2D Puppet Lip-Sync di Live Preview
@@ -1279,7 +1343,7 @@ export function VideoPreviewPlayer({
       });
     }
 
-    if (cinematic.puppetPreset !== "none") {
+    if (cinematic.puppetPreset !== "none" && !hideRedundantStickmanPuppet) {
       const isSpeakingNow =
         speakingSceneNumber === currentScene.sceneNumber || isPlaying;
       const mouthLevel =
@@ -1314,6 +1378,7 @@ export function VideoPreviewPlayer({
     reducedMotion,
     gradientPreset.accent,
     cinematic.puppetPreset,
+    hideRedundantStickmanPuppet,
     speakingSceneNumber,
     currentScene,
     tone,
@@ -1327,11 +1392,6 @@ export function VideoPreviewPlayer({
     totalDurationSeconds > 0
       ? Math.min(100, (displayTimeSec / totalDurationSeconds) * 100)
       : 0;
-  const activeSubtitle = getActiveSubtitleChunk(
-    currentScene.narration,
-    voiceSyncedProgress,
-    isPortrait ? 7 : 11,
-  );
   const activeAnimation = resolveSceneAnimation(
     currentScene,
     safeSceneIndex,
@@ -1348,19 +1408,32 @@ export function VideoPreviewPlayer({
   const handheldDrift = reducedMotion
     ? { xRatio: 0, yRatio: 0, rotationRad: 0 }
     : computeHandheldDrift(displayTimeSec, cinematic.handheldStrength);
-  const effectiveScale =
-    cameraTransform.scale +
-    (!reducedMotion && cinematic.handheldStrength > 0 ? 0.02 : 0);
-  const visualTransformStyle = {
-    transform: `translate3d(${((cameraTransform.panXRatio + handheldDrift.xRatio) * 100).toFixed(2)}%, ${((cameraTransform.panYRatio + handheldDrift.yRatio) * 100).toFixed(2)}%, 0) scale(${effectiveScale.toFixed(3)}) rotate(${(handheldDrift.rotationRad * 57.2958).toFixed(2)}deg)`,
-  };
-  const activeLayoutType = resolveSceneLayoutType(
+  const activeFoleySfx = resolveSceneFoleySfx(
     currentScene,
     safeSceneIndex,
     scenes.length,
     mediaConfig.aspectRatio,
   );
-  const activeFoleySfx = resolveSceneFoleySfx(
+  const hasImpactShake =
+    !reducedMotion &&
+    cinematic.chromaticImpact &&
+    (safeSceneIndex === 0 ||
+      safeSceneIndex === scenes.length - 1 ||
+      activeFoleySfx === "sub_drop" ||
+      activeFoleySfx === "heartbeat_thud" ||
+      activeFoleySfx === "tape_stop");
+  const impactShake = computeCameraImpactShake(sceneElapsedSec, hasImpactShake);
+  const patternInterruptBoost = reducedMotion
+    ? 1
+    : computePatternInterruptScale(sceneElapsedSec, effectiveSceneDurationSec);
+  const effectiveScale =
+    (cameraTransform.scale +
+      (!reducedMotion && cinematic.handheldStrength > 0 ? 0.02 : 0)) *
+    patternInterruptBoost;
+  const visualTransformStyle = {
+    transform: `translate3d(${((cameraTransform.panXRatio + handheldDrift.xRatio + impactShake.xRatio) * 100).toFixed(2)}%, ${((cameraTransform.panYRatio + handheldDrift.yRatio + impactShake.yRatio) * 100).toFixed(2)}%, 0) scale(${effectiveScale.toFixed(3)}) rotate(${((handheldDrift.rotationRad + impactShake.rotationRad) * 57.2958).toFixed(2)}deg)`,
+  };
+  const activeLayoutType = resolveSceneLayoutType(
     currentScene,
     safeSceneIndex,
     scenes.length,
@@ -1372,21 +1445,23 @@ export function VideoPreviewPlayer({
     isPlaying ? voiceSyncedProgress : 1,
   );
   const kineticSubtitleLine =
-    mediaConfig.showSubtitles &&
-    cinematic.subtitleStyle !== "classic_pill" &&
-    currentScene.narration.trim()
+    mediaConfig.showSubtitles && currentScene.narration.trim()
       ? getActiveKineticSubtitleLine(
           currentScene.narration,
           voiceSyncedProgress,
-          cinematic.subtitleStyle === "lower_third_clean"
-            ? isPortrait
-              ? 7
-              : 11
-            : isPortrait
-              ? 5
-              : 8,
+          isPortrait ? 3 : 4,
         )
       : null;
+  const subtitleAnchorTopPct = Math.round(
+    getSubtitleAnchorYRatio(isPortrait) * 100,
+  );
+  const viralChecklist = evaluateViralProductionChecklist({
+    scenes,
+    mediaConfig,
+    readyAudioCount: neuralAudioReadyCount,
+    hasMixedVoiceFallback: hasMixedGeminiFallback,
+    staleCharacterAudioCount,
+  });
   const colorGradeStyle = (() => {
     switch (cinematic.colorGrade) {
       case "kodak_warm":
@@ -1434,19 +1509,29 @@ export function VideoPreviewPlayer({
     if (!isInTransitionOut) {
       return undefined;
     }
+    const eased =
+      transitionProgress *
+      transitionProgress *
+      transitionProgress *
+      (transitionProgress * (transitionProgress * 6 - 15) + 10);
+    const midPeak = Math.sin(transitionProgress * Math.PI);
     switch (activeAnimation.transitionOut) {
       case "crossfade":
-        return { opacity: 1 - transitionProgress * 0.85 };
+        return {
+          transform: `scale(${(1 + eased * 0.022).toFixed(3)})`,
+          opacity: 1 - eased * 0.85,
+        };
       case "slide-left":
         return {
-          transform: `translate3d(${(-transitionProgress * 22).toFixed(1)}%, 0, 0)`,
-          opacity: 1 - transitionProgress * 0.55,
+          transform: `translate3d(${(-eased * 26).toFixed(1)}%, 0, 0)`,
+          filter: `blur(${(midPeak * 3.5).toFixed(1)}px)`,
+          opacity: 1 - eased * 0.55,
         };
       case "zoom-blur":
         return {
-          transform: `scale(${(1 + transitionProgress * 0.12).toFixed(3)})`,
-          filter: `blur(${(transitionProgress * 4).toFixed(1)}px)`,
-          opacity: 1 - transitionProgress * 0.65,
+          transform: `scale(${(1 + eased * 0.12).toFixed(3)})`,
+          filter: `blur(${(midPeak * 4.5).toFixed(1)}px)`,
+          opacity: 1 - eased * 0.65,
         };
       case "flash-cut":
         return undefined;
@@ -1494,10 +1579,10 @@ export function VideoPreviewPlayer({
   return (
     <section
       aria-label="Video Preview Player & Ekspor Video Browser"
-      className="overflow-hidden rounded-xl border border-white/[0.08] bg-[#0c1220]"
+      className="rounded-xl border border-white/[0.08] bg-[#0c1220]"
     >
       {/* Header Player & Rasio / Ekspor */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.06] px-4 py-3.5 sm:px-5">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-t-xl border-b border-white/[0.06] px-4 py-3.5 sm:px-5">
         <div className="flex flex-wrap items-center gap-2">
           <div className="flex size-8 items-center justify-center rounded-lg border border-violet-400/30 bg-violet-500/15 text-violet-200">
             <Film size={15} aria-hidden="true" />
@@ -1594,10 +1679,42 @@ export function VideoPreviewPlayer({
         </div>
       </div>
 
-      {/* Stage Area + Panel Kontrol Samping */}
-      <div className="grid items-center gap-5 p-4 sm:p-5 lg:grid-cols-[minmax(0,1fr)_340px]">
-        {/* Stage Video Preview */}
-        <div className="flex flex-col items-center justify-center rounded-xl border border-white/[0.06] bg-[#070b14] p-4">
+      {/* Stage Area (Sticky Kiri) + Panel Kontrol 3 Tab Ringkas (Kanan) */}
+      <div className="grid items-start gap-5 p-4 sm:p-5 lg:grid-cols-[minmax(0,1fr)_360px]">
+        {/* Stage Video Preview — sticky top-4 agar seimbang tanpa ruang kosong saat scroll */}
+        <div className="flex flex-col items-center justify-center rounded-xl border border-white/[0.06] bg-[#070b14] p-4 lg:sticky lg:top-4 self-start">
+          {/* Bar Telemetri Preview (di LUAR frame video agar tampilan video bersih 100%) */}
+          <div className="mb-2.5 flex w-full max-w-[720px] flex-wrap items-center justify-between gap-2 text-[10px]">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="rounded-md border border-violet-400/30 bg-violet-500/15 px-2 py-0.5 font-semibold text-violet-100">
+                Scene {currentScene.sceneNumber}/{scenes.length} ·{" "}
+                {currentScene.label}
+              </span>
+              {currentNeuralAudio && (
+                <span className="rounded-md border border-emerald-400/30 bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-emerald-200">
+                  {currentNeuralAudio.badgeLabel}
+                </span>
+              )}
+              <span className="rounded-md border border-white/10 bg-white/[0.04] px-1.5 py-0.5 text-slate-300">
+                {currentScene.media?.source === "google_flow"
+                  ? "Google Flow"
+                  : currentScene.media?.source === "ai_generated"
+                    ? currentScene.media.photographer ?? "Ilustrasi AI"
+                    : currentScene.media?.source === "pexels"
+                      ? `Pexels · ${currentScene.media.photographer ?? "HD"}`
+                      : currentScene.media?.source === "pixabay"
+                        ? `Pixabay · ${currentScene.media.photographer ?? "HD"}`
+                        : currentScene.media?.source === "upload"
+                          ? "Media Lokal"
+                          : `Gradien (${gradientPreset.label})`}
+              </span>
+            </div>
+            <span className="font-mono text-cyan-200">
+              {formatTimecode(displayTimeSec)} /{" "}
+              {formatTimecode(totalDurationSeconds)}
+            </span>
+          </div>
+
           <div
             className={`relative w-full overflow-hidden rounded-xl border border-violet-400/30 shadow-2xl shadow-black/60 ${
               isPortrait
@@ -1632,7 +1749,12 @@ export function VideoPreviewPlayer({
                   key={currentScene.media.url}
                   src={currentScene.media.url}
                   alt={currentScene.visualCue}
-                  crossOrigin="anonymous"
+                  crossOrigin={
+                    currentScene.media.url.startsWith("blob:") ||
+                    currentScene.media.url.startsWith("data:")
+                      ? undefined
+                      : "anonymous"
+                  }
                   style={visualTransformStyle}
                   className="absolute inset-0 size-full object-cover will-change-transform"
                 />
@@ -1661,10 +1783,18 @@ export function VideoPreviewPlayer({
                 </div>
               )}
 
-              {/* Vignette Scrim untuk keterbacaan teks */}
+              {/* Vignette Sinematik Radial + Scrim keterbacaan teks */}
               <div
                 aria-hidden="true"
-                className="pointer-events-none absolute inset-0 bg-gradient-to-b from-[#070b14]/75 via-[#070b14]/20 to-[#070b14]/90"
+                className="pointer-events-none absolute inset-0 bg-gradient-to-b from-[#070b14]/65 via-[#070b14]/15 to-[#070b14]/82"
+              />
+              <div
+                aria-hidden="true"
+                style={{
+                  background:
+                    "radial-gradient(circle at 50% 46%, rgba(2,6,23,0) 36%, rgba(2,6,23,0.18) 66%, rgba(2,6,23,0.56) 100%)",
+                }}
+                className="pointer-events-none absolute inset-0"
               />
 
               {/* Color Grading 35mm */}
@@ -1691,14 +1821,31 @@ export function VideoPreviewPlayer({
                 />
               )}
 
-              {/* Motion Overlay dari Animator AI */}
-              <PreviewMotionOverlay
-                overlay={activeAnimation.motionOverlay}
-                sceneIndex={safeSceneIndex}
-                sceneElapsedSec={sceneElapsedSec}
-                displayTimeSec={displayTimeSec}
-                reducedMotion={reducedMotion}
-              />
+              {/* Motion Overlay dari Animator AI (sembunyikan partikel pengganggu di atas foto/video pada gaya bersih) */}
+              {!(
+                editBehavior.suppressParticlesOnMedia &&
+                hasRealVisualMedia &&
+                activeAnimation.motionOverlay === "floating-particles"
+              ) && (
+                <PreviewMotionOverlay
+                  overlay={activeAnimation.motionOverlay}
+                  sceneIndex={safeSceneIndex}
+                  sceneElapsedSec={sceneElapsedSec}
+                  displayTimeSec={displayTimeSec}
+                  reducedMotion={reducedMotion}
+                />
+              )}
+
+              {/* Gradasi bawah halus (Cinematic Bottom Scrim) agar subtitle tanpa kotak sangat tajam terbaca */}
+              {editBehavior.bottomScrimStrength > 0.05 && (
+                <div
+                  aria-hidden="true"
+                  style={{
+                    background: `linear-gradient(to top, rgba(2,6,23,${editBehavior.bottomScrimStrength.toFixed(2)}) 0%, rgba(2,6,23,${(editBehavior.bottomScrimStrength * 0.45).toFixed(2)}) 22%, rgba(2,6,23,0) 44%)`,
+                  }}
+                  className="pointer-events-none absolute inset-0 z-[2]"
+                />
+              )}
 
               {/* Kanvas Ilustrasi Animasi Kontekstual & 2D Puppet Lip-Sync (identik dengan .webm) */}
               {showPreviewArtCanvas && (
@@ -1719,21 +1866,20 @@ export function VideoPreviewPlayer({
               />
             )}
 
-            {/* Top HUD */}
-            <div className="relative z-10 flex items-center justify-between gap-2 px-3 pt-3">
-              <span className="max-w-[65%] truncate rounded-full border border-violet-300/35 bg-[#090e1c]/80 px-2.5 py-0.5 text-[10px] font-semibold text-violet-100 backdrop-blur-xs">
-                Scene {currentScene.sceneNumber}/{scenes.length} ·{" "}
-                {currentScene.label}
-              </span>
-              <span className="shrink-0 rounded-full border border-cyan-300/35 bg-[#090e1c]/80 px-2 py-0.5 font-mono text-[10px] text-cyan-200 backdrop-blur-xs">
-                {formatTimecode(displayTimeSec)} /{" "}
-                {formatTimecode(totalDurationSeconds)}
-              </span>
-            </div>
+            {/* Top Chapter Tag (Hanya tampil pada gaya Editorial Vox; gaya Clean Viral/Story/Doc bersih 100%) */}
+            {editBehavior.showTopChapterTag && (
+              <div className="relative z-10 flex items-center justify-start px-3 pt-3">
+                <span className="max-w-[72%] truncate rounded-md border border-white/20 bg-[#090e1c]/75 px-2 py-0.5 text-[9px] font-bold tracking-wider text-slate-100 uppercase backdrop-blur-xs">
+                  {String(currentScene.sceneNumber).padStart(2, "0")} ·{" "}
+                  {currentScene.label}
+                </span>
+              </div>
+            )}
 
-            {/* Hook Banner Retensi (Scene 1 · 0–2.4 detik · tampilkan tag hook unik tanpa duplikasi teks utama) */}
+            {/* Hook Banner Retensi (hanya pada gaya Editorial Vox) */}
             {safeSceneIndex === 0 &&
               cinematic.showHookBanner &&
+              cinematic.editingStyle === "vox_editorial" &&
               currentScene.onScreenText.trim() &&
               sceneElapsedSec <= 2.45 && (
                 <div className="relative z-10 mt-2 flex justify-center px-3">
@@ -1743,8 +1889,38 @@ export function VideoPreviewPlayer({
                 </div>
               )}
 
-            {/* Center Content Layer: Infographic Slide / Chapter Bumper / Notes Callout / Fullscreen */}
-            <div className="relative z-10 flex h-[calc(100%-88px)] flex-col items-center justify-between px-4 pb-7 pt-3">
+            {/* Panduan Safe Zone 9:16 (15% atas, 25% bawah, 15% kanan — TikTok/Reels/Shorts) */}
+            {isPortrait && cinematic.safeZoneOverlay && (
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 z-30"
+              >
+                <div className="absolute inset-x-0 top-0 h-[15%] border-b border-dashed border-rose-400/70 bg-rose-500/15 flex items-end justify-center pb-0.5">
+                  <span className="font-mono text-[8px] font-bold text-rose-200">
+                    ZONA ATAS 15%
+                  </span>
+                </div>
+                <div className="absolute inset-x-0 bottom-0 h-[25%] border-t border-dashed border-rose-400/70 bg-rose-500/15 flex items-start justify-center pt-0.5">
+                  <span className="font-mono text-[8px] font-bold text-rose-200">
+                    ZONA CAPTION / TOMBOL 25%
+                  </span>
+                </div>
+                <div className="absolute top-[15%] bottom-[25%] right-0 w-[15%] border-l border-dashed border-amber-400/70 bg-amber-500/15 flex items-center justify-center">
+                  <span className="-rotate-90 whitespace-nowrap font-mono text-[8px] font-bold text-amber-200">
+                    IKON 15%
+                  </span>
+                </div>
+              </div>
+            )}
+
+            {/* Center Content Layer: Judul/Layout di Zona Atas Aman (Simetris Horizontal) */}
+            <div
+              className={`relative z-10 flex h-full flex-col items-center justify-start ${
+                isPortrait
+                  ? "px-5 pt-11 pb-[36%]"
+                  : "px-8 pt-8 pb-[26%]"
+              }`}
+            >
               {activeLayoutType === "infographic_slide" ? (
                 <div
                   key={`info-${currentScene.sceneNumber}`}
@@ -1854,16 +2030,45 @@ export function VideoPreviewPlayer({
                     </div>
                   </div>
                 </div>
+              ) : editBehavior.hideMiddleSceneHeadline &&
+                safeSceneIndex > 0 &&
+                safeSceneIndex < scenes.length - 1 ? null : editBehavior.framelessHeadline ? (
+                <div
+                  key={`ost-${currentScene.sceneNumber}-${activeAnimation.textAnimation}-${currentScene.onScreenText}`}
+                  className={`mt-1 w-full px-1 text-center ${getTextAnimationClass(
+                    activeAnimation.textAnimation,
+                    reducedMotion,
+                  )}`}
+                >
+                  <p
+                    style={{
+                      textShadow:
+                        "0 2px 10px rgba(0,0,0,0.92), 0 0 3px rgba(0,0,0,0.95)",
+                    }}
+                    className={`font-black leading-tight tracking-tight text-white ${
+                      isPortrait ? "text-base sm:text-lg" : "text-xl sm:text-2xl"
+                    }`}
+                  >
+                    {headlineDisplay.visibleText}
+                    {headlineDisplay.showCursor && (
+                      <span className="ml-0.5 inline-block text-cyan-300">|</span>
+                    )}
+                  </p>
+                  <div
+                    className="mx-auto mt-1.5 h-1 w-10 rounded-full shadow-sm"
+                    style={{ backgroundColor: gradientPreset.accent }}
+                  />
+                </div>
               ) : (
                 <div
                   key={`ost-${currentScene.sceneNumber}-${activeAnimation.textAnimation}-${currentScene.onScreenText}`}
-                  className={`my-auto w-full rounded-xl border border-violet-300/35 bg-[#080d18]/72 px-3.5 py-3 text-center shadow-lg backdrop-blur-sm ${getTextAnimationClass(
+                  className={`mt-1 w-full rounded-xl border border-violet-300/35 bg-[#080d18]/72 px-3.5 py-2.5 text-center shadow-lg backdrop-blur-sm ${getTextAnimationClass(
                     activeAnimation.textAnimation,
                     reducedMotion,
                   )}`}
                 >
                   <div
-                    className="mx-auto mb-2 h-1 w-10 rounded-full"
+                    className="mx-auto mb-1.5 h-1 w-10 rounded-full"
                     style={{ backgroundColor: gradientPreset.accent }}
                   />
                   <p
@@ -1878,108 +2083,102 @@ export function VideoPreviewPlayer({
                   </p>
                 </div>
               )}
+            </div>
 
-              {/* Kinetic Word-by-Word / Lower-Third Subtitle */}
-              {mediaConfig.showSubtitles &&
-                (kineticSubtitleLine ? (
-                  <div
-                    className={`mt-2 max-w-[96%] rounded-lg border px-2.5 py-1.5 text-center shadow-md backdrop-blur-xs ${
+            {/* Viral Karaoke Subtitle Layer — Tepat di Tengah Horizontal pada Zona Aman (68% 9:16, 78% 16:9) */}
+            {mediaConfig.showSubtitles && kineticSubtitleLine && (
+              <div
+                style={{ top: `${subtitleAnchorTopPct}%` }}
+                className="pointer-events-none absolute inset-x-4 z-20 flex -translate-y-1/2 justify-center text-center"
+              >
+                <div
+                  className={
+                    editBehavior.framelessSubtitle &&
+                    cinematic.subtitleStyle !== "classic_pill"
+                      ? "max-w-[92%] px-1 py-0.5 text-center"
+                      : `max-w-[92%] rounded-xl border px-3 py-1.5 text-center shadow-lg backdrop-blur-xs ${
+                          cinematic.subtitleStyle === "lower_third_clean"
+                            ? "border-white/15 border-l-2 border-l-amber-300 bg-[#060a14]/84"
+                            : cinematic.subtitleStyle === "kinetic_glow"
+                              ? "border-cyan-400/35 bg-[#050912]/74"
+                              : "border-white/15 bg-[#050912]/80"
+                        }`
+                  }
+                >
+                  <p
+                    className={`flex flex-wrap items-center justify-center gap-x-1.5 gap-y-0.5 leading-tight tracking-tight ${
                       cinematic.subtitleStyle === "lower_third_clean"
-                        ? "border-white/15 border-l-2 border-l-amber-300 bg-[#060a14]/90"
-                        : cinematic.subtitleStyle === "kinetic_glow"
-                          ? "border-cyan-400/35 bg-[#050912]/80"
-                          : "border-white/15 bg-[#050912]/80"
+                        ? isPortrait
+                          ? "text-xs font-bold"
+                          : "text-sm font-bold"
+                        : isPortrait
+                          ? "text-[15px] font-black"
+                          : "text-lg font-black"
                     }`}
                   >
-                    <p
-                      className={`flex flex-wrap items-center justify-center gap-x-1 gap-y-0.5 leading-snug ${
-                        cinematic.subtitleStyle === "lower_third_clean"
-                          ? isPortrait
-                            ? "text-[11px] font-medium"
-                            : "text-xs font-medium"
-                          : isPortrait
-                            ? "text-xs font-extrabold"
-                            : "text-sm font-extrabold"
-                      }`}
-                    >
-                      {kineticSubtitleLine.words.map((w, wIdx) => {
-                        const isActive =
-                          wIdx === kineticSubtitleLine.activeWordIndex;
-                        const isMarker =
-                          cinematic.subtitleStyle === "kinetic_marker" &&
-                          isActive;
-                        const isGlow =
-                          cinematic.subtitleStyle === "kinetic_glow" && isActive;
-                        return (
-                          <span
-                            key={`${wIdx}-${w.text}`}
-                            className={`rounded px-1 transition-colors duration-75 ${
-                              isMarker
-                                ? w.highlight === "danger"
-                                  ? "bg-rose-500 text-white"
-                                  : "bg-amber-300 text-[#090c12]"
-                                : isGlow
-                                  ? w.highlight === "danger"
-                                    ? "bg-rose-500/35 text-rose-100"
-                                    : "bg-cyan-400/25 text-cyan-200"
-                                  : isActive
-                                    ? "text-white"
-                                    : wIdx < kineticSubtitleLine.activeWordIndex
-                                      ? "text-slate-100"
-                                      : "text-slate-300/75"
-                            }`}
-                          >
-                            {w.text}
-                          </span>
-                        );
-                      })}
-                    </p>
-                  </div>
-                ) : (
-                  activeSubtitle && (
-                    <div
-                      key={`sub-${currentScene.sceneNumber}-${activeSubtitle}`}
-                      className="mt-2 max-w-[95%] rounded-lg border border-white/15 bg-[#050912]/85 px-3 py-1.5 text-center shadow-md backdrop-blur-xs"
-                    >
-                      <p
-                        className={`font-medium leading-snug text-slate-100 ${
-                          isPortrait ? "text-[11px]" : "text-xs sm:text-sm"
-                        }`}
-                      >
-                        {activeSubtitle}
-                      </p>
-                    </div>
-                  )
-                ))}
-            </div>
+                    {kineticSubtitleLine.words.map((w, wIdx) => {
+                      const isActive =
+                        wIdx === kineticSubtitleLine.activeWordIndex;
+                      const isSpoken =
+                        wIdx < kineticSubtitleLine.activeWordIndex;
+                      const isGlowStyle =
+                        cinematic.subtitleStyle === "kinetic_glow";
+                      const activeColorClass =
+                        w.highlight === "danger"
+                          ? "text-rose-400"
+                          : isGlowStyle
+                            ? "text-cyan-300"
+                            : "text-amber-300";
+                      return (
+                        <span
+                          key={`${wIdx}-${w.text}`}
+                          style={{
+                            WebkitTextStroke: "1px rgba(2, 6, 23, 0.92)",
+                            textShadow: isActive
+                              ? isGlowStyle
+                                ? "0 2px 8px rgba(0,0,0,0.92), 0 0 10px rgba(34,211,238,0.55)"
+                                : "0 2px 8px rgba(0,0,0,0.92), 0 0 10px rgba(250,204,21,0.42)"
+                              : "0 2px 6px rgba(0,0,0,0.92), 0 0 2px rgba(0,0,0,0.94)",
+                          }}
+                          className={`inline-block transition-transform duration-100 ${
+                            isActive
+                              ? `${activeColorClass} ${reducedMotion ? "" : "scale-110"}`
+                              : isSpoken
+                                ? "text-white"
+                                : "text-slate-100/85"
+                          }`}
+                        >
+                          {w.text}
+                        </span>
+                      );
+                    })}
+                  </p>
+                </div>
+              </div>
+            )}
 
-            {/* Footer Watermark & Bottom Hairline Progress */}
-            <div className="pointer-events-none absolute bottom-2 left-3 right-3 z-10 flex items-center justify-between text-[9px] font-semibold tracking-wider text-slate-300/75">
-              <span className="inline-flex items-center gap-1.5">
+            {/* Footer Watermark (hanya saat Editorial Vox; gaya lain bersih siap upload!) */}
+            {editBehavior.showWatermarkInVideo && (
+              <div className="pointer-events-none absolute bottom-2 left-3 right-3 z-10 flex items-center justify-between text-[9px] font-semibold tracking-wider text-slate-300/70">
                 <span>ALBET AI STUDIO</span>
-                {currentNeuralAudio && (
-                  <span className="rounded bg-emerald-400/20 px-1 py-0.2 text-[8px] font-bold uppercase text-emerald-200">
-                    {currentNeuralAudio.badgeLabel}
+                {(currentScene.media?.source === "pexels" ||
+                  currentScene.media?.source === "pixabay") &&
+                currentScene.media.photographer ? (
+                  <span className="truncate pl-2 font-normal text-slate-400">
+                    {currentScene.media.source === "pixabay" ? "Pixabay" : "Pexels"}{" "}
+                    · {currentScene.media.photographer}
                   </span>
-                )}
-              </span>
-              {(currentScene.media?.source === "pexels" ||
-                currentScene.media?.source === "pixabay") &&
-              currentScene.media.photographer ? (
-                <span className="truncate pl-2 font-normal text-slate-400">
-                  {currentScene.media.source === "pixabay" ? "Pixabay" : "Pexels"}{" "}
-                  · {currentScene.media.photographer}
-                </span>
-              ) : currentScene.media?.source === "upload" ? (
-                <span className="truncate pl-2 font-normal text-emerald-300/85">
-                  Media Lokal
-                </span>
-              ) : (
-                <span className="truncate pl-2 font-normal text-slate-400">
-                  Gradien ({gradientPreset.label})
-                </span>
-              )}
-            </div>
+                ) : currentScene.media?.source === "google_flow" ? (
+                  <span className="truncate pl-2 font-normal text-sky-300/95">
+                    {currentScene.media.photographer ?? "Google Flow"}
+                  </span>
+                ) : currentScene.media?.source === "ai_generated" ? (
+                  <span className="truncate pl-2 font-normal text-fuchsia-300/90">
+                    {currentScene.media.photographer ?? "Ilustrasi AI · Gemini"}
+                  </span>
+                ) : null}
+              </div>
+            )}
             <div className="absolute bottom-0 left-0 right-0 z-10 h-1 bg-white/15">
               <div
                 className="h-full bg-gradient-to-r from-violet-400 to-cyan-400"
@@ -2134,786 +2333,1171 @@ export function VideoPreviewPlayer({
           </div>
         </div>
 
-        {/* Panel Kanan: Pemilih Mesin Suara & Status Render */}
-        <div className="space-y-3.5">
-          {/* Voiceover & Pemilih Mesin Suara */}
-          <div className="rounded-xl border border-white/[0.07] bg-[#080d18] p-3.5">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                {mediaConfig.ttsEnabled ? (
-                  <Volume2
-                    size={14}
-                    className="text-emerald-300"
-                    aria-hidden="true"
-                  />
-                ) : (
-                  <VolumeX
-                    size={14}
-                    className="text-slate-500"
-                    aria-hidden="true"
-                  />
-                )}
-                <h4 className="text-xs font-semibold text-white">
-                  Voiceover &amp; Mesin Suara
-                </h4>
-              </div>
-              <button
-                type="button"
-                aria-pressed={mediaConfig.ttsEnabled}
-                onClick={() => {
-                  const next = !mediaConfig.ttsEnabled;
-                  if (!next) {
-                    stopAllVoiceover();
-                    setSpeakingSceneNumber(null);
-                  }
-                  onMediaConfigChange({ ttsEnabled: next });
-                }}
-                className={`rounded-md border px-2 py-0.5 text-[10px] font-medium transition-colors ${
-                  mediaConfig.ttsEnabled
-                    ? "border-emerald-400/35 bg-emerald-400/15 text-emerald-200"
-                    : "border-white/10 bg-white/[0.04] text-slate-400"
-                }`}
-              >
-                {mediaConfig.ttsEnabled ? "Sinkron Aktif" : "Bisu"}
-              </button>
-            </div>
-
-            {/* Badge Status Audio Aktif & Emosi Scene */}
-            <div className="mt-2.5 space-y-1.5 rounded-lg border border-white/[0.06] bg-[#0c1220] px-2.5 py-1.5 text-[10px]">
-              <div className="flex flex-wrap items-center justify-between gap-1.5">
-                <span className="inline-flex items-center gap-1.5 font-medium text-slate-300">
-                  <Mic
-                    size={11}
-                    className={
-                      neuralAudioReadyCount > 0
-                        ? "text-emerald-300"
-                        : "text-cyan-300"
-                    }
-                    aria-hidden="true"
-                  />
-                  {neuralAudioReadyCount > 0
-                    ? `Audio Siap (${neuralAudioReadyCount}/${scenes.length} scene)`
-                    : activeEngineLabel}
-                </span>
-                <span
-                  className={`rounded px-1.5 py-0.5 text-[9px] font-semibold ${
-                    currentNeuralAudio
-                      ? currentNeuralAudio.preserveNaturalRate
-                        ? "bg-amber-500/20 text-amber-200"
-                        : "bg-emerald-500/20 text-emerald-200"
-                      : "bg-white/[0.06] text-slate-400"
+        {/* Panel Kanan: 3 Tab Ringkas (Suara, Visual & Gaya, Audio FX & Ekspor) */}
+        <div className="space-y-3">
+          {/* Bar Navigasi 3 Tab Ringkas */}
+          <div
+            role="tablist"
+            aria-label="Kontrol Video Preview Player"
+            className="grid grid-cols-3 gap-1 rounded-xl border border-white/[0.08] bg-[#080d18] p-1"
+          >
+            {(
+              [
+                {
+                  id: "voice",
+                  label: "Suara",
+                  icon: Mic,
+                },
+                {
+                  id: "visual",
+                  label: "Visual & Gaya",
+                  icon: Wand2,
+                },
+                {
+                  id: "audio_export",
+                  label: "Audio FX & Ekspor",
+                  icon: Sliders,
+                },
+              ] as const
+            ).map((tab) => {
+              const Icon = tab.icon;
+              const selected = activeControlTab === tab.id;
+              const showStatusDot =
+                tab.id === "audio_export" &&
+                (isRendering || Boolean(lastExportedAsset) || Boolean(renderError));
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  onClick={() => setActiveControlTab(tab.id)}
+                  className={`relative flex items-center justify-center gap-1 rounded-lg px-2 py-2 text-[11px] font-semibold transition-colors ${
+                    selected
+                      ? "border border-violet-400/40 bg-violet-500/20 text-white shadow-xs"
+                      : "border border-transparent text-slate-400 hover:bg-white/[0.04] hover:text-slate-200"
                   }`}
                 >
-                  {currentNeuralAudio
-                    ? `Scene ini: ${currentNeuralAudio.badgeLabel}`
-                    : "Fallback: Web Speech"}
-                </span>
-              </div>
-              <div className="flex flex-wrap items-center gap-1.5 border-t border-white/[0.05] pt-1.5">
-                <span
-                  className={`rounded border px-1.5 py-0.2 text-[9px] font-medium ${activeSceneEmotionMeta.badgeClass}`}
-                >
-                  Emosi: {activeSceneEmotionMeta.shortLabel}
-                </span>
-                {syncedAudioSceneCount > 0 && (
-                  <span
-                    title={`Durasi scene disinkronkan otomatis ke durasi asli audio + 0.35d jeda napas (${syncedAudioSceneCount}/${scenes.length} scene)`}
-                    className="rounded border border-cyan-400/30 bg-cyan-500/15 px-1.5 py-0.2 text-[9px] font-medium text-cyan-200"
-                  >
-                    Durasi Sinkron Audio ({formatSceneDurationSeconds(effectiveSceneDurationSec)})
-                  </span>
-                )}
-                {currentScene.voiceDirection?.trim() && (
-                  <span
-                    title={currentScene.voiceDirection.trim()}
-                    className="max-w-[200px] truncate rounded border border-indigo-400/30 bg-indigo-500/15 px-1.5 py-0.2 text-[9px] text-indigo-200"
-                  >
-                    Arahan: {currentScene.voiceDirection.trim()}
-                  </span>
-                )}
-              </div>
-            </div>
-
-            {(hasMixedGeminiFallback ||
-              hasPartialAudioCoverage ||
-              staleCharacterAudioCount > 0) && (
-              <div className="mt-2.5 space-y-2 rounded-lg border border-amber-400/30 bg-amber-500/10 p-2.5 text-[10px] text-amber-100">
-                <p className="leading-4">
-                  {hasMixedGeminiFallback
-                    ? "Sebagian scene memakai Edge Neural karena kuota Gemini terbatas. Samakan semua scene agar karakter suara konsisten penuh."
-                    : hasPartialAudioCoverage
-                      ? `Baru ${neuralAudioReadyCount}/${scenes.length} scene yang memiliki audio ${activeEngineLabel} untuk karakter suara aktif. Scene lain tidak dicampur dengan karakter lama.`
-                      : `Karakter suara berubah (${staleCharacterAudioCount} scene masih memakai cache karakter lama dan disembunyikan agar tidak bercampur). Generate ulang untuk menyamakan.`}
-                </p>
-                {onUnifyAllScenesToEdge &&
-                  activeVoiceEngine !== "edge_neural" &&
-                  activeVoiceEngine !== "web_speech" && (
-                    <button
-                      type="button"
-                      onClick={onUnifyAllScenesToEdge}
-                      disabled={isBatchGeneratingAudio || generatingAudioScene !== null}
-                      className="inline-flex w-full items-center justify-center gap-1.5 rounded-md border border-emerald-400/40 bg-emerald-500/20 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-100 transition-colors hover:bg-emerald-500/30 disabled:opacity-45"
-                    >
-                      {isBatchGeneratingAudio ? (
-                        <Loader2
-                          size={11}
-                          aria-hidden="true"
-                          className={reducedMotion ? "" : "animate-spin"}
-                        />
-                      ) : (
-                        <Sparkles size={11} aria-hidden="true" />
-                      )}
-                      Samakan Semua Scene ke Edge Neural ({getNeuralVoiceLabel(targetEdgeVoiceForUnify)})
-                    </button>
+                  <Icon size={12} aria-hidden="true" className="shrink-0" />
+                  <span className="truncate">{tab.label}</span>
+                  {showStatusDot && (
+                    <span
+                      aria-hidden="true"
+                      className={`size-1.5 shrink-0 rounded-full ${
+                        renderError
+                          ? "bg-rose-400"
+                          : isRendering
+                            ? "bg-amber-300"
+                            : "bg-emerald-400"
+                      }`}
+                    />
                   )}
-              </div>
-            )}
+                </button>
+              );
+            })}
+          </div>
 
-            <div className="mt-3 space-y-3">
-              {/* Dropdown Pemilih Mesin Suara Utama */}
-              <div>
-                <label
-                  htmlFor="player-voice-engine"
-                  className="mb-1 block text-[10px] font-medium text-violet-200"
-                >
-                  Mesin Suara Utama
-                </label>
-                <select
-                  id="player-voice-engine"
-                  value={activeVoiceEngine}
-                  onChange={(event) => {
-                    stopAllVoiceover();
-                    setSpeakingSceneNumber(null);
-                    handleVoiceConfigChange({
-                      voiceEngine: event.target.value as VoiceEngineId,
-                    });
+          {/* TAB 1: SUARA */}
+          {activeControlTab === "voice" && (
+            <div
+              role="tabpanel"
+              aria-label="Pengaturan Suara"
+              className="rounded-xl border border-white/[0.07] bg-[#080d18] p-3.5"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  {mediaConfig.ttsEnabled ? (
+                    <Volume2
+                      size={14}
+                      className="text-emerald-300"
+                      aria-hidden="true"
+                    />
+                  ) : (
+                    <VolumeX
+                      size={14}
+                      className="text-slate-500"
+                      aria-hidden="true"
+                    />
+                  )}
+                  <h4 className="text-xs font-semibold text-white">
+                    Voiceover &amp; Mesin Suara
+                  </h4>
+                </div>
+                <button
+                  type="button"
+                  aria-pressed={mediaConfig.ttsEnabled}
+                  onClick={() => {
+                    const next = !mediaConfig.ttsEnabled;
+                    if (!next) {
+                      stopAllVoiceover();
+                      setSpeakingSceneNumber(null);
+                    }
+                    onMediaConfigChange({ ttsEnabled: next });
                   }}
-                  className="w-full rounded-md border border-violet-400/35 bg-[#0c1220] px-2 py-1.5 text-[11px] font-medium text-slate-100 focus:border-violet-400/70 focus:outline-none"
+                  className={`rounded-md border px-2 py-0.5 text-[10px] font-medium transition-colors ${
+                    mediaConfig.ttsEnabled
+                      ? "border-emerald-400/35 bg-emerald-400/15 text-emerald-200"
+                      : "border-white/10 bg-white/[0.04] text-slate-400"
+                  }`}
                 >
-                  {VOICE_ENGINE_OPTIONS.map((opt) => (
-                    <option key={opt.id} value={opt.id}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
+                  {mediaConfig.ttsEnabled ? "Sinkron Aktif" : "Bisu"}
+                </button>
               </div>
 
-              {/* Opsi Karakter Suara sesuai Mesin Aktif */}
-              {activeVoiceEngine === "gemini_tts" && (
-                <div className="rounded-lg border border-violet-400/25 bg-violet-500/[0.08] p-2.5 space-y-2">
-                  <label
-                    htmlFor="player-gemini-voice"
-                    className="block text-[10px] font-medium text-violet-200"
+              {/* Badge Status Audio Aktif & Emosi Scene */}
+              <div className="mt-2.5 space-y-1.5 rounded-lg border border-white/[0.06] bg-[#0c1220] px-2.5 py-2 text-[10px]">
+                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                  <span className="inline-flex items-center gap-1.5 font-medium text-slate-300">
+                    <Mic
+                      size={11}
+                      className={
+                        neuralAudioReadyCount > 0
+                          ? "text-emerald-300"
+                          : "text-cyan-300"
+                      }
+                      aria-hidden="true"
+                    />
+                    {neuralAudioReadyCount > 0
+                      ? `Audio Siap (${neuralAudioReadyCount}/${scenes.length} scene)`
+                      : activeEngineLabel}
+                  </span>
+                  <span
+                    className={`rounded px-1.5 py-0.5 text-[9px] font-semibold ${
+                      currentNeuralAudio
+                        ? currentNeuralAudio.preserveNaturalRate
+                          ? "bg-amber-500/20 text-amber-200"
+                          : "bg-emerald-500/20 text-emerald-200"
+                        : "bg-white/[0.06] text-slate-400"
+                    }`}
                   >
-                    Karakter Suara Gemini AI (Bahasa Indonesia)
-                  </label>
-                  <select
-                    id="player-gemini-voice"
-                    value={activeGeminiVoiceName}
-                    onChange={(event) =>
-                      handleVoiceConfigChange({
-                        geminiVoiceName: event.target
-                          .value as GeminiTtsVoiceName,
-                      })
-                    }
-                    className="w-full rounded-md border border-white/[0.1] bg-[#080d18] px-2 py-1.5 text-[11px] text-slate-100 focus:border-violet-400/60 focus:outline-none"
+                    {currentNeuralAudio
+                      ? `Scene ini: ${currentNeuralAudio.badgeLabel}`
+                      : "Fallback: Web Speech"}
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5 border-t border-white/[0.05] pt-1.5">
+                  <span
+                    className={`rounded border px-1.5 py-0.2 text-[9px] font-medium ${activeSceneEmotionMeta.badgeClass}`}
                   >
-                    {GEMINI_TTS_VOICE_PRESETS.map((preset) => (
-                      <option key={preset.voiceName} value={preset.voiceName}>
-                        {preset.label}
-                      </option>
-                    ))}
-                  </select>
-                  {!geminiConfigured && (
-                    <div className="flex items-center justify-between gap-2 rounded border border-amber-400/30 bg-amber-500/10 px-2 py-1.5 text-[10px] text-amber-200">
-                      <span>
-                        Gemini API Key kosong — fallback aman ke Edge Neural TTS.
-                      </span>
-                      {onOpenSettings && (
-                        <button
-                          type="button"
-                          onClick={onOpenSettings}
-                          className="shrink-0 font-semibold underline hover:text-white"
-                        >
-                          Pengaturan
-                        </button>
-                      )}
-                    </div>
+                    Emosi: {activeSceneEmotionMeta.shortLabel}
+                  </span>
+                  {syncedAudioSceneCount > 0 && (
+                    <span
+                      title={`Durasi scene disinkronkan otomatis ke durasi asli audio + 0.35d jeda napas (${syncedAudioSceneCount}/${scenes.length} scene)`}
+                      className="rounded border border-cyan-400/30 bg-cyan-500/15 px-1.5 py-0.2 text-[9px] font-medium text-cyan-200"
+                    >
+                      Sinkron ({formatSceneDurationSeconds(effectiveSceneDurationSec)})
+                    </span>
+                  )}
+                  {currentScene.voiceDirection?.trim() && (
+                    <span
+                      title={currentScene.voiceDirection.trim()}
+                      className="max-w-[190px] truncate rounded border border-indigo-400/30 bg-indigo-500/15 px-1.5 py-0.2 text-[9px] text-indigo-200"
+                    >
+                      Arahan: {currentScene.voiceDirection.trim()}
+                    </span>
                   )}
                 </div>
+              </div>
+
+              {(hasMixedGeminiFallback ||
+                hasPartialAudioCoverage ||
+                staleCharacterAudioCount > 0) && (
+                <div className="mt-2.5 space-y-2 rounded-lg border border-amber-400/30 bg-amber-500/10 p-2.5 text-[10px] text-amber-100">
+                  <p className="leading-4">
+                    {hasMixedGeminiFallback
+                      ? "Sebagian scene memakai Edge Neural karena kuota Gemini terbatas. Samakan semua scene agar karakter suara konsisten penuh."
+                      : hasPartialAudioCoverage
+                        ? `Baru ${neuralAudioReadyCount}/${scenes.length} scene yang memiliki audio ${activeEngineLabel} untuk karakter suara aktif. Scene lain tidak dicampur dengan karakter lama.`
+                        : `Karakter suara berubah (${staleCharacterAudioCount} scene masih memakai cache karakter lama dan disembunyikan agar tidak bercampur). Generate ulang untuk menyamakan.`}
+                  </p>
+                  {onUnifyAllScenesToEdge &&
+                    activeVoiceEngine !== "edge_neural" &&
+                    activeVoiceEngine !== "web_speech" && (
+                      <button
+                        type="button"
+                        onClick={onUnifyAllScenesToEdge}
+                        disabled={
+                          isBatchGeneratingAudio || generatingAudioScene !== null
+                        }
+                        className="inline-flex w-full items-center justify-center gap-1.5 rounded-md border border-emerald-400/40 bg-emerald-500/20 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-100 transition-colors hover:bg-emerald-500/30 disabled:opacity-45"
+                      >
+                        {isBatchGeneratingAudio ? (
+                          <Loader2
+                            size={11}
+                            aria-hidden="true"
+                            className={reducedMotion ? "" : "animate-spin"}
+                          />
+                        ) : (
+                          <Sparkles size={11} aria-hidden="true" />
+                        )}
+                        Samakan Semua ke Edge ({getNeuralVoiceLabel(targetEdgeVoiceForUnify)})
+                      </button>
+                    )}
+                </div>
               )}
 
-              {activeVoiceEngine === "edge_neural" && (
-                <div className="rounded-lg border border-emerald-400/20 bg-emerald-500/[0.06] p-2.5">
+              <div className="mt-3 space-y-3">
+                {/* Dropdown Pemilih Mesin Suara Utama */}
+                <div>
                   <label
-                    htmlFor="player-neural-voice"
-                    className="mb-1 block text-[10px] font-medium text-emerald-200"
+                    htmlFor="player-voice-engine"
+                    className="mb-1 block text-[10px] font-medium text-violet-200"
                   >
-                    Suara Microsoft Neural (Bahasa Indonesia · Tanpa API Key)
+                    Mesin Suara Utama
                   </label>
                   <select
-                    id="player-neural-voice"
-                    value={activeNeuralVoiceId}
-                    onChange={(event) =>
+                    id="player-voice-engine"
+                    value={activeVoiceEngine}
+                    onChange={(event) => {
+                      stopAllVoiceover();
+                      setSpeakingSceneNumber(null);
                       handleVoiceConfigChange({
-                        neuralVoiceId: event.target.value as NeuralVoiceId,
-                      })
-                    }
-                    className="w-full rounded-md border border-white/[0.1] bg-[#080d18] px-2 py-1.5 text-[11px] text-slate-100 focus:border-emerald-400/60 focus:outline-none"
+                        voiceEngine: event.target.value as VoiceEngineId,
+                      });
+                    }}
+                    className="w-full rounded-md border border-violet-400/35 bg-[#0c1220] px-2.5 py-1.5 text-[11px] font-medium text-slate-100 focus:border-violet-400/70 focus:outline-none"
                   >
-                    {NEURAL_VOICE_PRESETS.map((preset) => (
-                      <option key={preset.voiceId} value={preset.voiceId}>
-                        {preset.label}
+                    {VOICE_ENGINE_OPTIONS.map((opt) => (
+                      <option key={opt.id} value={opt.id}>
+                        {opt.label}
                       </option>
                     ))}
                   </select>
                 </div>
-              )}
 
-              {activeVoiceEngine === "elevenlabs" && (
-                <div className="rounded-lg border border-cyan-400/25 bg-cyan-500/[0.06] p-2.5 space-y-2">
-                  <div>
+                {/* Opsi Karakter Suara sesuai Mesin Aktif */}
+                {activeVoiceEngine === "gemini_tts" && (
+                  <div className="space-y-2 rounded-lg border border-violet-400/25 bg-violet-500/[0.08] p-2.5">
                     <label
-                      htmlFor="player-elevenlabs-voice"
-                      className="mb-1 block text-[10px] font-medium text-cyan-200"
+                      htmlFor="player-gemini-voice"
+                      className="block text-[10px] font-medium text-violet-200"
                     >
-                      Suara ElevenLabs (Opsional)
+                      Karakter Suara Gemini AI (Bahasa Indonesia)
                     </label>
                     <select
-                      id="player-elevenlabs-voice"
-                      value={activeElevenLabsVoiceId}
+                      id="player-gemini-voice"
+                      value={activeGeminiVoiceName}
                       onChange={(event) =>
                         handleVoiceConfigChange({
-                          elevenLabsVoiceId: event.target.value,
+                          geminiVoiceName: event.target
+                            .value as GeminiTtsVoiceName,
                         })
                       }
-                      className="w-full rounded-md border border-white/[0.1] bg-[#080d18] px-2 py-1.5 text-[11px] text-slate-100 focus:border-cyan-400/60 focus:outline-none"
+                      className="w-full rounded-md border border-white/[0.1] bg-[#080d18] px-2 py-1.5 text-[11px] text-slate-100 focus:border-violet-400/60 focus:outline-none"
                     >
-                      {ELEVENLABS_VOICE_PRESETS.map((preset) => (
+                      {GEMINI_TTS_VOICE_PRESETS.map((preset) => (
+                        <option key={preset.voiceName} value={preset.voiceName}>
+                          {preset.label}
+                        </option>
+                      ))}
+                    </select>
+                    {!geminiConfigured && (
+                      <div className="flex items-center justify-between gap-2 rounded border border-amber-400/30 bg-amber-500/10 px-2 py-1.5 text-[10px] text-amber-200">
+                        <span>
+                          Gemini API Key kosong — fallback aman ke Edge Neural TTS.
+                        </span>
+                        {onOpenSettings && (
+                          <button
+                            type="button"
+                            onClick={onOpenSettings}
+                            className="shrink-0 font-semibold underline hover:text-white"
+                          >
+                            Pengaturan
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {activeVoiceEngine === "edge_neural" && (
+                  <div className="rounded-lg border border-emerald-400/20 bg-emerald-500/[0.06] p-2.5">
+                    <label
+                      htmlFor="player-neural-voice"
+                      className="mb-1 block text-[10px] font-medium text-emerald-200"
+                    >
+                      Suara Microsoft Neural (Bahasa Indonesia · Gratis)
+                    </label>
+                    <select
+                      id="player-neural-voice"
+                      value={activeNeuralVoiceId}
+                      onChange={(event) =>
+                        handleVoiceConfigChange({
+                          neuralVoiceId: event.target.value as NeuralVoiceId,
+                        })
+                      }
+                      className="w-full rounded-md border border-white/[0.1] bg-[#080d18] px-2 py-1.5 text-[11px] text-slate-100 focus:border-emerald-400/60 focus:outline-none"
+                    >
+                      {NEURAL_VOICE_PRESETS.map((preset) => (
                         <option key={preset.voiceId} value={preset.voiceId}>
                           {preset.label}
                         </option>
                       ))}
                     </select>
                   </div>
-                  <div>
-                    <label
-                      htmlFor="player-elevenlabs-model"
-                      className="mb-1 block text-[10px] text-slate-400"
-                    >
-                      Model ElevenLabs
-                    </label>
-                    <select
-                      id="player-elevenlabs-model"
-                      value={activeElevenLabsModelId}
-                      onChange={(event) =>
-                        handleVoiceConfigChange({
-                          elevenLabsModelId: event.target
-                            .value as ElevenLabsModelId,
-                        })
-                      }
-                      className="w-full rounded-md border border-white/[0.1] bg-[#080d18] px-2 py-1.5 text-[11px] text-slate-200 focus:border-cyan-400/60 focus:outline-none"
-                    >
-                      {ELEVENLABS_MODELS.map((model) => (
-                        <option key={model.id} value={model.id}>
-                          {model.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  {!elevenLabsConfigured && (
-                    <div className="flex items-center justify-between gap-2 rounded border border-amber-400/30 bg-amber-500/10 px-2 py-1.5 text-[10px] text-amber-200">
-                      <span>
-                        ElevenLabs Key kosong — fallback aman ke Edge Neural TTS.
-                      </span>
-                      {onOpenSettings && (
-                        <button
-                          type="button"
-                          onClick={onOpenSettings}
-                          className="shrink-0 font-semibold underline hover:text-white"
-                        >
-                          Pengaturan
-                        </button>
-                      )}
+                )}
+
+                {activeVoiceEngine === "elevenlabs" && (
+                  <div className="space-y-2 rounded-lg border border-cyan-400/25 bg-cyan-500/[0.06] p-2.5">
+                    <div>
+                      <label
+                        htmlFor="player-elevenlabs-voice"
+                        className="mb-1 block text-[10px] font-medium text-cyan-200"
+                      >
+                        Suara ElevenLabs (Opsional)
+                      </label>
+                      <select
+                        id="player-elevenlabs-voice"
+                        value={activeElevenLabsVoiceId}
+                        onChange={(event) =>
+                          handleVoiceConfigChange({
+                            elevenLabsVoiceId: event.target.value,
+                          })
+                        }
+                        className="w-full rounded-md border border-white/[0.1] bg-[#080d18] px-2 py-1.5 text-[11px] text-slate-100 focus:border-cyan-400/60 focus:outline-none"
+                      >
+                        {ELEVENLABS_VOICE_PRESETS.map((preset) => (
+                          <option key={preset.voiceId} value={preset.voiceId}>
+                            {preset.label}
+                          </option>
+                        ))}
+                      </select>
                     </div>
+                    <div>
+                      <label
+                        htmlFor="player-elevenlabs-model"
+                        className="mb-1 block text-[10px] text-slate-400"
+                      >
+                        Model ElevenLabs
+                      </label>
+                      <select
+                        id="player-elevenlabs-model"
+                        value={activeElevenLabsModelId}
+                        onChange={(event) =>
+                          handleVoiceConfigChange({
+                            elevenLabsModelId: event.target
+                              .value as ElevenLabsModelId,
+                          })
+                        }
+                        className="w-full rounded-md border border-white/[0.1] bg-[#080d18] px-2 py-1.5 text-[11px] text-slate-200 focus:border-cyan-400/60 focus:outline-none"
+                      >
+                        {ELEVENLABS_MODELS.map((model) => (
+                          <option key={model.id} value={model.id}>
+                            {model.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    {!elevenLabsConfigured && (
+                      <div className="flex items-center justify-between gap-2 rounded border border-amber-400/30 bg-amber-500/10 px-2 py-1.5 text-[10px] text-amber-200">
+                        <span>
+                          ElevenLabs Key kosong — fallback aman ke Edge Neural TTS.
+                        </span>
+                        {onOpenSettings && (
+                          <button
+                            type="button"
+                            onClick={onOpenSettings}
+                            className="shrink-0 font-semibold underline hover:text-white"
+                          >
+                            Pengaturan
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Kecepatan Bicara */}
+                <div>
+                  <div className="mb-1.5 flex items-center justify-between text-[11px]">
+                    <span className="text-slate-400">Kecepatan Bicara</span>
+                    <span className="font-mono font-semibold text-cyan-200">
+                      {mediaConfig.ttsRate.toFixed(1)}x
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-6 gap-1">
+                    {TTS_RATE_PRESETS.map((rate) => {
+                      const active = Math.abs(mediaConfig.ttsRate - rate) < 0.01;
+                      return (
+                        <button
+                          key={rate}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() =>
+                            handleVoiceConfigChange({
+                              ttsRate: clampTtsRate(rate),
+                            })
+                          }
+                          className={`rounded border py-1 font-mono text-[10px] font-medium transition-colors ${
+                            active
+                              ? "border-violet-400/50 bg-violet-500/25 text-violet-100"
+                              : "border-white/[0.08] bg-[#0c1220] text-slate-400 hover:text-slate-200"
+                          }`}
+                        >
+                          {rate.toFixed(1)}x
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {currentNeuralAudio?.preserveNaturalRate && (
+                    <p className="mt-1 text-[10px] text-amber-200/85">
+                      Scene ini memakai {currentNeuralAudio.badgeLabel} (diputar
+                      pada kecepatan asli 1.0x).
+                    </p>
                   )}
                 </div>
-              )}
 
-              {/* Kecepatan Bicara */}
-              <div>
-                <div className="mb-1.5 flex items-center justify-between text-[11px]">
-                  <span className="text-slate-400">Kecepatan Bicara</span>
-                  <span className="font-mono font-semibold text-cyan-200">
-                    {mediaConfig.ttsRate.toFixed(1)}x
-                  </span>
+                {/* Tombol Uji Suara & Generate Suara Scene Aktif */}
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={handleTestCurrentSceneVoice}
+                    disabled={!currentNeuralAudio && !ttsSupported}
+                    className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg border px-2.5 py-2 text-xs font-medium transition-colors disabled:opacity-40 ${
+                      speakingSceneNumber === currentScene.sceneNumber &&
+                      !isPlaying
+                        ? "border-amber-400/40 bg-amber-500/15 text-amber-100"
+                        : "border-cyan-400/35 bg-cyan-500/10 text-cyan-100 hover:bg-cyan-500/20"
+                    }`}
+                  >
+                    {speakingSceneNumber === currentScene.sceneNumber &&
+                    !isPlaying ? (
+                      <>
+                        <Square size={12} aria-hidden="true" />
+                        Stop
+                      </>
+                    ) : (
+                      <>
+                        <Volume2 size={13} aria-hidden="true" />
+                        {currentNeuralAudio
+                          ? `Putar ${currentNeuralAudio.badgeLabel}`
+                          : "Uji Suara"}
+                      </>
+                    )}
+                  </button>
+
+                  {onGenerateSceneAudio && activeVoiceEngine !== "web_speech" && (
+                    <button
+                      type="button"
+                      onClick={() => onGenerateSceneAudio(safeSceneIndex)}
+                      disabled={generatingAudioScene !== null}
+                      title={
+                        safeEngineResolution.didFallback
+                          ? safeEngineResolution.fallbackReason
+                          : `Generate suara ${activeEngineLabel} untuk Scene ${currentScene.sceneNumber}`
+                      }
+                      className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-emerald-400/35 bg-emerald-500/15 px-2.5 py-2 text-xs font-semibold text-emerald-100 transition-colors hover:bg-emerald-500/25 disabled:opacity-45"
+                    >
+                      {generatingAudioScene === currentScene.sceneNumber ? (
+                        <Loader2
+                          size={12}
+                          aria-hidden="true"
+                          className={reducedMotion ? "" : "animate-spin"}
+                        />
+                      ) : (
+                        <Sparkles size={12} aria-hidden="true" />
+                      )}
+                      {currentNeuralAudio &&
+                      !currentNeuralAudio.preserveNaturalRate
+                        ? "Regenerate"
+                        : safeEngineResolution.didFallback
+                          ? "Generate (Edge)"
+                          : activeVoiceEngine === "gemini_tts"
+                            ? "Generate Gemini"
+                            : activeVoiceEngine === "elevenlabs"
+                              ? "Generate ElevenLabs"
+                              : "Generate Neural"}
+                    </button>
+                  )}
                 </div>
-                <div className="grid grid-cols-6 gap-1">
-                  {TTS_RATE_PRESETS.map((rate) => {
-                    const active = Math.abs(mediaConfig.ttsRate - rate) < 0.01;
+
+                {/* Accordion Opsi Lanjutan Browser TTS */}
+                {(activeVoiceEngine === "web_speech" || !currentNeuralAudio) &&
+                  ttsSupported && (
+                    <details
+                      open={activeVoiceEngine === "web_speech"}
+                      className="group rounded-lg border border-white/[0.07] bg-[#0c1220] px-2.5 py-2"
+                    >
+                      <summary className="flex cursor-pointer list-none items-center justify-between text-[10px] font-medium text-slate-300">
+                        <span>
+                          {activeVoiceEngine === "web_speech"
+                            ? "Suara Browser (Web Speech API)"
+                            : "Opsi Lanjutan Fallback Browser"}
+                        </span>
+                        <ChevronDown
+                          size={12}
+                          aria-hidden="true"
+                          className="text-slate-400 transition-transform group-open:rotate-180"
+                        />
+                      </summary>
+                      <div className="mt-2 space-y-1.5">
+                        <select
+                          id="tts-voice-select"
+                          aria-label="Pilih suara browser"
+                          value={mediaConfig.ttsVoiceURI ?? ""}
+                          onChange={(event) =>
+                            handleVoiceConfigChange({
+                              ttsVoiceURI: event.target.value || undefined,
+                            })
+                          }
+                          className="w-full rounded-md border border-white/[0.1] bg-[#080d18] px-2 py-1.5 text-[11px] text-slate-200 focus:border-violet-400/60 focus:outline-none"
+                        >
+                          <option value="">Otomatis (Prioritas id-ID)</option>
+                          {ttsVoices.map((voice) => (
+                            <option key={voice.voiceURI} value={voice.voiceURI}>
+                              {voice.isIndonesian ? "★ " : ""}
+                              {voice.name} ({voice.lang})
+                            </option>
+                          ))}
+                        </select>
+                        <p className="truncate text-[10px] text-slate-500">
+                          Fallback aktif: {selectedFallbackVoiceLabel}
+                        </p>
+                      </div>
+                    </details>
+                  )}
+
+                {ttsNotice && (
+                  <p className="rounded-md border border-amber-400/30 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-200">
+                    {ttsNotice}
+                  </p>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* TAB 2: VISUAL & GAYA */}
+          {activeControlTab === "visual" && (
+            <div
+              role="tabpanel"
+              aria-label="Pengaturan Visual dan Gaya"
+              className="space-y-3 rounded-xl border border-cyan-400/20 bg-[#080d18] p-3.5"
+            >
+              {/* 1. Gaya Visual */}
+              <div className="space-y-1.5">
+                <p className="text-[10px] font-semibold text-slate-300">
+                  1. Gaya Visual Utama
+                </p>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {VISUAL_STYLE_OPTIONS.map((opt) => {
+                    const active = cinematic.visualStyle === opt.id;
                     return (
                       <button
-                        key={rate}
+                        key={opt.id}
                         type="button"
-                        aria-pressed={active}
-                        onClick={() =>
-                          handleVoiceConfigChange({ ttsRate: clampTtsRate(rate) })
-                        }
-                        className={`rounded border py-1 font-mono text-[10px] font-medium transition-colors ${
+                        title={opt.description}
+                        onClick={() => {
+                          const patch: Partial<CinematicProductionConfig> = {
+                            visualStyle: opt.id as VisualStyleMode,
+                          };
+                          if (opt.id === "ai_illustration") {
+                            patch.editingStyle = "story_illustration";
+                            patch.puppetPreset = "none";
+                          } else if (opt.id === "pexels_broll") {
+                            patch.editingStyle = "clean_viral";
+                            patch.puppetPreset = "none";
+                          } else if (opt.id === "motion_editorial") {
+                            patch.editingStyle = "vox_editorial";
+                            patch.illustrationsEnabled = true;
+                          } else if (opt.id === "minimal_kinetic") {
+                            patch.editingStyle = "clean_viral";
+                            patch.illustrationsEnabled = false;
+                            patch.puppetPreset = "none";
+                          }
+                          updateCinematicConfig(patch);
+                        }}
+                        className={`rounded-lg border px-2.5 py-1.5 text-left text-[10px] font-semibold transition-colors ${
                           active
-                            ? "border-violet-400/50 bg-violet-500/25 text-violet-100"
-                            : "border-white/[0.08] bg-[#0c1220] text-slate-400 hover:text-slate-200"
+                            ? "border-cyan-400/70 bg-cyan-500/20 text-cyan-100"
+                            : "border-white/[0.08] bg-[#0c1220] text-slate-300 hover:border-white/20 hover:text-white"
                         }`}
                       >
-                        {rate.toFixed(1)}x
+                        {opt.shortLabel}
                       </button>
                     );
                   })}
                 </div>
-                {currentNeuralAudio?.preserveNaturalRate && (
-                  <p className="mt-1 text-[10px] text-amber-200/85">
-                    Scene ini memakai {currentNeuralAudio.badgeLabel} (diputar
-                    pada kecepatan asli 1.0x).
-                  </p>
-                )}
               </div>
 
-              {/* Fallback Browser Voice Selector */}
-              {(activeVoiceEngine === "web_speech" || !currentNeuralAudio) &&
-                ttsSupported && (
+              {/* 2. Gaya Editing */}
+              <div className="space-y-1.5">
+                <p className="text-[10px] font-semibold text-slate-300">
+                  2. Gaya Editing &amp; Framing
+                </p>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {EDITING_STYLE_OPTIONS.map((opt) => {
+                    const active = cinematic.editingStyle === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        title={opt.description}
+                        onClick={() => {
+                          const patch: Partial<CinematicProductionConfig> = {
+                            editingStyle: opt.id as EditingStylePreset,
+                          };
+                          if (opt.id === "clean_viral") {
+                            patch.subtitleStyle = "kinetic_marker";
+                            patch.puppetPreset = "none";
+                          } else if (opt.id === "cinematic_doc") {
+                            patch.subtitleStyle = "lower_third_clean";
+                            patch.colorGrade = "golden_cinema";
+                            patch.puppetPreset = "none";
+                          } else if (opt.id === "story_illustration") {
+                            patch.subtitleStyle = "kinetic_marker";
+                            patch.colorGrade = "editorial_clean";
+                          } else if (opt.id === "vox_editorial") {
+                            patch.subtitleStyle = "kinetic_marker";
+                            patch.colorGrade = "editorial_clean";
+                          }
+                          updateCinematicConfig(patch);
+                        }}
+                        className={`rounded-lg border px-2.5 py-1.5 text-left text-[10px] font-semibold transition-colors ${
+                          active
+                            ? "border-violet-400/70 bg-violet-500/20 text-violet-100"
+                            : "border-white/[0.08] bg-[#0c1220] text-slate-300 hover:border-white/20 hover:text-white"
+                        }`}
+                      >
+                        {opt.shortLabel}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* 3. Color Grade & Gaya Subtitle */}
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label
+                    htmlFor="cinematic-color-grade"
+                    className="mb-1 block text-[10px] text-slate-400"
+                  >
+                    Color Grade 35mm
+                  </label>
+                  <select
+                    id="cinematic-color-grade"
+                    value={cinematic.colorGrade}
+                    onChange={(event) =>
+                      updateCinematicConfig({
+                        colorGrade: event.target.value as ColorGradePreset,
+                      })
+                    }
+                    className="w-full rounded-md border border-white/[0.1] bg-[#0c1220] px-2 py-1.5 text-[10px] text-slate-100 focus:border-cyan-400/60 focus:outline-none"
+                  >
+                    {COLOR_GRADE_OPTIONS.map((opt) => (
+                      <option key={opt.id} value={opt.id}>
+                        {opt.shortLabel}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label
+                    htmlFor="cinematic-subtitle-style"
+                    className="mb-1 block text-[10px] text-slate-400"
+                  >
+                    Tipografi Subtitle
+                  </label>
+                  <select
+                    id="cinematic-subtitle-style"
+                    value={cinematic.subtitleStyle}
+                    onChange={(event) =>
+                      updateCinematicConfig({
+                        subtitleStyle: event.target.value as SubtitleStylePreset,
+                      })
+                    }
+                    className="w-full rounded-md border border-white/[0.1] bg-[#0c1220] px-2 py-1.5 text-[10px] text-slate-100 focus:border-cyan-400/60 focus:outline-none"
+                  >
+                    {SUBTITLE_STYLE_OPTIONS.map((opt) => (
+                      <option key={opt.id} value={opt.id}>
+                        {opt.shortLabel}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {/* 4. Avatar Lip-Sync (Default Mati untuk B-Roll / Sinematik) */}
+              <div className="space-y-2 rounded-lg border border-white/[0.08] bg-[#0c1220] p-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <UserRound
+                      size={12}
+                      className={
+                        cinematic.puppetPreset === "none"
+                          ? "text-slate-400"
+                          : "text-cyan-300"
+                      }
+                      aria-hidden="true"
+                    />
+                    <div>
+                      <p className="text-[11px] font-semibold text-white">
+                        Avatar Lip-Sync
+                      </p>
+                      <p className="text-[9px] text-slate-400">
+                        Default mati untuk B-Roll &amp; Sinematik
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    aria-pressed={cinematic.puppetPreset !== "none"}
+                    onClick={() =>
+                      updateCinematicConfig({
+                        puppetPreset:
+                          cinematic.puppetPreset === "none"
+                            ? lastAvatarPresetRef.current
+                            : "none",
+                      })
+                    }
+                    className={`rounded-md border px-2 py-1 text-[10px] font-semibold transition-colors ${
+                      cinematic.puppetPreset === "none"
+                        ? "border-white/15 bg-white/[0.04] text-slate-300 hover:text-white"
+                        : "border-cyan-400/45 bg-cyan-500/20 text-cyan-100"
+                    }`}
+                  >
+                    {cinematic.puppetPreset === "none"
+                      ? "Matikan Avatar"
+                      : "Aktif"}
+                  </button>
+                </div>
+
+                {cinematic.puppetPreset !== "none" && (
                   <div>
                     <label
-                      htmlFor="tts-voice-select"
+                      htmlFor="cinematic-puppet-preset"
                       className="mb-1 block text-[10px] text-slate-400"
                     >
-                      {activeVoiceEngine === "web_speech"
-                        ? "Suara Browser (Web Speech API)"
-                        : "Suara Fallback Browser (Web Speech API)"}
+                      Pilih Karakter Vektor Floating
                     </label>
                     <select
-                      id="tts-voice-select"
-                      value={mediaConfig.ttsVoiceURI ?? ""}
+                      id="cinematic-puppet-preset"
+                      value={cinematic.puppetPreset}
                       onChange={(event) =>
-                        handleVoiceConfigChange({
-                          ttsVoiceURI: event.target.value || undefined,
+                        updateCinematicConfig({
+                          puppetPreset: event.target.value as PuppetPresetId,
                         })
                       }
-                      className="w-full rounded-lg border border-white/[0.1] bg-[#0c1220] px-2.5 py-1.5 text-[11px] text-slate-200 focus:border-violet-400/60 focus:outline-none"
+                      className="w-full rounded-md border border-white/[0.1] bg-[#080d18] px-2 py-1.5 text-[11px] text-slate-100 focus:border-cyan-400/60 focus:outline-none"
                     >
-                      <option value="">Otomatis (Prioritas id-ID)</option>
-                      {ttsVoices.map((voice) => (
-                        <option key={voice.voiceURI} value={voice.voiceURI}>
-                          {voice.isIndonesian ? "★ " : ""}
-                          {voice.name} ({voice.lang})
+                      {PUPPET_PRESET_OPTIONS.map((opt) => (
+                        <option key={opt.id} value={opt.id}>
+                          {opt.label}
                         </option>
                       ))}
                     </select>
-                    <p className="mt-1 truncate text-[10px] text-slate-500">
-                      Fallback aktif: {selectedFallbackVoiceLabel}
+                  </div>
+                )}
+              </div>
+
+              {/* 5. Accordion Detail Visual & Safe Zone */}
+              <details className="group rounded-lg border border-white/[0.07] bg-[#0c1220] px-2.5 py-2">
+                <summary className="flex cursor-pointer list-none items-center justify-between text-[10px] font-semibold text-slate-300">
+                  <span>Detail Visual &amp; Safe Zone</span>
+                  <ChevronDown
+                    size={12}
+                    aria-hidden="true"
+                    className="text-slate-400 transition-transform group-open:rotate-180"
+                  />
+                </summary>
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {(
+                    [
+                      {
+                        key: "illustrationsEnabled",
+                        label: `Ilustrasi (${getIllustrationThemeLabel(activeIllustrationTheme)})`,
+                        active: cinematic.illustrationsEnabled,
+                        onToggle: () =>
+                          updateCinematicConfig({
+                            illustrationsEnabled:
+                              !cinematic.illustrationsEnabled,
+                          }),
+                      },
+                      {
+                        key: "organicFx",
+                        label: "35mm Grain + Handheld",
+                        active:
+                          cinematic.handheldStrength > 0 ||
+                          cinematic.filmGrainStrength > 0,
+                        onToggle: () => {
+                          const nextOn =
+                            cinematic.handheldStrength === 0 &&
+                            cinematic.filmGrainStrength === 0;
+                          updateCinematicConfig({
+                            handheldStrength: nextOn ? 0.55 : 0,
+                            filmGrainStrength: nextOn ? 0.3 : 0,
+                          });
+                        },
+                      },
+                      {
+                        key: "showHookBanner",
+                        label: "Hook Banner",
+                        active: cinematic.showHookBanner,
+                        onToggle: () =>
+                          updateCinematicConfig({
+                            showHookBanner: !cinematic.showHookBanner,
+                          }),
+                      },
+                      {
+                        key: "safeZoneOverlay",
+                        label: "Safe Zone 9:16",
+                        active: cinematic.safeZoneOverlay,
+                        onToggle: () =>
+                          updateCinematicConfig({
+                            safeZoneOverlay: !cinematic.safeZoneOverlay,
+                          }),
+                      },
+                    ] as const
+                  ).map((toggle) => (
+                    <button
+                      key={toggle.key}
+                      type="button"
+                      aria-pressed={toggle.active}
+                      onClick={toggle.onToggle}
+                      className={`rounded-md border px-2 py-1 text-[10px] font-medium transition-colors ${
+                        toggle.active
+                          ? "border-cyan-400/40 bg-cyan-500/15 text-cyan-100"
+                          : "border-white/[0.08] bg-[#080d18] text-slate-400 hover:text-slate-200"
+                      }`}
+                    >
+                      {toggle.active ? "✓ " : ""}
+                      {toggle.label}
+                    </button>
+                  ))}
+                </div>
+              </details>
+            </div>
+          )}
+
+          {/* TAB 3: AUDIO FX & EKSPOR */}
+          {activeControlTab === "audio_export" && (
+            <div
+              role="tabpanel"
+              aria-label="Audio FX dan Ekspor Video"
+              className="space-y-3"
+            >
+              {/* Audio FX Interaktif & Musik Latar */}
+              <div className="space-y-2.5 rounded-xl border border-amber-400/20 bg-[#080d18] p-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <Sparkles
+                      size={13}
+                      className="text-amber-300"
+                      aria-hidden="true"
+                    />
+                    <h4 className="text-xs font-semibold text-white">
+                      Musik &amp; SFX Interaktif
+                    </h4>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!liveCinematicAudioRef.current) {
+                        liveCinematicAudioRef.current =
+                          new CinematicLiveAudioController();
+                      }
+                      liveCinematicAudioRef.current.triggerSfx(
+                        safeSceneIndex === 0 ? "riser_impact" : "whoosh",
+                        cinematic.sfxVolume,
+                      );
+                    }}
+                    className="rounded border border-amber-400/30 bg-amber-500/10 px-2 py-0.5 text-[10px] font-medium text-amber-200 transition-colors hover:bg-amber-500/20"
+                  >
+                    Uji SFX (
+                    {getFoleySfxLabel(
+                      safeSceneIndex === 0 ? "riser_impact" : "whoosh",
+                    )}
+                    )
+                  </button>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="cinematic-bgm-preset"
+                    className="mb-1 block text-[10px] text-slate-400"
+                  >
+                    Musik Latar Prosedural (Rp0 · Bebas Hak Cipta)
+                  </label>
+                  <select
+                    id="cinematic-bgm-preset"
+                    value={cinematic.bgmPreset}
+                    onChange={(event) =>
+                      updateCinematicConfig({
+                        bgmPreset: event.target.value as BgmPresetId,
+                      })
+                    }
+                    className="w-full rounded-md border border-white/[0.1] bg-[#0c1220] px-2 py-1.5 text-[11px] text-slate-100 focus:border-amber-400/60 focus:outline-none"
+                  >
+                    {BGM_PRESET_OPTIONS.map((opt) => (
+                      <option key={opt.id} value={opt.id}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {/* Toggle SFX Interaktif Momen (-12 dB di bawah narator) */}
+                <div className="flex items-center justify-between gap-2 rounded-lg border border-white/[0.06] bg-[#0c1220] px-2.5 py-2">
+                  <div>
+                    <p className="text-[11px] font-semibold text-slate-100">
+                      SFX Sinkron Momen (-12 dB)
+                    </p>
+                    <p className="text-[9px] text-slate-400">
+                      {cinematic.foleySfxEnabled
+                        ? `${interactiveSfxCues.length} cue aktif · Whoosh, Pop teks, Riser Hook/Klimaks`
+                        : "SFX interaktif dimatikan"}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    aria-pressed={cinematic.foleySfxEnabled}
+                    onClick={() =>
+                      updateCinematicConfig({
+                        foleySfxEnabled: !cinematic.foleySfxEnabled,
+                      })
+                    }
+                    className={`rounded-md border px-2 py-1 text-[10px] font-semibold transition-colors ${
+                      cinematic.foleySfxEnabled
+                        ? "border-amber-400/45 bg-amber-500/15 text-amber-100"
+                        : "border-white/10 bg-white/[0.04] text-slate-400"
+                    }`}
+                  >
+                    {cinematic.foleySfxEnabled ? "Aktif" : "Mati"}
+                  </button>
+                </div>
+
+                {/* Accordion Detail Audio Pro */}
+                <details className="group rounded-lg border border-white/[0.07] bg-[#0c1220] px-2.5 py-2">
+                  <summary className="flex cursor-pointer list-none items-center justify-between text-[10px] font-semibold text-slate-300">
+                    <span>Pengaturan Audio Pro (EQ, Ducking, J-Cut)</span>
+                    <ChevronDown
+                      size={12}
+                      aria-hidden="true"
+                      className="text-slate-400 transition-transform group-open:rotate-180"
+                    />
+                  </summary>
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {(
+                      [
+                        {
+                          key: "studioVoiceEq",
+                          label: "Studio Mic EQ",
+                          active: cinematic.studioVoiceEq,
+                          onToggle: () =>
+                            updateCinematicConfig({
+                              studioVoiceEq: !cinematic.studioVoiceEq,
+                            }),
+                        },
+                        {
+                          key: "bgmAutoDucking",
+                          label: "BGM Ducking",
+                          active: cinematic.bgmAutoDucking,
+                          onToggle: () =>
+                            updateCinematicConfig({
+                              bgmAutoDucking: !cinematic.bgmAutoDucking,
+                            }),
+                        },
+                        {
+                          key: "jCut",
+                          label: "J-Cut 180ms",
+                          active: cinematic.jCutOverlapMs > 0,
+                          onToggle: () =>
+                            updateCinematicConfig({
+                              jCutOverlapMs:
+                                cinematic.jCutOverlapMs > 0 ? 0 : 180,
+                            }),
+                        },
+                        {
+                          key: "silenceDrop",
+                          label: "Silence Drop",
+                          active: cinematic.silenceDropEnabled,
+                          onToggle: () =>
+                            updateCinematicConfig({
+                              silenceDropEnabled: !cinematic.silenceDropEnabled,
+                            }),
+                        },
+                        {
+                          key: "musicSwitch",
+                          label: "Music Switch >45d",
+                          active: cinematic.musicSwitchEnabled,
+                          onToggle: () =>
+                            updateCinematicConfig({
+                              musicSwitchEnabled: !cinematic.musicSwitchEnabled,
+                            }),
+                        },
+                      ] as const
+                    ).map((toggle) => (
+                      <button
+                        key={toggle.key}
+                        type="button"
+                        aria-pressed={toggle.active}
+                        onClick={toggle.onToggle}
+                        className={`rounded-md border px-2 py-1 text-[10px] font-medium transition-colors ${
+                          toggle.active
+                            ? "border-amber-400/40 bg-amber-500/15 text-amber-100"
+                            : "border-white/[0.08] bg-[#080d18] text-slate-400 hover:text-slate-200"
+                        }`}
+                      >
+                        {toggle.active ? "✓ " : ""}
+                        {toggle.label}
+                      </button>
+                    ))}
+                  </div>
+                </details>
+              </div>
+
+              {/* Ekspor Video Browser (.webm) + Accordion Checklist QC */}
+              <div className="space-y-2.5 rounded-xl border border-white/[0.07] bg-[#080d18] p-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <h4 className="text-xs font-semibold text-white">
+                    Ekspor Video Browser (.webm)
+                  </h4>
+                  <span
+                    className={`rounded border px-1.5 py-0.5 text-[9px] font-semibold ${
+                      neuralAudioReadyCount > 0
+                        ? "border-emerald-400/35 bg-emerald-500/15 text-emerald-200"
+                        : "border-white/10 bg-white/[0.04] text-slate-400"
+                    }`}
+                  >
+                    {neuralAudioReadyCount > 0
+                      ? `+ Audio (${neuralAudioReadyCount}/${scenes.length})`
+                      : "Visual + Subtitle"}
+                  </span>
+                </div>
+                <p className="text-[11px] leading-4 text-slate-400">
+                  {scenes.length} scene ({formatTimecode(totalDurationSeconds)})
+                  · {isPortrait ? "720×1280 (9:16)" : "1280×720 (16:9)"}.{" "}
+                  {neuralAudioReadyCount > 0
+                    ? "Voiceover, BGM ducking, dan SFX momen (-12 dB) digabung bersih via Web Audio API."
+                    : "Generate suara AI atau rekam suara per scene agar narasi ikut terekam ke .webm."}
+                </p>
+
+                {/* Accordion Checklist QC Standar Viral */}
+                <details className="group rounded-lg border border-white/[0.06] bg-[#0c1220] px-2.5 py-2">
+                  <summary className="flex cursor-pointer list-none items-center justify-between gap-2">
+                    <span className="text-[10px] font-semibold text-slate-200">
+                      Checklist QC Standar Viral
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <span
+                        className={`rounded border px-1.5 py-0.5 font-mono text-[9px] font-bold ${
+                          viralChecklist.allPassed
+                            ? "border-emerald-400/40 bg-emerald-500/15 text-emerald-200"
+                            : "border-amber-400/35 bg-amber-500/10 text-amber-200"
+                        }`}
+                      >
+                        {viralChecklist.passedCount}/{viralChecklist.totalCount}{" "}
+                        Lulus
+                      </span>
+                      <ChevronDown
+                        size={12}
+                        aria-hidden="true"
+                        className="text-slate-400 transition-transform group-open:rotate-180"
+                      />
+                    </div>
+                  </summary>
+                  <div className="mt-2 grid grid-cols-2 gap-1">
+                    {viralChecklist.checks.map((item) => (
+                      <div
+                        key={item.id}
+                        title={item.detail}
+                        className={`flex items-center gap-1 rounded border px-1.5 py-1 text-[9px] font-medium ${
+                          item.passed
+                            ? "border-emerald-400/20 bg-emerald-500/[0.07] text-emerald-200"
+                            : "border-amber-400/25 bg-amber-500/[0.08] text-amber-200"
+                        }`}
+                      >
+                        <span aria-hidden="true">
+                          {item.passed ? "✓" : "!"}
+                        </span>
+                        <span className="truncate">{item.label}</span>
+                      </div>
+                    ))}
+                  </div>
+                </details>
+
+                {isRendering && renderProgress && (
+                  <div className="space-y-2 rounded-lg border border-violet-400/30 bg-violet-500/10 p-2.5">
+                    <div className="flex items-center gap-2 text-[11px] font-medium text-violet-100">
+                      <Loader2
+                        size={13}
+                        aria-hidden="true"
+                        className={reducedMotion ? "" : "animate-spin"}
+                      />
+                      <span className="truncate">{renderProgress.label}</span>
+                    </div>
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                      <div
+                        className="h-full bg-gradient-to-r from-violet-400 to-cyan-300 transition-[width] duration-200"
+                        style={{ width: `${renderProgress.percent}%` }}
+                      />
+                    </div>
+                    <p className="text-[10px] text-slate-400">
+                      Progres nyata real-time ({renderProgress.percent}%) —
+                      jangan tutup tab selama perekaman.
                     </p>
                   </div>
                 )}
 
-              {/* Tombol Uji Suara & Generate Suara Scene Aktif */}
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={handleTestCurrentSceneVoice}
-                  disabled={!currentNeuralAudio && !ttsSupported}
-                  className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg border px-2.5 py-2 text-xs font-medium transition-colors disabled:opacity-40 ${
-                    speakingSceneNumber === currentScene.sceneNumber &&
-                    !isPlaying
-                      ? "border-amber-400/40 bg-amber-500/15 text-amber-100"
-                      : "border-cyan-400/35 bg-cyan-500/10 text-cyan-100 hover:bg-cyan-500/20"
-                  }`}
-                >
-                  {speakingSceneNumber === currentScene.sceneNumber &&
-                  !isPlaying ? (
-                    <>
-                      <Square size={12} aria-hidden="true" />
-                      Stop
-                    </>
-                  ) : (
-                    <>
-                      <Volume2 size={13} aria-hidden="true" />
-                      {currentNeuralAudio
-                        ? `Putar ${currentNeuralAudio.badgeLabel}`
-                        : "Uji Suara"}
-                    </>
-                  )}
-                </button>
-
-                {onGenerateSceneAudio && activeVoiceEngine !== "web_speech" && (
-                  <button
-                    type="button"
-                    onClick={() => onGenerateSceneAudio(safeSceneIndex)}
-                    disabled={generatingAudioScene !== null}
-                    title={
-                      safeEngineResolution.didFallback
-                        ? safeEngineResolution.fallbackReason
-                        : `Generate suara ${activeEngineLabel} untuk Scene ${currentScene.sceneNumber}`
-                    }
-                    className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-emerald-400/35 bg-emerald-500/15 px-2.5 py-2 text-xs font-semibold text-emerald-100 transition-colors hover:bg-emerald-500/25 disabled:opacity-45"
+                {renderError && (
+                  <p
+                    role="alert"
+                    className="flex items-start gap-1.5 rounded-lg border border-rose-400/30 bg-rose-500/10 px-2.5 py-2 text-[11px] text-rose-200"
                   >
-                    {generatingAudioScene === currentScene.sceneNumber ? (
-                      <Loader2
-                        size={12}
-                        aria-hidden="true"
-                        className={reducedMotion ? "" : "animate-spin"}
-                      />
-                    ) : (
-                      <Sparkles size={12} aria-hidden="true" />
-                    )}
-                    {currentNeuralAudio &&
-                    !currentNeuralAudio.preserveNaturalRate
-                      ? "Regenerate"
-                      : safeEngineResolution.didFallback
-                        ? "Generate (Edge)"
-                        : activeVoiceEngine === "gemini_tts"
-                          ? "Generate Gemini"
-                          : activeVoiceEngine === "elevenlabs"
-                            ? "Generate ElevenLabs"
-                            : "Generate Neural"}
-                  </button>
+                    <AlertCircle
+                      size={13}
+                      className="mt-0.5 shrink-0"
+                      aria-hidden="true"
+                    />
+                    <span>{renderError}</span>
+                  </p>
+                )}
+
+                {lastExportedAsset && !isRendering && (
+                  <div
+                    role="status"
+                    className="space-y-2 rounded-lg border border-emerald-400/30 bg-emerald-500/10 p-2.5"
+                  >
+                    <p className="flex items-center gap-1.5 text-[11px] font-medium text-emerald-200">
+                      <CheckCircle2 size={13} aria-hidden="true" />
+                      Video selesai ({formatFileSize(lastExportedAsset.sizeBytes)}
+                      {lastExportedAsset.hasAudioTrack
+                        ? " · + Audio Neural"
+                        : ""}
+                      )
+                    </p>
+                    <p className="truncate font-mono text-[10px] text-slate-300">
+                      {lastExportedAsset.fileName}
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          triggerUrlDownload(
+                            lastExportedAsset.objectUrl,
+                            lastExportedAsset.fileName,
+                          )
+                        }
+                        className="inline-flex items-center gap-1 rounded-md border border-emerald-400/35 bg-emerald-500/20 px-2 py-1 text-[10px] font-medium text-emerald-100 hover:bg-emerald-500/30"
+                      >
+                        <Download size={11} aria-hidden="true" />
+                        Unduh Ulang
+                      </button>
+                      <button
+                        type="button"
+                        onClick={onOpenAssets}
+                        className="inline-flex items-center gap-1 rounded-md border border-cyan-400/35 bg-cyan-500/15 px-2 py-1 text-[10px] font-medium text-cyan-100 hover:bg-cyan-500/25"
+                      >
+                        <FolderOpen size={11} aria-hidden="true" />
+                        Lihat di Aset Saya
+                      </button>
+                    </div>
+                  </div>
                 )}
               </div>
-
-              {ttsNotice && (
-                <p className="rounded-md border border-amber-400/30 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-200">
-                  {ttsNotice}
-                </p>
-              )}
             </div>
-          </div>
-
-          {/* Panel Cinematic FX & Audio Pro (Studio EQ, 6 Foley SFX, BGM Ducking, 35mm FX) */}
-          <div className="rounded-xl border border-amber-400/20 bg-[#080d18] p-3.5 space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5">
-                <Sparkles
-                  size={13}
-                  className="text-amber-300"
-                  aria-hidden="true"
-                />
-                <h4 className="text-xs font-semibold text-white">
-                  Cinematic FX &amp; Audio Pro
-                </h4>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  if (!liveCinematicAudioRef.current) {
-                    liveCinematicAudioRef.current =
-                      new CinematicLiveAudioController();
-                  }
-                  liveCinematicAudioRef.current.triggerSfx(
-                    activeFoleySfx === "none" ? "whoosh" : activeFoleySfx,
-                    cinematic.sfxVolume,
-                  );
-                }}
-                className="rounded border border-amber-400/30 bg-amber-500/10 px-2 py-0.5 text-[10px] font-medium text-amber-200 transition-colors hover:bg-amber-500/20"
-              >
-                Uji SFX ({getFoleySfxLabel(activeFoleySfx === "none" ? "whoosh" : activeFoleySfx)})
-              </button>
-            </div>
-
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <label
-                  htmlFor="cinematic-color-grade"
-                  className="mb-1 block text-[10px] text-slate-400"
-                >
-                  Color Grade 35mm
-                </label>
-                <select
-                  id="cinematic-color-grade"
-                  value={cinematic.colorGrade}
-                  onChange={(event) =>
-                    updateCinematicConfig({
-                      colorGrade: event.target.value as ColorGradePreset,
-                    })
-                  }
-                  className="w-full rounded-md border border-white/[0.1] bg-[#0c1220] px-2 py-1 text-[10px] text-slate-100 focus:border-amber-400/60 focus:outline-none"
-                >
-                  {COLOR_GRADE_OPTIONS.map((opt) => (
-                    <option key={opt.id} value={opt.id}>
-                      {opt.shortLabel}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label
-                  htmlFor="cinematic-subtitle-style"
-                  className="mb-1 block text-[10px] text-slate-400"
-                >
-                  Gaya Subtitle
-                </label>
-                <select
-                  id="cinematic-subtitle-style"
-                  value={cinematic.subtitleStyle}
-                  onChange={(event) =>
-                    updateCinematicConfig({
-                      subtitleStyle: event.target.value as SubtitleStylePreset,
-                    })
-                  }
-                  className="w-full rounded-md border border-white/[0.1] bg-[#0c1220] px-2 py-1 text-[10px] text-slate-100 focus:border-amber-400/60 focus:outline-none"
-                >
-                  {SUBTITLE_STYLE_OPTIONS.map((opt) => (
-                    <option key={opt.id} value={opt.id}>
-                      {opt.shortLabel}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            <div>
-              <label
-                htmlFor="cinematic-bgm-preset"
-                className="mb-1 block text-[10px] text-slate-400"
-              >
-                Musik Latar Prosedural (Rp0 · Bebas Hak Cipta)
-              </label>
-              <select
-                id="cinematic-bgm-preset"
-                value={cinematic.bgmPreset}
-                onChange={(event) =>
-                  updateCinematicConfig({
-                    bgmPreset: event.target.value as BgmPresetId,
-                  })
-                }
-                className="w-full rounded-md border border-white/[0.1] bg-[#0c1220] px-2 py-1.5 text-[11px] text-slate-100 focus:border-amber-400/60 focus:outline-none"
-              >
-                {BGM_PRESET_OPTIONS.map((opt) => (
-                  <option key={opt.id} value={opt.id}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label
-                htmlFor="cinematic-puppet-preset"
-                className="mb-1 block text-[10px] text-slate-400"
-              >
-                Presenter Kartun 2D Lip-Sync
-              </label>
-              <select
-                id="cinematic-puppet-preset"
-                value={cinematic.puppetPreset}
-                onChange={(event) =>
-                  updateCinematicConfig({
-                    puppetPreset: event.target.value as PuppetPresetId,
-                  })
-                }
-                className="w-full rounded-md border border-white/[0.1] bg-[#0c1220] px-2 py-1.5 text-[11px] text-slate-100 focus:border-amber-400/60 focus:outline-none"
-              >
-                {PUPPET_PRESET_OPTIONS.map((opt) => (
-                  <option key={opt.id} value={opt.id}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="flex flex-wrap gap-1.5 pt-0.5">
-              {(
-                [
-                  {
-                    key: "illustrationsEnabled",
-                    label: `Ilustrasi (${getIllustrationThemeLabel(activeIllustrationTheme)})`,
-                    active: cinematic.illustrationsEnabled,
-                    onToggle: () =>
-                      updateCinematicConfig({
-                        illustrationsEnabled: !cinematic.illustrationsEnabled,
-                      }),
-                  },
-                  {
-                    key: "studioVoiceEq",
-                    label: "Studio Mic EQ",
-                    active: cinematic.studioVoiceEq,
-                    onToggle: () =>
-                      updateCinematicConfig({
-                        studioVoiceEq: !cinematic.studioVoiceEq,
-                      }),
-                  },
-                  {
-                    key: "foleySfxEnabled",
-                    label: "9 Foley SFX",
-                    active: cinematic.foleySfxEnabled,
-                    onToggle: () =>
-                      updateCinematicConfig({
-                        foleySfxEnabled: !cinematic.foleySfxEnabled,
-                      }),
-                  },
-                  {
-                    key: "bgmAutoDucking",
-                    label: "BGM Ducking",
-                    active: cinematic.bgmAutoDucking,
-                    onToggle: () =>
-                      updateCinematicConfig({
-                        bgmAutoDucking: !cinematic.bgmAutoDucking,
-                      }),
-                  },
-                  {
-                    key: "organicFx",
-                    label: "35mm Grain + Handheld",
-                    active:
-                      cinematic.handheldStrength > 0 ||
-                      cinematic.filmGrainStrength > 0,
-                    onToggle: () => {
-                      const nextOn =
-                        cinematic.handheldStrength === 0 &&
-                        cinematic.filmGrainStrength === 0;
-                      updateCinematicConfig({
-                        handheldStrength: nextOn ? 0.55 : 0,
-                        filmGrainStrength: nextOn ? 0.3 : 0,
-                      });
-                    },
-                  },
-                  {
-                    key: "showHookBanner",
-                    label: "Hook Banner",
-                    active: cinematic.showHookBanner,
-                    onToggle: () =>
-                      updateCinematicConfig({
-                        showHookBanner: !cinematic.showHookBanner,
-                      }),
-                  },
-                  {
-                    key: "jCut",
-                    label: "J-Cut 180ms",
-                    active: cinematic.jCutOverlapMs > 0,
-                    onToggle: () =>
-                      updateCinematicConfig({
-                        jCutOverlapMs: cinematic.jCutOverlapMs > 0 ? 0 : 180,
-                      }),
-                  },
-                ] as const
-              ).map((toggle) => (
-                <button
-                  key={toggle.key}
-                  type="button"
-                  aria-pressed={toggle.active}
-                  onClick={toggle.onToggle}
-                  className={`rounded-md border px-2 py-1 text-[10px] font-medium transition-colors ${
-                    toggle.active
-                      ? "border-amber-400/40 bg-amber-500/15 text-amber-100"
-                      : "border-white/[0.08] bg-[#0c1220] text-slate-400 hover:text-slate-200"
-                  }`}
-                >
-                  {toggle.active ? "✓ " : ""}
-                  {toggle.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Info & Status Render Video (.webm) */}
-          <div className="rounded-xl border border-white/[0.07] bg-[#080d18] p-3.5">
-            <div className="flex items-center justify-between gap-2">
-              <h4 className="text-xs font-semibold text-white">
-                Ekspor Video Browser (.webm)
-              </h4>
-              <span
-                className={`rounded border px-1.5 py-0.5 text-[9px] font-semibold ${
-                  neuralAudioReadyCount > 0
-                    ? "border-emerald-400/35 bg-emerald-500/15 text-emerald-200"
-                    : "border-white/10 bg-white/[0.04] text-slate-400"
-                }`}
-              >
-                {neuralAudioReadyCount > 0
-                  ? `+ Audio (${neuralAudioReadyCount}/${scenes.length})`
-                  : "Visual + Subtitle"}
-              </span>
-            </div>
-            <p className="mt-1 text-[11px] leading-4 text-slate-400">
-              Merender {scenes.length} scene (
-              {formatTimecode(totalDurationSeconds)}) pada{" "}
-              {isPortrait ? "720×1280 (9:16)" : "1280×720 (16:9)"}.{" "}
-              {neuralAudioReadyCount > 0
-                ? "Trek audio (Gemini WAV, Edge/ElevenLabs MP3, atau rekaman/upload suara sendiri) akan digabung otomatis via Web Audio API ke berkas .webm."
-                : "Generate suara AI atau rekam/upload suara sendiri per scene agar trek audio ikut terekam ke berkas .webm."}
-            </p>
-
-            {isRendering && renderProgress && (
-              <div className="mt-3 space-y-2 rounded-lg border border-violet-400/30 bg-violet-500/10 p-2.5">
-                <div className="flex items-center gap-2 text-[11px] font-medium text-violet-100">
-                  <Loader2
-                    size={13}
-                    aria-hidden="true"
-                    className={reducedMotion ? "" : "animate-spin"}
-                  />
-                  <span className="truncate">{renderProgress.label}</span>
-                </div>
-                <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
-                  <div
-                    className="h-full bg-gradient-to-r from-violet-400 to-cyan-300 transition-[width] duration-200"
-                    style={{ width: `${renderProgress.percent}%` }}
-                  />
-                </div>
-                <p className="text-[10px] text-slate-400">
-                  Progres nyata real-time ({renderProgress.percent}%) — jangan
-                  tutup tab selama perekaman.
-                </p>
-              </div>
-            )}
-
-            {renderError && (
-              <p
-                role="alert"
-                className="mt-2.5 flex items-start gap-1.5 rounded-lg border border-rose-400/30 bg-rose-500/10 px-2.5 py-2 text-[11px] text-rose-200"
-              >
-                <AlertCircle
-                  size={13}
-                  className="mt-0.5 shrink-0"
-                  aria-hidden="true"
-                />
-                <span>{renderError}</span>
-              </p>
-            )}
-
-            {lastExportedAsset && !isRendering && (
-              <div
-                role="status"
-                className="mt-2.5 space-y-2 rounded-lg border border-emerald-400/30 bg-emerald-500/10 p-2.5"
-              >
-                <p className="flex items-center gap-1.5 text-[11px] font-medium text-emerald-200">
-                  <CheckCircle2 size={13} aria-hidden="true" />
-                  Video selesai ({formatFileSize(lastExportedAsset.sizeBytes)}
-                  {lastExportedAsset.hasAudioTrack ? " · + Audio Neural" : ""})
-                </p>
-                <p className="truncate font-mono text-[10px] text-slate-300">
-                  {lastExportedAsset.fileName}
-                </p>
-                <div className="flex flex-wrap gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      triggerUrlDownload(
-                        lastExportedAsset.objectUrl,
-                        lastExportedAsset.fileName,
-                      )
-                    }
-                    className="inline-flex items-center gap-1 rounded-md border border-emerald-400/35 bg-emerald-500/20 px-2 py-1 text-[10px] font-medium text-emerald-100 hover:bg-emerald-500/30"
-                  >
-                    <Download size={11} aria-hidden="true" />
-                    Unduh Ulang
-                  </button>
-                  <button
-                    type="button"
-                    onClick={onOpenAssets}
-                    className="inline-flex items-center gap-1 rounded-md border border-cyan-400/35 bg-cyan-500/15 px-2 py-1 text-[10px] font-medium text-cyan-100 hover:bg-cyan-500/25"
-                  >
-                    <FolderOpen size={11} aria-hidden="true" />
-                    Lihat di Aset Saya
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
+          )}
         </div>
       </div>
     </section>

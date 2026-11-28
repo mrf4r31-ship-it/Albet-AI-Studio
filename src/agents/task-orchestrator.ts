@@ -472,12 +472,44 @@ export class TaskOrchestrator {
             ttsRate: preset.recommendedTtsRate,
             ttsEnabled: normalized.format === "voice",
             showSubtitles: true,
+            geminiVoiceName: preset.recommendedGeminiVoice,
+            neuralVoiceId: preset.recommendedNeuralVoice,
             cinematic: {
               ...DEFAULT_CINEMATIC_CONFIG,
+              visualStyle:
+                preset.id === "stickman_ai" ||
+                preset.id === "dongeng_anak" ||
+                preset.id === "komedi_storytime"
+                  ? "ai_illustration"
+                  : preset.preferredLayout === "infographic_slide"
+                    ? "motion_editorial"
+                    : "pexels_broll",
+              editingStyle:
+                preset.id === "stickman_ai" || preset.id === "dongeng_anak"
+                  ? "story_illustration"
+                  : preset.id === "sejarah_biografi" ||
+                      preset.id === "horor_misteri" ||
+                      preset.id === "motivasi_filosofi"
+                    ? "cinematic_doc"
+                    : preset.id === "animasi_edukasi" ||
+                        preset.id === "bedah_kasus" ||
+                        preset.id === "tutorial_howto"
+                      ? "vox_editorial"
+                      : "clean_viral",
               bgmPreset: preset.bgmPreset,
               colorGrade: preset.colorGrade,
+              subtitleStyle: preset.recommendedSubtitleStyle,
               puppetPreset: preset.puppetPreset,
+              handheldStrength: preset.visualFxProfile.handheldStrength,
+              filmGrainStrength: preset.visualFxProfile.filmGrainStrength,
+              chromaticImpact: preset.visualFxProfile.chromaticImpact,
+              bgmVolume: preset.visualFxProfile.bgmVolume,
+              sfxVolume: preset.visualFxProfile.sfxVolume,
+              jCutOverlapMs: preset.visualFxProfile.jCutOverlapMs,
               illustrationsEnabled: true,
+              studioVoiceEq: true,
+              foleySfxEnabled: true,
+              bgmAutoDucking: true,
             },
           },
         }
@@ -550,6 +582,8 @@ export class TaskOrchestrator {
         media.source === "pexels" ||
         media.source === "pixabay" ||
         media.source === "upload" ||
+        media.source === "ai_generated" ||
+        media.source === "google_flow" ||
         media.source === "gradient";
       if (!validKind || !validSource) {
         return undefined;
@@ -585,6 +619,12 @@ export class TaskOrchestrator {
         ...(typeof media.gradientPresetId === "string" &&
         media.gradientPresetId.trim()
           ? { gradientPresetId: media.gradientPresetId.trim() }
+          : {}),
+        ...(typeof media.aiStyle === "string" && media.aiStyle.trim()
+          ? { aiStyle: media.aiStyle.trim() }
+          : {}),
+        ...(typeof media.aiModel === "string" && media.aiModel.trim()
+          ? { aiModel: media.aiModel.trim() }
           : {}),
       };
     };

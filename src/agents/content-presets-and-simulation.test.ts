@@ -75,9 +75,9 @@ async function runCase(name: string, fn: () => void | Promise<void>) {
 }
 
 await runCase(
-  "Seluruh 13 preset jenis konten MD tersedia lengkap dengan konfigurasi Rp 0",
+  "Seluruh 14 preset jenis konten (termasuk Stickman AI) tersedia lengkap dengan konfigurasi Rp 0",
   () => {
-    assertEqual(CONTENT_PRESETS.length, 13, "Harus ada tepat 13 preset konten MD");
+    assertEqual(CONTENT_PRESETS.length, 14, "Harus ada tepat 14 preset konten");
     assertEqual(CONTENT_PRESET_CATEGORIES.length, 4, "Harus ada 4 kategori konten");
 
     for (const preset of CONTENT_PRESETS) {
