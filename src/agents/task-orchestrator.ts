@@ -21,7 +21,19 @@ import {
 import { isValidElevenLabsModelId } from "./elevenlabs-client.ts";
 import { hasGeminiApiKey } from "./gemini-client.ts";
 import { isValidGeminiTtsVoiceName } from "./gemini-tts-client.ts";
+import {
+  isValidLlmProviderId,
+  type LlmProviderId,
+} from "./multi-llm-client.ts";
 import { isValidNeuralVoiceId } from "./neural-tts-client.ts";
+import {
+  getVideoStyleCategoryById,
+  isValidVideoStyleCategoryId,
+  studioReferenceStore,
+  type ReferenceStyleDna,
+  type StudioProductionMode,
+  type VideoStyleCategoryId,
+} from "./reference-style-dna.ts";
 import {
   isValidVoiceEmotion,
   normalizeVoiceDirection,
@@ -89,6 +101,12 @@ export interface ProductionBrief {
   tone: BriefTone;
   format: BriefFormat;
   contentPresetId?: ContentPresetId;
+  videoStyleCategory?: VideoStyleCategoryId;
+  productionMode?: StudioProductionMode;
+  aspectRatio?: VideoAspectRatio;
+  referenceStyleDna?: ReferenceStyleDna;
+  autoPilot?: boolean;
+  llmProvider?: LlmProviderId;
   projectId?: string;
 }
 
@@ -98,6 +116,12 @@ export interface NormalizedProductionBrief {
   tone: BriefTone;
   format: BriefFormat;
   contentPresetId?: ContentPresetId;
+  videoStyleCategory?: VideoStyleCategoryId;
+  productionMode?: StudioProductionMode;
+  aspectRatio?: VideoAspectRatio;
+  referenceStyleDna?: ReferenceStyleDna;
+  autoPilot?: boolean;
+  llmProvider?: LlmProviderId;
 }
 
 export type BriefValidationResult =
@@ -252,6 +276,22 @@ export function validateProductionBrief(
       format: brief.format as BriefFormat,
       ...(isValidContentPresetId(brief.contentPresetId)
         ? { contentPresetId: brief.contentPresetId }
+        : {}),
+      ...(isValidVideoStyleCategoryId(brief.videoStyleCategory)
+        ? { videoStyleCategory: brief.videoStyleCategory }
+        : {}),
+      ...(brief.productionMode === "hybrid" || brief.productionMode === "full_ai"
+        ? { productionMode: brief.productionMode }
+        : {}),
+      ...(brief.aspectRatio === "9:16" || brief.aspectRatio === "16:9"
+        ? { aspectRatio: brief.aspectRatio }
+        : {}),
+      ...(brief.referenceStyleDna
+        ? { referenceStyleDna: brief.referenceStyleDna }
+        : {}),
+      ...(brief.autoPilot === true ? { autoPilot: true } : {}),
+      ...(isValidLlmProviderId(brief.llmProvider)
+        ? { llmProvider: brief.llmProvider }
         : {}),
     },
   };
@@ -480,55 +520,106 @@ export class TaskOrchestrator {
     });
 
     const preset = getContentPresetById(normalized.contentPresetId);
-    const initialArtifacts: ProjectArtifacts = preset
-      ? {
-          mediaConfig: {
-            aspectRatio: preset.recommendedAspectRatio,
-            ttsRate: preset.recommendedTtsRate,
-            ttsEnabled: normalized.format === "voice",
-            showSubtitles: true,
-            geminiVoiceName: preset.recommendedGeminiVoice,
-            neuralVoiceId: preset.recommendedNeuralVoice,
-            cinematic: {
-              ...DEFAULT_CINEMATIC_CONFIG,
-              visualStyle:
-                preset.id === "stickman_ai" ||
-                preset.id === "dongeng_anak" ||
-                preset.id === "komedi_storytime"
-                  ? "ai_illustration"
-                  : preset.preferredLayout === "infographic_slide"
-                    ? "motion_editorial"
-                    : "pexels_broll",
-              editingStyle:
-                preset.id === "stickman_ai" || preset.id === "dongeng_anak"
-                  ? "story_illustration"
-                  : preset.id === "sejarah_biografi" ||
-                      preset.id === "horor_misteri" ||
-                      preset.id === "motivasi_filosofi"
-                    ? "cinematic_doc"
-                    : preset.id === "animasi_edukasi" ||
-                        preset.id === "bedah_kasus" ||
-                        preset.id === "tutorial_howto"
-                      ? "vox_editorial"
-                      : "clean_viral",
-              bgmPreset: preset.bgmPreset,
-              colorGrade: preset.colorGrade,
-              subtitleStyle: preset.recommendedSubtitleStyle,
-              puppetPreset: preset.puppetPreset,
-              handheldStrength: preset.visualFxProfile.handheldStrength,
-              filmGrainStrength: preset.visualFxProfile.filmGrainStrength,
-              chromaticImpact: preset.visualFxProfile.chromaticImpact,
-              bgmVolume: preset.visualFxProfile.bgmVolume,
-              sfxVolume: preset.visualFxProfile.sfxVolume,
-              jCutOverlapMs: preset.visualFxProfile.jCutOverlapMs,
-              illustrationsEnabled: true,
-              studioVoiceEq: true,
-              foleySfxEnabled: true,
-              bgmAutoDucking: true,
+    const styleCat = normalized.videoStyleCategory
+      ? getVideoStyleCategoryById(normalized.videoStyleCategory)
+      : null;
+    const refDna = normalized.referenceStyleDna;
+    const resolvedAspectRatio: VideoAspectRatio =
+      normalized.aspectRatio ??
+      refDna?.aspectRatio ??
+      preset?.recommendedAspectRatio ??
+      (normalized.durationSeconds >= 180 ? "16:9" : "9:16");
+
+    const initialArtifacts: ProjectArtifacts =
+      preset || styleCat || refDna || normalized.aspectRatio
+        ? {
+            mediaConfig: {
+              aspectRatio: resolvedAspectRatio,
+              ttsRate: preset?.recommendedTtsRate ?? 1.0,
+              ttsEnabled: normalized.format === "voice",
+              showSubtitles: true,
+              ...(preset?.recommendedGeminiVoice
+                ? { geminiVoiceName: preset.recommendedGeminiVoice }
+                : {}),
+              ...(preset?.recommendedNeuralVoice
+                ? { neuralVoiceId: preset.recommendedNeuralVoice }
+                : {}),
+              cinematic: {
+                ...DEFAULT_CINEMATIC_CONFIG,
+                visualStyle:
+                  preset?.id === "paper_cutout_explainer" ||
+                  refDna?.id === "paper_cutout_gegara"
+                    ? "paper_cutout"
+                    : preset?.id === "stickman_lowpoly_story" ||
+                        refDna?.id === "stickman_lowpoly_sejarah"
+                      ? "stickman_3d_lowpoly"
+                      : (styleCat?.visualStyle ??
+                        (preset?.id === "stickman_ai" ||
+                        preset?.id === "dongeng_anak" ||
+                        preset?.id === "komedi_storytime"
+                          ? "ai_illustration"
+                          : preset?.preferredLayout === "infographic_slide"
+                            ? "motion_editorial"
+                            : "pexels_broll")),
+                editingStyle:
+                  preset?.id === "paper_cutout_explainer" ||
+                  refDna?.id === "paper_cutout_gegara"
+                    ? "paper_cutout_gegara"
+                    : preset?.id === "stickman_lowpoly_story" ||
+                        refDna?.id === "stickman_lowpoly_sejarah"
+                      ? "stickman_pop_3d"
+                      : (styleCat?.editingStyle ??
+                        refDna?.editingStyle ??
+                        (preset?.id === "stickman_ai" || preset?.id === "dongeng_anak"
+                          ? "story_illustration"
+                          : preset?.id === "sejarah_biografi" ||
+                              preset?.id === "horor_misteri" ||
+                              preset?.id === "motivasi_filosofi"
+                            ? "cinematic_doc"
+                            : preset?.id === "animasi_edukasi" ||
+                                preset?.id === "bedah_kasus" ||
+                                preset?.id === "tutorial_howto"
+                              ? "vox_editorial"
+                              : "clean_viral")),
+                bgmPreset:
+                  preset?.bgmPreset ??
+                  refDna?.bgmPreset ??
+                  styleCat?.bgmPreset ??
+                  DEFAULT_CINEMATIC_CONFIG.bgmPreset,
+                colorGrade:
+                  preset?.colorGrade ??
+                  refDna?.colorGrade ??
+                  styleCat?.colorGrade ??
+                  DEFAULT_CINEMATIC_CONFIG.colorGrade,
+                subtitleStyle:
+                  preset?.id === "stickman_lowpoly_story" ||
+                  refDna?.id === "stickman_lowpoly_sejarah"
+                    ? "word_pop_outline"
+                    : (preset?.recommendedSubtitleStyle ??
+                      refDna?.subtitleStyle ??
+                      styleCat?.subtitleStyle ??
+                      DEFAULT_CINEMATIC_CONFIG.subtitleStyle),
+                ...(preset?.puppetPreset
+                  ? { puppetPreset: preset.puppetPreset }
+                  : {}),
+                ...(preset?.visualFxProfile
+                  ? {
+                      handheldStrength: preset.visualFxProfile.handheldStrength,
+                      filmGrainStrength: preset.visualFxProfile.filmGrainStrength,
+                      chromaticImpact: preset.visualFxProfile.chromaticImpact,
+                      bgmVolume: preset.visualFxProfile.bgmVolume,
+                      sfxVolume: preset.visualFxProfile.sfxVolume,
+                      jCutOverlapMs: preset.visualFxProfile.jCutOverlapMs,
+                    }
+                  : {}),
+                illustrationsEnabled: true,
+                studioVoiceEq: true,
+                foleySfxEnabled: true,
+                bgmAutoDucking: true,
+              },
             },
-          },
-        }
-      : {};
+          }
+        : {};
 
     this.projects.set(projectId, {
       projectId,
@@ -993,9 +1084,40 @@ export class TaskOrchestrator {
       }
 
       if (outcome.artifactsPatch) {
+        let patchedScript = outcome.artifactsPatch.script;
+        // Jika mode Hybrid dengan Video Pribadi terunggah, pasangkan otomatis ke scene pembuka & talking-head.
+        if (
+          patchedScript &&
+          context.brief.productionMode === "hybrid" &&
+          !context.approvedTaskIds.has(runningTask.id)
+        ) {
+          const personalFootage = studioReferenceStore.getSnapshot().personalFootage;
+          if (personalFootage?.objectUrl) {
+            patchedScript = {
+              ...patchedScript,
+              scenes: patchedScript.scenes.map((scene, idx) =>
+                idx % 2 === 0
+                  ? {
+                      ...scene,
+                      media: {
+                        kind: "video",
+                        source: "upload",
+                        url: personalFootage.objectUrl,
+                        orientation: personalFootage.orientation,
+                        fileName: personalFootage.fileName,
+                        photographer: "Video Pribadi CEO (Hybrid)",
+                      },
+                    }
+                  : scene,
+              ),
+            };
+          }
+        }
+
         context.artifacts = {
           ...context.artifacts,
           ...outcome.artifactsPatch,
+          ...(patchedScript ? { script: patchedScript } : {}),
         };
         this.rebuildProjectsSnapshot();
         this.emit();
@@ -1027,6 +1149,21 @@ export class TaskOrchestrator {
       });
 
       if (outcome.nextStatus === "waiting_user") {
+        // Mode Auto-Pilot Penuh: otomatis setujui Gate 1 sesuai Reference Style DNA dengan jejak audit jujur.
+        if (context.brief.autoPilot === true) {
+          context.approvedTaskIds.add(runningTask.id);
+          this.rebuildProjectsSnapshot();
+          this.emit();
+          const refNote = context.brief.referenceStyleDna
+            ? ` (referensi: ${context.brief.referenceStyleDna.fileName})`
+            : "";
+          const autoApproved = this.store.transitionTask(runningTask.id, "ready", {
+            currentStep: "Auto-Pilot CEO menyetujui naskah — melanjutkan produksi",
+            eventType: "approval",
+            message: `Auto-Pilot CEO menyetujui draf naskah${refNote} dan meneruskan ke Animator AI, Editor & QC.`,
+          });
+          return { kind: "promoted", task: autoApproved };
+        }
         return { kind: "waiting_user", task: updated };
       }
       if (outcome.nextStatus === "failed") {
@@ -1358,6 +1495,8 @@ export class TaskOrchestrator {
         return "DEMO: Merakit timeline video dari naskah final";
       case "quality_control":
         return "DEMO: Menjalankan pemeriksaan QC deterministik";
+      case "social_publisher":
+        return "AI: Meracik judul SEO, caption anti-AI & hashtag multi-platform";
       default:
         return "DEMO: Memproses tugas";
     }

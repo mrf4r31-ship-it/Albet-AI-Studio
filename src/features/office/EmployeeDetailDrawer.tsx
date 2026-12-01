@@ -68,6 +68,7 @@ const ROLE_LABELS: Record<EmployeeRole, string> = {
   video_editor: "Editor Video",
   thumbnail_designer: "Desainer Thumbnail",
   quality_control: "Quality Control",
+  social_publisher: "Social Publisher",
 };
 
 const ROLE_DESCRIPTIONS: Record<EmployeeRole, string> = {
@@ -79,8 +80,12 @@ const ROLE_DESCRIPTIONS: Record<EmployeeRole, string> = {
   visual_designer: "Menyiapkan arahan visual dan komposisi grafis scene.",
   voice_artist: "Menyiapkan narasi suara sesuai ritme naskah.",
   video_editor: "Merakit timeline scene dan referensi preview produksi.",
-  thumbnail_designer: "Merancang konsep visual thumbnail utama.",
-  quality_control: "Memvalidasi durasi, kelengkapan scene, dan output secara deterministik.",
+  thumbnail_designer:
+    "Mengkloning gaya thumbnail dari referensi gambar/video dan merancang 3 variasi CTR tinggi.",
+  quality_control:
+    "Memvalidasi durasi, kelengkapan scene, dan output secara deterministik.",
+  social_publisher:
+    "Menulis judul SEO, caption otomatis bebas klise AI, hashtag niche, dan penjadwalan YouTube/TikTok/Reels.",
 };
 
 const STATUS_BADGE_MAP: Record<

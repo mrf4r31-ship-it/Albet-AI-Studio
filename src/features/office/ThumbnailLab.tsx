@@ -9,11 +9,23 @@ import {
   Download,
   Eye,
   Image as ImageIcon,
+  Loader2,
+  Palette,
+  RefreshCw,
   ShieldAlert,
   Smartphone,
   Sparkles,
+  Trash2,
   Upload,
+  Wand2,
 } from "lucide-react";
+import { studioReferenceStore } from "../../agents/reference-style-dna.ts";
+import {
+  analyzeReferenceThumbnailImage,
+  buildThumbnailSpecFromReference,
+  generateAiThumbnailBackgroundFromReference,
+  type ReferenceThumbnailAnalysis,
+} from "../../agents/thumbnail-reference-client.ts";
 import {
   TaskOrchestrator,
   taskOrchestrator,
@@ -44,7 +56,9 @@ function loadHtmlImage(url?: string): Promise<HTMLImageElement | null> {
   }
   return new Promise((resolve) => {
     const img = new Image();
-    img.crossOrigin = "anonymous";
+    if (/^https?:\/\//i.test(url)) {
+      img.crossOrigin = "anonymous";
+    }
     img.onload = () => resolve(img);
     img.onerror = () => resolve(null);
     img.src = url;
@@ -65,6 +79,11 @@ export function ThumbnailLab({
     (listener) => orchestrator.subscribe(listener),
     () => orchestrator.getProjectsSnapshot(),
     () => orchestrator.getProjectsSnapshot(),
+  );
+  const studioRefState = useSyncExternalStore(
+    (listener) => studioReferenceStore.subscribe(listener),
+    () => studioReferenceStore.getSnapshot(),
+    () => studioReferenceStore.getSnapshot(),
   );
 
   const records = deriveProjectRecords(snapshot.tasks, projectsSnapshot).filter(
@@ -89,11 +108,15 @@ export function ThumbnailLab({
   );
   const [bgImageUrl, setBgImageUrl] = useState<string | undefined>(undefined);
   const [exportFeedback, setExportFeedback] = useState<string | null>(null);
+  const [refThumbAnalysis, setRefThumbAnalysis] =
+    useState<ReferenceThumbnailAnalysis | null>(null);
+  const [refBusyLabel, setRefBusyLabel] = useState<string | null>(null);
 
   const mainCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const variationCanvasRefs = useRef<Array<HTMLCanvasElement | null>>([]);
   const subjectInputRef = useRef<HTMLInputElement | null>(null);
   const bgInputRef = useRef<HTMLInputElement | null>(null);
+  const refThumbInputRef = useRef<HTMLInputElement | null>(null);
   const objectUrlsRef = useRef<Set<string>>(new Set());
 
   const sceneCandidateImages: Array<{ label: string; url: string }> = [];
@@ -203,6 +226,125 @@ export function ThumbnailLab({
     }
   };
 
+  const handleUploadReferenceThumbnail = async (
+    event: ChangeEvent<HTMLInputElement>,
+  ) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file || !file.type.startsWith("image/")) {
+      return;
+    }
+    setRefBusyLabel("Desainer Thumbnail AI sedang membedah palet & arketipe referensi...");
+    setExportFeedback(null);
+    try {
+      const analysis = await analyzeReferenceThumbnailImage(file);
+      if (analysis.previewUrl) {
+        objectUrlsRef.current.add(analysis.previewUrl);
+      }
+      setRefThumbAnalysis(analysis);
+
+      const script = activeRecord?.context?.artifacts.script;
+      const hookText =
+        script && script.hooks.length > 0
+          ? (script.hooks.find((h) => h.id === script.selectedHookId)?.text ??
+              script.hooks[0]?.text)
+          : undefined;
+      const clonedSpec = buildThumbnailSpecFromReference({
+        topic: activeRecord?.topic ?? `${spec.headlineTop} ${spec.headlineAccent}`,
+        hookText,
+        imageRefAnalysis: analysis,
+        videoRefDna: studioRefState.activeReferenceDna,
+        fallbackAspect: spec.aspect,
+      });
+      setSpec((prev) => ({
+        ...clonedSpec,
+        showSafeZone: prev.showSafeZone,
+      }));
+      setVariationSpecs(buildThumbnailVariations(clonedSpec));
+      setExportFeedback(
+        `Gaya referensi "${file.name}" berhasil dikloning! Arketipe: ${analysis.suggestedArchetype} · Aksen ${analysis.accentColor} · 3 variasi A/B diperbarui.`,
+      );
+    } catch (err) {
+      setExportFeedback(
+        err instanceof Error
+          ? err.message
+          : "Gagal membedah gambar thumbnail referensi.",
+      );
+    } finally {
+      setRefBusyLabel(null);
+    }
+  };
+
+  const handleSyncFromVideoReferenceDna = () => {
+    const dna = studioRefState.activeReferenceDna;
+    if (!dna) {
+      setExportFeedback(
+        "Belum ada Video Referensi aktif di sidebar Studio. Pilih preset atau unggah video referensi terlebih dahulu.",
+      );
+      return;
+    }
+    const script = activeRecord?.context?.artifacts.script;
+    const hookText =
+      script && script.hooks.length > 0
+        ? (script.hooks.find((h) => h.id === script.selectedHookId)?.text ??
+            script.hooks[0]?.text)
+        : undefined;
+    const clonedSpec = buildThumbnailSpecFromReference({
+      topic: activeRecord?.topic ?? `${spec.headlineTop} ${spec.headlineAccent}`,
+      hookText,
+      videoRefDna: dna,
+      imageRefAnalysis: refThumbAnalysis,
+      fallbackAspect: spec.aspect,
+    });
+    setSpec((prev) => ({
+      ...clonedSpec,
+      showSafeZone: prev.showSafeZone,
+    }));
+    setVariationSpecs(buildThumbnailVariations(clonedSpec));
+    setExportFeedback(
+      `Thumbnail disinkronkan dengan DNA Video Referensi "${dna.label}" (${dna.aspectRatio}).`,
+    );
+  };
+
+  const handleGenerateAiBgFromReference = async () => {
+    setRefBusyLabel(
+      "Desainer Thumbnail AI sedang merender latar visual sesuai referensi...",
+    );
+    setExportFeedback(null);
+    try {
+      const result = await generateAiThumbnailBackgroundFromReference({
+        topic: activeRecord?.topic ?? `${spec.headlineTop} ${spec.headlineAccent}`,
+        spec,
+        imageRefAnalysis: refThumbAnalysis,
+        videoRefDna: studioRefState.activeReferenceDna,
+      });
+      setBgImageUrl(result.imageUrl);
+      setExportFeedback(
+        result.notice ?? `Latar visual thumbnail berhasil dibuat (${result.modelUsed}).`,
+      );
+    } catch (err) {
+      setExportFeedback(
+        err instanceof Error
+          ? err.message
+          : "Gagal menghasilkan latar visual AI sesuai referensi.",
+      );
+    } finally {
+      setRefBusyLabel(null);
+    }
+  };
+
+  const handleClearReferenceClone = () => {
+    setRefThumbAnalysis(null);
+    setSpec((prev) => ({
+      ...prev,
+      customBgPrimary: undefined,
+      customBgSecondary: undefined,
+      headlineColor: undefined,
+      referenceLabel: undefined,
+    }));
+    setExportFeedback("Kloning warna referensi dihapus — kembali ke palet studio standar.");
+  };
+
   const handleExport = (format: "png" | "jpeg") => {
     const canvas = mainCanvasRef.current;
     if (!canvas) {
@@ -271,9 +413,120 @@ export function ThumbnailLab({
         )}
       </section>
 
-      <div className="grid items-start gap-5 lg:grid-cols-[340px_minmax(0,1fr)]">
+      <div className="grid items-start gap-5 lg:grid-cols-[360px_minmax(0,1fr)]">
         {/* Panel Kontrol Kiri */}
         <section className="space-y-4 rounded-xl border border-white/[0.08] bg-[#0c1220] p-4">
+          {/* Kloning Gaya Thumbnail Referensi (Desainer Thumbnail AI) */}
+          <div className="space-y-2.5 rounded-xl border border-amber-400/25 bg-amber-500/[0.06] p-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <Palette size={14} className="text-amber-300" aria-hidden="true" />
+                <span className="text-xs font-semibold text-amber-100">
+                  Kloning Gaya Thumbnail Referensi
+                </span>
+              </div>
+              {spec.referenceLabel && (
+                <button
+                  type="button"
+                  onClick={handleClearReferenceClone}
+                  title="Reset kloning referensi"
+                  className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-slate-300 hover:bg-white/10 hover:text-white"
+                >
+                  <Trash2 size={11} aria-hidden="true" />
+                  Reset
+                </button>
+              )}
+            </div>
+
+            <p className="text-[11px] leading-4 text-slate-300">
+              Unggah contoh thumbnail (PNG/JPG) atau sinkron dari Video Referensi agar palet warna, mood, arketipe &amp; latar AI meniru gaya acuan.
+            </p>
+
+            <input
+              ref={refThumbInputRef}
+              type="file"
+              accept="image/*"
+              onChange={(event) => void handleUploadReferenceThumbnail(event)}
+              className="hidden"
+            />
+
+            <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+              <button
+                type="button"
+                disabled={Boolean(refBusyLabel)}
+                onClick={() => refThumbInputRef.current?.click()}
+                className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-amber-400/40 bg-amber-500/20 px-2.5 py-2 text-[11px] font-semibold text-amber-100 hover:bg-amber-500/30 disabled:opacity-50"
+              >
+                <Upload size={12} aria-hidden="true" />
+                Upload Referensi
+              </button>
+              <button
+                type="button"
+                disabled={Boolean(refBusyLabel) || !studioRefState.activeReferenceDna}
+                onClick={handleSyncFromVideoReferenceDna}
+                title={
+                  studioRefState.activeReferenceDna
+                    ? `Sinkron DNA: ${studioRefState.activeReferenceDna.label}`
+                    : "Aktifkan Video Referensi di Sidebar Studio dulu"
+                }
+                className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-cyan-400/35 bg-cyan-500/15 px-2.5 py-2 text-[11px] font-semibold text-cyan-100 hover:bg-cyan-500/25 disabled:opacity-40"
+              >
+                <RefreshCw size={12} aria-hidden="true" />
+                Sinkron DNA Video
+              </button>
+            </div>
+
+            {refThumbAnalysis && (
+              <div className="flex items-center gap-2.5 rounded-lg border border-white/10 bg-[#080d18] p-2">
+                {refThumbAnalysis.previewUrl && (
+                  <img
+                    src={refThumbAnalysis.previewUrl}
+                    alt={`Referensi ${refThumbAnalysis.fileName}`}
+                    className="h-11 w-16 shrink-0 rounded object-cover border border-white/15"
+                  />
+                )}
+                <div className="min-w-0 flex-1 space-y-1">
+                  <p className="truncate text-[10px] font-semibold text-white">
+                    {refThumbAnalysis.fileName}
+                  </p>
+                  <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-slate-300">
+                    <span className="inline-flex items-center gap-1">
+                      <span
+                        className="size-2.5 rounded-full border border-white/30"
+                        style={{ backgroundColor: refThumbAnalysis.dominantBgColor }}
+                      />
+                      Bg
+                    </span>
+                    <span className="inline-flex items-center gap-1">
+                      <span
+                        className="size-2.5 rounded-full border border-white/30"
+                        style={{ backgroundColor: refThumbAnalysis.accentColor }}
+                      />
+                      Aksen
+                    </span>
+                    <span className="rounded bg-amber-400/15 px-1 text-[9px] text-amber-200">
+                      {refThumbAnalysis.suggestedArchetype}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            <button
+              type="button"
+              disabled={Boolean(refBusyLabel)}
+              onClick={() => void handleGenerateAiBgFromReference()}
+              className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-gradient-to-r from-violet-600 to-cyan-600 px-3 py-2 text-[11px] font-semibold text-white hover:brightness-110 disabled:opacity-50"
+            >
+              {refBusyLabel ? (
+                <Loader2 size={12} className="animate-spin" aria-hidden="true" />
+              ) : (
+                <Wand2 size={12} aria-hidden="true" />
+              )}
+              {refBusyLabel ? "Memproses Latar Referensi..." : "Generate Latar AI Sesuai Referensi"}
+            </button>
+          </div>
+
           <div className="grid grid-cols-2 gap-1.5 rounded-lg border border-white/[0.08] bg-[#080d18] p-1 text-xs">
             {(["16:9", "9:16"] as const).map((ratio) => (
               <button
@@ -506,10 +759,17 @@ export function ThumbnailLab({
         {/* Pratinjau Kanvas Utama & Galeri A/B */}
         <section className="space-y-4 rounded-xl border border-white/[0.08] bg-[#0c1220] p-4 sm:p-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-white">
-              <Eye size={14} className="text-amber-300" aria-hidden="true" />
-              Pratinjau Kanvas ({spec.aspect === "9:16" ? "1080×1920" : "1280×720"})
-            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-white">
+                <Eye size={14} className="text-amber-300" aria-hidden="true" />
+                Pratinjau Kanvas ({spec.aspect === "9:16" ? "1080×1920" : "1280×720"})
+              </span>
+              {spec.referenceLabel && (
+                <span className="rounded-full border border-amber-400/35 bg-amber-500/15 px-2.5 py-0.5 text-[10px] font-medium text-amber-200">
+                  {spec.referenceLabel}
+                </span>
+              )}
+            </div>
             <div className="flex flex-wrap gap-2">
               <button
                 type="button"

@@ -37,6 +37,7 @@ const ROLE_LABELS: Record<EmployeeRole, string> = {
   video_editor: "Editor Video",
   thumbnail_designer: "Desainer Thumbnail",
   quality_control: "Quality Control",
+  social_publisher: "Social Publisher",
 };
 
 const EVENT_FILTERS: readonly { value: EventFilterValue; label: string }[] = [

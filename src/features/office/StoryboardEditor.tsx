@@ -71,6 +71,7 @@ import {
   subscribeGeminiApiKey,
 } from "../../agents/gemini-client.ts";
 import { getContentPresetById } from "../../agents/content-presets.ts";
+import { getVideoStyleCategoryById } from "../../agents/reference-style-dna.ts";
 import {
   AI_IMAGE_STYLE_PRESETS,
   aiImageAssetToSceneVisual,
@@ -212,6 +213,8 @@ import { ScriptGenerationErrorBanner } from "./ScriptGenerationErrorBanner.tsx";
 
 export interface StoryboardEditorProps {
   initialProjectId?: string | null;
+  autoRunProduceOnMount?: boolean;
+  onAutoRunConsumed?: () => void;
   store?: TaskStore;
   orchestrator?: TaskOrchestrator;
   stepDelayMs?: number;
@@ -318,9 +321,20 @@ function describeSceneMediaBadge(media?: SceneVisualMedia): {
     const styleLabel = media.aiStyle
       ? getAiImageStylePreset(media.aiStyle).shortLabel
       : null;
+    const isLocalStudio =
+      media.aiModel === "albet-vector-studio/v1" ||
+      Boolean(media.photographer?.startsWith("Studio Lokal"));
     return {
-      label: styleLabel ? `Ilustrasi AI · ${styleLabel}` : "Ilustrasi AI",
-      className: "border-fuchsia-400/35 bg-fuchsia-500/15 text-fuchsia-200",
+      label: isLocalStudio
+        ? styleLabel
+          ? `Studio Lokal · ${styleLabel}`
+          : "Studio Lokal"
+        : styleLabel
+          ? `Ilustrasi AI · ${styleLabel}`
+          : "Ilustrasi AI",
+      className: isLocalStudio
+        ? "border-violet-400/35 bg-violet-500/15 text-violet-200"
+        : "border-fuchsia-400/35 bg-fuchsia-500/15 text-fuchsia-200",
     };
   }
   return {
@@ -331,6 +345,8 @@ function describeSceneMediaBadge(media?: SceneVisualMedia): {
 
 export function StoryboardEditor({
   initialProjectId = null,
+  autoRunProduceOnMount = false,
+  onAutoRunConsumed,
   store = taskStore,
   orchestrator = taskOrchestrator,
   stepDelayMs = 600,
@@ -450,6 +466,11 @@ export function StoryboardEditor({
           orchestrator={orchestrator}
           stepDelayMs={stepDelayMs}
           reducedMotion={reducedMotion}
+          autoRunProduceOnMount={
+            autoRunProduceOnMount &&
+            (!initialProjectId || activeRecord.projectId === initialProjectId)
+          }
+          onAutoRunConsumed={onAutoRunConsumed}
           onOpenRoleDrawer={onOpenRoleDrawer}
           onOpenAssets={() => onOpenAssets(activeRecord.projectId)}
           onOpenThumbnailLab={
@@ -470,6 +491,8 @@ interface StoryboardEditorWorkspaceProps {
   orchestrator: TaskOrchestrator;
   stepDelayMs: number;
   reducedMotion: boolean;
+  autoRunProduceOnMount?: boolean;
+  onAutoRunConsumed?: () => void;
   onOpenRoleDrawer: (role: EmployeeRole, taskId?: string) => void;
   onOpenAssets: () => void;
   onOpenThumbnailLab?: () => void;
@@ -482,6 +505,8 @@ function StoryboardEditorWorkspace({
   orchestrator,
   stepDelayMs,
   reducedMotion,
+  autoRunProduceOnMount = false,
+  onAutoRunConsumed,
   onOpenRoleDrawer,
   onOpenAssets,
   onOpenThumbnailLab,
@@ -704,15 +729,26 @@ function StoryboardEditorWorkspace({
     );
   };
 
-  const [aiImageStyle, setAiImageStyle] = useState<AiImageStyleId>(() =>
-    resolveDefaultAiImageStyleForPreset(activeContentPreset?.id),
-  );
+  const [aiImageStyle, setAiImageStyle] = useState<AiImageStyleId>(() => {
+    const briefStyleCat = record.context?.brief.videoStyleCategory;
+    if (briefStyleCat) {
+      return getVideoStyleCategoryById(briefStyleCat).aiImageStyle;
+    }
+    return resolveDefaultAiImageStyleForPreset(
+      activeContentPreset?.id,
+      record.topic,
+    );
+  });
+  const autoRunTriggeredRef = useRef<boolean>(false);
   const [aiImageLoadingScene, setAiImageLoadingScene] = useState<number | null>(
     null,
   );
   const [batchAiImageStatus, setBatchAiImageStatus] = useState<string | null>(
     null,
   );
+  const [aiImageFallbackNotice, setAiImageFallbackNotice] = useState<
+    string | null
+  >(null);
 
   const handleGenerateAiIllustrationForScene = async (
     sceneIndex: number,
@@ -725,6 +761,7 @@ function StoryboardEditorWorkspace({
     setAiImageLoadingScene(targetScene.sceneNumber);
     setBrollError(null);
     setBrollFeedback(null);
+    setAiImageFallbackNotice(null);
     setSaveMessage(null);
     try {
       const result = await generateSceneAiImage(targetScene, {
@@ -733,16 +770,26 @@ function StoryboardEditorWorkspace({
         styleId: aiImageStyle,
         aspectRatio: mediaConfig.aspectRatio,
         forceRegenerate,
+        allowLocalFallback: true,
       });
       updateSceneAt(sceneIndex, { media: result.visual }, true);
       const styleLabel = getAiImageStylePreset(result.asset.styleId).shortLabel;
       const providerLabel =
-        result.asset.provider === "gemini" ? "Gemini Image" : "Pollinations.ai";
+        result.asset.provider === "gemini"
+          ? "Gemini Image"
+          : result.asset.provider === "local_studio"
+            ? "Studio Vektor Lokal (Rp 0)"
+            : "Pollinations.ai";
       setBrollFeedback(
         result.cached
-          ? `Ilustrasi AI (${styleLabel}) Scene #${targetScene.sceneNumber} dimuat dari cache sesi.`
-          : `Ilustrasi AI (${styleLabel} · ${providerLabel}) Scene #${targetScene.sceneNumber} berhasil dibuat (${result.asset.width}x${result.asset.height}).`,
+          ? `Ilustrasi (${styleLabel}) Scene #${targetScene.sceneNumber} dimuat dari cache sesi.`
+          : `Ilustrasi (${styleLabel} · ${providerLabel}) Scene #${targetScene.sceneNumber} siap (${result.asset.width}x${result.asset.height}).`,
       );
+      if (result.asset.provider === "local_studio" && result.fallbackReason) {
+        setAiImageFallbackNotice(
+          `Provider AI eksternal sedang terbatas (${result.fallbackReason}) — Scene #${targetScene.sceneNumber} otomatis dilengkapi dengan Ilustrasi Studio Lokal (gratis, tanpa kuota).`,
+        );
+      }
     } catch (error) {
       const taskErr = toAiImageTaskError(error);
       setBrollError(taskErr.message);
@@ -752,23 +799,29 @@ function StoryboardEditorWorkspace({
   };
 
   const handleGenerateAllAiIllustrations = async (forceRegenerate = false) => {
-    setBatchAiImageStatus("Menyiapkan pembuatan ilustrasi AI gratis (Pollinations.ai)...");
+    const styleLabel = getAiImageStylePreset(aiImageStyle).shortLabel;
+    setBatchAiImageStatus(
+      `Menyiapkan pembuatan ilustrasi ${styleLabel} untuk ${draftScenes.length} scene...`,
+    );
     setBrollError(null);
     setBrollFeedback(null);
+    setAiImageFallbackNotice(null);
     setSaveMessage(null);
     try {
-      const styleLabel = getAiImageStylePreset(aiImageStyle).shortLabel;
       const batchRes = await generateBatchSceneAiImages(draftScenes, {
         projectId: record.projectId,
         topic: record.topic,
         styleId: aiImageStyle,
         aspectRatio: mediaConfig.aspectRatio,
         forceRegenerate,
+        allowLocalFallback: true,
         onProgress: (ev) => {
           setBatchAiImageStatus(
             ev.stage === "throttle_wait"
               ? `Menunggu jeda aman sebelum Scene ${ev.sceneIndex + 1}/${ev.totalScenes}...`
-              : `Membuat ilustrasi AI (${styleLabel}) Scene ${ev.sceneIndex + 1}/${ev.totalScenes}...`,
+              : ev.stage === "local_fallback"
+                ? `Menyusun ilustrasi Studio Lokal (${styleLabel}) Scene ${ev.sceneIndex + 1}/${ev.totalScenes}...`
+                : `Membuat ilustrasi AI (${styleLabel}) Scene ${ev.sceneIndex + 1}/${ev.totalScenes}...`,
           );
         },
       });
@@ -777,7 +830,8 @@ function StoryboardEditorWorkspace({
         return asset ? { ...scene, media: aiImageAssetToSceneVisual(asset) } : scene;
       });
       setDraftScenes(updated);
-      if (batchRes.generatedCount + batchRes.cachedCount > 0) {
+      const readyTotal = batchRes.generatedCount + batchRes.cachedCount;
+      if (readyTotal > 0) {
         try {
           orchestrator.updateProjectScriptScenes(record.projectId, updated, {
             selectedHookId,
@@ -788,14 +842,28 @@ function StoryboardEditorWorkspace({
           setIsDirty(true);
         }
       }
-      if (batchRes.failedCount > 0) {
+      if (batchRes.localFallbackCount > 0) {
+        const externalCount = Math.max(
+          0,
+          readyTotal - batchRes.localFallbackCount,
+        );
+        const reasonPart = batchRes.externalFallbackReason
+          ? ` (${batchRes.externalFallbackReason})`
+          : "";
+        setAiImageFallbackNotice(
+          `Kuota provider ilustrasi AI eksternal sedang penuh/terbatas${reasonPart}. ${batchRes.localFallbackCount}/${batchRes.totalScenes} scene otomatis dilengkapi dengan Ilustrasi Studio Lokal (${styleLabel}, Rp 0) agar seluruh video tetap siap diputar & dirender ke .webm.`,
+        );
+        setBrollFeedback(
+          `Ilustrasi (${styleLabel}) siap untuk ${readyTotal}/${batchRes.totalScenes} scene (${externalCount} AI eksternal, ${batchRes.localFallbackCount} Studio Lokal).`,
+        );
+      } else if (batchRes.failedCount > 0) {
         const firstErr = batchRes.failedScenes[0]?.error.message ?? "";
         setBrollError(
           `Sebagian ilustrasi AI gagal (${batchRes.failedCount}/${batchRes.totalScenes}): ${firstErr}`,
         );
       } else {
         setBrollFeedback(
-          `Ilustrasi AI (${styleLabel}) siap untuk ${batchRes.generatedCount + batchRes.cachedCount}/${batchRes.totalScenes} scene (${batchRes.generatedCount} baru, ${batchRes.cachedCount} cache).`,
+          `Ilustrasi AI (${styleLabel}) siap untuk ${readyTotal}/${batchRes.totalScenes} scene (${batchRes.generatedCount} baru, ${batchRes.cachedCount} cache).`,
         );
       }
     } catch (error) {
@@ -1097,6 +1165,36 @@ function StoryboardEditorWorkspace({
   const brollAssignedCount = draftScenes.filter(
     (scene) => scene.media && scene.media.source !== "gradient",
   ).length;
+  const stockBrollCount = draftScenes.filter(
+    (scene) =>
+      scene.media?.source === "pixabay" || scene.media?.source === "pexels",
+  ).length;
+  const aiIllustrationCount = draftScenes.filter(
+    (scene) =>
+      scene.media?.source === "ai_generated" ||
+      scene.media?.source === "google_flow",
+  ).length;
+  const visualSummaryLabel = (() => {
+    if (brollAssignedCount === 0) {
+      return `Visual: 0/${draftScenes.length} (Gradien)`;
+    }
+    if (stockBrollCount === brollAssignedCount) {
+      return `Visual: ${brollAssignedCount}/${draftScenes.length} B-Roll`;
+    }
+    if (aiIllustrationCount === brollAssignedCount) {
+      return `Visual: ${brollAssignedCount}/${draftScenes.length} Ilustrasi`;
+    }
+    return `Visual: ${brollAssignedCount}/${draftScenes.length} Media`;
+  })();
+  const audioTargetDiff =
+    syncedAudioSceneCount > 0
+      ? Math.round((totalEffectiveDuration - script.durationSeconds) * 10) / 10
+      : 0;
+  const audioTargetToleranceSec = Math.max(3, script.durationSeconds * 0.1);
+  const hasSignificantAudioTargetGap =
+    syncedAudioSceneCount > 0 &&
+    Math.abs(audioTargetDiff) > audioTargetToleranceSec;
+  const activeAiStyleShortLabel = getAiImageStylePreset(aiImageStyle).shortLabel;
 
   const updateSceneAt = (
     targetIndex: number,
@@ -2371,13 +2469,20 @@ function StoryboardEditorWorkspace({
    * 4) Render & Unduh Video .webm lengkap (Studio Mic EQ + 6 Foley SFX + BGM Auto-Ducking + 35mm FX + Kinetic Subtitle)
    */
   const handleAutoProduceVideo = async () => {
-    if (autoProduceStatus || Boolean(batchAudioStatus) || Boolean(batchBrollStatus)) {
+    if (
+      autoProduceStatus ||
+      Boolean(batchAudioStatus) ||
+      Boolean(batchBrollStatus) ||
+      Boolean(batchAiImageStatus) ||
+      aiImageLoadingScene !== null
+    ) {
       return;
     }
     setAudioError(null);
     setAudioFeedback(null);
     setAudioNotice(null);
     setBrollError(null);
+    setAiImageFallbackNotice(null);
     setSaveError(null);
 
     try {
@@ -2393,12 +2498,33 @@ function StoryboardEditorWorkspace({
         setDraftScenes(workingScenes);
       }
 
-      // Tahap 2: Buat Ilustrasi AI otomatis (jika preset bergaya ilustrasi/tanpa key B-Roll)
-      // atau cari B-Roll HD otomatis untuk scene yang masih gradien bila provider aktif.
-      if (activeContentPreset?.preferredAiImageStyle || !activeBrollProvider) {
+      // Tahap 2: Bila mode Paper-Cutout / Stickman 3D Low-Poly aktif, pertahankan panggung diorama prosedural 60fps.
+      // Jika mode lain, buat ilustrasi AI otomatis atau cari B-Roll HD untuk scene yang masih gradien.
+      const isProceduralExplainerVisual =
+        mediaConfig.cinematic?.visualStyle === "paper_cutout" ||
+        mediaConfig.cinematic?.visualStyle === "stickman_3d_lowpoly";
+      const briefStyleCat = record.context?.brief.videoStyleCategory;
+      const prefersIllustrationVisual =
+        !isProceduralExplainerVisual &&
+        (briefStyleCat === "cartoon_2d" ||
+          briefStyleCat === "whiteboard_doodle" ||
+          briefStyleCat === "motion_graph" ||
+          briefStyleCat === "illustration_3d" ||
+          Boolean(activeContentPreset?.preferredAiImageStyle) ||
+          !activeBrollProvider);
+      if (isProceduralExplainerVisual) {
+        setAutoProduceStatus(
+          mediaConfig.cinematic?.visualStyle === "paper_cutout"
+            ? "2/4 Panggung Paper-Cutout Diorama 60fps & transisi sobekan kertas siap..."
+            : "2/4 Panggung Stickman 2D + Diorama 3D Low-Poly 60fps siap...",
+        );
+      } else if (prefersIllustrationVisual) {
         const targetStyle =
           aiImageStyle ??
-          resolveDefaultAiImageStyleForPreset(activeContentPreset?.id);
+          resolveDefaultAiImageStyleForPreset(
+            activeContentPreset?.id,
+            record.topic,
+          );
         const scenesNeedingArt = workingScenes.filter(
           (s) => !s.media || s.media.source === "gradient",
         );
@@ -2408,9 +2534,12 @@ function StoryboardEditorWorkspace({
             topic: record.topic,
             styleId: targetStyle,
             aspectRatio: mediaConfig.aspectRatio,
+            allowLocalFallback: true,
             onProgress: (ev) => {
               setAutoProduceStatus(
-                `2/4 Membuat ilustrasi AI Scene ${ev.sceneIndex + 1}/${ev.totalScenes}...`,
+                ev.stage === "local_fallback"
+                  ? `2/4 Menyusun ilustrasi Studio Lokal Scene ${ev.sceneIndex + 1}/${ev.totalScenes}...`
+                  : `2/4 Membuat ilustrasi AI Scene ${ev.sceneIndex + 1}/${ev.totalScenes}...`,
               );
             },
           });
@@ -2654,6 +2783,19 @@ function StoryboardEditorWorkspace({
     }
   };
 
+  useEffect(() => {
+    if (!autoRunProduceOnMount || autoRunTriggeredRef.current) {
+      return;
+    }
+    autoRunTriggeredRef.current = true;
+    onAutoRunConsumed?.();
+    const timer = setTimeout(() => {
+      void handleAutoProduceVideo();
+    }, 350);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoRunProduceOnMount]);
+
   const youtubeAutoTimestamps = sceneRanges
     .map((range, idx) => {
       const s = draftScenes[idx];
@@ -2726,7 +2868,7 @@ function StoryboardEditorWorkspace({
                   : "Draf · Menunggu Persetujuan"}
               </span>
               <span className="rounded border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[10px] text-slate-300">
-                Visual: {brollAssignedCount}/{draftScenes.length} B-Roll
+                {visualSummaryLabel}
               </span>
               <span
                 className={`rounded border px-2 py-0.5 text-[10px] ${
@@ -2788,6 +2930,8 @@ function StoryboardEditorWorkspace({
                 Boolean(autoProduceStatus) ||
                 Boolean(batchAudioStatus) ||
                 Boolean(batchBrollStatus) ||
+                Boolean(batchAiImageStatus) ||
+                aiImageLoadingScene !== null ||
                 generatingAudioScene !== null
               }
               title="Jalankan Poles Anti-AI, B-Roll/Ilustrasi, Voiceover Konsisten, dan Render .webm Otomatis dalam 1 klik"
@@ -2878,7 +3022,7 @@ function StoryboardEditorWorkspace({
                 aiImageLoadingScene !== null ||
                 Boolean(batchBrollStatus)
               }
-              title="Buat gambar ilustrasi AI otomatis gratis (Pollinations.ai + fallback Gemini) untuk seluruh scene"
+              title={`Buat ilustrasi ${activeAiStyleShortLabel} untuk seluruh scene (AI eksternal + fallback Studio Lokal Rp 0 saat kuota penuh)`}
               className="inline-flex items-center gap-1.5 rounded-lg border border-fuchsia-400/35 bg-fuchsia-500/15 px-3 py-2 text-xs font-medium text-fuchsia-100 transition-colors hover:bg-fuchsia-500/25 disabled:cursor-not-allowed disabled:opacity-45"
             >
               {batchAiImageStatus ? (
@@ -2890,7 +3034,7 @@ function StoryboardEditorWorkspace({
               ) : (
                 <Sparkles size={13} aria-hidden="true" />
               )}
-              Buat Ilustrasi AI (Semua Scene)
+              Buat Ilustrasi AI · {activeAiStyleShortLabel}
             </button>
             {animatorTask && (
               <button
@@ -2977,10 +3121,24 @@ function StoryboardEditorWorkspace({
               </strong>
             </span>
             {durationDiff === 0 ? (
-              <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/25 bg-emerald-400/10 px-2 py-0.5 text-[10px] font-medium text-emerald-200">
-                <CheckCircle2 size={11} aria-hidden="true" />
-                Sesuai target QC
-              </span>
+              hasSignificantAudioTargetGap ? (
+                <span
+                  title={`Draf naskah sesuai target QC (${script.durationSeconds}d), namun durasi aktual audio voiceover ${audioTargetDiff > 0 ? "lebih panjang" : "lebih singkat"} ${Math.abs(audioTargetDiff).toFixed(1)} detik dari target brief. Tambahkan/kurangi teks narasi atau atur kecepatan suara bila ingin lebih dekat ke target.`}
+                  className="inline-flex items-center gap-1 rounded-full border border-amber-400/35 bg-amber-400/10 px-2 py-0.5 text-[10px] font-medium text-amber-200"
+                >
+                  <AlertCircle size={11} aria-hidden="true" />
+                  Draf sesuai QC · Audio{" "}
+                  {audioTargetDiff > 0
+                    ? `+${audioTargetDiff.toFixed(1)}d`
+                    : `${audioTargetDiff.toFixed(1)}d`}{" "}
+                  dari target
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/25 bg-emerald-400/10 px-2 py-0.5 text-[10px] font-medium text-emerald-200">
+                  <CheckCircle2 size={11} aria-hidden="true" />
+                  Sesuai target QC
+                </span>
+              )
             ) : (
               <span className="inline-flex items-center gap-1 rounded-full border border-amber-400/35 bg-amber-400/10 px-2 py-0.5 text-[10px] font-medium text-amber-200">
                 <AlertCircle size={11} aria-hidden="true" />
@@ -3143,12 +3301,31 @@ function StoryboardEditorWorkspace({
           </p>
         )}
 
-        {brollFeedback && !batchBrollStatus && (
+        {aiImageFallbackNotice && !batchAiImageStatus && (
+          <div
+            role="status"
+            className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-violet-400/35 bg-violet-500/10 px-3 py-2 text-xs text-violet-100"
+          >
+            <span className="flex items-center gap-1.5">
+              <Sparkles size={14} className="shrink-0 text-violet-300" aria-hidden="true" />
+              <span>{aiImageFallbackNotice}</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setAiImageFallbackNotice(null)}
+              className="shrink-0 rounded border border-violet-400/30 bg-violet-400/10 px-2 py-0.5 text-[10px] font-medium text-violet-100 transition-colors hover:bg-violet-400/20"
+            >
+              Tutup
+            </button>
+          </div>
+        )}
+
+        {brollFeedback && !batchBrollStatus && !batchAiImageStatus && (
           <p
             role="status"
             className="mt-3 flex items-center gap-1.5 rounded-lg border border-cyan-400/30 bg-cyan-500/10 px-3 py-2 text-xs text-cyan-100"
           >
-            <CheckCircle2 size={14} aria-hidden="true" />
+            <CheckCircle2 size={14} className="shrink-0" aria-hidden="true" />
             {brollFeedback}
           </p>
         )}
@@ -3160,17 +3337,28 @@ function StoryboardEditorWorkspace({
           >
             <span className="flex items-center gap-1.5">
               <AlertCircle size={14} className="shrink-0" aria-hidden="true" />
-              {brollError}
+              <span>{brollError}</span>
             </span>
-            {!brollConfigured && onOpenSettings && (
+            <div className="flex shrink-0 items-center gap-1.5">
+              {!brollConfigured &&
+                onOpenSettings &&
+                /pixabay|pexels|b-roll/i.test(brollError) && (
+                  <button
+                    type="button"
+                    onClick={onOpenSettings}
+                    className="rounded-md border border-amber-300/40 bg-amber-400/15 px-2.5 py-1 text-[11px] font-semibold text-amber-100 hover:bg-amber-400/25"
+                  >
+                    Buka Pengaturan B-Roll
+                  </button>
+                )}
               <button
                 type="button"
-                onClick={onOpenSettings}
-                className="rounded-md border border-amber-300/40 bg-amber-400/15 px-2.5 py-1 text-[11px] font-semibold text-amber-100 hover:bg-amber-400/25"
+                onClick={() => setBrollError(null)}
+                className="rounded border border-amber-400/30 bg-amber-400/10 px-2 py-0.5 text-[10px] font-medium text-amber-100 transition-colors hover:bg-amber-400/20"
               >
-                Buka Pengaturan B-Roll
+                Tutup
               </button>
-            )}
+            </div>
           </div>
         )}
 

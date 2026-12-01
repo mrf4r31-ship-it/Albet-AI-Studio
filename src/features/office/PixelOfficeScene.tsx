@@ -343,6 +343,8 @@ export function PixelOfficeScene({
       ["voice_artist", "video_editor"],
       ["thumbnail_designer", "creative_director"],
       ["video_editor", "quality_control"],
+      ["quality_control", "social_publisher"],
+      ["thumbnail_designer", "social_publisher"],
     ];
     const [fromRole, toRole] =
       pairs[manualPairIndexRef.current % pairs.length];

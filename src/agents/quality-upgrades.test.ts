@@ -363,11 +363,11 @@ await runCase(
 );
 
 await runCase(
-  "Gaya Visual (4 opsi) & Gaya Editing (4 opsi) tervalidasi, tersimpan normal, & menghasilkan perilaku bersih anti-tabrakan",
+  "Gaya Visual (6 opsi) & Gaya Editing (6 opsi) tervalidasi, tersimpan normal, & menghasilkan perilaku bersih anti-tabrakan",
   () => {
     assert(
-      VISUAL_STYLE_OPTIONS.length === 4 && EDITING_STYLE_OPTIONS.length === 4,
-      "Harus ada 4 Gaya Visual dan 4 Gaya Editing",
+      VISUAL_STYLE_OPTIONS.length === 6 && EDITING_STYLE_OPTIONS.length === 6,
+      "Harus ada 6 Gaya Visual dan 6 Gaya Editing",
     );
     assert(
       isValidVisualStyleMode("ai_illustration") &&

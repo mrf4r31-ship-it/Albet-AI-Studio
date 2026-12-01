@@ -113,6 +113,10 @@ import {
   getActiveKineticSubtitleLine,
   getSubtitleAnchorYRatio,
 } from "./fx-organic.ts";
+import {
+  drawPaperCutoutScene,
+  drawStickmanLowPoly3DScene,
+} from "./procedural-explainer-renderer.ts";
 import { drawProceduralPuppet } from "./puppet-engine.ts";
 import {
   computeSyncedInfographicStep,
@@ -1292,6 +1296,8 @@ export function VideoPreviewPlayer({
       ),
     [cinematic.editingStyle, cinematic.visualStyle],
   );
+  const isPaperCutoutMode = cinematic.visualStyle === "paper_cutout";
+  const isStickmanLowPolyMode = cinematic.visualStyle === "stickman_3d_lowpoly";
   const hasRealVisualMedia = Boolean(
     currentScene?.media?.url && currentScene.media.source !== "gradient",
   );
@@ -1299,19 +1305,25 @@ export function VideoPreviewPlayer({
     currentScene &&
       cinematic.illustrationsEnabled &&
       cinematic.visualStyle !== "minimal_kinetic" &&
+      !isPaperCutoutMode &&
+      !isStickmanLowPolyMode &&
       !hasRealVisualMedia,
   );
   const hideRedundantStickmanPuppet =
-    (currentScene?.media?.source === "google_flow" ||
+    isPaperCutoutMode ||
+    isStickmanLowPolyMode ||
+    ((currentScene?.media?.source === "google_flow" ||
       currentScene?.media?.source === "ai_generated") &&
-    cinematic.puppetPreset === "stickman_sketch";
+      cinematic.puppetPreset === "stickman_sketch");
   const showPreviewArtCanvas = Boolean(
     currentScene &&
-      (showPreviewIllustration ||
+      (isPaperCutoutMode ||
+        isStickmanLowPolyMode ||
+        showPreviewIllustration ||
         (cinematic.puppetPreset !== "none" && !hideRedundantStickmanPuppet)),
   );
 
-  // Sinkronkan kanvas ilustrasi animasi kontekstual & 2D Puppet Lip-Sync di Live Preview
+  // Sinkronkan kanvas ilustrasi animasi kontekstual, Paper-Cutout, Stickman 3D & Puppet di Live Preview
   useEffect(() => {
     const canvas = previewArtCanvasRef.current;
     if (!canvas || !showPreviewArtCanvas || !currentScene) {
@@ -1329,7 +1341,54 @@ export function VideoPreviewPlayer({
     }
     ctx.clearRect(0, 0, targetW, targetH);
 
-    if (showPreviewIllustration) {
+    const isSpeakingNow =
+      speakingSceneNumber === currentScene.sceneNumber || isPlaying;
+    const previewMouthLevel =
+      isSpeakingNow && !reducedMotion
+        ? 0.22 +
+          0.65 *
+            Math.abs(
+              Math.sin(displayTimeSec * 12.2) * Math.cos(displayTimeSec * 5.3),
+            )
+        : 0;
+
+    if (isPaperCutoutMode) {
+      drawPaperCutoutScene(ctx, {
+        width: targetW,
+        height: targetH,
+        isPortrait,
+        scene: currentScene,
+        sceneIndex: safeSceneIndex,
+        totalScenes: scenes.length,
+        sceneProgress: isPlaying
+          ? voiceSyncedProgress
+          : Math.max(0.55, voiceSyncedProgress),
+        sceneElapsedSec: reducedMotion ? 0.6 : sceneElapsedSec,
+        totalElapsedSec: reducedMotion ? 0.6 : displayTimeSec,
+        mouthLevel: previewMouthLevel,
+        emotion: resolveSceneVoiceEmotion(currentScene, tone),
+        accentColor: gradientPreset.accent,
+        hasCustomMedia: hasRealVisualMedia,
+      });
+    } else if (isStickmanLowPolyMode) {
+      drawStickmanLowPoly3DScene(ctx, {
+        width: targetW,
+        height: targetH,
+        isPortrait,
+        scene: currentScene,
+        sceneIndex: safeSceneIndex,
+        totalScenes: scenes.length,
+        sceneProgress: isPlaying
+          ? voiceSyncedProgress
+          : Math.max(0.55, voiceSyncedProgress),
+        sceneElapsedSec: reducedMotion ? 0.6 : sceneElapsedSec,
+        totalElapsedSec: reducedMotion ? 0.6 : displayTimeSec,
+        mouthLevel: previewMouthLevel,
+        emotion: resolveSceneVoiceEmotion(currentScene, tone),
+        accentColor: gradientPreset.accent,
+        hasCustomMedia: hasRealVisualMedia,
+      });
+    } else if (showPreviewIllustration) {
       drawContextualSceneIllustration(ctx, {
         width: targetW,
         height: targetH,
@@ -1345,24 +1404,13 @@ export function VideoPreviewPlayer({
     }
 
     if (cinematic.puppetPreset !== "none" && !hideRedundantStickmanPuppet) {
-      const isSpeakingNow =
-        speakingSceneNumber === currentScene.sceneNumber || isPlaying;
-      const mouthLevel =
-        isSpeakingNow && !reducedMotion
-          ? 0.22 +
-            0.65 *
-              Math.abs(
-                Math.sin(displayTimeSec * 12.2) *
-                  Math.cos(displayTimeSec * 5.3),
-              )
-          : 0;
       drawProceduralPuppet(ctx, {
         preset: cinematic.puppetPreset,
         width: targetW,
         height: targetH,
         isPortrait,
         elapsedSec: reducedMotion ? 0 : displayTimeSec,
-        mouthLevel,
+        mouthLevel: previewMouthLevel,
         emotion: resolveSceneVoiceEmotion(currentScene, tone),
         accentColor: gradientPreset.accent,
       });
@@ -1370,6 +1418,11 @@ export function VideoPreviewPlayer({
   }, [
     showPreviewArtCanvas,
     showPreviewIllustration,
+    isPaperCutoutMode,
+    isStickmanLowPolyMode,
+    hasRealVisualMedia,
+    safeSceneIndex,
+    scenes.length,
     isPortrait,
     activeIllustrationTheme,
     isPlaying,
@@ -2017,9 +2070,11 @@ export function VideoPreviewPlayer({
                     </div>
                   </div>
                 </div>
-              ) : editBehavior.hideMiddleSceneHeadline &&
-                safeSceneIndex > 0 &&
-                safeSceneIndex < scenes.length - 1 ? null : editBehavior.framelessHeadline ? (
+              ) : isPaperCutoutMode ||
+                isStickmanLowPolyMode ||
+                (editBehavior.hideMiddleSceneHeadline &&
+                  safeSceneIndex > 0 &&
+                  safeSceneIndex < scenes.length - 1) ? null : editBehavior.framelessHeadline ? (
                 <div
                   key={`ost-${currentScene.sceneNumber}-${activeAnimation.textAnimation}-${cleanOnScreenText}`}
                   className={`mt-1 w-full px-1 text-center ${getTextAnimationClass(
@@ -2094,51 +2149,78 @@ export function VideoPreviewPlayer({
                 >
                   <p
                     className={`flex flex-wrap items-center justify-center gap-x-1.5 gap-y-0.5 leading-tight tracking-tight ${
-                      cinematic.subtitleStyle === "lower_third_clean"
+                      cinematic.subtitleStyle === "word_pop_outline"
                         ? isPortrait
-                          ? "text-xs font-bold"
-                          : "text-sm font-bold"
-                        : isPortrait
-                          ? "text-[15px] font-black"
-                          : "text-lg font-black"
+                          ? "text-xl font-black"
+                          : "text-2xl font-black"
+                        : cinematic.subtitleStyle === "lower_third_clean"
+                          ? isPortrait
+                            ? "text-xs font-bold"
+                            : "text-sm font-bold"
+                          : isPortrait
+                            ? "text-[15px] font-black"
+                            : "text-lg font-black"
                     }`}
                   >
-                    {kineticSubtitleLine.words.map((w, wIdx) => {
-                      const isActive =
-                        wIdx === kineticSubtitleLine.activeWordIndex;
-                      const isSpoken =
-                        wIdx < kineticSubtitleLine.activeWordIndex;
-                      const isGlowStyle =
-                        cinematic.subtitleStyle === "kinetic_glow";
-                      const activeColorClass =
-                        w.highlight === "danger"
-                          ? "text-rose-400"
-                          : isGlowStyle
-                            ? "text-cyan-300"
-                            : "text-amber-300";
-                      return (
-                        <span
-                          key={`${wIdx}-${w.text}`}
-                          style={{
-                            WebkitTextStroke: "1px rgba(2, 6, 23, 0.92)",
-                            textShadow: isActive
-                              ? isGlowStyle
-                                ? "0 2px 8px rgba(0,0,0,0.92), 0 0 10px rgba(34,211,238,0.55)"
-                                : "0 2px 8px rgba(0,0,0,0.92), 0 0 10px rgba(250,204,21,0.42)"
-                              : "0 2px 6px rgba(0,0,0,0.92), 0 0 2px rgba(0,0,0,0.94)",
-                          }}
-                          className={`inline-block transition-transform duration-100 ${
-                            isActive
-                              ? `${activeColorClass} ${reducedMotion ? "" : "scale-110"}`
-                              : isSpoken
-                                ? "text-white"
-                                : "text-slate-100/85"
-                          }`}
-                        >
-                          {w.text}
-                        </span>
-                      );
-                    })}
+                    {cinematic.subtitleStyle === "word_pop_outline" ? (
+                      (() => {
+                        const activeWord =
+                          kineticSubtitleLine.words[
+                            kineticSubtitleLine.activeWordIndex
+                          ] ?? kineticSubtitleLine.words[0];
+                        return activeWord ? (
+                          <span
+                            key={`pop-${kineticSubtitleLine.activeWordIndex}-${activeWord.text}`}
+                            style={{
+                              WebkitTextStroke: "2px #05070e",
+                              textShadow: "0 3px 10px rgba(0,0,0,0.92)",
+                            }}
+                            className={`inline-block text-white transition-transform duration-100 ${
+                              reducedMotion ? "" : "scale-110"
+                            }`}
+                          >
+                            {activeWord.text}
+                          </span>
+                        ) : null;
+                      })()
+                    ) : (
+                      kineticSubtitleLine.words.map((w, wIdx) => {
+                        const isActive =
+                          wIdx === kineticSubtitleLine.activeWordIndex;
+                        const isSpoken =
+                          wIdx < kineticSubtitleLine.activeWordIndex;
+                        const isGlowStyle =
+                          cinematic.subtitleStyle === "kinetic_glow";
+                        const activeColorClass =
+                          w.highlight === "danger"
+                            ? "text-rose-400"
+                            : isGlowStyle
+                              ? "text-cyan-300"
+                              : "text-amber-300";
+                        return (
+                          <span
+                            key={`${wIdx}-${w.text}`}
+                            style={{
+                              WebkitTextStroke: "1px rgba(2, 6, 23, 0.92)",
+                              textShadow: isActive
+                                ? isGlowStyle
+                                  ? "0 2px 8px rgba(0,0,0,0.92), 0 0 10px rgba(34,211,238,0.55)"
+                                  : "0 2px 8px rgba(0,0,0,0.92), 0 0 10px rgba(250,204,21,0.42)"
+                                : "0 2px 6px rgba(0,0,0,0.92), 0 0 2px rgba(0,0,0,0.94)",
+                            }}
+                            className={`inline-block transition-transform duration-100 ${
+                              isActive
+                                ? `${activeColorClass} ${reducedMotion ? "" : "scale-110"}`
+                                : isSpoken
+                                  ? "text-white"
+                                  : "text-slate-100/85"
+                            }`}
+                          >
+                            {w.text}
+                          </span>
+                        );
+                      })
+                    )}
                   </p>
                 </div>
               </div>

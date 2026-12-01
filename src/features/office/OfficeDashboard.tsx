@@ -3,6 +3,7 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type ChangeEvent,
   type FormEvent,
   type KeyboardEvent,
 } from "react";
@@ -10,27 +11,33 @@ import type { LucideIcon } from "lucide-react";
 import {
   Activity,
   AlertCircle,
+  AlertTriangle,
   Bell,
   CheckCircle2,
-  ChevronDown,
-  CircleDot,
   Clapperboard,
   Clock3,
+  Cpu,
+  FileCode2,
   Film,
   FolderOpen,
   History,
   Image as ImageIcon,
   KeyRound,
   LayoutDashboard,
-  ListChecks,
   Loader2,
   Mic,
+  Monitor,
+  Pause,
+  Play,
   RotateCcw,
+  Scissors,
   Send,
   Settings,
-  ShieldCheck,
+  Share2,
+  Smartphone,
   Sparkles,
   Trash2,
+  Upload,
   UsersRound,
   Wifi,
   X,
@@ -75,6 +82,28 @@ import {
   setGeminiApiKey,
   subscribeGeminiApiKey,
 } from "../../agents/gemini-client.ts";
+import { sceneAiImageCacheStore } from "../../agents/ai-image-client.ts";
+import { aiImageCacheStore } from "../../agents/gemini-image-client.ts";
+import {
+  DEFAULT_CLAUDE_MODEL,
+  DEFAULT_OPENAI_COMPAT_BASE_URL,
+  DEFAULT_OPENAI_COMPAT_MODEL,
+  LLM_PROVIDER_OPTIONS,
+  getMultiLlmStatusSnapshot,
+  setActiveLlmProvider,
+  setClaudeApiKey,
+  setClaudeModel,
+  setOpenAiCompatApiKey,
+  setOpenAiCompatBaseUrl,
+  setOpenAiCompatModel,
+  subscribeMultiLlmConfig,
+  type LlmProviderId,
+} from "../../agents/multi-llm-client.ts";
+import {
+  VIDEO_STYLE_CATEGORIES,
+  getVideoStyleCategoryById,
+  studioReferenceStore,
+} from "../../agents/reference-style-dna.ts";
 import {
   clearPexelsApiKey,
   hasPexelsApiKey,
@@ -231,6 +260,7 @@ const ROLE_LABELS: Record<EmployeeRole, string> = {
   video_editor: "Editor Video",
   thumbnail_designer: "Desainer Thumbnail",
   quality_control: "Quality Control",
+  social_publisher: "Social Publisher",
 };
 
 const AGGREGATE_STATUS_META: Record<
@@ -354,14 +384,6 @@ function renderAggregateStatusIcon(
   }
 }
 
-function DemoLabel() {
-  return (
-    <span className="rounded border border-violet-400/20 bg-violet-400/10 px-1.5 py-0.5 text-[9px] font-bold tracking-[0.14em] text-violet-200">
-      DEMO
-    </span>
-  );
-}
-
 function formatQcPercent(passedChecks: number, totalChecks: number): string {
   if (totalChecks <= 0) {
     return "—";
@@ -418,6 +440,44 @@ function OfficeDashboard({
   const [elevenLabsKeyFeedback, setElevenLabsKeyFeedback] = useState<
     string | null
   >(null);
+  const [claudeKeyInput, setClaudeKeyInput] = useState<string>("");
+  const [claudeKeyFeedback, setClaudeKeyFeedback] = useState<string | null>(
+    null,
+  );
+  const [openAiKeyInput, setOpenAiKeyInput] = useState<string>("");
+  const [openAiBaseUrlInput, setOpenAiBaseUrlInput] = useState<string>(() =>
+    getMultiLlmStatusSnapshot().openAiCompatBaseUrl,
+  );
+  const [openAiModelInput, setOpenAiModelInput] = useState<string>(() =>
+    getMultiLlmStatusSnapshot().openAiCompatModel,
+  );
+  const [openAiKeyFeedback, setOpenAiKeyFeedback] = useState<string | null>(
+    null,
+  );
+  const [inspectedRole, setInspectedRole] =
+    useState<EmployeeRole>("scriptwriter");
+  const [pendingAutoProduceProjectId, setPendingAutoProduceProjectId] =
+    useState<string | null>(null);
+  const [editorAutoRunFlag, setEditorAutoRunFlag] = useState<boolean>(false);
+  const [clockText, setClockText] = useState<string>(() => {
+    const now = new Date();
+    const days = ["Min", "Sen", "Sel", "Rab", "Kam", "Jum", "Sab"];
+    const months = [
+      "Jan",
+      "Feb",
+      "Mar",
+      "Apr",
+      "Mei",
+      "Jun",
+      "Jul",
+      "Agu",
+      "Sep",
+      "Okt",
+      "Nov",
+      "Des",
+    ];
+    return `${days[now.getDay()]}, ${String(now.getDate()).padStart(2, "0")} ${months[now.getMonth()]} ${now.getFullYear()} · ${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")} WIB`;
+  });
   const [activeMobileTab, setActiveMobileTab] =
     useState<MobileSectionTab>("office");
 
@@ -500,11 +560,55 @@ function OfficeDashboard({
     }
   };
 
-  const isAiActive = useSyncExternalStore(
+  const isGeminiKeyActive = useSyncExternalStore(
     (listener) => subscribeGeminiApiKey(listener),
     () => hasGeminiApiKey(),
     () => false,
   );
+
+  const llmStatus = useSyncExternalStore(
+    (listener) => subscribeMultiLlmConfig(listener),
+    () => getMultiLlmStatusSnapshot(),
+    () => getMultiLlmStatusSnapshot(),
+  );
+
+  const refState = useSyncExternalStore(
+    (listener) => studioReferenceStore.subscribe(listener),
+    () => studioReferenceStore.getSnapshot(),
+    () => studioReferenceStore.getSnapshot(),
+  );
+
+  const activeStyleMeta = getVideoStyleCategoryById(
+    refState.selectedStyleCategoryId,
+  );
+
+  const isAiActive = isGeminiKeyActive || llmStatus.isAnyAiReady;
+
+  useEffect(() => {
+    const updateClock = () => {
+      const now = new Date();
+      const days = ["Min", "Sen", "Sel", "Rab", "Kam", "Jum", "Sab"];
+      const months = [
+        "Jan",
+        "Feb",
+        "Mar",
+        "Apr",
+        "Mei",
+        "Jun",
+        "Jul",
+        "Agu",
+        "Sep",
+        "Okt",
+        "Nov",
+        "Des",
+      ];
+      setClockText(
+        `${days[now.getDay()]}, ${String(now.getDate()).padStart(2, "0")} ${months[now.getMonth()]} ${now.getFullYear()} · ${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")} WIB`,
+      );
+    };
+    const id = setInterval(updateClock, 15_000);
+    return () => clearInterval(id);
+  }, []);
 
   const isPixabayActive = useSyncExternalStore(
     (listener) => subscribePixabayApiKey(listener),
@@ -703,6 +807,64 @@ function OfficeDashboard({
     );
   };
 
+  const handleSaveClaudeApiKey = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const trimmed = claudeKeyInput.trim();
+    if (!trimmed) {
+      setClaudeKeyFeedback("Masukkan Anthropic Claude API Key terlebih dahulu.");
+      return;
+    }
+    if (setClaudeApiKey(trimmed)) {
+      setActiveLlmProvider("claude");
+      setClaudeKeyInput("");
+      setClaudeKeyFeedback(
+        "Claude API Key tersimpan lokal & diaktifkan sebagai model AI utama.",
+      );
+    } else {
+      setClaudeKeyFeedback("Gagal mengakses localStorage browser.");
+    }
+  };
+
+  const handleClearClaudeApiKey = () => {
+    setClaudeApiKey("");
+    setClaudeKeyInput("");
+    setClaudeKeyFeedback("Claude API Key dihapus.");
+  };
+
+  const handleSaveOpenAiCompat = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setOpenAiCompatBaseUrl(openAiBaseUrlInput || DEFAULT_OPENAI_COMPAT_BASE_URL);
+    setOpenAiCompatModel(openAiModelInput || DEFAULT_OPENAI_COMPAT_MODEL);
+    if (openAiKeyInput.trim()) {
+      setOpenAiCompatApiKey(openAiKeyInput.trim());
+      setOpenAiKeyInput("");
+    }
+    setActiveLlmProvider("openai_compatible");
+    setOpenAiKeyFeedback(
+      "Konfigurasi OpenAI / OpenRouter / Custom Compatible tersimpan & diaktifkan.",
+    );
+  };
+
+  const handleClearOpenAiCompatKey = () => {
+    setOpenAiCompatApiKey("");
+    setOpenAiKeyInput("");
+    setOpenAiKeyFeedback("API Key OpenAI-Compatible dihapus.");
+  };
+
+  const handleUploadReferenceVideo = (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    void studioReferenceStore.uploadReferenceVideo(file);
+  };
+
+  const handleUploadPersonalFootage = (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    void studioReferenceStore.uploadPersonalFootage(file);
+  };
+
   const snapshot = useSyncExternalStore(
     (listener) => store.subscribe(listener),
     () => store.getSnapshot(),
@@ -778,63 +940,56 @@ function OfficeDashboard({
     (summary) => summary.status === "idle",
   ).length;
 
-  const metrics: {
-    label: string;
-    value: string;
-    note: string;
-    icon: LucideIcon;
-    accent: string;
-  }[] = [
-    {
-      label: "Proyek aktif",
-      value: String(activeProjectCount),
-      note:
-        tasksByProject.size === 0
-          ? "Belum ada proyek berjalan"
-          : `${tasksByProject.size} total · ${completedProjectCount} selesai`,
-      icon: Clapperboard,
-      accent: "text-cyan-300 bg-cyan-400/10",
-    },
-    {
-      label: "Tim AI aktif",
-      value: String(runningRolesCount),
-      note: `dari ${roleSummaries.length} peran · ${idleRolesCount} siaga`,
-      icon: UsersRound,
-      accent: "text-violet-300 bg-violet-400/10",
-    },
-    {
-      label: "Menunggu review",
-      value: String(waitingReviewCount),
-      note:
-        waitingReviewCount > 0
-          ? "Perlu persetujuan CEO"
-          : "Tidak ada antrean review",
-      icon: ListChecks,
-      accent: "text-amber-300 bg-amber-400/10",
-    },
-    {
-      label: "Skor QC",
-      value: formatQcPercent(passedQcChecks, totalQcChecks),
-      note:
-        qcProjectCount > 0
-          ? `${passedQcChecks}/${totalQcChecks} cek lulus (${qcProjectCount} proyek)`
-          : "Belum ada validasi QC",
-      icon: ShieldCheck,
-      accent: "text-emerald-300 bg-emerald-400/10",
-    },
-  ];
+  const waitingApprovalTaskGlobal = snapshot.tasks.find(
+    (task) => task.status === "waiting_user",
+  );
+  const completedRolesCount = roleSummaries.filter(
+    (summary) => summary.status === "completed",
+  ).length;
+
+  useEffect(() => {
+    if (!pendingAutoProduceProjectId) {
+      return;
+    }
+    const projectTasks = snapshot.tasks.filter(
+      (task) => task.projectId === pendingAutoProduceProjectId,
+    );
+    if (projectTasks.length === 0) {
+      return;
+    }
+    const allCompleted = projectTasks.every(
+      (task) => task.status === "completed",
+    );
+    const anyFailedOrCancelled = projectTasks.some(
+      (task) => task.status === "failed" || task.status === "cancelled",
+    );
+    if (!allCompleted && !anyFailedOrCancelled) {
+      return;
+    }
+    const timer = setTimeout(() => {
+      if (allCompleted) {
+        setFocusedEditorProjectId(pendingAutoProduceProjectId);
+        setEditorAutoRunFlag(true);
+        setActiveView("editor");
+      }
+      setPendingAutoProduceProjectId(null);
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [pendingAutoProduceProjectId, snapshot.tasks]);
 
   const filteredRoleSummaries = roleSummaries.filter((summary) =>
     matchesWorkforceFilter(summary.status, workforceFilter),
   );
 
   const openRoleDrawer = (role: EmployeeRole, taskId?: string) => {
+    setInspectedRole(role);
     setSelectedRole(role);
     setSelectedTaskId(taskId ?? null);
   };
 
-  const openEditorForProject = (projectId: string) => {
+  const openEditorForProject = (projectId: string, autoProduce = false) => {
     setFocusedEditorProjectId(projectId);
+    setEditorAutoRunFlag(autoProduce);
     setActiveView("editor");
   };
 
@@ -855,11 +1010,16 @@ function OfficeDashboard({
     neuralAudioCacheStore.clearAll();
     sceneAudioCacheStore.clearAll();
     humanVoiceAudioStore.clearAll();
+    sceneAiImageCacheStore.clearAll();
+    aiImageCacheStore.clearAll();
+    studioReferenceStore.resetAll();
     setSelectedRole(null);
     setSelectedTaskId(null);
     setFocusedEditorProjectId(null);
     setFocusedAssetProjectId(null);
     setLatestProjectId(null);
+    setPendingAutoProduceProjectId(null);
+    setEditorAutoRunFlag(false);
     setWorkforceFilter("all");
     setConfirmReset(false);
   };
@@ -870,155 +1030,294 @@ function OfficeDashboard({
   const exportableAssetCount = projectsSnapshot.filter((item) =>
     Boolean(item.artifacts.script),
   ).length;
+  const inspectedRoleSummary =
+    roleSummaries.find((s) => s.role === inspectedRole) ?? roleSummaries[0];
+  const inspectedActiveTask = inspectedRoleSummary?.activeTaskId
+    ? snapshot.tasksById[inspectedRoleSummary.activeTaskId]
+    : undefined;
+  const inspectedSkillProfile = EMPLOYEE_SKILL_PROFILES[inspectedRole];
 
   return (
-    <div className="min-h-screen bg-[#070b14] text-slate-100 lg:flex">
-      <aside className="hidden w-[228px] shrink-0 flex-col border-r border-white/[0.07] bg-[#0a0f1b] px-4 py-5 lg:flex">
-        <div className="mb-9 flex items-center gap-3 px-2">
-          <div className="flex size-10 items-center justify-center rounded-xl border border-violet-300/20 bg-violet-400/10 text-violet-200">
-            <Sparkles size={20} />
+    <div className="min-h-screen bg-[#0B0E1A] text-slate-100 lg:flex">
+      {/* ====================================================================
+          ZONE 1: LEFT NAVIGATION SIDEBAR + DUAL VIDEO INPUT STUDIO (2-SLOT)
+      ==================================================================== */}
+      <aside className="hidden w-[258px] shrink-0 flex-col justify-between gap-4 border-r border-[#252D54] bg-[#13182B] p-4 lg:flex">
+        <div className="space-y-4">
+          {/* Brand Header */}
+          <div className="flex items-center gap-2.5 px-1">
+            <div className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-violet-300/40 bg-gradient-to-br from-violet-600 via-indigo-600 to-cyan-500 shadow-[0_0_20px_rgba(139,92,246,0.55)]">
+              <Play size={15} className="ml-0.5 fill-white text-white" />
+            </div>
+            <div className="min-w-0">
+              <p className="truncate text-sm font-extrabold leading-none tracking-tight text-white">
+                Albet AI Studio
+              </p>
+              <div className="mt-1 flex items-center gap-1.5">
+                <span className="text-[11px] font-bold leading-none text-violet-200">
+                  Content Factory
+                </span>
+                <span className="rounded-full border border-violet-400/50 bg-violet-500/25 px-1.5 py-0.5 font-mono text-[9px] font-extrabold text-violet-200">
+                  v5.0
+                </span>
+              </div>
+            </div>
           </div>
-          <div>
-            <p className="text-[13px] font-semibold leading-4 text-white">
-              Albet AI Studio
-            </p>
-            <p className="mt-1 text-[10px] tracking-wide text-slate-500">
-              CREATIVE WORKSPACE
-            </p>
-          </div>
+
+          <nav aria-label="Navigasi utama" className="space-y-1">
+            {WORKSPACE_NAVIGATION.map(({ id, label, icon: Icon }) => {
+              const isActive = activeView === id;
+              const navBadge =
+                id === "production"
+                  ? activeProjectCount > 0
+                    ? String(activeProjectCount)
+                    : undefined
+                  : id === "assets"
+                    ? exportableAssetCount > 0
+                      ? String(exportableAssetCount)
+                      : undefined
+                    : id === "autopublish"
+                      ? "WIB"
+                      : undefined;
+
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setActiveView(id)}
+                  aria-current={isActive ? "page" : undefined}
+                  className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/70 ${
+                    isActive
+                      ? "border border-violet-400/40 bg-gradient-to-r from-violet-600 to-indigo-600 text-white shadow-[0_0_18px_rgba(124,58,237,0.45)]"
+                      : "border border-transparent text-slate-400 hover:bg-[#1A213B] hover:text-slate-100"
+                  }`}
+                >
+                  <span className="flex min-w-0 items-center gap-2.5">
+                    <Icon
+                      size={15}
+                      strokeWidth={1.9}
+                      aria-hidden="true"
+                      className={`shrink-0 ${isActive ? "text-white" : "text-slate-400"}`}
+                    />
+                    <span className="truncate">{label}</span>
+                  </span>
+                  {navBadge !== undefined && (
+                    <span
+                      className={`shrink-0 rounded-full border px-1.5 py-0.5 font-mono text-[9px] leading-none ${
+                        isActive
+                          ? "border-white/25 bg-white/15 text-white"
+                          : "border-cyan-400/40 bg-cyan-500/15 text-cyan-200"
+                      }`}
+                    >
+                      {navBadge}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </nav>
         </div>
 
-        <p className="mb-3 px-3 text-[10px] font-semibold tracking-[0.18em] text-slate-600">
-          WORKSPACE
-        </p>
-        <nav aria-label="Navigasi utama" className="space-y-1">
-          {WORKSPACE_NAVIGATION.map(({ id, label, icon: Icon }) => {
-            const isActive = activeView === id;
-            const navBadge =
-              id === "production"
-                ? activeProjectCount > 0
-                  ? activeProjectCount
-                  : undefined
-                : id === "assets"
-                  ? exportableAssetCount > 0
-                    ? exportableAssetCount
-                    : undefined
-                  : undefined;
+        {/* Bottom "Input Studio & Upload" 2-Slot Card matching Reference */}
+        <div className="space-y-2.5 rounded-2xl border border-violet-500/45 bg-[#0B0E1A] p-3 shadow-[0_0_24px_rgba(124,58,237,0.2)]">
+          <div className="flex items-center justify-between">
+            <span className="flex items-center gap-1.5 text-xs font-bold text-white">
+              <Upload size={13} className="text-cyan-400" aria-hidden="true" />
+              Input Studio &amp; Upload
+            </span>
+            <span className="font-mono text-[9px] text-violet-300">2-Slot</span>
+          </div>
 
-            return (
+          {/* Slot 1: Video Referensi (Gaya & DNA) */}
+          <div className="space-y-1.5 rounded-xl border border-fuchsia-500/35 bg-[#13182B] p-2.5">
+            <div className="flex items-center justify-between gap-1">
+              <span className="text-[10px] font-bold text-fuchsia-300">
+                1. Video Referensi (Gaya)
+              </span>
+              <span className="font-mono text-[9px] text-slate-400">
+                Cut {refState.activeReferenceDna.avgCutDurationSec}s
+              </span>
+            </div>
+            <p
+              className="truncate font-mono text-[10px] text-slate-200"
+              title={refState.activeReferenceDna.label}
+            >
+              {refState.analyzingReference
+                ? "Menganalisis DNA video..."
+                : refState.activeReferenceDna.fileName}
+            </p>
+            <div className="flex items-center gap-1.5">
+              <label className="flex-1 cursor-pointer rounded-lg border border-fuchsia-400/40 bg-fuchsia-600/25 px-2 py-1 text-center text-[10px] font-semibold text-fuchsia-100 transition hover:bg-fuchsia-600/40">
+                + Upload Ref
+                <input
+                  type="file"
+                  accept="video/*"
+                  onChange={handleUploadReferenceVideo}
+                  className="hidden"
+                />
+              </label>
               <button
-                key={id}
                 type="button"
-                onClick={() => setActiveView(id)}
-                aria-current={isActive ? "page" : undefined}
-                className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-[13px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/70 ${
-                  isActive
-                    ? "border border-violet-300/15 bg-violet-400/12 font-medium text-violet-100"
-                    : "border border-transparent text-slate-400 hover:bg-white/[0.04] hover:text-slate-200"
+                onClick={() => studioReferenceStore.cycleReferencePreset()}
+                className="rounded-lg border border-[#2A3366] bg-[#0B0E1A] px-2 py-1 text-[10px] text-slate-300 transition hover:bg-slate-800"
+              >
+                Ganti
+              </button>
+            </div>
+          </div>
+
+          {/* Slot 2: Video Pribadi (Bahan Hybrid) */}
+          <div className="space-y-1.5 rounded-xl border border-cyan-500/35 bg-[#13182B] p-2.5">
+            <div className="flex items-center justify-between gap-1">
+              <span className="text-[10px] font-bold text-cyan-300">
+                2. Video Pribadi (Bahan)
+              </span>
+              <span
+                className={`font-mono text-[9px] ${
+                  refState.productionMode === "hybrid"
+                    ? "text-emerald-400"
+                    : "text-slate-500"
                 }`}
               >
-                <Icon size={16} strokeWidth={1.8} aria-hidden="true" />
-                <span className="truncate">{label}</span>
-                {navBadge !== undefined ? (
-                  <span className="ml-auto rounded-full bg-white/10 px-1.5 py-0.5 text-[10px] font-medium leading-none text-slate-200">
-                    {navBadge}
-                  </span>
-                ) : (
-                  isActive && (
-                    <span className="ml-auto size-1.5 rounded-full bg-violet-300" />
-                  )
-                )}
-              </button>
-            );
-          })}
-        </nav>
-
-        <div className="mt-auto rounded-xl border border-white/[0.07] bg-white/[0.025] p-3.5">
-          <div className="mb-2 flex items-center gap-2 text-[11px] font-medium text-slate-300">
-            <Zap size={14} className="text-violet-300" />
-            Studio workspace
-          </div>
-          <p className="text-[10px] leading-4 text-slate-500">
-            Dashboard operasional Albet AI Studio terhubung langsung ke TaskStore.
-          </p>
-          <div className="mt-3 flex items-center justify-between border-t border-white/[0.06] pt-2.5">
-            <span className="text-[10px] text-slate-500">Worker deterministik</span>
-            <DemoLabel />
+                {refState.productionMode === "hybrid" ? "Hybrid On" : "Full AI"}
+              </span>
+            </div>
+            <p
+              className="truncate font-mono text-[10px] text-slate-200"
+              title={
+                refState.personalFootage?.fileName ??
+                "Opsional: unggah rekaman talking-head Anda"
+              }
+            >
+              {refState.personalFootage
+                ? refState.personalFootage.fileName
+                : "Belum ada footage lokal"}
+            </p>
+            <div className="flex items-center gap-1.5">
+              <label className="flex-1 cursor-pointer rounded-lg border border-cyan-400/40 bg-cyan-600/25 px-2 py-1 text-center text-[10px] font-semibold text-cyan-100 transition hover:bg-cyan-600/40">
+                + Upload Bahan
+                <input
+                  type="file"
+                  accept="video/*"
+                  onChange={handleUploadPersonalFootage}
+                  className="hidden"
+                />
+              </label>
+              {refState.personalFootage ? (
+                <button
+                  type="button"
+                  onClick={() => studioReferenceStore.clearPersonalFootage()}
+                  className="rounded-lg border border-rose-500/35 bg-rose-500/10 px-2 py-1 text-[10px] text-rose-200 transition hover:bg-rose-500/20"
+                >
+                  Hapus
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() =>
+                    studioReferenceStore.setProductionMode(
+                      refState.productionMode === "hybrid" ? "full_ai" : "hybrid",
+                    )
+                  }
+                  className="rounded-lg border border-[#2A3366] bg-[#0B0E1A] px-2 py-1 text-[10px] text-slate-300 transition hover:bg-slate-800"
+                >
+                  Mode
+                </button>
+              )}
+            </div>
           </div>
         </div>
       </aside>
 
       <div className="min-w-0 flex-1">
-        <header className="border-b border-white/[0.07] bg-[#0a0f1b]/90">
-          <div className="flex min-h-[72px] items-center justify-between gap-4 px-4 sm:px-6 xl:px-8">
-            <div className="flex min-w-0 items-center gap-3">
-              <div className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-violet-300/20 bg-violet-400/10 text-violet-200 lg:hidden">
-                <Sparkles size={18} />
+        {/* ====================================================================
+            ZONE 2A: TOP HEADER BAR (MATCHING REFERENCE)
+        ==================================================================== */}
+        <header className="border-b border-[#252D54] bg-[#13182B]/90 backdrop-blur-md">
+          <div className="flex min-h-[64px] items-center justify-between gap-3 px-4 py-2 lg:px-5">
+            <div className="flex min-w-0 flex-1 items-center gap-2.5">
+              <div className="flex size-8 shrink-0 items-center justify-center rounded-xl border border-violet-300/40 bg-gradient-to-br from-violet-600 to-cyan-500 text-white lg:hidden">
+                <Play size={14} className="ml-0.5 fill-white" />
               </div>
               <div className="min-w-0">
-                <p className="truncate text-sm font-semibold text-white">
-                  Albet AI Studio
+                <p className="truncate text-xs font-semibold text-slate-200 sm:text-sm">
+                  Albet AI Studio{" "}
                   <span className="hidden font-normal text-slate-500 sm:inline">
-                    {" "}
                     / {currentNavMeta.breadcrumb}
                   </span>
                 </p>
-                <p className="mt-0.5 text-[11px] text-slate-500">
-                  {currentNavMeta.subtitle}
+                <p className="truncate text-[11px] text-slate-400">
+                  Your AI Team.{" "}
+                  <span className="font-semibold text-violet-300">
+                    Your Content Factory.
+                  </span>
                 </p>
               </div>
-              <ChevronDown size={14} className="hidden text-slate-500 sm:block" />
             </div>
 
-            <div className="flex items-center gap-2 sm:gap-3">
-              <div
-                className={`hidden items-center gap-2 rounded-full border px-3 py-1.5 sm:flex ${
-                  isAiActive
-                    ? "border-emerald-400/25 bg-emerald-400/[0.08]"
-                    : "border-violet-400/20 bg-violet-400/[0.07]"
+            <div className="flex shrink-0 items-center gap-2">
+              {/* Format Quick Toggle: Reels 9:16 vs YouTube 16:9 */}
+              <button
+                type="button"
+                onClick={() =>
+                  studioReferenceStore.setAspectRatio(
+                    refState.aspectRatio === "9:16" ? "16:9" : "9:16",
+                  )
+                }
+                title="Ubah rasio aspek target produksi"
+                className={`hidden h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 text-[11px] font-semibold transition md:inline-flex ${
+                  refState.aspectRatio === "9:16"
+                    ? "border-cyan-400/50 bg-cyan-500/15 text-cyan-200"
+                    : "border-rose-400/50 bg-rose-500/15 text-rose-200"
                 }`}
               >
-                <Wifi
-                  size={13}
-                  className={isAiActive ? "text-emerald-300" : "text-violet-300"}
-                />
-                <span
-                  className={`text-[11px] font-medium ${
-                    isAiActive ? "text-emerald-200" : "text-violet-200"
-                  }`}
-                >
-                  {isAiActive ? "AI Aktif" : "Mode DEMO"}
+                {refState.aspectRatio === "9:16" ? (
+                  <Smartphone size={13} className="shrink-0 text-cyan-400" />
+                ) : (
+                  <Monitor size={13} className="shrink-0 text-rose-400" />
+                )}
+                <span>
+                  {refState.aspectRatio === "9:16" ? "Reels 9:16" : "YouTube 16:9"}
                 </span>
-                <span className="text-slate-700">/</span>
-                <span className="text-[11px] text-slate-400">
-                  {isAiActive ? "Scriptwriter · Gemini" : "Runner Deterministik"}
-                </span>
-              </div>
-              <span
-                className={`rounded-full border px-2.5 py-1 text-[10px] font-medium sm:hidden ${
-                  isAiActive
-                    ? "border-emerald-400/25 bg-emerald-400/10 text-emerald-200"
-                    : "border-violet-400/25 bg-violet-400/10 text-violet-200"
-                }`}
-              >
-                {isAiActive ? "AI Aktif" : "Mode DEMO"}
-              </span>
+              </button>
 
+              {/* Production Mode Toggle */}
+              <button
+                type="button"
+                onClick={() =>
+                  studioReferenceStore.setProductionMode(
+                    refState.productionMode === "hybrid" ? "full_ai" : "hybrid",
+                  )
+                }
+                title="Beralih antara Hybrid Talking-Head dan Full AI Motion"
+                className={`hidden h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 text-[11px] font-semibold transition xl:inline-flex ${
+                  refState.productionMode === "hybrid"
+                    ? "border-violet-400/50 bg-violet-500/20 text-violet-200"
+                    : "border-amber-400/50 bg-amber-500/15 text-amber-200"
+                }`}
+              >
+                <Scissors size={12} className="shrink-0" />
+                <span>
+                  {refState.productionMode === "hybrid" ? "Hybrid + AI" : "Full AI"}
+                </span>
+              </button>
+
+              {/* Prominent Auto-Publish Button */}
               <button
                 type="button"
                 onClick={() => setActiveView("autopublish")}
-                title="Buka Auto-Publish Sosmed & Pipeline v1.1"
-                className={`inline-flex h-9 items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400/70 ${
+                title="Buka Auto-Publish Sosmed & Jadwal WIB"
+                className={`inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3 text-[11px] font-bold transition ${
                   activeView === "autopublish"
-                    ? "border-cyan-400/40 bg-cyan-500/15 text-cyan-100"
-                    : "border-white/[0.09] bg-white/[0.03] text-slate-200 hover:border-cyan-400/35 hover:bg-cyan-500/10 hover:text-cyan-100"
+                    ? "border-cyan-300 bg-cyan-500/25 text-white"
+                    : "border-cyan-400/55 bg-gradient-to-r from-cyan-600/25 to-violet-600/30 text-cyan-100 hover:from-cyan-500/35 hover:to-violet-500/40"
                 }`}
               >
-                <Send size={13} aria-hidden="true" />
-                <span className="hidden lg:inline">Auto-Publish Sosmed</span>
+                <Share2 size={13} aria-hidden="true" className="shrink-0 text-cyan-300" />
+                <span className="hidden lg:inline">Auto-Publish</span>
               </button>
 
-              <div ref={apiKeyPopoverRef} className="relative">
+              <div ref={apiKeyPopoverRef} className="relative shrink-0">
                 <button
                   type="button"
                   onClick={() => {
@@ -1028,21 +1327,18 @@ function OfficeDashboard({
                   }}
                   aria-expanded={apiKeyPopoverOpen}
                   aria-haspopup="dialog"
-                  title="Atur Gemini API Key lokal untuk Scriptwriter"
-                  className={`inline-flex h-9 items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/70 ${
+                  title="Atur Model AI & API Key (Gemini / Claude / OpenRouter)"
+                  className={`inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 text-[11px] font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/70 ${
                     isAiActive
-                      ? "border-emerald-400/30 bg-emerald-400/10 text-emerald-100 hover:bg-emerald-400/15"
-                      : "border-white/[0.09] bg-white/[0.03] text-slate-200 hover:border-violet-400/35 hover:bg-violet-400/10 hover:text-violet-100"
+                      ? "border-emerald-400/40 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/20"
+                      : "border-violet-400/35 bg-violet-500/10 text-violet-200 hover:bg-violet-500/20"
                   }`}
                 >
-                  <KeyRound size={13} aria-hidden="true" />
-                  <span className="hidden md:inline">Gemini API Key</span>
-                  <span
-                    className={`size-1.5 rounded-full ${
-                      isAiActive ? "bg-emerald-300" : "bg-violet-300"
-                    }`}
-                    aria-hidden="true"
-                  />
+                  <Wifi size={12} aria-hidden="true" className="shrink-0" />
+                  <span className="hidden sm:inline">
+                    {isAiActive ? llmStatus.resolvedLabel : "Mode DEMO"}
+                  </span>
+                  <KeyRound size={11} aria-hidden="true" className="shrink-0 opacity-80" />
                 </button>
 
                 {apiKeyPopoverOpen && (
@@ -1100,7 +1396,7 @@ function OfficeDashboard({
                           htmlFor="gemini-api-key-input"
                           className="mb-1 block text-[11px] font-medium text-slate-300"
                         >
-                          API Key Gemini (gemini-3.8-flash)
+                          API Key Gemini (Auto-Discovery Flash)
                         </label>
                         <input
                           id="gemini-api-key-input"
@@ -1148,7 +1444,7 @@ function OfficeDashboard({
                   </div>
                 )}
               </div>
-              <div ref={pexelsPopoverRef} className="relative">
+              <div ref={pexelsPopoverRef} className="relative shrink-0">
                 <button
                   type="button"
                   onClick={() => {
@@ -1160,22 +1456,22 @@ function OfficeDashboard({
                   aria-expanded={pexelsPopoverOpen}
                   aria-haspopup="dialog"
                   title="Atur Pixabay / Pexels API Key opsional untuk B-Roll HD di Editor"
-                  className={`inline-flex h-9 items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/70 ${
+                  className={`inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/70 ${
                     isBrollApiActive
                       ? "border-cyan-400/35 bg-cyan-400/10 text-cyan-100 hover:bg-cyan-400/15"
                       : "border-white/[0.09] bg-white/[0.03] text-slate-200 hover:border-cyan-400/35 hover:bg-cyan-400/10 hover:text-cyan-100"
                   }`}
                 >
-                  <Film size={13} aria-hidden="true" />
-                  <span className="hidden xl:inline">
+                  <Film size={13} aria-hidden="true" className="shrink-0" />
+                  <span className="hidden lg:inline">
                     {isPixabayActive
-                      ? "Pixabay B-Roll"
+                      ? "Pixabay"
                       : isPexelsActive
-                        ? "Pexels B-Roll"
-                        : "B-Roll API Key"}
+                        ? "Pexels"
+                        : "B-Roll Key"}
                   </span>
                   <span
-                    className={`size-1.5 rounded-full ${
+                    className={`size-1.5 shrink-0 rounded-full ${
                       isBrollApiActive ? "bg-cyan-300" : "bg-slate-500"
                     }`}
                     aria-hidden="true"
@@ -1385,25 +1681,54 @@ function OfficeDashboard({
                   type="button"
                   onClick={() => setConfirmReset(true)}
                   title="Hapus data localStorage dan reset seluruh studio ke kondisi awal"
-                  className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-white/[0.09] bg-white/[0.03] px-2.5 text-[11px] font-medium text-slate-300 transition-colors hover:border-rose-400/35 hover:bg-rose-500/10 hover:text-rose-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/70"
+                  className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-[#252D54] bg-[#0B0E1A] px-2.5 text-[11px] font-medium text-slate-300 transition-colors hover:border-rose-400/35 hover:bg-rose-500/10 hover:text-rose-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/70"
                 >
-                  <RotateCcw size={13} aria-hidden="true" />
-                  <span className="hidden sm:inline">Reset Studio</span>
+                  <RotateCcw size={12} aria-hidden="true" className="shrink-0" />
+                  <span className="hidden 2xl:inline">Reset</span>
                 </button>
               )}
-              <div className="relative flex size-9 items-center justify-center rounded-lg border border-white/[0.08] bg-white/[0.025] text-slate-400">
-                <Bell size={16} />
-                {waitingReviewCount > 0 && (
-                  <span className="absolute right-2 top-2 size-1.5 rounded-full bg-amber-300" />
-                )}
-                <span className="sr-only">
-                  {waitingReviewCount > 0
-                    ? `${waitingReviewCount} tugas menunggu persetujuan`
-                    : "Tidak ada notifikasi tertunda"}
-                </span>
+
+              {/* Live WIB Clock matching Reference */}
+              <div className="hidden h-8 shrink-0 items-center whitespace-nowrap rounded-full border border-[#252D54] bg-[#0B0E1A] px-2.5 font-mono text-[10.5px] tabular-nums text-slate-300 2xl:flex">
+                {clockText}
               </div>
-              <div className="hidden size-9 items-center justify-center rounded-full bg-gradient-to-br from-violet-400 to-cyan-400 text-xs font-bold text-[#101321] sm:flex">
-                A
+
+              {/* Clickable CEO Notification Bell */}
+              <button
+                type="button"
+                onClick={() => {
+                  if (waitingApprovalTaskGlobal) {
+                    openRoleDrawer(
+                      waitingApprovalTaskGlobal.role,
+                      waitingApprovalTaskGlobal.id,
+                    );
+                  } else {
+                    setActiveView("production");
+                  }
+                }}
+                title={
+                  waitingReviewCount > 0
+                    ? `${waitingReviewCount} tugas menunggu ACC CEO — klik untuk meninjau`
+                    : "Tidak ada antrean ACC CEO"
+                }
+                className="relative flex size-8 shrink-0 items-center justify-center rounded-xl border border-[#252D54] bg-[#0B0E1A] text-slate-200 transition hover:bg-[#1B2240]"
+              >
+                <Bell size={14} />
+                {waitingReviewCount > 0 && (
+                  <span className="absolute -right-1 -top-1 flex size-4 items-center justify-center rounded-full bg-rose-500 text-[9.5px] font-bold text-white">
+                    {waitingReviewCount}
+                  </span>
+                )}
+              </button>
+
+              {/* CEO Owner Pill matching Reference */}
+              <div className="hidden h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-violet-500/40 bg-[#0B0E1A] pl-1.5 pr-2.5 sm:flex">
+                <div className="flex size-5 items-center justify-center rounded-full bg-gradient-to-tr from-amber-400 to-violet-600 text-[9px] font-extrabold text-slate-950">
+                  CEO
+                </div>
+                <span className="text-[11px] font-semibold text-slate-200">
+                  Owner
+                </span>
               </div>
             </div>
           </div>
@@ -1436,7 +1761,7 @@ function OfficeDashboard({
 
         <main
           id="workspace-main"
-          className="mx-auto w-full max-w-[1740px] space-y-5 px-4 py-5 sm:px-6 xl:px-8 xl:py-7"
+          className="mx-auto w-full max-w-[1740px] space-y-4 px-4 py-4 lg:px-5"
         >
           {activeView === "production" && (
             <ProductionOverview
@@ -1444,7 +1769,7 @@ function OfficeDashboard({
               orchestrator={orchestrator}
               stepDelayMs={stepDelayMs}
               onOpenRoleDrawer={(role, taskId) => openRoleDrawer(role, taskId)}
-              onOpenEditor={openEditorForProject}
+              onOpenEditor={(projectId) => openEditorForProject(projectId, false)}
               onOpenAssets={openAssetsForProject}
               onCreateNewProduction={openNewProductionInStudio}
             />
@@ -1454,6 +1779,8 @@ function OfficeDashboard({
             <StoryboardEditor
               key={focusedEditorProjectId ?? "editor-default"}
               initialProjectId={focusedEditorProjectId}
+              autoRunProduceOnMount={editorAutoRunFlag}
+              onAutoRunConsumed={() => setEditorAutoRunFlag(false)}
               store={store}
               orchestrator={orchestrator}
               stepDelayMs={stepDelayMs}
@@ -1515,6 +1842,269 @@ function OfficeDashboard({
               </section>
 
               <div className="grid gap-5 lg:grid-cols-2">
+                {/* Multi-AI Provider Switcher + Honest Antigravity Note */}
+                <section className="space-y-4 rounded-2xl border border-violet-500/35 bg-[#13182B] p-5 lg:col-span-2">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <Cpu size={16} className="text-cyan-400" aria-hidden="true" />
+                        <h2 className="text-sm font-bold text-white">
+                          Multi-Model AI Produksi Video (Gemini · Claude · OpenAI / OpenRouter)
+                        </h2>
+                      </div>
+                      <p className="mt-1 text-xs text-slate-400">
+                        Pilih mesin LLM utama untuk Scriptwriter &amp; Auto-Pilot. Seluruh API key disimpan terpisah di localStorage lokal (tidak pernah masuk snapshot atau log).
+                      </p>
+                    </div>
+                    <span className="rounded-full border border-emerald-400/35 bg-emerald-500/15 px-2.5 py-1 font-mono text-[10px] font-bold text-emerald-200">
+                      Aktif: {llmStatus.resolvedLabel}
+                    </span>
+                  </div>
+
+                  <div className="grid gap-2.5 md:grid-cols-3">
+                    {LLM_PROVIDER_OPTIONS.map((opt) => {
+                      const selected = llmStatus.activeProvider === opt.id;
+                      const keyReady =
+                        opt.id === "claude"
+                          ? llmStatus.hasClaudeKey
+                          : opt.id === "openai_compatible"
+                            ? llmStatus.hasOpenAiCompatKey
+                            : llmStatus.hasGeminiKey;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setActiveLlmProvider(opt.id as LlmProviderId)}
+                          className={`rounded-xl border p-3.5 text-left transition ${
+                            selected
+                              ? "border-cyan-400/60 bg-cyan-500/15 text-white shadow-[0_0_18px_rgba(34,211,238,0.18)]"
+                              : "border-[#252D54] bg-[#0B0E1A] text-slate-300 hover:border-slate-500"
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-bold">{opt.label}</span>
+                            <span
+                              className={`rounded-full px-2 py-0.5 font-mono text-[9px] font-bold ${
+                                keyReady
+                                  ? "bg-emerald-500/20 text-emerald-300"
+                                  : "bg-slate-700/60 text-slate-400"
+                              }`}
+                            >
+                              {keyReady ? "KEY AKTIF" : "BELUM ADA KEY"}
+                            </span>
+                          </div>
+                          <p className="mt-1.5 text-[11px] leading-4 text-slate-400">
+                            {opt.description}
+                          </p>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <p className="rounded-xl border border-cyan-500/25 bg-cyan-500/[0.06] px-3 py-2 text-[11px] leading-4 text-cyan-100/90">
+                    <strong>Catatan tentang Antigravity:</strong> Antigravity adalah platform agen IDE Google (bukan REST API key publik terpisah yang bisa dipanggil langsung dari browser). Untuk menjalankan produksi video otomatis di web ini dengan kualitas model yang sama seperti di Antigravity, gunakan <strong>Google Gemini API</strong>, <strong>Anthropic Claude API</strong>, atau <strong>OpenRouter</strong> di bawah ini.
+                  </p>
+                </section>
+
+                {/* Claude (Anthropic) API Key Card */}
+                <section className="rounded-2xl border border-[#252D54] bg-[#13182B] p-5">
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <h2 className="text-sm font-bold text-white">
+                        Anthropic Claude API Key (Sonnet 4.5 / 3.7 / Haiku)
+                      </h2>
+                      <p className="mt-1 text-xs text-slate-400">
+                        Optimal untuk naskah storytelling tajam &amp; bebas klise AI. Berjalan melalui proxy dev lokal <code className="text-cyan-300">/api/llm-proxy</code> bebas CORS.
+                      </p>
+                    </div>
+                    <span
+                      className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[10px] font-semibold ${
+                        llmStatus.hasClaudeKey
+                          ? "border-emerald-400/35 bg-emerald-500/15 text-emerald-200"
+                          : "border-white/15 bg-white/[0.04] text-slate-300"
+                      }`}
+                    >
+                      {llmStatus.hasClaudeKey ? "Claude Aktif" : "Opsional"}
+                    </span>
+                  </div>
+
+                  <form onSubmit={handleSaveClaudeApiKey} className="mt-4 space-y-3">
+                    <div>
+                      <label
+                        htmlFor="settings-claude-model"
+                        className="mb-1 block text-xs font-medium text-slate-200"
+                      >
+                        Model Claude
+                      </label>
+                      <select
+                        id="settings-claude-model"
+                        value={llmStatus.claudeModel}
+                        onChange={(event) => setClaudeModel(event.target.value)}
+                        className="w-full rounded-lg border border-[#2A3366] bg-[#0B0E1A] px-3 py-2 text-xs text-white outline-none focus:border-violet-400"
+                      >
+                        {LLM_PROVIDER_OPTIONS[1].modelPresets.map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label
+                        htmlFor="settings-claude-api-key"
+                        className="mb-1 block text-xs font-medium text-slate-200"
+                      >
+                        API Key Anthropic (sk-ant-...)
+                      </label>
+                      <input
+                        id="settings-claude-api-key"
+                        type="password"
+                        value={claudeKeyInput}
+                        onChange={(event) => setClaudeKeyInput(event.target.value)}
+                        autoComplete="off"
+                        spellCheck={false}
+                        placeholder={
+                          llmStatus.hasClaudeKey
+                            ? "Key tersimpan (ketik key baru untuk mengganti)"
+                            : `sk-ant-api03-... (${DEFAULT_CLAUDE_MODEL})`
+                        }
+                        className="w-full rounded-lg border border-[#2A3366] bg-[#0B0E1A] px-3 py-2 text-xs text-white placeholder:text-slate-500 outline-none focus:border-violet-400"
+                      />
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="submit"
+                        className="rounded-lg bg-violet-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-violet-500"
+                      >
+                        Simpan &amp; Aktifkan Claude
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleClearClaudeApiKey}
+                        disabled={!llmStatus.hasClaudeKey}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-rose-400/30 bg-rose-500/10 px-3 py-2 text-xs font-medium text-rose-200 hover:bg-rose-500/20 disabled:opacity-40"
+                      >
+                        <Trash2 size={13} aria-hidden="true" />
+                        Hapus Key
+                      </button>
+                    </div>
+                  </form>
+                  {claudeKeyFeedback && (
+                    <p
+                      role="status"
+                      className="mt-3 rounded-lg border border-white/[0.08] bg-white/[0.03] px-3 py-2 text-xs text-slate-300"
+                    >
+                      {claudeKeyFeedback}
+                    </p>
+                  )}
+                </section>
+
+                {/* OpenAI / OpenRouter / DeepSeek / Ollama Card */}
+                <section className="rounded-2xl border border-[#252D54] bg-[#13182B] p-5">
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <h2 className="text-sm font-bold text-white">
+                        OpenAI / OpenRouter / DeepSeek / Ollama
+                      </h2>
+                      <p className="mt-1 text-xs text-slate-400">
+                        Pakai 1 API OpenRouter untuk akses Claude, GPT-4o, Gemini, DeepSeek, atau hubungkan Ollama lokal (<code className="text-cyan-300">http://localhost:11434/v1</code>).
+                      </p>
+                    </div>
+                    <span
+                      className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[10px] font-semibold ${
+                        llmStatus.hasOpenAiCompatKey
+                          ? "border-cyan-400/35 bg-cyan-500/15 text-cyan-200"
+                          : "border-white/15 bg-white/[0.04] text-slate-300"
+                      }`}
+                    >
+                      {llmStatus.hasOpenAiCompatKey ? "Siap" : "Opsional"}
+                    </span>
+                  </div>
+
+                  <form onSubmit={handleSaveOpenAiCompat} className="mt-4 space-y-2.5">
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      <div>
+                        <label
+                          htmlFor="settings-openai-baseurl"
+                          className="mb-1 block text-xs font-medium text-slate-200"
+                        >
+                          Base URL Endpoint
+                        </label>
+                        <input
+                          id="settings-openai-baseurl"
+                          type="url"
+                          value={openAiBaseUrlInput}
+                          onChange={(event) => setOpenAiBaseUrlInput(event.target.value)}
+                          placeholder={DEFAULT_OPENAI_COMPAT_BASE_URL}
+                          className="w-full rounded-lg border border-[#2A3366] bg-[#0B0E1A] px-3 py-2 text-xs text-white outline-none focus:border-cyan-400"
+                        />
+                      </div>
+                      <div>
+                        <label
+                          htmlFor="settings-openai-model"
+                          className="mb-1 block text-xs font-medium text-slate-200"
+                        >
+                          Model ID
+                        </label>
+                        <input
+                          id="settings-openai-model"
+                          type="text"
+                          value={openAiModelInput}
+                          onChange={(event) => setOpenAiModelInput(event.target.value)}
+                          placeholder={DEFAULT_OPENAI_COMPAT_MODEL}
+                          className="w-full rounded-lg border border-[#2A3366] bg-[#0B0E1A] px-3 py-2 text-xs text-white outline-none focus:border-cyan-400"
+                        />
+                      </div>
+                    </div>
+                    <div>
+                      <label
+                        htmlFor="settings-openai-key"
+                        className="mb-1 block text-xs font-medium text-slate-200"
+                      >
+                        API Key (kosongkan bila memakai Ollama lokal)
+                      </label>
+                      <input
+                        id="settings-openai-key"
+                        type="password"
+                        value={openAiKeyInput}
+                        onChange={(event) => setOpenAiKeyInput(event.target.value)}
+                        autoComplete="off"
+                        spellCheck={false}
+                        placeholder={
+                          llmStatus.hasOpenAiCompatKey
+                            ? "Key tersimpan (ketik key baru untuk mengganti)"
+                            : "sk-or-v1-... / sk-..."
+                        }
+                        className="w-full rounded-lg border border-[#2A3366] bg-[#0B0E1A] px-3 py-2 text-xs text-white placeholder:text-slate-500 outline-none focus:border-cyan-400"
+                      />
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="submit"
+                        className="rounded-lg bg-cyan-500 px-4 py-2 text-xs font-bold text-slate-950 transition hover:bg-cyan-400"
+                      >
+                        Simpan &amp; Aktifkan Endpoint
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleClearOpenAiCompatKey}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-rose-400/30 bg-rose-500/10 px-3 py-2 text-xs font-medium text-rose-200 hover:bg-rose-500/20"
+                      >
+                        <Trash2 size={13} aria-hidden="true" />
+                        Hapus Key
+                      </button>
+                    </div>
+                  </form>
+                  {openAiKeyFeedback && (
+                    <p
+                      role="status"
+                      className="mt-3 rounded-lg border border-white/[0.08] bg-white/[0.03] px-3 py-2 text-xs text-slate-300"
+                    >
+                      {openAiKeyFeedback}
+                    </p>
+                  )}
+                </section>
+
                 <section className="rounded-xl border border-white/[0.07] bg-[#0c1220] p-5 lg:col-span-2">
                   <div className="flex items-start justify-between gap-3">
                     <div>
@@ -2121,299 +2711,693 @@ function OfficeDashboard({
 
           {activeView === "studio" && (
             <>
-              <section className="flex flex-wrap items-end justify-between gap-3">
-            <div>
-              <div className="mb-1.5 flex items-center gap-2">
-                <p className="text-[10px] font-semibold tracking-[0.2em] text-violet-300">
-                  OVERVIEW
-                </p>
-                <DemoLabel />
-              </div>
-              <h1 className="text-xl font-semibold tracking-tight text-white sm:text-2xl">
-                Selamat datang di kantor
-              </h1>
-              <p className="mt-1 text-xs text-slate-500 sm:text-sm">
-                Pantau ruang kerja, status pipeline nyata, dan aktivitas tim AI Anda.
-              </p>
-            </div>
-            <div className="hidden items-center gap-2 text-[11px] text-slate-400 sm:flex">
-              <CircleDot size={13} className="text-emerald-300" />
-              Sinkron langsung dengan TaskStore ({snapshot.tasks.length} task)
-            </div>
-          </section>
-
-          <section
-            aria-label="Ringkasan KPI operasional"
-            className="grid grid-cols-2 gap-3 xl:grid-cols-4"
-          >
-            {metrics.map(({ label, value, note, icon: Icon, accent }) => (
-              <article
-                key={label}
-                className="rounded-xl border border-white/[0.07] bg-[#0c1220] p-4 sm:p-5"
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div className={`rounded-lg p-2 ${accent}`}>
-                    <Icon size={17} />
-                  </div>
-                  <DemoLabel />
-                </div>
-                <p className="mt-4 text-2xl font-semibold tracking-tight text-white">
-                  {value}
-                </p>
-                <div className="mt-1 flex flex-wrap items-center justify-between gap-1">
-                  <span className="text-xs font-medium text-slate-300">
-                    {label}
-                  </span>
-                  <span className="text-[10px] text-slate-500">{note}</span>
-                </div>
-              </article>
-            ))}
-          </section>
-
-          <div
-            role="tablist"
-            aria-label="Navigasi panel dashboard"
-            className="grid grid-cols-4 gap-1.5 rounded-xl border border-white/[0.07] bg-[#0c1220] p-1.5 xl:hidden"
-          >
-            {MOBILE_SECTION_TABS.map(({ id, label, icon: Icon }, index) => {
-              const isActive = activeMobileTab === id;
-              const badgeCount =
-                id === "workforce"
-                  ? runningRolesCount
-                  : id === "office"
-                    ? waitingReviewCount
-                    : 0;
-
-              return (
-                <button
-                  key={id}
-                  ref={(node) => {
-                    mobileTabRefs.current[id] = node;
-                  }}
-                  id={`tab-${id}`}
-                  type="button"
-                  role="tab"
-                  aria-selected={isActive}
-                  aria-controls={`panel-${id}`}
-                  onClick={() => setActiveMobileTab(id)}
-                  onKeyDown={(event) => handleMobileTabKeyDown(event, index)}
-                  className={`flex items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/70 ${
-                    isActive
-                      ? "border border-violet-400/30 bg-violet-500/20 text-violet-100"
-                      : "border border-transparent text-slate-400 hover:bg-white/[0.04] hover:text-slate-200"
-                  }`}
-                >
-                  <Icon size={14} aria-hidden="true" className="shrink-0" />
-                  <span className="truncate">{label}</span>
-                  {badgeCount > 0 && (
-                    <span className="rounded-full bg-white/10 px-1.5 py-0.5 text-[10px] leading-none text-slate-200">
-                      {badgeCount}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-
-          <section className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_360px]">
-            <section
-              id="panel-office"
-              aria-labelledby="office-title"
-              className={`overflow-hidden rounded-xl border border-white/[0.07] bg-[#0c1220] ${
-                activeMobileTab === "office" ? "block" : "hidden xl:block"
-              }`}
-            >
-              <PixelOfficeScene
-                tasks={snapshot.tasks}
-                roleSummaries={roleSummaries}
-                selectedRole={selectedRole}
-                activePresetId={activePresetId}
-                reducedMotion={reducedMotion}
-                isPageVisible={isPageVisible}
-                onToggleReducedMotion={() => setUserReducedMotion(!reducedMotion)}
-                onSelectRole={(role, taskId) => openRoleDrawer(role, taskId)}
-              />
-            </section>
-
-            <section
-              id="panel-workforce"
-              aria-labelledby="workforce-title"
-              className={`flex-col rounded-xl border border-white/[0.07] bg-[#0c1220] ${
-                activeMobileTab === "workforce" ? "flex" : "hidden xl:flex"
-              }`}
-            >
-              <div className="flex items-center justify-between border-b border-white/[0.06] px-4 py-4">
-                <div className="flex items-center gap-2.5">
-                  <div className="rounded-lg bg-cyan-400/10 p-2 text-cyan-200">
-                    <UsersRound size={16} />
-                  </div>
-                  <div>
-                    <h2
-                      id="workforce-title"
-                      className="text-sm font-semibold text-white"
-                    >
-                      AI Workforce Monitor
-                    </h2>
-                    <p className="mt-0.5 text-[10px] text-slate-400">
-                      {runningRolesCount} aktif · {waitingReviewCount} review ·{" "}
-                      {attentionRolesCount} perlu perhatian
-                    </p>
-                  </div>
-                </div>
-                <DemoLabel />
-              </div>
-
+              {/* Mobile Tab Switcher */}
               <div
-                role="group"
-                aria-label="Filter status karyawan AI"
-                className="flex flex-wrap gap-1.5 border-b border-white/[0.05] px-4 py-2.5"
+                role="tablist"
+                aria-label="Navigasi panel dashboard"
+                className="grid grid-cols-4 gap-1.5 rounded-xl border border-[#252D54] bg-[#13182B] p-1.5 xl:hidden"
               >
-                {WORKFORCE_FILTERS.map((filter) => {
-                  const selected = workforceFilter === filter.value;
+                {MOBILE_SECTION_TABS.map(({ id, label, icon: Icon }, index) => {
+                  const isActive = activeMobileTab === id;
+                  const badgeCount =
+                    id === "workforce"
+                      ? runningRolesCount
+                      : id === "office"
+                        ? waitingReviewCount
+                        : 0;
+
                   return (
                     <button
-                      key={filter.value}
+                      key={id}
+                      ref={(node) => {
+                        mobileTabRefs.current[id] = node;
+                      }}
+                      id={`tab-${id}`}
                       type="button"
-                      aria-pressed={selected}
-                      onClick={() => setWorkforceFilter(filter.value)}
-                      className={`rounded-md border px-2 py-1 text-[10px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/70 ${
-                        selected
-                          ? "border-violet-400/40 bg-violet-500/20 text-violet-100"
-                          : "border-white/[0.07] bg-white/[0.02] text-slate-400 hover:border-white/15 hover:text-slate-200"
+                      role="tab"
+                      aria-selected={isActive}
+                      aria-controls={`panel-${id}`}
+                      onClick={() => setActiveMobileTab(id)}
+                      onKeyDown={(event) => handleMobileTabKeyDown(event, index)}
+                      className={`flex items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/70 ${
+                        isActive
+                          ? "border border-violet-400/40 bg-violet-500/20 text-violet-100"
+                          : "border border-transparent text-slate-400 hover:bg-white/[0.04] hover:text-slate-200"
                       }`}
                     >
-                      {filter.label}
+                      <Icon size={14} aria-hidden="true" className="shrink-0" />
+                      <span className="truncate">{label}</span>
+                      {badgeCount > 0 && (
+                        <span className="rounded-full bg-white/10 px-1.5 py-0.5 text-[10px] leading-none text-slate-200">
+                          {badgeCount}
+                        </span>
+                      )}
                     </button>
                   );
                 })}
               </div>
 
-              <div className="office-scrollbar max-h-[420px] space-y-2 overflow-y-auto p-3.5">
-                {filteredRoleSummaries.length === 0 ? (
-                  <div className="rounded-lg border border-dashed border-white/[0.09] px-3 py-6 text-center">
-                    <p className="text-xs font-medium text-slate-300">
-                      Tidak ada karyawan dengan status ini
-                    </p>
-                    <p className="mt-1 text-[10px] text-slate-500">
-                      Pilih filter Semua untuk melihat seluruh peran tim AI.
-                    </p>
-                  </div>
-                ) : (
-                  filteredRoleSummaries.map((summary) => {
-                    const meta = AGGREGATE_STATUS_META[summary.status];
-                    const activeTask = summary.activeTaskId
-                      ? snapshot.tasksById[summary.activeTaskId]
-                      : undefined;
-                    const stepLabel = activeTask?.progress
-                      ? `${activeTask.progress.completedSteps}/${activeTask.progress.totalSteps} · ${activeTask.progress.label}`
-                      : (activeTask?.currentStep ??
-                        activeTask?.title ??
-                        "Siaga — belum ada tugas");
-                    const isSelected = selectedRole === summary.role;
-                    const isAnimatorCard = summary.role === "animator";
-                    const skillMeta = EMPLOYEE_SKILL_PROFILES[summary.role];
-
-                    return (
-                      <button
-                        key={summary.role}
-                        type="button"
-                        onClick={() =>
-                          openRoleDrawer(summary.role, summary.activeTaskId)
-                        }
-                        className={`w-full rounded-lg border px-3 py-2.5 text-left transition-colors focus:outline-none focus:ring-2 focus:ring-violet-400/50 ${
-                          isSelected
-                            ? "border-violet-400/50 bg-violet-500/10"
-                            : isAnimatorCard
-                              ? "border-cyan-400/25 bg-[#080d18] hover:border-fuchsia-400/45 hover:bg-cyan-500/[0.04]"
-                              : "border-white/[0.06] bg-[#080d18] hover:border-white/15 hover:bg-white/[0.03]"
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="flex min-w-0 items-center gap-1.5">
-                            <span
-                              className={`truncate text-xs font-medium ${
-                                isAnimatorCard ? "text-cyan-100" : "text-white"
-                              }`}
-                            >
-                              {ROLE_LABELS[summary.role]}
-                            </span>
-                            {isAnimatorCard ? (
-                              <span className="shrink-0 rounded border border-fuchsia-400/35 bg-fuchsia-500/15 px-1 py-0.2 text-[8px] font-bold tracking-wider text-fuchsia-200">
-                                MOTION
-                              </span>
-                            ) : (
-                              <span className="shrink-0 rounded border border-emerald-400/25 bg-emerald-500/10 px-1 py-0.2 text-[8px] font-semibold text-emerald-200">
-                                Rp 0
-                              </span>
-                            )}
+              {/* ================================================================
+                  MAIN 2-COLUMN HYBRID LAYOUT (CENTER xl:col-span-8 + RIGHT xl:col-span-4)
+              ================================================================ */}
+              <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-12">
+                {/* ZONE 2B & ZONE 3: CENTER COLUMN */}
+                <div className="flex flex-col gap-4 xl:col-span-8">
+                  {/* 5-CARD KPI STRIP (REAL TASKSTORE METRICS) */}
+                  <section
+                    aria-label="Ringkasan KPI operasional"
+                    className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5"
+                  >
+                    <article className="flex items-center gap-2.5 rounded-2xl border border-[#252D54] bg-[#13182B] p-3 shadow-lg">
+                      <div className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-violet-500/40 bg-violet-600/25 text-violet-300">
+                        <Play size={15} className="fill-violet-300" />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="truncate text-[11px] text-slate-400">
+                          Total Project
+                        </p>
+                        <div className="flex items-baseline gap-1.5">
+                          <span className="text-lg font-extrabold tabular-nums text-white">
+                            {tasksByProject.size}
                           </span>
-                          <span
-                            className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium ${meta.badgeClass}`}
-                          >
-                            {renderAggregateStatusIcon(
-                              summary.status,
-                              animationsActive,
-                            )}
-                            {meta.label}
+                          <span className="font-mono text-[10px] text-emerald-400">
+                            Live
                           </span>
                         </div>
-                        <p className="mt-0.5 truncate text-[10px] text-cyan-200/75">
-                          {skillMeta.specialtyTitle}
+                      </div>
+                    </article>
+
+                    <article className="flex items-center gap-2.5 rounded-2xl border border-[#252D54] bg-[#13182B] p-3 shadow-lg">
+                      <div className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-emerald-500/40 bg-emerald-500/20 text-emerald-300">
+                        <CheckCircle2 size={16} />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="truncate text-[11px] text-slate-400">
+                          Video Selesai
                         </p>
-                        <p className="mt-0.5 truncate text-[11px] text-slate-400">
-                          {stepLabel}
+                        <div className="flex items-baseline gap-1.5">
+                          <span className="text-lg font-extrabold tabular-nums text-white">
+                            {completedProjectCount}
+                          </span>
+                          <span className="font-mono text-[10px] text-emerald-400">
+                            QC OK
+                          </span>
+                        </div>
+                      </div>
+                    </article>
+
+                    <article className="flex items-center gap-2.5 rounded-2xl border border-[#252D54] bg-[#13182B] p-3 shadow-lg">
+                      <div className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-sky-500/40 bg-sky-500/20 text-sky-300">
+                        <Clock3 size={16} />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="truncate text-[11px] text-slate-400">
+                          Dalam Proses
                         </p>
-                        {summary.totalTasks > 0 && (
-                          <p className="mt-1 flex items-center gap-1.5 text-[10px] text-slate-500">
-                            <Activity size={10} />
-                            {summary.totalTasks} tugas · {summary.counts.completed} selesai
-                          </p>
+                        <div className="flex items-baseline gap-1.5">
+                          <span className="text-lg font-extrabold tabular-nums text-white">
+                            {activeProjectCount}
+                          </span>
+                          <span className="font-mono text-[10px] text-sky-400">
+                            {runningRolesCount} aktif
+                          </span>
+                        </div>
+                      </div>
+                    </article>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (waitingApprovalTaskGlobal) {
+                          openRoleDrawer(
+                            waitingApprovalTaskGlobal.role,
+                            waitingApprovalTaskGlobal.id,
+                          );
+                        } else {
+                          setActiveView("production");
+                        }
+                      }}
+                      className="flex items-center gap-2.5 rounded-2xl border border-amber-500/45 bg-[#13182B] p-3 text-left shadow-lg transition hover:bg-[#192038]"
+                    >
+                      <div className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-amber-500/40 bg-amber-500/20 text-amber-300">
+                        <AlertTriangle size={16} />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="truncate text-[11px] text-amber-200">
+                          Perlu Perhatian
+                        </p>
+                        <div className="flex items-baseline gap-1.5">
+                          <span className="text-lg font-extrabold tabular-nums text-white">
+                            {waitingReviewCount + attentionRolesCount}
+                          </span>
+                          {waitingReviewCount > 0 && (
+                            <span className="rounded bg-amber-500/20 px-1.5 py-0.5 font-mono text-[9px] text-amber-300">
+                              ACC CEO
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </button>
+
+                    <article className="col-span-2 flex flex-col justify-between rounded-2xl border border-[#252D54] bg-[#13182B] p-3 shadow-lg sm:col-span-1">
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="text-slate-400">Skor QC</span>
+                        <span className="font-mono font-bold tabular-nums text-emerald-400">
+                          {formatQcPercent(passedQcChecks, totalQcChecks)}
+                        </span>
+                      </div>
+                      <div className="mt-2 flex h-6 items-end justify-between gap-1">
+                        {[
+                          { label: "P", pct: Math.min(100, Math.max(18, tasksByProject.size * 22)) },
+                          { label: "S", pct: Math.min(100, Math.max(15, completedProjectCount * 28)) },
+                          { label: "A", pct: Math.min(100, Math.max(20, runningRolesCount * 30)) },
+                          { label: "Q", pct: totalQcChecks > 0 ? Math.round((passedQcChecks / totalQcChecks) * 100) : 25 },
+                          { label: "E", pct: Math.min(100, Math.max(22, eventsSnapshot.length * 4)) },
+                        ].map((bar) => (
+                          <div
+                            key={bar.label}
+                            className="flex h-full flex-1 items-end overflow-hidden rounded-sm bg-[#0B0E1A]"
+                          >
+                            <div
+                              className="w-full rounded-sm bg-gradient-to-t from-violet-600 to-cyan-400 transition-all duration-500"
+                              style={{ height: `${bar.pct}%` }}
+                            />
+                          </div>
+                        ))}
+                      </div>
+                    </article>
+                  </section>
+
+                  {/* ISOMETRIC 2.5D/3D VIRTUAL OFFICE CANVAS */}
+                  <section
+                    id="panel-office"
+                    aria-labelledby="office-title"
+                    className={`overflow-hidden rounded-2xl border border-[#252D54] bg-[#0F1426] shadow-[0_0_35px_rgba(15,23,42,0.85)] ${
+                      activeMobileTab === "office" ? "block" : "hidden xl:block"
+                    }`}
+                  >
+                    <PixelOfficeScene
+                      tasks={snapshot.tasks}
+                      roleSummaries={roleSummaries}
+                      selectedRole={selectedRole}
+                      activePresetId={activePresetId}
+                      reducedMotion={reducedMotion}
+                      isPageVisible={isPageVisible}
+                      onToggleReducedMotion={() =>
+                        setUserReducedMotion(!reducedMotion)
+                      }
+                      onSelectRole={(role, taskId) => openRoleDrawer(role, taskId)}
+                    />
+                  </section>
+
+                  {/* WORKSTATION INSPECTOR SUMMARY BAR (MATCHING REFERENCE) */}
+                  <section className="flex flex-col justify-between gap-3 rounded-2xl border border-[#252D54] bg-[#13182B] p-3.5 lg:flex-row lg:items-center">
+                    <div className="flex min-w-0 items-start gap-3">
+                      <div className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-violet-400/40 bg-[#0B0E1A] text-cyan-300">
+                        <UsersRound size={17} />
+                      </div>
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-xs font-bold text-white">
+                            {ROLE_LABELS[inspectedRole]}
+                          </span>
+                          <span className="rounded border border-violet-400/40 bg-violet-500/20 px-2 py-0.5 font-mono text-[10px] text-violet-200">
+                            {inspectedSkillProfile.specialtyTitle}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openRoleDrawer(
+                                inspectedRole,
+                                inspectedRoleSummary?.activeTaskId,
+                              )
+                            }
+                            className="text-[10.5px] font-semibold text-cyan-300 underline underline-offset-2 hover:text-cyan-200"
+                          >
+                            Buka Detail &amp; SOP
+                          </button>
+                        </div>
+                        <p className="text-[11px] text-slate-300">
+                          <span className="font-semibold text-violet-300">
+                            SOP Aktif:
+                          </span>{" "}
+                          {inspectedSkillProfile.qualityBenchmarks[0] ??
+                            inspectedSkillProfile.summary}
+                        </p>
+                        <div className="flex flex-wrap gap-1.5 pt-0.5">
+                          {inspectedSkillProfile.coreSkills
+                            .slice(0, 3)
+                            .map((skill) => (
+                              <span
+                                key={skill.name}
+                                className="rounded border border-[#283160] bg-[#0B0E1A] px-2 py-0.5 font-mono text-[10px] text-slate-300"
+                              >
+                                {skill.zeroCostTool}
+                              </span>
+                            ))}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="w-full shrink-0 rounded-xl border border-[#252D54] bg-[#0B0E1A] p-2.5 lg:max-w-[280px]">
+                      <div className="mb-1 flex items-center justify-between font-mono text-[10px] text-cyan-400">
+                        <span className="flex items-center gap-1">
+                          <FileCode2 size={12} />
+                          <span>Live TaskState JSON</span>
+                        </span>
+                        <span className="text-violet-300">
+                          {activeStyleMeta.shortLabel}
+                        </span>
+                      </div>
+                      <pre className="overflow-x-auto font-mono text-[10px] leading-tight text-emerald-300">
+                        {JSON.stringify(
+                          {
+                            role: inspectedRole,
+                            status: inspectedRoleSummary?.status ?? "idle",
+                            task:
+                              inspectedActiveTask?.currentStep ??
+                              inspectedActiveTask?.title ??
+                              "Siaga",
+                            llm_engine: llmStatus.resolvedLabel,
+                            ref_cut_sec:
+                              refState.activeReferenceDna.avgCutDurationSec,
+                          },
+                          null,
+                          2,
                         )}
+                      </pre>
+                    </div>
+                  </section>
+
+                  {/* MULTI-CATEGORY VIDEO STYLE STUDIO BAR (6 KATEGORI STYLE) */}
+                  <section className="space-y-2.5 rounded-2xl border border-violet-500/40 bg-[#13182B] p-3.5 shadow-lg">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <Clapperboard
+                          size={16}
+                          className="text-violet-400"
+                          aria-hidden="true"
+                        />
+                        <h3 className="text-xs font-bold text-white sm:text-sm">
+                          Multi-Category Video Style Studio (6 Gaya Produksi)
+                        </h3>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px]">
+                        <span className="inline-flex items-center gap-1 rounded-full border border-cyan-500/40 bg-[#0B0E1A] px-2.5 py-0.5 text-cyan-300">
+                          <Cpu size={11} />
+                          {activeStyleMeta.engine}
+                        </span>
+                        <span className="hidden rounded-full border border-violet-500/35 bg-[#0B0E1A] px-2.5 py-0.5 text-violet-200 sm:inline-flex">
+                          {activeStyleMeta.qualityPipeline}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
+                      {VIDEO_STYLE_CATEGORIES.map((cat) => {
+                        const isSelected =
+                          cat.id === refState.selectedStyleCategoryId;
+                        return (
+                          <button
+                            key={cat.id}
+                            type="button"
+                            onClick={() =>
+                              studioReferenceStore.setStyleCategory(cat.id)
+                            }
+                            className={`flex flex-col justify-between gap-1 rounded-xl border p-2 text-left transition ${
+                              isSelected
+                                ? "border-violet-400 bg-gradient-to-br from-violet-600/30 to-indigo-900/60 shadow-[0_0_16px_rgba(139,92,246,0.35)]"
+                                : "border-[#252D54] bg-[#0B0E1A] text-slate-300 hover:bg-[#19203B]"
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-1">
+                              <span
+                                className="size-2 shrink-0 rounded-full"
+                                style={{ backgroundColor: cat.accentColor }}
+                              />
+                              {isSelected && (
+                                <span className="font-mono text-[8.5px] font-bold text-emerald-300">
+                                  AKTIF
+                                </span>
+                              )}
+                            </div>
+                            <span
+                              className={`text-[11px] font-bold leading-tight ${
+                                isSelected ? "text-white" : "text-slate-200"
+                              }`}
+                            >
+                              {cat.label}
+                            </span>
+                            <span className="truncate font-mono text-[9px] text-slate-400">
+                              {cat.engine}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </section>
+
+                  <ScriptGenerationErrorBanner
+                    tasks={snapshot.tasks}
+                    orchestrator={orchestrator}
+                    stepDelayMs={stepDelayMs}
+                    onOpenSettings={() => setActiveView("settings")}
+                    onRegenerated={(projectId) => setLatestProjectId(projectId)}
+                  />
+
+                  {/* BOTTOM CEO COMMAND CENTER */}
+                  <div
+                    id="panel-production"
+                    className={
+                      activeMobileTab === "production"
+                        ? "block"
+                        : "hidden xl:block"
+                    }
+                  >
+                    <CeoCommandCenter
+                      store={store}
+                      orchestrator={orchestrator}
+                      stepDelayMs={stepDelayMs}
+                      activeProjectId={latestProjectId}
+                      onProjectStarted={(projectId, meta) => {
+                        setLatestProjectId(projectId);
+                        if (meta?.autoPilotRender) {
+                          setPendingAutoProduceProjectId(projectId);
+                        }
+                      }}
+                      onOpenEditor={openEditorForProject}
+                      onOpenSettings={() => setActiveView("settings")}
+                    />
+                  </div>
+                </div>
+
+                {/* ================================================================
+                    ZONE 4: RIGHT SIDEBAR (WORKFORCE MONITOR + ACTIVITY + LIVE OUTPUT)
+                ================================================================ */}
+                <aside className="flex flex-col gap-4 xl:col-span-4">
+                  {/* 4A. AI WORKFORCE MONITOR */}
+                  <section
+                    id="panel-workforce"
+                    aria-labelledby="workforce-title"
+                    className={`flex-col rounded-2xl border border-[#252D54] bg-[#13182B] shadow-xl ${
+                      activeMobileTab === "workforce"
+                        ? "flex"
+                        : "hidden xl:flex"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between border-b border-[#252D54] px-4 py-3">
+                      <div className="flex items-center gap-2">
+                        <Activity size={16} className="text-cyan-400" />
+                        <h2
+                          id="workforce-title"
+                          className="text-sm font-bold text-white"
+                        >
+                          AI Workforce Monitor ({roleSummaries.length})
+                        </h2>
+                      </div>
+                      <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-emerald-400">
+                        <span
+                          className={`size-2 rounded-full bg-emerald-400 ${
+                            animationsActive ? "animate-ping" : ""
+                          }`}
+                        />
+                        Live
+                      </span>
+                    </div>
+
+                    {/* 2x2 Status Grid matching Reference */}
+                    <div className="grid grid-cols-2 gap-2 border-b border-[#1E2547] p-3">
+                      <div className="flex items-center gap-2 rounded-xl border border-emerald-500/30 bg-[#0B0E1A] p-2">
+                        <div className="flex size-7 items-center justify-center rounded-lg bg-emerald-500/20 text-emerald-300">
+                          <UsersRound size={13} />
+                        </div>
+                        <div>
+                          <div className="text-sm font-extrabold leading-none tabular-nums text-white">
+                            {runningRolesCount}
+                          </div>
+                          <div className="mt-0.5 text-[10px] text-emerald-300">
+                            Bekerja
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2 rounded-xl border border-sky-500/30 bg-[#0B0E1A] p-2">
+                        <div className="flex size-7 items-center justify-center rounded-lg bg-sky-500/20 text-sky-300">
+                          <Pause size={13} />
+                        </div>
+                        <div>
+                          <div className="text-sm font-extrabold leading-none tabular-nums text-white">
+                            {idleRolesCount}
+                          </div>
+                          <div className="mt-0.5 text-[10px] text-sky-300">
+                            Standby
+                          </div>
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (waitingApprovalTaskGlobal) {
+                            openRoleDrawer(
+                              waitingApprovalTaskGlobal.role,
+                              waitingApprovalTaskGlobal.id,
+                            );
+                          }
+                        }}
+                        className="flex items-center gap-2 rounded-xl border border-rose-500/35 bg-[#0B0E1A] p-2 text-left transition hover:bg-[#192038]"
+                      >
+                        <div className="flex size-7 items-center justify-center rounded-lg bg-rose-500/20 text-rose-300">
+                          <AlertTriangle size={13} />
+                        </div>
+                        <div>
+                          <div className="text-sm font-extrabold leading-none tabular-nums text-white">
+                            {waitingReviewCount}
+                          </div>
+                          <div className="mt-0.5 text-[10px] text-rose-300">
+                            Approval CEO
+                          </div>
+                        </div>
                       </button>
-                    );
-                  })
-                )}
+
+                      <div className="flex items-center gap-2 rounded-xl border border-violet-500/35 bg-[#0B0E1A] p-2">
+                        <div className="flex size-7 items-center justify-center rounded-lg bg-violet-500/20 text-violet-300">
+                          <CheckCircle2 size={13} />
+                        </div>
+                        <div>
+                          <div className="text-sm font-extrabold leading-none tabular-nums text-white">
+                            {completedRolesCount}
+                          </div>
+                          <div className="mt-0.5 text-[10px] text-violet-300">
+                            Selesai
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div
+                      role="group"
+                      aria-label="Filter status karyawan AI"
+                      className="flex flex-wrap gap-1 border-b border-[#1E2547] px-3 py-2"
+                    >
+                      {WORKFORCE_FILTERS.map((filter) => {
+                        const selected = workforceFilter === filter.value;
+                        return (
+                          <button
+                            key={filter.value}
+                            type="button"
+                            aria-pressed={selected}
+                            onClick={() => setWorkforceFilter(filter.value)}
+                            className={`rounded-md border px-2 py-0.5 text-[10px] font-medium transition-colors ${
+                              selected
+                                ? "border-violet-400/50 bg-violet-500/20 text-violet-100"
+                                : "border-[#252D54] bg-[#0B0E1A] text-slate-400 hover:text-slate-200"
+                            }`}
+                          >
+                            {filter.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="office-scrollbar max-h-[250px] space-y-1.5 overflow-y-auto p-3">
+                      {filteredRoleSummaries.length === 0 ? (
+                        <div className="rounded-xl border border-dashed border-[#252D54] px-3 py-5 text-center">
+                          <p className="text-xs font-medium text-slate-300">
+                            Tidak ada karyawan dengan status ini
+                          </p>
+                        </div>
+                      ) : (
+                        filteredRoleSummaries.map((summary) => {
+                          const meta = AGGREGATE_STATUS_META[summary.status];
+                          const activeTask = summary.activeTaskId
+                            ? snapshot.tasksById[summary.activeTaskId]
+                            : undefined;
+                          const stepLabel = activeTask?.progress
+                            ? `${activeTask.progress.completedSteps}/${activeTask.progress.totalSteps} · ${activeTask.progress.label}`
+                            : (activeTask?.currentStep ??
+                              activeTask?.title ??
+                              "Siaga — belum ada tugas");
+                          const isSelected = inspectedRole === summary.role;
+                          const skillMeta = EMPLOYEE_SKILL_PROFILES[summary.role];
+
+                          return (
+                            <button
+                              key={summary.role}
+                              type="button"
+                              onClick={() => {
+                                setInspectedRole(summary.role);
+                                openRoleDrawer(
+                                  summary.role,
+                                  summary.activeTaskId,
+                                );
+                              }}
+                              className={`w-full rounded-xl border px-3 py-2 text-left transition ${
+                                isSelected
+                                  ? "border-violet-400/70 bg-[#1A213E]"
+                                  : "border-[#22294D] bg-[#0B0E1A] hover:bg-[#161C36]"
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="truncate text-xs font-bold text-white">
+                                  {ROLE_LABELS[summary.role]}
+                                </span>
+                                <span
+                                  className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[9.5px] font-medium ${meta.badgeClass}`}
+                                >
+                                  {renderAggregateStatusIcon(
+                                    summary.status,
+                                    animationsActive,
+                                  )}
+                                  {meta.label}
+                                </span>
+                              </div>
+                              <p className="mt-0.5 truncate text-[10px] text-cyan-300/80">
+                                {skillMeta.specialtyTitle}
+                              </p>
+                              <p className="mt-0.5 truncate text-[10.5px] text-slate-400">
+                                {stepLabel}
+                              </p>
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+                  </section>
+
+                  {/* 4B. LIVE ACTIVITY FEED */}
+                  <div
+                    id="panel-activity"
+                    className={
+                      activeMobileTab === "activity"
+                        ? "block"
+                        : "hidden xl:block"
+                    }
+                  >
+                    <ActivityFeed
+                      eventLog={eventLog}
+                      store={store}
+                      onSelectRole={(role, taskId) =>
+                        openRoleDrawer(role, taskId)
+                      }
+                    />
+                  </div>
+
+                  {/* 4C. LIVE OUTPUT & QUICK ACTIONS CARD (MATCHING REFERENCE) */}
+                  <section className="space-y-3 rounded-2xl border border-violet-500/45 bg-[#13182B] p-4 shadow-[0_0_25px_rgba(124,58,237,0.2)]">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5">
+                        <span
+                          className={`size-2 rounded-full bg-emerald-400 ${
+                            animationsActive ? "animate-ping" : ""
+                          }`}
+                        />
+                        <h3 className="text-xs font-bold text-white">
+                          Live Output &amp; Aksi Cepat CEO
+                        </h3>
+                      </div>
+                      <span className="rounded-full border border-violet-400/35 bg-violet-500/15 px-2 py-0.5 font-mono text-[9.5px] text-violet-200">
+                        {refState.aspectRatio}
+                      </span>
+                    </div>
+
+                    {activeProjectRecord ? (
+                      <div className="space-y-2.5">
+                        <div className="rounded-xl border border-[#252D54] bg-[#0B0E1A] p-3">
+                          <div className="flex flex-wrap items-center justify-between gap-1.5">
+                            <span className="font-mono text-[10px] text-slate-400">
+                              {activeProjectRecord.projectId}
+                            </span>
+                            <span className="rounded border border-cyan-400/35 bg-cyan-500/15 px-1.5 py-0.5 font-mono text-[9px] text-cyan-200">
+                              {activeProjectRecord.artifacts.script?.modelUsed ??
+                                activeProjectRecord.artifacts.script?.mode ??
+                                "Proses"}
+                            </span>
+                          </div>
+                          <p className="mt-1 line-clamp-2 text-xs font-bold text-white">
+                            {activeProjectRecord.brief.topic}
+                          </p>
+                          <p className="mt-1 text-[10.5px] text-slate-400">
+                            {activeProjectRecord.artifacts.script
+                              ? `${activeProjectRecord.artifacts.script.scenes.length} scene · ${activeProjectRecord.artifacts.script.totalDurationSeconds}d · ${activeProjectRecord.artifacts.qcReport?.passed ? "QC Lolos" : activeProjectRecord.artifacts.script.approved ? "Disetujui CEO" : "Menunggu ACC"}`
+                              : "Sedang menyusun draf naskah..."}
+                          </p>
+                        </div>
+
+                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                          <button
+                            type="button"
+                            disabled={!activeProjectRecord.artifacts.script}
+                            onClick={() =>
+                              openEditorForProject(
+                                activeProjectRecord.projectId,
+                                true,
+                              )
+                            }
+                            className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-emerald-500 to-cyan-500 px-3 py-2 text-[11px] font-extrabold text-slate-950 shadow-lg transition hover:from-emerald-400 hover:to-cyan-400 disabled:opacity-40"
+                          >
+                            <Zap size={13} />
+                            Auto-Render .webm
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={!activeProjectRecord.artifacts.script}
+                            onClick={() =>
+                              openEditorForProject(
+                                activeProjectRecord.projectId,
+                                false,
+                              )
+                            }
+                            className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-violet-400/45 bg-violet-500/15 px-3 py-2 text-[11px] font-bold text-violet-100 transition hover:bg-violet-500/25 disabled:opacity-40"
+                          >
+                            <Film size={13} />
+                            Buka Editor &amp; Preview
+                          </button>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => setActiveView("autopublish")}
+                          className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-cyan-400/40 bg-[#0B0E1A] px-3 py-2 text-[11px] font-semibold text-cyan-200 transition hover:bg-cyan-500/15"
+                        >
+                          <Share2 size={13} />
+                          Atur Auto-Publish &amp; Jadwal Sosmed (WIB)
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="rounded-xl border border-dashed border-[#252D54] bg-[#0B0E1A] p-4 text-center">
+                        <p className="text-xs font-semibold text-slate-200">
+                          Belum ada output proyek aktif
+                        </p>
+                        <p className="mt-1 text-[11px] text-slate-400">
+                          Masukkan topik di CEO Command Center atau klik salah satu Quick Prompt untuk memulai Auto-Pilot.
+                        </p>
+                      </div>
+                    )}
+                  </section>
+                </aside>
               </div>
-            </section>
-          </section>
-
-          <ScriptGenerationErrorBanner
-            tasks={snapshot.tasks}
-            orchestrator={orchestrator}
-            stepDelayMs={stepDelayMs}
-            onOpenSettings={() => setActiveView("settings")}
-            onRegenerated={(projectId) => setLatestProjectId(projectId)}
-          />
-
-          <section className="grid items-start gap-5 xl:grid-cols-2">
-            <div
-              id="panel-production"
-              className={
-                activeMobileTab === "production" ? "block" : "hidden xl:block"
-              }
-            >
-              <CeoCommandCenter
-                store={store}
-                orchestrator={orchestrator}
-                stepDelayMs={stepDelayMs}
-                activeProjectId={latestProjectId}
-                onProjectStarted={(projectId) => setLatestProjectId(projectId)}
-                onOpenEditor={openEditorForProject}
-              />
-            </div>
-            <div
-              id="panel-activity"
-              className={
-                activeMobileTab === "activity" ? "block" : "hidden xl:block"
-              }
-            >
-              <ActivityFeed
-                eventLog={eventLog}
-                store={store}
-                onSelectRole={(role, taskId) => openRoleDrawer(role, taskId)}
-              />
-            </div>
-          </section>
             </>
           )}
         </main>

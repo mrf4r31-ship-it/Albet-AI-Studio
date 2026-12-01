@@ -17,6 +17,10 @@ export interface ThumbnailSpec {
   showSafeZone: boolean;
   subjectImageUrl?: string;
   backgroundImageUrl?: string;
+  customBgPrimary?: string;
+  customBgSecondary?: string;
+  headlineColor?: string;
+  referenceLabel?: string;
 }
 
 export const THUMBNAIL_ARCHETYPE_OPTIONS: readonly {
@@ -87,10 +91,16 @@ export function buildAntiAiThumbnailSpecFromTopic(
 }
 
 export function buildThumbnailVariations(base: ThumbnailSpec): ThumbnailSpec[] {
+  const orderedArchetypes: ThumbnailArchetype[] = [
+    base.archetype,
+    ...(["editorial_cutout", "depth_text_behind", "split_vs", "proof_magnifier"] as const).filter(
+      (a) => a !== base.archetype,
+    ),
+  ];
   return [
-    { ...base, archetype: "editorial_cutout", accentColor: base.accentColor },
-    { ...base, archetype: "depth_text_behind", accentColor: "#22d3ee" },
-    { ...base, archetype: "split_vs", accentColor: "#34d399" },
+    { ...base, archetype: orderedArchetypes[0], accentColor: base.accentColor },
+    { ...base, archetype: orderedArchetypes[1], accentColor: base.accentColor || "#22d3ee" },
+    { ...base, archetype: orderedArchetypes[2], accentColor: "#34d399" },
   ];
 }
 
@@ -232,14 +242,17 @@ export function renderAntiAiThumbnail(
   const { width, height } = ctx.canvas;
   const isPortrait = spec.aspect === "9:16";
   const accent = spec.accentColor || "#facc15";
+  const bgPrimary = spec.customBgPrimary || "#0b1120";
+  const bgSecondary = spec.customBgSecondary || "#111827";
+  const primaryHeadlineColor = spec.headlineColor || "#ffffff";
 
   ctx.save();
   ctx.clearRect(0, 0, width, height);
 
-  // 1. Latar Belakang + Directional Scrim
+  // 1. Latar Belakang (mengikuti palet referensi bila dikloning) + Directional Scrim
   const bgGrad = ctx.createLinearGradient(0, 0, width, height);
-  bgGrad.addColorStop(0, "#0b1120");
-  bgGrad.addColorStop(0.55, "#111827");
+  bgGrad.addColorStop(0, bgPrimary);
+  bgGrad.addColorStop(0.55, bgSecondary);
   bgGrad.addColorStop(1, "#090c12");
   ctx.fillStyle = bgGrad;
   ctx.fillRect(0, 0, width, height);
@@ -516,7 +529,7 @@ export function renderAntiAiThumbnail(
     );
     ctx.font = `900 ${headFont}px Inter, system-ui, sans-serif`;
     ctx.textBaseline = "top";
-    ctx.fillStyle = "#ffffff";
+    ctx.fillStyle = primaryHeadlineColor;
     ctx.fillText(topText, padX, height * 0.26, leftSafeW);
 
     const accY = height * 0.26 + headFont * 1.22;

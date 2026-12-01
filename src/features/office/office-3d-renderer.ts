@@ -216,6 +216,7 @@ const ROLE_STATION_TITLES: Record<EmployeeRole, { title: string; short: string }
     thumbnail_designer: { title: "Thumbnail Lab", short: "Thumbnail" },
     voice_artist: { title: "Audio Studio", short: "Audio" },
     quality_control: { title: "Quality Control", short: "QC" },
+    social_publisher: { title: "Social Publisher", short: "Publish" },
   };
 
 function getStatusGlowColor(status: RoleAggregateStatus): {
@@ -595,6 +596,32 @@ function drawWorkstation3D(
       ctx.lineTo(qcPt.x - 1 * camera.zoom, qcPt.y + 4 * camera.zoom);
       ctx.lineTo(qcPt.x + 6 * camera.zoom, qcPt.y - 4 * camera.zoom);
     }
+    ctx.stroke();
+    ctx.restore();
+  } else if (role === "social_publisher") {
+    // Tiang sinyal siaran sosial media & 3 indikator platform (YT/TT/IG)
+    drawBox3D(ctx, camera, w, h, wx + 1.05, deskY - 0.15, 0.98, 0.16, 0.16, 0.96, {
+      top: "#38bdf8",
+      front: "#0284c7",
+      side: "#0369a1",
+      stroke: "#7dd3fc",
+    });
+    const beaconPt = project3DPoint(wx + 1.05, deskY - 0.15, 1.98, camera, w, h);
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(beaconPt.x, beaconPt.y, 4.4 * camera.zoom, 0, Math.PI * 2);
+    ctx.fillStyle = "#38bdf8";
+    ctx.fill();
+    ctx.strokeStyle = "rgba(125,211,252,0.55)";
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.arc(
+      beaconPt.x,
+      beaconPt.y,
+      (7.2 + (animate ? Math.sin(timeSec * 4) * 1.6 : 0)) * camera.zoom,
+      0,
+      Math.PI * 2,
+    );
     ctx.stroke();
     ctx.restore();
   }

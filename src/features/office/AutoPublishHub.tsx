@@ -1,14 +1,24 @@
-import { useEffect, useState, type ChangeEvent, type FormEvent } from "react";
+import {
+  useEffect,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+  type ChangeEvent,
+  type FormEvent,
+} from "react";
 import {
   AlertCircle,
   CalendarClock,
+  Check,
   CheckCircle2,
   Clapperboard,
   Clock3,
+  Copy,
   Cpu,
   FileCode2,
   Layers,
   Loader2,
+  MessageSquareText,
   RefreshCw,
   Rocket,
   Send,
@@ -19,6 +29,16 @@ import {
   Wand2,
   X,
 } from "lucide-react";
+import {
+  getMultiLlmStatusSnapshot,
+  subscribeMultiLlmConfig,
+} from "../../agents/multi-llm-client.ts";
+import {
+  generateSocialCopyWithAi,
+  type GeneratedSocialCopyPack,
+  type PlatformSocialCopy,
+} from "../../agents/social-caption-client.ts";
+import { taskOrchestrator } from "../../agents/task-orchestrator.ts";
 import {
   VIDEO_STYLE_OPTIONS,
   approveStudioScript,
@@ -113,6 +133,33 @@ export default function AutoPublishHub() {
   // Skill inspector modal
   const [inspectedEmployee, setInspectedEmployee] = useState<BackendEmployeeSkill | null>(null);
   const [showBlueprintJson, setShowBlueprintJson] = useState(false);
+
+  // Social Publisher AI (Auto-Caption + Sinkron Proyek Studio/Editor)
+  const llmStatus = useSyncExternalStore(
+    subscribeMultiLlmConfig,
+    () => getMultiLlmStatusSnapshot(),
+    () => getMultiLlmStatusSnapshot(),
+  );
+  const projectsSnapshot = useSyncExternalStore(
+    (cb) => taskOrchestrator.subscribe(cb),
+    () => taskOrchestrator.getProjectsSnapshot(),
+    () => taskOrchestrator.getProjectsSnapshot(),
+  );
+  const studioProjects = useMemo(
+    () => projectsSnapshot.slice().reverse(),
+    [projectsSnapshot],
+  );
+  const [selectedStudioProjectId, setSelectedStudioProjectId] = useState<string>("");
+  const [socialCopyPack, setSocialCopyPack] = useState<GeneratedSocialCopyPack | null>(null);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  const effectiveStudioProjectId =
+    selectedStudioProjectId &&
+    studioProjects.some((p) => p.projectId === selectedStudioProjectId)
+      ? selectedStudioProjectId
+      : (studioProjects[0]?.projectId ?? "");
+  const activeStudioProject =
+    studioProjects.find((p) => p.projectId === effectiveStudioProjectId) ?? null;
 
   useEffect(() => {
     void refreshStatus();
@@ -317,6 +364,139 @@ export default function AutoPublishHub() {
       const next = await runDueStudioPublishJobs();
       setStatus(next);
       setFeedback({ kind: "ok", text: "Pemeriksaan antrean tayang WIB selesai." });
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  function updateSocialCopyLocally(
+    platKey: SocialPlatformKey,
+    patch: Partial<PlatformSocialCopy>,
+  ) {
+    setSocialCopyPack((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        [platKey]: {
+          ...prev[platKey],
+          ...patch,
+        },
+      };
+    });
+  }
+
+  async function handleCopyText(key: string, text: string) {
+    try {
+      if (typeof navigator !== "undefined" && navigator.clipboard) {
+        await navigator.clipboard.writeText(text);
+        setCopiedKey(key);
+        window.setTimeout(() => {
+          setCopiedKey((curr) => (curr === key ? null : curr));
+        }, 1800);
+      }
+    } catch {
+      setFeedback({
+        kind: "err",
+        text: "Clipboard browser tidak diizinkan—salin teks secara manual dari kolom.",
+      });
+    }
+  }
+
+  async function handleGenerateAiCaptions(fromStudioProject = false) {
+    const projectCtx = fromStudioProject ? activeStudioProject : null;
+    const activeBp = status?.blueprint ?? null;
+    const topicText =
+      projectCtx?.brief.topic?.trim() ||
+      activeBp?.config.theme?.trim() ||
+      theme.trim() ||
+      THEME_PRESETS[0];
+
+    const resolvedFormat: BlueprintFormat =
+      projectCtx?.brief.aspectRatio === "16:9"
+        ? "youtube"
+        : projectCtx?.brief.aspectRatio === "9:16"
+          ? "reels"
+          : (activeBp?.config.format ?? format);
+
+    const script = projectCtx?.artifacts.script;
+    const selectedHook =
+      script && script.hooks.length > 0
+        ? (script.hooks.find((h) => h.id === script.selectedHookId)?.text ??
+            script.hooks[0]?.text)
+        : undefined;
+    const sceneNarrations = script
+      ? script.scenes.map((s) => s.narration).filter(Boolean)
+      : activeBp
+        ? activeBp.scenes.map((s) => s.narration).filter(Boolean)
+        : undefined;
+
+    if (projectCtx) {
+      setTheme(topicText);
+      setFormat(resolvedFormat);
+    }
+
+    setBusyAction(
+      `Social Publisher (${llmStatus.resolvedLabel}) sedang meracik judul, caption & hashtag...`,
+    );
+    setFeedback(null);
+    try {
+      const pack = await generateSocialCopyWithAi(
+        {
+          topic: topicText,
+          format: resolvedFormat,
+          videoStyle:
+            projectCtx?.brief.videoStyleCategory ??
+            activeBp?.config.video_style ??
+            videoStyle,
+          tone: projectCtx?.brief.tone,
+          hookText: selectedHook,
+          sceneNarrations,
+          contrastMetrics: activeBp?.research_notes?.contrast_metrics,
+          durationSeconds: projectCtx?.brief.durationSeconds,
+        },
+        { allowFallback: true },
+      );
+      setSocialCopyPack(pack);
+
+      // Sinkronkan langsung ke blueprint.publish_schedule jika blueprint sedang aktif
+      if (activeBp) {
+        const nextStatus = await updateStudioPublishSettings({
+          platforms: {
+            youtube: {
+              ...activeBp.publish_schedule.platforms.youtube,
+              title: pack.youtube.title,
+              caption: pack.youtube.caption,
+              hashtags: pack.youtube.hashtags,
+            },
+            tiktok: {
+              ...activeBp.publish_schedule.platforms.tiktok,
+              title: pack.tiktok.title,
+              caption: pack.tiktok.caption,
+              hashtags: pack.tiktok.hashtags,
+            },
+            instagram_reels: {
+              ...activeBp.publish_schedule.platforms.instagram_reels,
+              title: pack.instagram_reels.title,
+              caption: pack.instagram_reels.caption,
+              hashtags: pack.instagram_reels.hashtags,
+            },
+          },
+        });
+        setStatus(nextStatus);
+      }
+
+      setFeedback({
+        kind: "ok",
+        text:
+          pack.mode === "AI"
+            ? `Social Publisher (${pack.modelUsed}) berhasil mengisi judul SEO, caption anti-AI, hashtag & pinned comment untuk 3 platform!`
+            : `Caption anti-AI dibuat via ${pack.modelUsed}.${pack.fallbackReason ? ` (${pack.fallbackReason})` : ""}`,
+      });
+    } catch (err) {
+      setFeedback({
+        kind: "err",
+        text: err instanceof Error ? err.message : "Gagal membuat caption otomatis.",
+      });
     } finally {
       setBusyAction(null);
     }
@@ -812,11 +992,11 @@ export default function AutoPublishHub() {
         <div className="space-y-6 xl:col-span-5">
           {/* Social Publisher & WIB Schedule */}
           <section className="rounded-2xl border border-white/[0.08] bg-[#13182B]/70 p-5 space-y-4">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <CalendarClock size={16} className="text-cyan-300" />
                 <h3 className="text-sm font-semibold text-white">
-                  3. Auto-Publish & Jadwal Sosmed (WIB)
+                  3. Social Publisher AI & Jadwal Sosmed (WIB)
                 </h3>
               </div>
               <button
@@ -827,6 +1007,62 @@ export default function AutoPublishHub() {
               >
                 Cek Jadwal Jatuh Tempo
               </button>
+            </div>
+
+            {/* Social Publisher AI: Sinkron Proyek Studio + Auto-Caption Multi-LLM */}
+            <div className="rounded-xl border border-cyan-400/25 bg-cyan-500/[0.06] p-3.5 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <MessageSquareText size={14} className="text-cyan-300" />
+                  <span className="text-xs font-semibold text-cyan-100">
+                    Karyawan AI: Social Publisher (Sora Reach)
+                  </span>
+                </div>
+                <span className="rounded-full border border-cyan-400/30 bg-[#0B0E1A] px-2 py-0.5 text-[10px] font-medium text-cyan-200">
+                  {llmStatus.isAnyAiReady ? `AI · ${llmStatus.resolvedLabel}` : "Lokal Rp 0 · DEMO"}
+                </span>
+              </div>
+
+              {studioProjects.length > 0 && (
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <select
+                    aria-label="Pilih proyek dari Studio atau Editor"
+                    value={effectiveStudioProjectId}
+                    onChange={(e) => setSelectedStudioProjectId(e.target.value)}
+                    className="flex-1 truncate rounded-lg border border-white/10 bg-[#0B0E1A] px-2.5 py-1.5 text-xs text-slate-100 focus:border-cyan-400 focus:outline-none"
+                  >
+                    {studioProjects.map((proj) => (
+                      <option key={proj.projectId} value={proj.projectId}>
+                        {proj.brief.topic.slice(0, 62)} ({proj.brief.aspectRatio ?? "9:16"})
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    disabled={Boolean(busyAction)}
+                    onClick={() => void handleGenerateAiCaptions(true)}
+                    className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg border border-cyan-400/40 bg-cyan-500/20 px-3 py-1.5 text-xs font-semibold text-cyan-100 hover:bg-cyan-500/30 disabled:opacity-50"
+                  >
+                    <Sparkles size={13} />
+                    Sinkron Studio &amp; Isi Caption
+                  </button>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-[11px] text-slate-300">
+                  Isi otomatis judul SEO, caption organik anti-klise AI, hashtag niche &amp; pinned comment untuk YouTube, TikTok &amp; Reels.
+                </p>
+                <button
+                  type="button"
+                  disabled={Boolean(busyAction)}
+                  onClick={() => void handleGenerateAiCaptions(false)}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-violet-600 to-cyan-600 px-3 py-1.5 text-xs font-semibold text-white hover:brightness-110 disabled:opacity-50"
+                >
+                  <Wand2 size={13} />
+                  Generate Caption &amp; Hashtag AI
+                </button>
+              </div>
             </div>
 
             {bp ? (
@@ -908,6 +1144,8 @@ export default function AutoPublishHub() {
                   {(["youtube", "tiktok", "instagram_reels"] as const).map((platKey) => {
                     const plat = bp.publish_schedule.platforms[platKey];
                     const meta = PLATFORM_META[platKey];
+                    const aiExtra = socialCopyPack?.[platKey];
+                    const fullCopyPayload = `${plat.title}\n\n${plat.caption}\n\n${plat.hashtags.join(" ")}`;
                     return (
                       <div
                         key={platKey}
@@ -929,7 +1167,21 @@ export default function AutoPublishHub() {
                               {meta.label}
                             </span>
                           </label>
-                          <span className="text-[10px] text-slate-500">{meta.hint}</span>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => void handleCopyText(`bp_${platKey}`, fullCopyPayload)}
+                              className="inline-flex items-center gap-1 rounded-md border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[10px] text-slate-300 hover:border-cyan-400/40 hover:text-white"
+                            >
+                              {copiedKey === `bp_${platKey}` ? (
+                                <Check size={11} className="text-emerald-300" />
+                              ) : (
+                                <Copy size={11} />
+                              )}
+                              {copiedKey === `bp_${platKey}` ? "Tersalin" : "Salin Semua"}
+                            </button>
+                            <span className="hidden text-[10px] text-slate-500 sm:inline">{meta.hint}</span>
+                          </div>
                         </div>
 
                         {plat.enabled && (
@@ -950,7 +1202,7 @@ export default function AutoPublishHub() {
                               placeholder="Judul SEO..."
                             />
                             <textarea
-                              rows={2}
+                              rows={3}
                               value={plat.caption}
                               onChange={(e) =>
                                 updatePlatformDraftLocally(platKey, { caption: e.target.value })
@@ -963,7 +1215,47 @@ export default function AutoPublishHub() {
                               }
                               className="w-full rounded-lg border border-white/10 bg-[#13182B] px-2.5 py-1.5 text-[11px] text-slate-200"
                             />
-                            <p className="text-[11px] text-cyan-300/90">{plat.hashtags.join(" ")}</p>
+                            <input
+                              type="text"
+                              value={plat.hashtags.join(" ")}
+                              onChange={(e) => {
+                                const tags = e.target.value
+                                  .split(/[\s,]+/)
+                                  .map((t) => t.trim())
+                                  .filter(Boolean)
+                                  .map((t) => (t.startsWith("#") ? t : `#${t}`));
+                                updatePlatformDraftLocally(platKey, { hashtags: tags });
+                              }}
+                              onBlur={(e) => {
+                                const tags = e.target.value
+                                  .split(/[\s,]+/)
+                                  .map((t) => t.trim())
+                                  .filter(Boolean)
+                                  .map((t) => (t.startsWith("#") ? t : `#${t}`));
+                                void handleUpdatePublishField(
+                                  { platforms: { [platKey]: { ...plat, hashtags: tags } } },
+                                  true,
+                                );
+                              }}
+                              className="w-full rounded-lg border border-white/10 bg-[#13182B] px-2.5 py-1 text-[11px] text-cyan-300"
+                              placeholder="#Hashtag1 #Hashtag2"
+                            />
+                            {aiExtra?.pinnedComment && (
+                              <div className="flex items-center justify-between gap-2 rounded-lg border border-violet-400/20 bg-violet-500/[0.06] px-2.5 py-1.5 text-[10px] text-violet-200">
+                                <span className="truncate">
+                                  <strong>Pin Komentar:</strong> {aiExtra.pinnedComment}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void handleCopyText(`pin_${platKey}`, aiExtra.pinnedComment)
+                                  }
+                                  className="shrink-0 text-cyan-300 hover:text-cyan-200"
+                                >
+                                  {copiedKey === `pin_${platKey}` ? "Tersalin" : "Salin"}
+                                </button>
+                              </div>
+                            )}
                           </div>
                         )}
                       </div>
@@ -971,9 +1263,81 @@ export default function AutoPublishHub() {
                   })}
                 </div>
               </>
+            ) : socialCopyPack ? (
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between text-[11px] text-slate-300">
+                  <span>
+                    Hasil Social Publisher:{" "}
+                    <strong className="text-cyan-200">{socialCopyPack.modelUsed}</strong>
+                  </span>
+                  <span className="rounded-full border border-emerald-400/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] text-emerald-200">
+                    {socialCopyPack.mode === "AI" ? "AI Aktif" : "DEMO Lokal Rp 0"}
+                  </span>
+                </div>
+                {(["youtube", "tiktok", "instagram_reels"] as const).map((platKey) => {
+                  const copy = socialCopyPack[platKey];
+                  const meta = PLATFORM_META[platKey];
+                  const fullPayload = `${copy.title}\n\n${copy.caption}\n\n${copy.hashtags.join(" ")}`;
+                  return (
+                    <div
+                      key={platKey}
+                      className="rounded-xl border border-white/[0.07] bg-[#0B0E1A]/90 p-3 space-y-1.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className={`rounded-full border px-2 py-0.5 text-[11px] font-medium ${meta.badgeClass}`}>
+                          {meta.label}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => void handleCopyText(`pack_${platKey}`, fullPayload)}
+                          className="inline-flex items-center gap-1 rounded-md border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[10px] text-slate-300 hover:border-cyan-400/40 hover:text-white"
+                        >
+                          {copiedKey === `pack_${platKey}` ? (
+                            <Check size={11} className="text-emerald-300" />
+                          ) : (
+                            <Copy size={11} />
+                          )}
+                          {copiedKey === `pack_${platKey}` ? "Tersalin" : "Salin Semua"}
+                        </button>
+                      </div>
+                      <input
+                        type="text"
+                        value={copy.title}
+                        onChange={(e) =>
+                          updateSocialCopyLocally(platKey, { title: e.target.value })
+                        }
+                        className="w-full rounded-lg border border-white/10 bg-[#13182B] px-2.5 py-1.5 text-xs font-medium text-white"
+                      />
+                      <textarea
+                        rows={3}
+                        value={copy.caption}
+                        onChange={(e) =>
+                          updateSocialCopyLocally(platKey, { caption: e.target.value })
+                        }
+                        className="w-full rounded-lg border border-white/10 bg-[#13182B] px-2.5 py-1.5 text-[11px] text-slate-200"
+                      />
+                      <p className="text-[11px] text-cyan-300/90">{copy.hashtags.join(" ")}</p>
+                      <div className="flex items-center justify-between gap-2 rounded-lg border border-violet-400/20 bg-violet-500/[0.06] px-2.5 py-1.5 text-[10px] text-violet-200">
+                        <span className="truncate">
+                          <strong>Pin Komentar:</strong> {copy.pinnedComment}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void handleCopyText(`pack_pin_${platKey}`, copy.pinnedComment)
+                          }
+                          className="shrink-0 text-cyan-300 hover:text-cyan-200"
+                        >
+                          {copiedKey === `pack_pin_${platKey}` ? "Tersalin" : "Salin"}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
             ) : (
               <p className="rounded-xl border border-white/[0.06] bg-[#0B0E1A] p-4 text-xs text-slate-400">
-                Mulai proyek di panel kiri terlebih dahulu untuk mengaktifkan editor judul, caption, dan jadwal tayang WIB.
+                Klik <strong>Generate Caption &amp; Hashtag AI</strong> di atas (atau mulai proyek di panel kiri) agar Social Publisher langsung mengisi judul, caption &amp; hashtag untuk YouTube, TikTok, dan Reels.
               </p>
             )}
 

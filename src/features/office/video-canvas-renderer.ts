@@ -66,6 +66,10 @@ import {
   type LipSyncEnvelope,
 } from "./puppet-engine.ts";
 import {
+  drawPaperCutoutScene,
+  drawStickmanLowPoly3DScene,
+} from "./procedural-explainer-renderer.ts";
+import {
   detectSceneIllustrationTheme,
   drawContextualSceneIllustration,
 } from "./scene-illustrations.ts";
@@ -539,7 +543,9 @@ function loadImageWithCors(url: string): Promise<HTMLImageElement | null> {
 function loadVideoWithCors(url: string): Promise<HTMLVideoElement | null> {
   return new Promise((resolve) => {
     const video = document.createElement("video");
-    video.crossOrigin = "anonymous";
+    if (!url.startsWith("blob:") && !url.startsWith("data:")) {
+      video.crossOrigin = "anonymous";
+    }
     video.muted = true;
     video.loop = true;
     video.playsInline = true;
@@ -1175,8 +1181,45 @@ function drawSceneFrame(
     drawChromaticImpactFlash(ctx, width, height, sceneElapsedSec);
   }
 
-  // 2d. Ilustrasi Vektor Editorial Kontekstual (hanya pada latar gradien & bukan mode minimal_kinetic)
-  if (
+  const isPaperCutoutMode = cinematic.visualStyle === "paper_cutout";
+  const isStickmanLowPolyMode = cinematic.visualStyle === "stickman_3d_lowpoly";
+
+  // 2d. Mode Visual Khusus (Paper-Cutout Gaya Gegara / Stickman 2D + 3D Low-Poly / Ilustrasi Vektor Editorial)
+  if (isPaperCutoutMode) {
+    const emotion = resolveSceneVoiceEmotion(scene, tone);
+    drawPaperCutoutScene(ctx, {
+      width,
+      height,
+      isPortrait,
+      scene,
+      sceneIndex,
+      totalScenes,
+      sceneProgress: syncedSpeechProgress,
+      sceneElapsedSec,
+      totalElapsedSec,
+      mouthLevel,
+      emotion,
+      accentColor: preset.accent,
+      hasCustomMedia: media.kind !== "gradient",
+    });
+  } else if (isStickmanLowPolyMode) {
+    const emotion = resolveSceneVoiceEmotion(scene, tone);
+    drawStickmanLowPoly3DScene(ctx, {
+      width,
+      height,
+      isPortrait,
+      scene,
+      sceneIndex,
+      totalScenes,
+      sceneProgress: syncedSpeechProgress,
+      sceneElapsedSec,
+      totalElapsedSec,
+      mouthLevel,
+      emotion,
+      accentColor: preset.accent,
+      hasCustomMedia: media.kind !== "gradient",
+    });
+  } else if (
     cinematic.illustrationsEnabled &&
     media.kind === "gradient" &&
     cinematic.visualStyle !== "minimal_kinetic"
@@ -1220,9 +1263,11 @@ function drawSceneFrame(
   );
   const isMiddleScene = sceneIndex > 0 && sceneIndex < totalScenes - 1;
   const shouldSkipHeadline =
-    editBehavior.hideMiddleSceneHeadline &&
-    isMiddleScene &&
-    layoutType === "fullscreen";
+    isPaperCutoutMode ||
+    isStickmanLowPolyMode ||
+    (editBehavior.hideMiddleSceneHeadline &&
+      isMiddleScene &&
+      layoutType === "fullscreen");
 
   if (layoutType === "infographic_slide") {
     drawInfographicSlideLayer(ctx, {
@@ -1440,11 +1485,13 @@ function drawSceneFrame(
     }
   }
 
-  // 5b. Karakter Kartun 2D Lip-Sync (hindari menumpuk Stickman 2D di atas aset AI / Google Flow)
+  // 5b. Karakter Kartun 2D Lip-Sync (hindari menumpuk puppet saat mode Paper-Cutout / Stickman 3D / aset AI aktif)
   const skipRedundantStickmanPuppet =
-    (scene.media?.source === "google_flow" ||
+    isPaperCutoutMode ||
+    isStickmanLowPolyMode ||
+    ((scene.media?.source === "google_flow" ||
       scene.media?.source === "ai_generated") &&
-    cinematic.puppetPreset === "stickman_sketch";
+      cinematic.puppetPreset === "stickman_sketch");
   if (cinematic.puppetPreset !== "none" && !skipRedundantStickmanPuppet) {
     const emotion = resolveSceneVoiceEmotion(scene, tone);
     drawProceduralPuppet(ctx, {

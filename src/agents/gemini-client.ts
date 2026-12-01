@@ -9,6 +9,7 @@ import {
   isValidSceneLayoutType,
 } from "./cinematic-types.ts";
 import { getContentPresetById } from "./content-presets.ts";
+import { getVideoStyleCategoryById } from "./reference-style-dna.ts";
 import { resolveSafeFetch } from "./safe-fetch.ts";
 import {
   isValidVoiceEmotion,
@@ -273,11 +274,15 @@ function formatPromptDuration(durationSeconds: WorkerBriefDuration): string {
   return `tepat ${durationSeconds} detik`;
 }
 
-function buildScriptPrompt(brief: WorkerBriefInput): string {
+export function buildScriptPrompt(brief: WorkerBriefInput): string {
   const expectedScenes = EXPECTED_SCENES_BY_DURATION[brief.durationSeconds];
   const isLongForm = brief.durationSeconds >= 180;
   const durationLabel = formatPromptDuration(brief.durationSeconds);
   const preset = getContentPresetById(brief.contentPresetId);
+  const styleCategory = brief.videoStyleCategory
+    ? getVideoStyleCategoryById(brief.videoStyleCategory)
+    : null;
+  const refDna = brief.referenceStyleDna;
 
   const lines = [
     "Anda adalah Scriptwriter profesional di Albet AI Studio.",
@@ -288,16 +293,51 @@ function buildScriptPrompt(brief: WorkerBriefInput): string {
     `- Target Durasi Total: ${durationLabel}`,
     `- Gaya Bahasa (Tone): ${TONE_INSTRUCTIONS[brief.tone]}`,
     `- Format Produksi: ${FORMAT_INSTRUCTIONS[brief.format]}`,
+    ...(brief.aspectRatio ? [`- Rasio Layar Target: ${brief.aspectRatio}`] : []),
+    ...(brief.productionMode
+      ? [
+          `- Mode Produksi: ${
+            brief.productionMode === "hybrid"
+              ? "Hybrid Talking-Head (video pribadi + overlay grafik/motion AI)"
+              : "Full AI Motion & Visual"
+          }`,
+        ]
+      : []),
     `- Jumlah Scene Disarankan: ${expectedScenes} scene`,
+    ...(styleCategory
+      ? [
+          `- Kategori Style Video Pilihan CEO: ${styleCategory.label} (Engine: ${styleCategory.engine})`,
+          `- Arahan Style Video Wajib: ${styleCategory.promptStyleDirective}`,
+        ]
+      : []),
+    ...(refDna
+      ? [
+          `- Video Referensi (Style DNA): ${refDna.fileName} (${refDna.label})`,
+          `- Ritme & Pacing Referensi: ${refDna.pacingLabel} (~${refDna.avgCutDurationSec}d/cut, maks ${refDna.captionMaxWords} kata teks layar, mood ${refDna.dominantMood})`,
+          `- Arahan Sinkronisasi Referensi Wajib: ${refDna.promptDirective}`,
+        ]
+      : []),
     ...(preset
       ? [
           `- Kategori Preset Konten: ${preset.label} (${preset.categoryLabel})`,
           `- Struktur Alur Wajib: ${preset.storyStructure.join(" -> ")}`,
           `- Arahan Gaya Bahasa Genre: ${preset.languageStyle}`,
           `- Ciri Visual & B-Roll: ${preset.visualSignature}`,
-          ...(preset.id === "stickman_ai"
+          ...(preset.id === "stickman_ai" || brief.videoStyleCategory === "whiteboard_doodle"
             ? [
                 "- ATURAN KHUSUS VISUAL STICKMAN AI: Setiap `visualCue` WAJIB berupa 3 kata benda/aksi visual konkret dalam Bahasa Inggris yang dimulai dengan `stickman` sesuai isi narasi (contoh: `stickman scrolling phone`, `stickman writing whiteboard`, `stickman holding lightbulb`).",
+              ]
+            : []),
+          ...(preset.id === "paper_cutout_explainer" ||
+          refDna?.id === "paper_cutout_gegara"
+            ? [
+                "- GAYA BAHASA & INTONASI WAJIB (PAPER-CUTOUT EXPLAINER ALA GEGARA): Tulis seakrab mungkin seperti obrolan tenang penuh rasa ingin tahu! Scene 1 buka dengan pertanyaan keseharian ('Kenapa begitu ..., kita langsung ...?'), Scene 2 ungkap 'Ternyata, salah satu biang keroknya...' dengan jeda sebelum kata kunci, Scene 3 beri analogi sederhana ('Buat otak, itu kayak ganti bab...'), Scene 4 sajikan bukti/eksperimen perbandingan nyata, Scene 5 tunjukkan syarat pemicu ('Tapi itu doang nggak cukup, efeknya paling kerasa pas...'), Scene 6 kasih 1 solusi praktis harian, dan Scene terakhir WAJIB tutup dengan CTA POLING 2 KUBU ('Kamu lebih sering yang mana? Tim [A] atau Tim [B]? Tulis di komentar.'). Atur `voiceDirection` tiap scene bernada santai, hangat, tenang dengan jeda halus sebelum punchline, dan gunakan `sfxTrigger: \"paper_tear\"` pada transisi babak.",
+              ]
+            : []),
+          ...(preset.id === "stickman_lowpoly_story" ||
+          refDna?.id === "stickman_lowpoly_sejarah"
+            ? [
+                "- GAYA BAHASA & INTONASI WAJIB (STICKMAN 2D + 3D LOW-POLY SEJARAH/FAKTA): Tulis dengan gaya storytelling lisan Indonesia yang renyah, ringan, dan penuh plot twist! Scene 1 mulai dari kebiasaan akrab sehari-hari lalu balikkan faktanya ('Tapi ratusan tahun lalu, ternyata nggak ada satupun...'), gunakan bahasa lisan natural ('Serius', 'nemu', 'makanya sampai sekarang', 'terus sebelum itu gimana?'), jelaskan perjalanan/asal-usulnya secara visual, dan akhiri dengan kalimat pemungkas ikonik ('Jadi yang asli itu bukan X-nya, tapi Y-nya. Dan itu, bukan cerita biasa.'). Atur `voiceDirection` bernada ekspresif, hangat, ramah, dengan penekanan antusias di kata twist dan jeda dramatis di kalimat terakhir.",
               ]
             : []),
           `- Emosi Suara Dominan: ${preset.voiceEmotions.join(", ")} (hindari klise AI kaku seperti 'di era digital saat ini')`,
@@ -311,7 +351,7 @@ function buildScriptPrompt(brief: WorkerBriefInput): string {
       ? "3. STRUKTUR YOUTUBE BERDURASI PANJANG (16:9): Scene 1 = Hook Pembuka + Open Loop, Scene 2 = Intro & Peta Pembahasan, scene tengah dibagi menjadi bab bernomor terstruktur (misal `Bab 1: ...`, `Bab 2: ...`, termasuk contoh/studi kasus), dan scene terakhir = Ringkasan, Payoff jelas & CTA diskusi alami (DILARANG 'jangan lupa like dan subscribe')."
       : "3. OPEN LOOP, PAYOFF & SEAMLESS LOOP (9:16): Tanam ketegangan/pertanyaan di Scene 1 (Open Loop) yang dijawab tuntas (Payoff) di scene akhir, lalu tutup dengan CTA pertanyaan diskusi alami atau kalimat yang menyambung mulus ke Scene 1 (Seamless Loop). DILARANG CTA generik 'jangan lupa like dan subscribe'.",
     "4. SAFE ZONE TEXT HOOK, VARIASI LAYOUT & VISUAL CUE: `onScreenText` WAJIB singkat, padat, & kontras maksimal **3-5 kata** (DILARANG awalan `HOOK:`, `TOP POIN:`, atau menyalin topik mentah dengan tanda kurung). Variasikan `layoutType` antar scene (pilih dari `fullscreen`, `infographic_slide`, `chapter_bumper`, `notes_callout` — isi `slidePoints` 2-4 poin singkat bila memakai `infographic_slide`). `visualCue` WAJIB berupa **2-3 kata benda/aksi visual konkret dalam Bahasa Inggris** yang benar-benar cocok dengan isi `narration` scene tersebut (contoh: `person counting coins`, `dark hallway door`, `pouring coffee cup`, `student reading book`). DILARANG memakai kata abstrak seperti `foundation`, `success`, `strategy`, `concept`, `system`, atau `workflow`.",
-    "5. ARAHAN VOICE OVER & SFX PER SCENE: `narration` WAJIB berupa kalimat lisan murni yang langsung diucapkan (DILARANG diawali label struktur seperti `Hook Pembuka:`, `Empati & Refleksi Diri:`, `Pergeseran Sudut Pandang:`, atau instruksi panggung dalam kurung). Sertakan `voiceEmotion` (`curious` | `enthusiastic` | `empathetic` | `conversational` | `authoritative`), `voiceDirection` singkat 4-10 kata (misal 'Pelan penuh jeda dramatis, naik di pertanyaan'), dan `sfxTrigger` (`sub_drop` | `whoosh` | `soft_pop` | `marker_scribble` | `camera_shutter` | `tape_stop` | `sparkle_chime` | `heartbeat_thud` | `news_sting`) yang cocok dengan mood tiap scene.",
+    "5. ARAHAN VOICE OVER & SFX PER SCENE: `narration` WAJIB berupa kalimat lisan murni yang langsung diucapkan (DILARANG diawali label struktur seperti `Hook Pembuka:`, `Empati & Refleksi Diri:`, `Pergeseran Sudut Pandang:`, atau instruksi panggung dalam kurung). Sertakan `voiceEmotion` (`curious` | `enthusiastic` | `empathetic` | `conversational` | `authoritative`), `voiceDirection` singkat 4-10 kata (misal 'Pelan penuh jeda dramatis, naik di pertanyaan'), dan `sfxTrigger` (`sub_drop` | `whoosh` | `soft_pop` | `marker_scribble` | `camera_shutter` | `tape_stop` | `sparkle_chime` | `heartbeat_thud` | `news_sting` | `paper_tear`) yang cocok dengan mood tiap scene.",
     "6. Semua kolom inti (`id`, `angle`, `text`, `label`, `narration`, `onScreenText`, `visualCue`) wajib terisi Bahasa Indonesia yang jelas dan tidak kosong.",
     "7. Kembalikan HANYA satu objek JSON valid tanpa markdown fence atau penjelasan tambahan, mengikuti format persis ini:",
     "{",
@@ -656,7 +696,7 @@ function normalizeSceneDurations(
   return normalized;
 }
 
-function parseStructuredScriptJson(
+export function parseStructuredScriptJson(
   rawText: string,
   brief: WorkerBriefInput,
 ): { hooks: ScriptHookOption[]; scenes: ScriptScene[]; totalDurationSeconds: number } {

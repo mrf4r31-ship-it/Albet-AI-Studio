@@ -468,6 +468,39 @@ export function scheduleFoleySfx(
     return;
   }
 
+  if (type === "paper_tear") {
+    // Suara sobekan kertas organik (dual bandpass noise rip khas gaya Paper-Cutout Gegara!)
+    const noise = audioCtx.createBufferSource();
+    noise.buffer = createNoiseBuffer(audioCtx, 0.42, false);
+
+    const bp = audioCtx.createBiquadFilter();
+    bp.type = "bandpass";
+    bp.Q.value = 1.6;
+    bp.frequency.setValueAtTime(1600, start);
+    bp.frequency.exponentialRampToValueAtTime(3400, start + 0.14);
+    bp.frequency.exponentialRampToValueAtTime(1250, start + 0.34);
+
+    const hp = audioCtx.createBiquadFilter();
+    hp.type = "highpass";
+    hp.frequency.value = 550;
+
+    const gain = audioCtx.createGain();
+    gain.gain.setValueAtTime(0.001, start);
+    gain.gain.linearRampToValueAtTime(0.32 * vol, start + 0.035);
+    gain.gain.linearRampToValueAtTime(0.18 * vol, start + 0.12);
+    gain.gain.linearRampToValueAtTime(0.28 * vol, start + 0.2);
+    gain.gain.exponentialRampToValueAtTime(0.001, start + 0.38);
+
+    noise.connect(bp);
+    bp.connect(hp);
+    hp.connect(gain);
+    gain.connect(destination);
+    noise.start(start);
+    noise.stop(start + 0.4);
+    registry?.push(noise);
+    return;
+  }
+
   if (type === "soft_pop") {
     // Layer 1: Tactile pitch-bent bubble pop lembut untuk kemunculan onScreenText & kata kunci
     const osc = audioCtx.createOscillator();

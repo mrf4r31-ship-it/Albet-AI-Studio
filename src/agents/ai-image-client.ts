@@ -5,7 +5,10 @@ import {
   getGeminiApiKey,
   type GeminiStorageLike,
 } from "./gemini-client.ts";
-import { DEFAULT_GEMINI_IMAGE_MODEL } from "./gemini-image-client.ts";
+import {
+  DEFAULT_GEMINI_IMAGE_MODEL,
+  PREFERRED_GEMINI_IMAGE_MODELS,
+} from "./gemini-image-client.ts";
 import { resolveSafeFetch } from "./safe-fetch.ts";
 import type {
   SceneVisualMedia,
@@ -91,6 +94,7 @@ export function getAiImageStylePreset(
 
 export function resolveDefaultAiImageStyleForPreset(
   presetId?: ContentPresetId,
+  topic?: string,
 ): AiImageStyleId {
   switch (presetId) {
     case "stickman_ai":
@@ -111,8 +115,22 @@ export function resolveDefaultAiImageStyleForPreset(
     case "berita_tech":
     case "review_komparasi":
       return "editorial_kurzgesagt";
-    default:
+    default: {
+      const lower = (topic ?? "").toLowerCase();
+      if (/(kartun|cartoon|komik|dongeng|animasi\s+2d|animasi\s+kartun)/i.test(lower)) {
+        return "cartoon_2d";
+      }
+      if (/(stickman|stikmen|whiteboard|sketsa|doodle)/i.test(lower)) {
+        return "stickman";
+      }
+      if (/(sinematik|cinematic|horor|misteri|sejarah|film|realistis)/i.test(lower)) {
+        return "cinematic";
+      }
+      if (/(infografis|kurzgesagt|coding|koding|program|teknologi|sains|tutorial|edukasi|belajar)/i.test(lower)) {
+        return "editorial_kurzgesagt";
+      }
       return DEFAULT_AI_IMAGE_STYLE;
+    }
   }
 }
 
@@ -273,7 +291,7 @@ export function toAiImageTaskError(error: unknown, apiKey?: string): TaskError {
   };
 }
 
-export type AiImageProviderUsed = "pollinations" | "gemini";
+export type AiImageProviderUsed = "pollinations" | "gemini" | "local_studio";
 
 export interface GeneratedSceneAiImageAsset {
   cacheKey: string;
@@ -396,7 +414,11 @@ export function aiImageAssetToSceneVisual(
 ): SceneVisualMedia {
   const stylePreset = getAiImageStylePreset(asset.styleId);
   const providerLabel =
-    asset.provider === "gemini" ? "Gemini AI" : "Pollinations AI";
+    asset.provider === "gemini"
+      ? "Gemini AI"
+      : asset.provider === "local_studio"
+        ? "Studio Lokal"
+        : "Pollinations AI";
   return {
     kind: "image",
     source: "ai_generated",
@@ -559,21 +581,179 @@ function decodeBase64ToBytes(base64: string): Uint8Array {
   });
 }
 
-async function fetchGeminiFallbackImage(input: {
+function extractGeminiImageErrorDetail(bodyText: string): {
+  status?: string;
+  message?: string;
+  retryDelayMs?: number;
+} {
+  try {
+    const parsed: unknown = JSON.parse(bodyText);
+    if (isPlainRecord(parsed) && isPlainRecord(parsed.error)) {
+      const status =
+        typeof parsed.error.status === "string"
+          ? parsed.error.status.trim()
+          : undefined;
+      const message =
+        typeof parsed.error.message === "string"
+          ? parsed.error.message.trim()
+          : undefined;
+      let retryDelayMs: number | undefined;
+      if (Array.isArray(parsed.error.details)) {
+        for (const item of parsed.error.details) {
+          if (isPlainRecord(item) && typeof item.retryDelay === "string") {
+            const match = item.retryDelay.match(/([\d.]+)\s*s/i);
+            if (match) {
+              const sec = Number.parseFloat(match[1]);
+              if (Number.isFinite(sec) && sec > 0) {
+                retryDelayMs = Math.round(sec * 1000);
+              }
+            }
+          }
+        }
+      }
+      return { status, message, retryDelayMs };
+    }
+  } catch {
+    // Abaikan jika body bukan JSON valid.
+  }
+  return {};
+}
+
+export function isGeminiQuotaExhaustedError(error: unknown): boolean {
+  if (error instanceof AiImageClientError) {
+    return error.taskError.code === "GEMINI_IMAGE_QUOTA_EXCEEDED";
+  }
+  return false;
+}
+
+export function parseGeminiImageHttpError(
+  httpStatus: number,
+  bodyText: string,
+  apiKey: string,
+  model: string,
+): {
+  error: AiImageClientError;
+  isQuotaExhausted: boolean;
+  retryDelayMs?: number;
+} {
+  const detail = extractGeminiImageErrorDetail(bodyText);
+  const combined = `${detail.status ?? ""} ${detail.message ?? ""} ${bodyText}`;
+  const looksLikeInvalidKey =
+    /API_KEY_INVALID|API key not valid|invalid api key|PERMISSION_DENIED|UNAUTHENTICATED/i.test(
+      combined,
+    );
+  const looksLikeHardQuota =
+    httpStatus === 429 &&
+    (/exceeded your current quota|check your plan and billing|billing details|limit:\s*0|quota.*exhausted/i.test(
+      combined,
+    ) ||
+      (detail.status === "RESOURCE_EXHAUSTED" &&
+        detail.retryDelayMs === undefined));
+
+  const cleanDetailSource = detail.message
+    ? detail.message.split(/\.\s+For more information/i)[0].trim()
+    : bodyText.trim().startsWith("{")
+      ? ""
+      : bodyText.trim();
+  const safeDetail = sanitizeErrorText(cleanDetailSource, apiKey)
+    .replace(/\s+/g, " ")
+    .slice(0, 160);
+  const suffix = safeDetail ? ` (${safeDetail})` : "";
+
+  if (
+    httpStatus === 401 ||
+    httpStatus === 403 ||
+    (httpStatus === 400 && looksLikeInvalidKey)
+  ) {
+    return {
+      isQuotaExhausted: false,
+      error: new AiImageClientError({
+        code: "GEMINI_IMAGE_INVALID_API_KEY",
+        message: `Gemini API Key tidak valid atau belum memiliki izin gambar${suffix}. Periksa key di Pengaturan.`,
+        retryable: false,
+      }),
+    };
+  }
+
+  if (looksLikeHardQuota) {
+    return {
+      isQuotaExhausted: true,
+      retryDelayMs: detail.retryDelayMs,
+      error: new AiImageClientError({
+        code: "GEMINI_IMAGE_QUOTA_EXCEEDED",
+        message: `Kuota Gemini Image (${model}) habis (HTTP 429). Cek paket/billing Google AI Studio atau gunakan Ilustrasi Studio Lokal gratis.`,
+        retryable: false,
+      }),
+    };
+  }
+
+  if (httpStatus === 429) {
+    return {
+      isQuotaExhausted: false,
+      retryDelayMs: detail.retryDelayMs,
+      error: new AiImageClientError({
+        code: "GEMINI_IMAGE_RATE_LIMIT",
+        message: `Batas permintaan Gemini Image (${model}) sementara tercapai (HTTP 429)${suffix}. Coba lagi beberapa saat lagi.`,
+        retryable: true,
+      }),
+    };
+  }
+
+  if (httpStatus === 404) {
+    return {
+      isQuotaExhausted: false,
+      error: new AiImageClientError({
+        code: "GEMINI_IMAGE_MODEL_NOT_FOUND",
+        message: `Model gambar Gemini (${model}) tidak tersedia pada akun ini (HTTP 404).`,
+        retryable: true,
+      }),
+    };
+  }
+
+  if (httpStatus === 408 || httpStatus >= 500) {
+    return {
+      isQuotaExhausted: false,
+      error: new AiImageClientError({
+        code: "GEMINI_IMAGE_SERVER_ERROR",
+        message: `Layanan Gemini Image (${model}) sedang sibuk (HTTP ${httpStatus}).`,
+        retryable: true,
+      }),
+    };
+  }
+
+  return {
+    isQuotaExhausted: false,
+    error: new AiImageClientError({
+      code: "GEMINI_IMAGE_HTTP_ERROR",
+      message: `Gemini Image gagal (HTTP ${httpStatus})${suffix}.`,
+      retryable: httpStatus >= 500,
+    }),
+  };
+}
+
+async function fetchGeminiImageSingleModel(input: {
   prompt: string;
   aspectRatio: VideoAspectRatio;
   apiKey: string;
-  model?: string;
+  model: string;
   fetchImpl: typeof fetch;
   timeoutMs: number;
   signal?: AbortSignal;
 }): Promise<{ blob: Blob; mimeType: string; modelUsed: string }> {
-  const model = input.model?.trim() || DEFAULT_GEMINI_IMAGE_MODEL;
-  const endpoint = `${GEMINI_API_BASE_URL}/${encodeURIComponent(model)}:generateContent`;
+  const endpoint = `${GEMINI_API_BASE_URL}/${encodeURIComponent(input.model)}:generateContent`;
   const { controller, cleanup } = createTimedAbortController(
     input.timeoutMs,
     input.signal,
   );
+  const isLegacyExpModel = input.model.includes("2.0-flash-exp");
+  const generationConfig: Record<string, unknown> = isLegacyExpModel
+    ? { responseModalities: ["TEXT", "IMAGE"] }
+    : {
+        responseModalities: ["IMAGE"],
+        imageConfig: {
+          aspectRatio: input.aspectRatio,
+        },
+      };
 
   try {
     const response = await input.fetchImpl(endpoint, {
@@ -584,29 +764,20 @@ async function fetchGeminiFallbackImage(input: {
       },
       body: JSON.stringify({
         contents: [{ parts: [{ text: input.prompt }] }],
-        generationConfig: {
-          responseModalities: ["IMAGE"],
-          imageConfig: {
-            aspectRatio: input.aspectRatio,
-          },
-        },
+        generationConfig,
       }),
       signal: controller.signal,
     });
 
     if (!response.ok) {
       const errBody = await response.text().catch(() => "");
-      throw new AiImageClientError({
-        code:
-          response.status === 401 || response.status === 403
-            ? "GEMINI_IMAGE_INVALID_API_KEY"
-            : "GEMINI_IMAGE_HTTP_ERROR",
-        message: sanitizeErrorText(
-          `Gemini Image fallback gagal (HTTP ${response.status})${errBody ? `: ${errBody.slice(0, 140)}` : ""}.`,
-          input.apiKey,
-        ),
-        retryable: response.status >= 500 || response.status === 429,
-      });
+      const parsed = parseGeminiImageHttpError(
+        response.status,
+        errBody,
+        input.apiKey,
+        input.model,
+      );
+      throw parsed.error;
     }
 
     const payload: unknown = await response.json().catch(() => null);
@@ -655,7 +826,7 @@ async function fetchGeminiFallbackImage(input: {
           return {
             blob: new Blob([copy.buffer], { type: mimeType }),
             mimeType,
-            modelUsed: model,
+            modelUsed: input.model,
           };
         }
       }
@@ -676,6 +847,474 @@ async function fetchGeminiFallbackImage(input: {
   }
 }
 
+async function fetchGeminiFallbackImage(input: {
+  prompt: string;
+  aspectRatio: VideoAspectRatio;
+  apiKey: string;
+  model?: string;
+  fetchImpl: typeof fetch;
+  timeoutMs: number;
+  signal?: AbortSignal;
+}): Promise<{ blob: Blob; mimeType: string; modelUsed: string }> {
+  const explicitModel = input.model?.trim();
+  const candidates = explicitModel
+    ? [explicitModel]
+    : [
+        DEFAULT_GEMINI_IMAGE_MODEL,
+        ...PREFERRED_GEMINI_IMAGE_MODELS.filter(
+          (item) => item !== DEFAULT_GEMINI_IMAGE_MODEL,
+        ),
+      ];
+
+  let lastError: AiImageClientError | null = null;
+  for (const model of candidates) {
+    try {
+      return await fetchGeminiImageSingleModel({
+        prompt: input.prompt,
+        aspectRatio: input.aspectRatio,
+        apiKey: input.apiKey,
+        model,
+        fetchImpl: input.fetchImpl,
+        timeoutMs: input.timeoutMs,
+        signal: input.signal,
+      });
+    } catch (error) {
+      const clientError =
+        error instanceof AiImageClientError
+          ? error
+          : new AiImageClientError(toAiImageTaskError(error, input.apiKey));
+      lastError = clientError;
+      if (
+        input.signal?.aborted ||
+        clientError.taskError.code === "GEMINI_IMAGE_INVALID_API_KEY" ||
+        clientError.taskError.code === "GEMINI_IMAGE_QUOTA_EXCEEDED"
+      ) {
+        throw clientError;
+      }
+    }
+  }
+
+  throw (
+    lastError ??
+    new AiImageClientError({
+      code: "GEMINI_IMAGE_HTTP_ERROR",
+      message: "Seluruh model kandidat Gemini Image tidak merespons.",
+      retryable: true,
+    })
+  );
+}
+
+type LocalIllustrationMotif =
+  | "coding_bug"
+  | "warning_alert"
+  | "lightbulb_focus"
+  | "growth_chart"
+  | "workflow_steps"
+  | "rocket_cta";
+
+function detectLocalIllustrationMotif(
+  scene: Pick<ScriptScene, "label" | "narration" | "visualCue">,
+  topic?: string,
+): LocalIllustrationMotif {
+  const combined =
+    `${topic ?? ""} ${scene.label} ${scene.visualCue} ${scene.narration}`.toLowerCase();
+  if (
+    /(coding|koding|code|kode|laptop|komputer|error|bug|syntax|program|developer|script|vscode|terminal)/i.test(
+      combined,
+    )
+  ) {
+    return "coding_bug";
+  }
+  if (
+    /(salah|kesalahan|jangan|bahaya|stop|gagal|jebakan|masalah|risiko|hindari)/i.test(
+      combined,
+    )
+  ) {
+    return "warning_alert";
+  }
+  if (
+    /(cta|mulai|subscribe|simpan|bagikan|komentar|terapkan|sekarang|aksi|penutup)/i.test(
+      combined,
+    )
+  ) {
+    return "rocket_cta";
+  }
+  if (/(grafik|naik|profit|uang|bisnis|viral|views|hasil|sukses|tumbuh)/i.test(combined)) {
+    return "growth_chart";
+  }
+  if (/(langkah|tahap|alur|proses|sistem|tips|cara|checklist|pilar)/i.test(combined)) {
+    return "workflow_steps";
+  }
+  return "lightbulb_focus";
+}
+
+function renderLocalPropSvg(
+  motif: LocalIllustrationMotif,
+  cx: number,
+  cy: number,
+  scale: number,
+  palette: { primary: string; secondary: string; accent: string; stroke: string; surface: string },
+): string {
+  const s = scale;
+  switch (motif) {
+    case "coding_bug":
+      return `
+        <g transform="translate(${cx}, ${cy}) scale(${s})">
+          <rect x="-120" y="-76" width="240" height="148" rx="18" fill="${palette.surface}" stroke="${palette.stroke}" stroke-width="6"/>
+          <rect x="-104" y="-58" width="208" height="112" rx="10" fill="#0f172a"/>
+          <circle cx="-86" cy="-42" r="5" fill="#fb7185"/>
+          <circle cx="-68" cy="-42" r="5" fill="#fbbf24"/>
+          <circle cx="-50" cy="-42" r="5" fill="#34d399"/>
+          <rect x="-86" y="-20" width="94" height="10" rx="5" fill="${palette.primary}"/>
+          <rect x="-86" y="-2" width="136" height="10" rx="5" fill="${palette.secondary}" opacity="0.85"/>
+          <rect x="-66" y="16" width="88" height="10" rx="5" fill="${palette.accent}"/>
+          <rect x="-86" y="34" width="112" height="10" rx="5" fill="#94a3b8" opacity="0.7"/>
+          <path d="M-150 74 L150 74 L132 94 L-132 94 Z" fill="${palette.surface}" stroke="${palette.stroke}" stroke-width="5" stroke-linejoin="round"/>
+          <circle cx="88" cy="-64" r="28" fill="#fb7185" stroke="${palette.stroke}" stroke-width="5"/>
+          <path d="M88 -77 L88 -59 M88 -50 L88 -48" stroke="#ffffff" stroke-width="6" stroke-linecap="round"/>
+        </g>`;
+    case "warning_alert":
+      return `
+        <g transform="translate(${cx}, ${cy}) scale(${s})">
+          <path d="M0 -106 L112 88 L-112 88 Z" fill="${palette.accent}" stroke="${palette.stroke}" stroke-width="7" stroke-linejoin="round"/>
+          <path d="M0 -42 L0 26" stroke="${palette.stroke}" stroke-width="14" stroke-linecap="round"/>
+          <circle cx="0" cy="56" r="9" fill="${palette.stroke}"/>
+          <circle cx="-96" cy="-54" r="14" fill="${palette.primary}" opacity="0.8"/>
+          <circle cx="98" cy="-34" r="18" fill="${palette.secondary}" opacity="0.75"/>
+        </g>`;
+    case "growth_chart":
+      return `
+        <g transform="translate(${cx}, ${cy}) scale(${s})">
+          <rect x="-126" y="-86" width="252" height="172" rx="20" fill="${palette.surface}" stroke="${palette.stroke}" stroke-width="6"/>
+          <rect x="-88" y="18" width="34" height="44" rx="6" fill="${palette.secondary}"/>
+          <rect x="-38" y="-12" width="34" height="74" rx="6" fill="${palette.primary}"/>
+          <rect x="12" y="-36" width="34" height="98" rx="6" fill="${palette.accent}"/>
+          <rect x="62" y="-62" width="34" height="124" rx="6" fill="#34d399"/>
+          <path d="M-82 6 L-22 -24 L30 -44 L86 -72" fill="none" stroke="${palette.stroke}" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+          <polygon points="94,-78 72,-78 86,-56" fill="${palette.stroke}"/>
+        </g>`;
+    case "workflow_steps":
+      return `
+        <g transform="translate(${cx}, ${cy}) scale(${s})">
+          <rect x="-124" y="-76" width="84" height="62" rx="14" fill="${palette.primary}" stroke="${palette.stroke}" stroke-width="5"/>
+          <rect x="-20" y="-18" width="84" height="62" rx="14" fill="${palette.secondary}" stroke="${palette.stroke}" stroke-width="5"/>
+          <rect x="44" y="-88" width="84" height="62" rx="14" fill="${palette.accent}" stroke="${palette.stroke}" stroke-width="5"/>
+          <path d="M-40 -45 C-8 -45, -28 12, -20 12" fill="none" stroke="${palette.stroke}" stroke-width="6" stroke-linecap="round"/>
+          <path d="M64 12 C96 12, 86 -26, 86 -26" fill="none" stroke="${palette.stroke}" stroke-width="6" stroke-linecap="round"/>
+          <circle cx="-82" cy="-45" r="11" fill="#ffffff"/>
+          <circle cx="22" cy="13" r="11" fill="#ffffff"/>
+          <circle cx="86" cy="-57" r="11" fill="#ffffff"/>
+        </g>`;
+    case "rocket_cta":
+      return `
+        <g transform="translate(${cx}, ${cy}) scale(${s})">
+          <path d="M0 -114 C44 -72, 52 -16, 42 44 L-42 44 C-52 -16, -44 -72, 0 -114 Z" fill="${palette.surface}" stroke="${palette.stroke}" stroke-width="6"/>
+          <path d="M-42 6 L-76 52 L-38 46 Z" fill="${palette.primary}" stroke="${palette.stroke}" stroke-width="5" stroke-linejoin="round"/>
+          <path d="M42 6 L76 52 L38 46 Z" fill="${palette.primary}" stroke="${palette.stroke}" stroke-width="5" stroke-linejoin="round"/>
+          <circle cx="0" cy="-34" r="22" fill="${palette.secondary}" stroke="${palette.stroke}" stroke-width="5"/>
+          <path d="M-20 46 Q0 104 20 46 Z" fill="${palette.accent}"/>
+          <circle cx="-88" cy="-70" r="9" fill="${palette.accent}"/>
+          <circle cx="92" cy="-56" r="12" fill="${palette.secondary}"/>
+        </g>`;
+    default:
+      return `
+        <g transform="translate(${cx}, ${cy}) scale(${s})">
+          <circle cx="0" cy="-26" r="64" fill="${palette.accent}" stroke="${palette.stroke}" stroke-width="6"/>
+          <path d="M-26 32 L26 32 L20 68 L-20 68 Z" fill="${palette.surface}" stroke="${palette.stroke}" stroke-width="5" stroke-linejoin="round"/>
+          <line x1="-18" y1="78" x2="18" y2="78" stroke="${palette.stroke}" stroke-width="6" stroke-linecap="round"/>
+          <path d="M-16 -24 Q0 -44 16 -24" fill="none" stroke="${palette.stroke}" stroke-width="5" stroke-linecap="round"/>
+          <line x1="0" y1="-112" x2="0" y2="-98" stroke="${palette.accent}" stroke-width="7" stroke-linecap="round"/>
+          <line x1="-88" y1="-64" x2="-74" y2="-56" stroke="${palette.primary}" stroke-width="7" stroke-linecap="round"/>
+          <line x1="88" y1="-64" x2="74" y2="-56" stroke="${palette.secondary}" stroke-width="7" stroke-linecap="round"/>
+        </g>`;
+  }
+}
+
+export function renderLocalStudioIllustrationSvg(input: {
+  scene: Pick<
+    ScriptScene,
+    "sceneNumber" | "label" | "narration" | "visualCue" | "voiceEmotion"
+  >;
+  topic?: string;
+  styleId: AiImageStyleId;
+  aspectRatio: VideoAspectRatio;
+  seed: number;
+}): string {
+  const { width, height } = resolveAiImageDimensions(input.aspectRatio);
+  const isLandscape = input.aspectRatio === "16:9";
+  const motif = detectLocalIllustrationMotif(input.scene, input.topic);
+  const variant = Math.abs(input.seed) % 4;
+  const emotion = input.scene.voiceEmotion ?? "conversational";
+  const mouthPath =
+    emotion === "enthusiastic"
+      ? "M-16 14 Q0 30 16 14"
+      : emotion === "empathetic"
+        ? "M-13 20 Q0 12 13 20"
+        : emotion === "curious"
+          ? "M-9 18 Q0 23 9 16"
+          : emotion === "authoritative"
+            ? "M-14 18 L14 18"
+            : "M-14 16 Q0 24 14 16";
+
+  const charX = isLandscape ? width * 0.3 : width * 0.34;
+  const charY = isLandscape ? height * 0.44 : height * 0.44;
+  const propX = isLandscape ? width * 0.67 : width * 0.66;
+  const propY = isLandscape ? height * 0.43 : height * 0.39;
+  const propScale = isLandscape ? 1.05 : 0.72;
+  const charScale = isLandscape ? 1.08 : 0.84;
+
+  if (input.styleId === "stickman") {
+    const accents = ["#facc15", "#22d3ee", "#f472b6", "#34d399"];
+    const accent = accents[variant];
+    const propSvg = renderLocalPropSvg(motif, propX, propY, propScale, {
+      primary: accent,
+      secondary: "#38bdf8",
+      accent: "#fde047",
+      stroke: "#111827",
+      surface: "#ffffff",
+    });
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">
+      <defs>
+        <pattern id="grid" width="36" height="36" patternUnits="userSpaceOnUse">
+          <circle cx="18" cy="18" r="1.4" fill="#cbd5e1"/>
+        </pattern>
+      </defs>
+      <rect width="${width}" height="${height}" fill="#faf8f2"/>
+      <rect width="${width}" height="${height}" fill="url(#grid)" opacity="0.65"/>
+      <ellipse cx="${charX}" cy="${charY + 135 * charScale}" rx="${92 * charScale}" ry="16" fill="#e2e8f0"/>
+      <ellipse cx="${propX}" cy="${propY + 120 * propScale}" rx="${110 * propScale}" ry="18" fill="#e2e8f0"/>
+      <rect x="${charX - 74}" y="${charY - 122}" width="148" height="26" rx="13" fill="${accent}" opacity="0.45"/>
+      ${propSvg}
+      <g transform="translate(${charX}, ${charY}) scale(${charScale})" stroke="#111827" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" fill="none">
+        <circle cx="0" cy="-68" r="42" fill="#ffffff"/>
+        <circle cx="-13" cy="-74" r="4" fill="#111827"/>
+        <circle cx="13" cy="-74" r="4" fill="#111827"/>
+        <path d="${mouthPath}" transform="translate(0, -68)" stroke-width="5"/>
+        <line x1="0" y1="-26" x2="0" y2="66"/>
+        <path d="M0 -8 L-54 24 M0 -8 L64 -26"/>
+        <path d="M0 66 L-40 132 M0 66 L42 132"/>
+      </g>
+      <rect x="0" y="${Math.round(height * 0.74)}" width="${width}" height="${Math.round(height * 0.26)}" fill="#faf8f2" opacity="0.82"/>
+    </svg>`;
+  }
+
+  if (input.styleId === "cartoon_2d") {
+    const skyPalettes = [
+      { top: "#38bdf8", mid: "#818cf8", floor: "#1e1b4b", shirt: "#f97316", primary: "#f59e0b", secondary: "#22d3ee", accent: "#fde047" },
+      { top: "#34d399", mid: "#3b82f6", floor: "#0f172a", shirt: "#ec4899", primary: "#fb7185", secondary: "#38bdf8", accent: "#facc15" },
+      { top: "#fb923c", mid: "#a855f7", floor: "#1e1b4b", shirt: "#06b6d4", primary: "#34d399", secondary: "#f472b6", accent: "#fde047" },
+      { top: "#60a5fa", mid: "#c084fc", floor: "#172554", shirt: "#10b981", primary: "#fbbf24", secondary: "#38bdf8", accent: "#fb7185" },
+    ];
+    const pal = skyPalettes[variant];
+    const propSvg = renderLocalPropSvg(motif, propX, propY, propScale, {
+      primary: pal.primary,
+      secondary: pal.secondary,
+      accent: pal.accent,
+      stroke: "#1e293b",
+      surface: "#fffbeb",
+    });
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">
+      <defs>
+        <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="${pal.top}"/>
+          <stop offset="68%" stop-color="${pal.mid}"/>
+          <stop offset="100%" stop-color="${pal.floor}"/>
+        </linearGradient>
+      </defs>
+      <rect width="${width}" height="${height}" fill="url(#bg)"/>
+      <circle cx="${Math.round(width * 0.16)}" cy="${Math.round(height * 0.14)}" r="74" fill="#ffffff" opacity="0.16"/>
+      <circle cx="${Math.round(width * 0.84)}" cy="${Math.round(height * 0.18)}" r="96" fill="#ffffff" opacity="0.12"/>
+      <ellipse cx="${width / 2}" cy="${Math.round(height * 0.68)}" rx="${Math.round(width * 0.56)}" ry="${Math.round(height * 0.14)}" fill="${pal.floor}" opacity="0.58"/>
+      ${propSvg}
+      <g transform="translate(${charX}, ${charY}) scale(${charScale})">
+        <ellipse cx="0" cy="132" rx="68" ry="15" fill="#0f172a" opacity="0.35"/>
+        <rect x="-46" y="-8" width="92" height="104" rx="34" fill="${pal.shirt}" stroke="#1e293b" stroke-width="6"/>
+        <path d="M-42 22 L-82 54" stroke="${pal.shirt}" stroke-width="22" stroke-linecap="round"/>
+        <path d="M42 18 L86 -14" stroke="${pal.shirt}" stroke-width="22" stroke-linecap="round"/>
+        <circle cx="-84" cy="56" r="14" fill="#fed7aa" stroke="#1e293b" stroke-width="5"/>
+        <circle cx="88" cy="-16" r="14" fill="#fed7aa" stroke="#1e293b" stroke-width="5"/>
+        <circle cx="0" cy="-64" r="52" fill="#fed7aa" stroke="#1e293b" stroke-width="6"/>
+        <path d="M-50 -74 C-44 -126, 46 -126, 52 -72 C34 -90, -24 -94, -50 -74 Z" fill="#1e293b"/>
+        <circle cx="-17" cy="-68" r="7" fill="#1e293b"/>
+        <circle cx="17" cy="-68" r="7" fill="#1e293b"/>
+        <circle cx="-15" cy="-70" r="2.4" fill="#ffffff"/>
+        <circle cx="19" cy="-70" r="2.4" fill="#ffffff"/>
+        <circle cx="-28" cy="-54" r="7" fill="#fb7185" opacity="0.45"/>
+        <circle cx="28" cy="-54" r="7" fill="#fb7185" opacity="0.45"/>
+        <path d="${mouthPath}" transform="translate(0, -64)" fill="none" stroke="#1e293b" stroke-width="5" stroke-linecap="round"/>
+        <rect x="-32" y="90" width="24" height="40" rx="10" fill="#1e293b"/>
+        <rect x="8" y="90" width="24" height="40" rx="10" fill="#1e293b"/>
+      </g>
+      <rect x="0" y="${Math.round(height * 0.74)}" width="${width}" height="${Math.round(height * 0.26)}" fill="${pal.floor}" opacity="0.72"/>
+    </svg>`;
+  }
+
+  if (input.styleId === "cinematic") {
+    const tones = [
+      { bg1: "#090d1a", bg2: "#1e1b4b", beam: "#38bdf8", accent: "#f59e0b" },
+      { bg1: "#0c0a14", bg2: "#3b0764", beam: "#e879f9", accent: "#22d3ee" },
+      { bg1: "#08121a", bg2: "#134e4a", beam: "#34d399", accent: "#fbbf24" },
+      { bg1: "#140a10", bg2: "#4c0519", beam: "#fb7185", accent: "#38bdf8" },
+    ];
+    const tone = tones[variant];
+    const propSvg = renderLocalPropSvg(motif, propX, propY, propScale, {
+      primary: tone.beam,
+      secondary: "#818cf8",
+      accent: tone.accent,
+      stroke: "#e2e8f0",
+      surface: "#1e293b",
+    });
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">
+      <defs>
+        <linearGradient id="cbg" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stop-color="${tone.bg1}"/>
+          <stop offset="100%" stop-color="${tone.bg2}"/>
+        </linearGradient>
+        <radialGradient id="spot" cx="50%" cy="35%" r="55%">
+          <stop offset="0%" stop-color="${tone.beam}" stop-opacity="0.34"/>
+          <stop offset="100%" stop-color="${tone.bg1}" stop-opacity="0"/>
+        </radialGradient>
+      </defs>
+      <rect width="${width}" height="${height}" fill="url(#cbg)"/>
+      <rect width="${width}" height="${height}" fill="url(#spot)"/>
+      <polygon points="${width * 0.2},0 ${width * 0.55},0 ${width * 0.85},${height * 0.72} ${width * 0.05},${height * 0.72}" fill="${tone.beam}" opacity="0.08"/>
+      ${propSvg}
+      <g transform="translate(${charX}, ${charY}) scale(${charScale})" opacity="0.92">
+        <circle cx="0" cy="-64" r="44" fill="#0f172a" stroke="${tone.beam}" stroke-width="3.5"/>
+        <path d="M-56 112 C-54 12, -34 -16, 0 -16 C34 -16, 54 12, 56 112 Z" fill="#0f172a" stroke="${tone.beam}" stroke-width="3.5"/>
+      </g>
+      <rect x="0" y="${Math.round(height * 0.74)}" width="${width}" height="${Math.round(height * 0.26)}" fill="#050814" opacity="0.84"/>
+    </svg>`;
+  }
+
+  // editorial_kurzgesagt
+  const kPalettes = [
+    { bg1: "#0b1126", bg2: "#1e1b4b", primary: "#22d3ee", secondary: "#a855f7", accent: "#fbbf24" },
+    { bg1: "#071a26", bg2: "#172554", primary: "#34d399", secondary: "#38bdf8", accent: "#f472b6" },
+    { bg1: "#140d29", bg2: "#1e293b", primary: "#818cf8", secondary: "#22d3ee", accent: "#fb923c" },
+    { bg1: "#0c1222", bg2: "#312e81", primary: "#f472b6", secondary: "#38bdf8", accent: "#facc15" },
+  ];
+  const kp = kPalettes[variant];
+  const propSvg = renderLocalPropSvg(motif, propX, propY, propScale, {
+    primary: kp.primary,
+    secondary: kp.secondary,
+    accent: kp.accent,
+    stroke: "#f8fafc",
+    surface: "#1e293b",
+  });
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">
+    <defs>
+      <linearGradient id="kbg" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="${kp.bg1}"/>
+        <stop offset="100%" stop-color="${kp.bg2}"/>
+      </linearGradient>
+    </defs>
+    <rect width="${width}" height="${height}" fill="url(#kbg)"/>
+    <circle cx="${Math.round(width * 0.2)}" cy="${Math.round(height * 0.2)}" r="120" fill="${kp.primary}" opacity="0.14"/>
+    <circle cx="${Math.round(width * 0.8)}" cy="${Math.round(height * 0.24)}" r="145" fill="${kp.secondary}" opacity="0.14"/>
+    <circle cx="${Math.round(width * 0.5)}" cy="${Math.round(height * 0.42)}" r="185" fill="none" stroke="${kp.primary}" stroke-width="2" stroke-dasharray="10 10" opacity="0.3"/>
+    ${propSvg}
+    <g transform="translate(${charX}, ${charY}) scale(${charScale})">
+      <circle cx="0" cy="0" r="88" fill="${kp.secondary}" opacity="0.22"/>
+      <rect x="-42" y="-12" width="84" height="98" rx="30" fill="${kp.primary}"/>
+      <circle cx="0" cy="-64" r="46" fill="#fef3c7"/>
+      <circle cx="-15" cy="-68" r="6" fill="#0f172a"/>
+      <circle cx="15" cy="-68" r="6" fill="#0f172a"/>
+      <path d="${mouthPath}" transform="translate(0, -64)" fill="none" stroke="#0f172a" stroke-width="5" stroke-linecap="round"/>
+      <circle cx="56" cy="-78" r="14" fill="${kp.accent}"/>
+    </g>
+    <rect x="0" y="${Math.round(height * 0.74)}" width="${width}" height="${Math.round(height * 0.26)}" fill="#070b14" opacity="0.72"/>
+  </svg>`;
+}
+
+async function createLocalStudioIllustrationBlob(input: {
+  scene: Pick<
+    ScriptScene,
+    "sceneNumber" | "label" | "narration" | "visualCue" | "voiceEmotion"
+  >;
+  topic?: string;
+  styleId: AiImageStyleId;
+  aspectRatio: VideoAspectRatio;
+  seed: number;
+}): Promise<{ blob: Blob; mimeType: string; modelUsed: string }> {
+  const svgMarkup = renderLocalStudioIllustrationSvg(input);
+  const svgBlob = new Blob([svgMarkup], { type: "image/svg+xml;charset=utf-8" });
+
+  // Di browser, rasterisasi ke PNG agar 100% aman untuk HTML5 Canvas & ekspor MediaRecorder .webm.
+  const browserRuntime = globalThis as unknown as {
+    document?: {
+      createElement(tag: "canvas"): {
+        width: number;
+        height: number;
+        getContext(type: "2d"): {
+          drawImage(image: unknown, x: number, y: number, w: number, h: number): void;
+        } | null;
+        toBlob(callback: (blob: Blob | null) => void, type?: string): void;
+      };
+    };
+    Image?: new () => {
+      onload: (() => void) | null;
+      onerror: (() => void) | null;
+      src: string;
+    };
+  };
+
+  if (
+    browserRuntime.document &&
+    browserRuntime.Image &&
+    typeof URL !== "undefined" &&
+    typeof URL.createObjectURL === "function"
+  ) {
+    const doc = browserRuntime.document;
+    const ImageCtor = browserRuntime.Image;
+    const dims = resolveAiImageDimensions(input.aspectRatio);
+    const svgUrl = URL.createObjectURL(svgBlob);
+    try {
+      const pngBlob = await new Promise<Blob | null>((resolve) => {
+        const img = new ImageCtor();
+        const timer = setTimeout(() => resolve(null), 4_000);
+        img.onload = () => {
+          clearTimeout(timer);
+          try {
+            const canvas = doc.createElement("canvas");
+            canvas.width = dims.width;
+            canvas.height = dims.height;
+            const ctx = canvas.getContext("2d");
+            if (!ctx) {
+              resolve(null);
+              return;
+            }
+            ctx.drawImage(img, 0, 0, dims.width, dims.height);
+            canvas.toBlob((blob: Blob | null) => resolve(blob), "image/png");
+          } catch {
+            resolve(null);
+          }
+        };
+        img.onerror = () => {
+          clearTimeout(timer);
+          resolve(null);
+        };
+        img.src = svgUrl;
+      });
+      if (pngBlob && pngBlob.size > 0) {
+        return {
+          blob: pngBlob,
+          mimeType: "image/png",
+          modelUsed: "albet-vector-studio/v1",
+        };
+      }
+    } finally {
+      URL.revokeObjectURL(svgUrl);
+    }
+  }
+
+  return {
+    blob: svgBlob,
+    mimeType: "image/svg+xml",
+    modelUsed: "albet-vector-studio/v1",
+  };
+}
+
 export interface GenerateSceneAiImageOptions {
   projectId: string;
   topic?: string;
@@ -685,6 +1324,13 @@ export interface GenerateSceneAiImageOptions {
   geminiApiKey?: string;
   geminiModel?: string;
   providerPreference?: "pollinations_first" | "gemini_first" | "pollinations_only";
+  /**
+   * Jika true, saat seluruh provider eksternal gagal (mis. HTTP 429 kuota habis atau offline),
+   * otomatis menghasilkan Ilustrasi Vektor Studio Lokal (Rp 0) yang dilabeli jujur sebagai Studio Lokal.
+   */
+  allowLocalFallback?: boolean;
+  skipPollinations?: boolean;
+  skipGemini?: boolean;
   variantOffset?: number;
   forceRegenerate?: boolean;
   fetchImpl?: typeof fetch;
@@ -704,9 +1350,11 @@ export async function generateSceneAiImage(
   asset: GeneratedSceneAiImageAsset;
   visual: SceneVisualMedia;
   cached: boolean;
+  fallbackReason?: string;
+  externalError?: TaskError;
 }> {
   const fetchImpl = resolveSafeFetch(options.fetchImpl);
-  if (!fetchImpl) {
+  if (!fetchImpl && !options.allowLocalFallback) {
     throw new AiImageClientError({
       code: "AI_IMAGE_NO_FETCH",
       message: "API fetch tidak tersedia pada lingkungan ini.",
@@ -781,7 +1429,12 @@ export async function generateSceneAiImage(
   } | null = null;
   let lastError: AiImageClientError | null = null;
 
-  if (preference === "gemini_first" && geminiKey) {
+  if (
+    fetchImpl &&
+    !options.skipGemini &&
+    preference === "gemini_first" &&
+    geminiKey
+  ) {
     try {
       const gemRes = await fetchGeminiFallbackImage({
         prompt,
@@ -804,7 +1457,7 @@ export async function generateSceneAiImage(
     }
   }
 
-  if (!generated) {
+  if (!generated && fetchImpl && !options.skipPollinations) {
     try {
       const pollRes = await fetchPollinationsImage({
         prompt,
@@ -835,7 +1488,13 @@ export async function generateSceneAiImage(
   }
 
   // Fallback otomatis ke Gemini Image jika Pollinations gagal & user punya Gemini API Key
-  if (!generated && preference === "pollinations_first" && geminiKey) {
+  if (
+    !generated &&
+    fetchImpl &&
+    !options.skipGemini &&
+    preference === "pollinations_first" &&
+    geminiKey
+  ) {
     try {
       const gemRes = await fetchGeminiFallbackImage({
         prompt,
@@ -852,6 +1511,27 @@ export async function generateSceneAiImage(
         error instanceof AiImageClientError
           ? error
           : new AiImageClientError(toAiImageTaskError(error, geminiKey));
+    }
+  }
+
+  let fallbackReason: string | undefined;
+  let externalError: TaskError | undefined;
+
+  if (!generated && options.allowLocalFallback && !options.signal?.aborted) {
+    const localArt = await createLocalStudioIllustrationBlob({
+      scene,
+      topic: options.topic,
+      styleId,
+      aspectRatio,
+      seed,
+    });
+    generated = {
+      ...localArt,
+      provider: "local_studio",
+    };
+    if (lastError) {
+      externalError = toAiImageTaskError(lastError, geminiKey);
+      fallbackReason = externalError.message;
     }
   }
 
@@ -896,6 +1576,8 @@ export async function generateSceneAiImage(
     asset,
     visual: aiImageAssetToSceneVisual(asset),
     cached: false,
+    ...(fallbackReason ? { fallbackReason } : {}),
+    ...(externalError ? { externalError } : {}),
   };
 }
 
@@ -903,14 +1585,16 @@ export interface BatchSceneAiImageProgressEvent {
   sceneIndex: number;
   totalScenes: number;
   sceneNumber: number;
-  stage: "generating" | "cached" | "throttle_wait";
+  stage: "generating" | "cached" | "throttle_wait" | "local_fallback";
 }
 
 export interface GenerateBatchSceneAiImagesResult {
   totalScenes: number;
   generatedCount: number;
   cachedCount: number;
+  localFallbackCount: number;
   failedCount: number;
+  externalFallbackReason?: string;
   assetsByScene: Record<number, GeneratedSceneAiImageAsset>;
   failedScenes: Array<{ sceneNumber: number; error: TaskError }>;
 }
@@ -949,33 +1633,76 @@ export async function generateBatchSceneAiImages(
   const failedScenes: Array<{ sceneNumber: number; error: TaskError }> = [];
   let generatedCount = 0;
   let cachedCount = 0;
+  let localFallbackCount = 0;
   let liveRequestsSent = 0;
+  let externalFallbackReason: string | undefined;
+
+  // Circuit breaker per batch agar tidak terus menembak provider yang kuotanya sudah habis / ditolak.
+  let pollinationsBlocked = Boolean(options.skipPollinations);
+  let geminiBlocked = Boolean(options.skipGemini);
+  let lastProviderUsed: AiImageProviderUsed | null = null;
 
   for (let i = 0; i < scenes.length; i += 1) {
     if (options.signal?.aborted) {
       break;
     }
     const scene = scenes[i];
-    if (liveRequestsSent > 0 && batchDelay > 0) {
+    const shouldThrottle =
+      liveRequestsSent > 0 &&
+      batchDelay > 0 &&
+      !(pollinationsBlocked && geminiBlocked);
+
+    if (shouldThrottle) {
+      const effectiveDelay =
+        lastProviderUsed === "gemini" ? Math.max(batchDelay, 1_500) : batchDelay;
       options.onProgress?.({
         sceneIndex: i,
         totalScenes: scenes.length,
         sceneNumber: scene.sceneNumber,
         stage: "throttle_wait",
       });
-      await sleep(batchDelay, options.signal);
+      await sleep(effectiveDelay, options.signal);
     }
 
     options.onProgress?.({
       sceneIndex: i,
       totalScenes: scenes.length,
       sceneNumber: scene.sceneNumber,
-      stage: "generating",
+      stage:
+        pollinationsBlocked && geminiBlocked && options.allowLocalFallback
+          ? "local_fallback"
+          : "generating",
     });
 
     try {
-      const res = await generateSceneAiImage(scene, options);
+      const res = await generateSceneAiImage(scene, {
+        ...options,
+        skipPollinations: pollinationsBlocked,
+        skipGemini: geminiBlocked,
+      });
       assetsByScene[scene.sceneNumber] = res.asset;
+      lastProviderUsed = res.asset.provider;
+
+      if (res.asset.provider === "gemini") {
+        // Pollinations gagal pada scene ini sehingga jatuh ke Gemini — hentikan percobaan ulang Pollinations di sisa batch.
+        pollinationsBlocked = true;
+      }
+
+      if (res.asset.provider === "local_studio") {
+        localFallbackCount += 1;
+        pollinationsBlocked = true;
+        if (
+          res.externalError?.code === "GEMINI_IMAGE_QUOTA_EXCEEDED" ||
+          res.externalError?.code === "GEMINI_IMAGE_INVALID_API_KEY" ||
+          res.externalError?.code === "GEMINI_IMAGE_RATE_LIMIT"
+        ) {
+          geminiBlocked = true;
+        }
+        if (!externalFallbackReason && res.fallbackReason) {
+          externalFallbackReason = res.fallbackReason;
+        }
+      }
+
       if (res.cached) {
         cachedCount += 1;
         options.onProgress?.({
@@ -986,12 +1713,29 @@ export async function generateBatchSceneAiImages(
         });
       } else {
         generatedCount += 1;
-        liveRequestsSent += 1;
+        if (res.asset.provider !== "local_studio") {
+          liveRequestsSent += 1;
+        }
       }
     } catch (error) {
       const taskError = toAiImageTaskError(error, options.geminiApiKey);
       failedScenes.push({ sceneNumber: scene.sceneNumber, error: taskError });
       liveRequestsSent += 1;
+      if (
+        taskError.code === "GEMINI_IMAGE_QUOTA_EXCEEDED" ||
+        taskError.code === "GEMINI_IMAGE_INVALID_API_KEY"
+      ) {
+        geminiBlocked = true;
+        pollinationsBlocked = true;
+        // Jika allowLocalFallback tidak aktif & kuota/key benar-benar mati, catat error singkat tanpa menembak API lagi.
+        for (let j = i + 1; j < scenes.length; j += 1) {
+          failedScenes.push({
+            sceneNumber: scenes[j].sceneNumber,
+            error: taskError,
+          });
+        }
+        break;
+      }
     }
   }
 
@@ -999,7 +1743,9 @@ export async function generateBatchSceneAiImages(
     totalScenes: scenes.length,
     generatedCount,
     cachedCount,
+    localFallbackCount,
     failedCount: failedScenes.length,
+    ...(externalFallbackReason ? { externalFallbackReason } : {}),
     assetsByScene,
     failedScenes,
   };

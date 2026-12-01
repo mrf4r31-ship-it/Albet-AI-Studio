@@ -25,6 +25,8 @@ export type ContentPresetCategoryId =
 
 export type ContentPresetId =
   | "stickman_ai"
+  | "paper_cutout_explainer"
+  | "stickman_lowpoly_story"
   | "dongeng_anak"
   | "komedi_storytime"
   | "animasi_edukasi"
@@ -910,6 +912,125 @@ export const CONTENT_PRESETS: readonly ContentPresetDefinition[] = [
       "Biaya produksi Rp 0 langsung dari browser",
     ],
     exampleTopic: "Cara Praktis Catat Keuangan Harian Anti Ribet Cuma 1 Menit",
+  },
+  {
+    id: "paper_cutout_explainer",
+    category: "education_info",
+    categoryLabel: "2. Edukasi & Informasi",
+    label: "Paper-Cutout Motion Explainer (Gaya Gegara)",
+    shortLabel: "Paper-Cutout",
+    description:
+      "Diorama kertas berlapis ala Gegara: pita judul ribbon, karakter flat berjalan, diagram perbandingan penelitian, polaroid selotip, sobekan kertas & CTA poling 2 kubu.",
+    storyStructure: [
+      "Hook Relatable Keseharian",
+      "Biang Kerok / Konsep Inti",
+      "Analogi Ganti Bab",
+      "Bukti Penelitian / Perbandingan",
+      "Syarat Pemicu / Rumus Visual",
+      "Solusi Praktis 1 Kalimat",
+      "CTA Poling 2 Kubu Komentar",
+    ],
+    recommendedAspectRatio: "9:16",
+    recommendedDurationSeconds: 60,
+    recommendedTone: "santai",
+    voiceEmotions: ["curious", "conversational", "empathetic"],
+    recommendedTtsRate: 0.96,
+    recommendedGeminiVoice: "Charon",
+    recommendedNeuralVoice: "id-ID-ArdiNeural",
+    recommendedSubtitleStyle: "lower_third_clean",
+    visualFxProfile: {
+      handheldStrength: 0.25,
+      filmGrainStrength: 0.34,
+      chromaticImpact: false,
+      bgmVolume: 0.24,
+      sfxVolume: 0.56,
+      jCutOverlapMs: 140,
+    },
+    languageStyle:
+      "Bahasa obrolan cerdas dan tenang ala kanal Gegara: buka dengan pertanyaan keseharian ('Kenapa begitu ... kita langsung lupa?'), ungkap 'biang keroknya', jelaskan analogi sederhana + bukti studi, lalu tutup dengan CTA poling 2 kubu ('Kamu tim A atau tim B? Tulis di komentar'). Tanpa bahasa kaku/robot.",
+    visualSignature:
+      "Diorama kertas berlapis latar navy gelap (#1E1A3E), pita judul ribbon krem, karakter flat 2D berjalan + sticky note, transisi sobekan kertas, diagram denah perbandingan, kartu polaroid berselotip, dan CTA poling 2 kartu.",
+    bgmDescription: "Lo-Fi vinyl hangat minimalis & tenang",
+    sfxDescription: "Sobekan kertas antar babak, lonceng halus, pop sticky note",
+    bgmPreset: "lofi_vinyl",
+    colorGrade: "editorial_clean",
+    defaultSfx: "paper_tear",
+    preferredLayout: "fullscreen",
+    puppetPreset: "none",
+    gradientPresetId: "studio-violet",
+    thumbnailArchetype: "editorial_cutout",
+    animatorDefaults: {
+      cameraMotion: "ken-burns-in",
+      textAnimation: "slide-up",
+      transitionOut: "slide-left",
+      motionOverlay: "none",
+    },
+    zeroCostWorkflow: [
+      "Paper-Cutout Procedural Diorama Engine 60fps Rp 0 di browser",
+      "Transisi sobekan kertas + SFX Paper Tear Web Audio prosedural",
+      "Voiceover tenang conversational + CTA Poling 2 Kubu otomatis",
+    ],
+    exampleTopic: "Kenapa Begitu Masuk Kamar Kita Langsung Lupa Mau Ngapain",
+  },
+  {
+    id: "stickman_lowpoly_story",
+    category: "animated_storytelling",
+    categoryLabel: "1. Cerita Animasi & Kartun",
+    label: "Stickman 2D + 3D Low-Poly (Sejarah & Fakta)",
+    shortLabel: "Stickman 3D",
+    description:
+      "Karakter 2D Stickman ekspresif di atas panggung diorama 3D Low-Poly (warung, desa, laut, ladang) dengan alur plot-twist sejarah/fakta & subtitle 1-kata pop tebal.",
+    storyStructure: [
+      "Hook Klaim Kontras",
+      "Fakta Mengejutkan / Plot Twist",
+      "Asal-Usul & Perjalanan Sejarah",
+      "Pertanyaan Balik Penonton",
+      "Pengungkapan Rahasia Lama",
+      "Pertarungan / Transformasi",
+      "Fakta Masa Kini & Punchline Penutup",
+    ],
+    recommendedAspectRatio: "9:16",
+    recommendedDurationSeconds: 60,
+    recommendedTone: "storytelling",
+    voiceEmotions: ["enthusiastic", "curious", "conversational"],
+    recommendedTtsRate: 1.03,
+    recommendedGeminiVoice: "Puck",
+    recommendedNeuralVoice: "id-ID-ArdiNeural",
+    recommendedSubtitleStyle: "word_pop_outline",
+    preferredAiImageStyle: "stickman_comic",
+    visualFxProfile: {
+      handheldStrength: 0.42,
+      filmGrainStrength: 0.18,
+      chromaticImpact: true,
+      bgmVolume: 0.28,
+      sfxVolume: 0.62,
+      jCutOverlapMs: 170,
+    },
+    languageStyle:
+      "Bahasa cerita lisan Indonesia yang renyah, akrab, dan penuh rasa penasaran: mulai dengan kebiasaan sehari-hari lalu balikkan faktanya ('Serius, ... bukan asli sini!'), pakai kata lisan alami ('nemu', 'nampol', 'makanya', 'terus sebelum itu gimana?'), dan akhiri dengan kalimat pemungkas berkesan ('Dan itu, bukan cerita biasa.').",
+    visualSignature:
+      "Panggung diorama 3D Low-Poly berwarna hangat (interior warung, pasar desa bambu, samudra kapal layar, ladang) + karakter 2D Stickman ekspresif berkepala bulat lip-sync dengan properti & sparkle + subtitle 1-kata pop bold outline.",
+    bgmDescription: "Akustik storytelling hangat & ceria dengan ritme petualangan",
+    sfxDescription: "Pop ekspresi karakter, sparkle fakta unik, whoosh pindah era",
+    bgmPreset: "playful_acoustic",
+    colorGrade: "vibrant_pop",
+    defaultSfx: "soft_pop",
+    preferredLayout: "fullscreen",
+    puppetPreset: "none",
+    gradientPresetId: "studio-amber",
+    thumbnailArchetype: "depth_text_behind",
+    animatorDefaults: {
+      cameraMotion: "ken-burns-in",
+      textAnimation: "pop-bounce",
+      transitionOut: "zoom-blur",
+      motionOverlay: "none",
+    },
+    zeroCostWorkflow: [
+      "Low-Poly 3D Diorama + 2D Expressive Stickman Puppet Engine Rp 0",
+      "Subtitle 1-Kata Pop Bold Outline sinkron suku kata suara",
+      "Naskah plot-twist sejarah/fakta + intonasi storytelling natural",
+    ],
+    exampleTopic: "Asal Usul Sambal Nusantara Ternyata Cabai Bukan Asli Indonesia",
   },
 ] as const;
 

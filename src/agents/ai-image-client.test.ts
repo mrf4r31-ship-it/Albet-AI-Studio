@@ -8,6 +8,8 @@ import {
   computeStableSceneSeed,
   generateBatchSceneAiImages,
   generateSceneAiImage,
+  parseGeminiImageHttpError,
+  renderLocalStudioIllustrationSvg,
   resolveAiImageDimensions,
   resolveDefaultAiImageStyleForPreset,
   toAiImageTaskError,
@@ -424,6 +426,124 @@ await runCase(
         Boolean(batch.assetsByScene[1]) &&
         Boolean(batch.assetsByScene[2]),
       "Batch AI image harus menghasilkan aset untuk seluruh scene",
+    );
+
+    cache.clearAll();
+  },
+);
+
+await runCase(
+  "Parsing error HTTP 429 Gemini bebas raw JSON, circuit-breaker batch, deteksi gaya topik, & fallback Studio Lokal Rp 0",
+  async () => {
+    assert(
+      resolveDefaultAiImageStyleForPreset(
+        undefined,
+        "3 kesalahan pemula saat belajar coding serta buatkan animasi kartun dan visual pendukung",
+      ) === "cartoon_2d",
+      "Topik yang meminta animasi kartun harus otomatis memilih gaya cartoon_2d",
+    );
+
+    const rawQuotaBody = JSON.stringify({
+      error: {
+        code: 429,
+        status: "RESOURCE_EXHAUSTED",
+        message:
+          "You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://ai.google.dev",
+      },
+    });
+    const parsedQuota = parseGeminiImageHttpError(
+      429,
+      rawQuotaBody,
+      "AIzaSySecretKey1234567890",
+      "gemini-2.5-flash-image",
+    );
+    assert(
+      parsedQuota.isQuotaExhausted === true &&
+        parsedQuota.error.taskError.code === "GEMINI_IMAGE_QUOTA_EXCEEDED" &&
+        parsedQuota.error.taskError.retryable === false &&
+        !parsedQuota.error.taskError.message.includes("{") &&
+        !parsedQuota.error.taskError.message.includes("AIzaSySecretKey1234567890"),
+      `Error HTTP 429 kuota harus bersih tanpa raw JSON / API key: ${parsedQuota.error.taskError.message}`,
+    );
+
+    // Uji SVG Studio Lokal untuk 4 gaya (tanpa teks di dalam ilustrasi)
+    for (const style of AI_IMAGE_STYLE_PRESETS) {
+      const svg = renderLocalStudioIllustrationSvg({
+        scene: {
+          sceneNumber: 1,
+          label: "Hook",
+          narration: "3 kesalahan pemula saat belajar coding",
+          visualCue: "beginner developer coding bug on laptop",
+          voiceEmotion: "curious",
+        },
+        topic: "3 kesalahan pemula saat belajar coding",
+        styleId: style.id,
+        aspectRatio: "16:9",
+        seed: 12345,
+      });
+      assert(
+        svg.startsWith("<svg") &&
+          svg.includes('width="1280"') &&
+          svg.includes('height="720"') &&
+          !svg.includes("<text"),
+        `SVG Studio Lokal gaya ${style.id} harus valid 1280x720 dan bebas elemen <text>`,
+      );
+    }
+
+    // Uji circuit-breaker batch + fallback Studio Lokal saat Pollinations 403 & Gemini 429 kuota habis
+    const cache = new SceneAiImageCacheStore();
+    let pollinationsCalls = 0;
+    let geminiCalls = 0;
+    const quotaFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url.startsWith(POLLINATIONS_IMAGE_BASE_URL)) {
+        pollinationsCalls += 1;
+        return new Response("Forbidden", { status: 403 });
+      }
+      geminiCalls += 1;
+      return new Response(rawQuotaBody, {
+        status: 429,
+        headers: { "Content-Type": "application/json" },
+      });
+    };
+
+    const batchScenes = [1, 2, 3, 4].map((num) => ({
+      sceneNumber: num,
+      label: `Scene ${num}`,
+      durationSeconds: 10,
+      narration: `Kesalahan coding pemula ke-${num}`,
+      onScreenText: `Kesalahan #${num}`,
+      visualCue: `developer laptop error ${num}`,
+    }));
+
+    const batchRes = await generateBatchSceneAiImages(batchScenes, {
+      projectId: "proj_quota_fallback",
+      topic: "3 kesalahan pemula saat belajar coding serta animasi kartun",
+      styleId: "cartoon_2d",
+      aspectRatio: "16:9",
+      geminiApiKey: "AIzaSySecretKey1234567890",
+      allowLocalFallback: true,
+      batchDelayMs: 0,
+      fetchImpl: quotaFetch,
+      cache,
+    });
+
+    assert(
+      pollinationsCalls === 1 && geminiCalls === 1,
+      `Circuit-breaker batch wajib berhenti menembak API setelah 1x gagal (aktual: pollinations=${pollinationsCalls}, gemini=${geminiCalls})`,
+    );
+    assert(
+      batchRes.failedCount === 0 &&
+        batchRes.generatedCount === 4 &&
+        batchRes.localFallbackCount === 4 &&
+        Boolean(batchRes.externalFallbackReason) &&
+        !batchRes.externalFallbackReason!.includes("{"),
+      `Seluruh 4 scene harus terisi Studio Lokal tanpa error mentah: failed=${batchRes.failedCount}, local=${batchRes.localFallbackCount}`,
+    );
+    assert(
+      batchRes.assetsByScene[1]?.provider === "local_studio" &&
+        batchRes.assetsByScene[4]?.provider === "local_studio",
+      "Aset fallback wajib ditandai jujur sebagai provider local_studio",
     );
 
     cache.clearAll();

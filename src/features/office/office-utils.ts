@@ -63,6 +63,7 @@ export const OFFICE_ROLE_LABELS: Record<EmployeeRole, string> = {
   video_editor: "Editor Video",
   thumbnail_designer: "Desainer Thumbnail",
   quality_control: "Quality Control",
+  social_publisher: "Social Publisher",
 };
 
 export const TONE_LABELS_MAP: Record<BriefTone, string> = {

@@ -18,7 +18,8 @@ export type EmployeeRole =
   | "voice_artist"
   | "video_editor"
   | "thumbnail_designer"
-  | "quality_control";
+  | "quality_control"
+  | "social_publisher";
 
 export const EMPLOYEE_ROLES: readonly EmployeeRole[] = [
   "manager",
@@ -31,6 +32,7 @@ export const EMPLOYEE_ROLES: readonly EmployeeRole[] = [
   "video_editor",
   "thumbnail_designer",
   "quality_control",
+  "social_publisher",
 ] as const;
 
 export const TERMINAL_TASK_STATUSES: ReadonlySet<TaskStatus> = new Set<TaskStatus>([

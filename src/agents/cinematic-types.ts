@@ -2,13 +2,17 @@ export type VisualStyleMode =
   | "ai_illustration"
   | "pexels_broll"
   | "motion_editorial"
-  | "minimal_kinetic";
+  | "minimal_kinetic"
+  | "paper_cutout"
+  | "stickman_3d_lowpoly";
 
 export type EditingStylePreset =
   | "clean_viral"
   | "story_illustration"
   | "cinematic_doc"
-  | "vox_editorial";
+  | "vox_editorial"
+  | "paper_cutout_gegara"
+  | "stickman_pop_3d";
 
 export type ColorGradePreset =
   | "kodak_warm"
@@ -24,7 +28,8 @@ export type SubtitleStylePreset =
   | "kinetic_marker"
   | "kinetic_glow"
   | "lower_third_clean"
-  | "classic_pill";
+  | "classic_pill"
+  | "word_pop_outline";
 
 export type SceneLayoutType =
   | "fullscreen"
@@ -52,7 +57,8 @@ export type FoleySfxType =
   | "tape_stop"
   | "sparkle_chime"
   | "heartbeat_thud"
-  | "news_sting";
+  | "news_sting"
+  | "paper_tear";
 
 export type PuppetPresetId =
   | "none"
@@ -124,6 +130,20 @@ export const VISUAL_STYLE_OPTIONS: readonly PresetOption<VisualStyleMode>[] = [
     description:
       "Latar gradien studio bersih yang menonjolkan tipografi kinetik besar dan ritme suara.",
   },
+  {
+    id: "paper_cutout",
+    label: "Paper-Cutout Motion (Gaya Gegara)",
+    shortLabel: "Paper-Cutout",
+    description:
+      "Diorama kertas berlapis 2D, pita judul ribbon, karakter flat berjalan, diagram perbandingan, polaroid selotip & transisi sobekan kertas.",
+  },
+  {
+    id: "stickman_3d_lowpoly",
+    label: "Stickman 2D + Diorama 3D Low-Poly",
+    shortLabel: "Stickman 3D",
+    description:
+      "Karakter Stickman ekspresif (lip-sync, properti & sparkle) di atas panggung diorama 3D Low-Poly (warung, desa, laut, ladang) + subtitle 1-kata pop.",
+  },
 ] as const;
 
 export const EDITING_STYLE_OPTIONS: readonly PresetOption<EditingStylePreset>[] =
@@ -155,6 +175,20 @@ export const EDITING_STYLE_OPTIONS: readonly PresetOption<EditingStylePreset>[] 
       shortLabel: "Editorial Vox",
       description:
         "Penanda bab tipis elegan di atas, kartu poin & catatan terstruktur, serta sorotan stabilo organik.",
+    },
+    {
+      id: "paper_cutout_gegara",
+      label: "Paper-Cutout Explainer (Gaya Gegara)",
+      shortLabel: "Paper Gegara",
+      description:
+        "Pita ribbon judul terintegrasi di diorama kertas, transisi sobekan kertas & kartu CTA poling 2 pilihan tanpa overlay menumpuk.",
+    },
+    {
+      id: "stickman_pop_3d",
+      label: "Stickman 3D Storytelling (1-Kata Pop)",
+      shortLabel: "Stickman Pop",
+      description:
+        "Layar penuh panggung 3D Low-Poly + karakter Stickman di tengah, tanpa headline menumpuk, fokus subtitle 1-kata bold outline.",
     },
   ] as const;
 
@@ -202,6 +236,28 @@ export function resolveEditingStyleBehavior(
         framelessSubtitle: true,
         suppressParticlesOnMedia: true,
         bottomScrimStrength: 0.68,
+      };
+    case "paper_cutout_gegara":
+      return {
+        showTopChapterTag: false,
+        showTimecodeInVideo: false,
+        showWatermarkInVideo: false,
+        framelessHeadline: true,
+        hideMiddleSceneHeadline: true,
+        framelessSubtitle: true,
+        suppressParticlesOnMedia: true,
+        bottomScrimStrength: 0.18,
+      };
+    case "stickman_pop_3d":
+      return {
+        showTopChapterTag: false,
+        showTimecodeInVideo: false,
+        showWatermarkInVideo: false,
+        framelessHeadline: true,
+        hideMiddleSceneHeadline: true,
+        framelessSubtitle: true,
+        suppressParticlesOnMedia: true,
+        bottomScrimStrength: 0.32,
       };
     case "vox_editorial":
       return {
@@ -305,6 +361,13 @@ export const SUBTITLE_STYLE_OPTIONS: readonly PresetOption<SubtitleStylePreset>[
       label: "Klasik Pil Gelap",
       shortLabel: "Klasik",
       description: "Kotak subtitle standar berlatar gelap kontras tinggi.",
+    },
+    {
+      id: "word_pop_outline",
+      label: "1-Kata Pop Outline (Gaya Stickman / TikTok)",
+      shortLabel: "1-Kata Pop",
+      description:
+        "Menampilkan 1 kata tajam per ketukan suara dengan huruf putih tebal + garis tepi hitam kontras tinggi.",
     },
   ] as const;
 
@@ -443,6 +506,12 @@ export const FOLEY_SFX_OPTIONS: readonly PresetOption<FoleySfxType>[] = [
     description: "Sinyal nada pembuka berita teknologi modern yang tajam.",
   },
   {
+    id: "paper_tear",
+    label: "Paper Tear (Sobekan Kertas · Paper-Cutout)",
+    shortLabel: "Sobek Kertas",
+    description: "Suara robekan kertas organik untuk transisi antar babak gaya Gegara.",
+  },
+  {
     id: "none",
     label: "Tanpa SFX",
     shortLabel: "Off",
@@ -512,7 +581,9 @@ export function isValidVisualStyleMode(value: unknown): value is VisualStyleMode
     value === "ai_illustration" ||
     value === "pexels_broll" ||
     value === "motion_editorial" ||
-    value === "minimal_kinetic"
+    value === "minimal_kinetic" ||
+    value === "paper_cutout" ||
+    value === "stickman_3d_lowpoly"
   );
 }
 
@@ -523,7 +594,9 @@ export function isValidEditingStylePreset(
     value === "clean_viral" ||
     value === "story_illustration" ||
     value === "cinematic_doc" ||
-    value === "vox_editorial"
+    value === "vox_editorial" ||
+    value === "paper_cutout_gegara" ||
+    value === "stickman_pop_3d"
   );
 }
 
@@ -547,7 +620,8 @@ export function isValidSubtitleStylePreset(
     value === "kinetic_marker" ||
     value === "kinetic_glow" ||
     value === "lower_third_clean" ||
-    value === "classic_pill"
+    value === "classic_pill" ||
+    value === "word_pop_outline"
   );
 }
 
@@ -584,7 +658,8 @@ export function isValidFoleySfxType(value: unknown): value is FoleySfxType {
     value === "tape_stop" ||
     value === "sparkle_chime" ||
     value === "heartbeat_thud" ||
-    value === "news_sting"
+    value === "news_sting" ||
+    value === "paper_tear"
   );
 }
 

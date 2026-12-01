@@ -1104,6 +1104,46 @@ export function drawKineticSubtitle(
     frameless = false,
   } = params;
 
+  // Gaya Video 1 (Stickman 3D / TikTok Pop): 1 kata tajam per ketukan, putih tebal + outline hitam pekat!
+  if (style === "word_pop_outline") {
+    const allWords = buildTimedSubtitleWords(narration);
+    if (allWords.length === 0) return;
+    const clamped = Math.max(0, Math.min(0.9999, sceneProgress));
+    let activeIdx = allWords.findIndex(
+      (w) => clamped >= w.startRatio && clamped < w.endRatio,
+    );
+    if (activeIdx === -1) activeIdx = allWords.length - 1;
+    const activeWord = allWords[activeIdx];
+    const span = Math.max(0.0001, activeWord.endRatio - activeWord.startRatio);
+    const wordP = Math.max(0, Math.min(1, (clamped - activeWord.startRatio) / span));
+    const popScale = 1 + Math.sin(Math.min(1, wordP * 3.2) * Math.PI * 0.5) * 0.14;
+
+    ctx.save();
+    const fontSize = isPortrait ? 52 : 48;
+    ctx.font = `900 ${fontSize}px Inter, system-ui, sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    const centerX = width / 2;
+    const centerY = height * (isPortrait ? 0.72 : 0.80);
+
+    ctx.translate(centerX, centerY);
+    ctx.scale(popScale, popScale);
+    ctx.lineJoin = "round";
+    ctx.miterLimit = 2;
+    ctx.lineWidth = Math.round(fontSize * 0.24);
+    ctx.strokeStyle = "#05070E";
+    ctx.shadowColor = "rgba(0, 0, 0, 0.78)";
+    ctx.shadowBlur = 12;
+    ctx.shadowOffsetY = 4;
+    ctx.strokeText(activeWord.text, 0, 0, width - padX * 1.4);
+
+    ctx.shadowColor = "transparent";
+    ctx.fillStyle = "#FFFFFF";
+    ctx.fillText(activeWord.text, 0, 0, width - padX * 1.4);
+    ctx.restore();
+    return;
+  }
+
   // Maksimal 3 kata/baris pada 9:16 dan 4 kata/baris pada 16:9 untuk keterbacaan viral optimal
   const maxWords = isPortrait ? 3 : 4;
   const lineState = getActiveKineticSubtitleLine(

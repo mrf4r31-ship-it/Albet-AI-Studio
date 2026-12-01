@@ -75,9 +75,9 @@ async function runCase(name: string, fn: () => void | Promise<void>) {
 }
 
 await runCase(
-  "Seluruh 14 preset jenis konten (termasuk Stickman AI) tersedia lengkap dengan konfigurasi Rp 0",
+  "Seluruh 16 preset jenis konten (termasuk Stickman AI, Paper-Cutout & Stickman 3D) tersedia lengkap dengan konfigurasi Rp 0",
   () => {
-    assertEqual(CONTENT_PRESETS.length, 14, "Harus ada tepat 14 preset konten");
+    assertEqual(CONTENT_PRESETS.length, 16, "Harus ada tepat 16 preset konten");
     assertEqual(CONTENT_PRESET_CATEGORIES.length, 4, "Harus ada 4 kategori konten");
 
     for (const preset of CONTENT_PRESETS) {
@@ -145,7 +145,7 @@ await runCase(
 
     const afterScript = orchestrator.getProjectArtifacts(plan.projectId);
     assertEqual(afterScript?.plan?.contentPresetId, "horor_misteri", "Plan harus menyimpan preset");
-    assertEqual(afterScript?.plan?.teamBriefing?.length, 10, "Plan harus menyimpan briefing 10 divisi");
+    assertEqual(afterScript?.plan?.teamBriefing?.length, 11, "Plan harus menyimpan briefing 11 divisi");
     assertEqual(afterScript?.script?.contentPresetId, "horor_misteri", "Script harus menyimpan preset");
     assertEqual(afterScript?.script?.scenes[1]?.sfxTrigger, "heartbeat_thud", "SFX horor harus heartbeat_thud");
 

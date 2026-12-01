@@ -13,6 +13,11 @@ import type { GeminiTtsVoiceName } from "../gemini-tts-client.ts";
 import type { NeuralVoiceId } from "../neural-tts-client.ts";
 import type { VoiceEmotion } from "../voice-emotion.ts";
 import type { VoiceEngineId } from "../voice-engine-store.ts";
+import type {
+  ReferenceStyleDna,
+  StudioProductionMode,
+  VideoStyleCategoryId,
+} from "../reference-style-dna.ts";
 import type { SceneAnimationOverride } from "./animator.worker.ts";
 import {
   sanitizeNarration,
@@ -24,6 +29,13 @@ import {
   toGeminiTaskError,
   type GenerateScriptWithGeminiOptions,
 } from "../gemini-client.ts";
+import {
+  generateScriptWithActiveLlm,
+  getActiveLlmProvider,
+  getMultiLlmStatusSnapshot,
+  toMultiLlmTaskError,
+  type LlmProviderId,
+} from "../multi-llm-client.ts";
 
 export type WorkerBriefDuration = 15 | 30 | 45 | 60 | 180 | 300;
 
@@ -42,6 +54,12 @@ export interface WorkerBriefInput {
   tone: WorkerBriefTone;
   format: WorkerBriefFormat;
   contentPresetId?: ContentPresetId;
+  videoStyleCategory?: VideoStyleCategoryId;
+  productionMode?: StudioProductionMode;
+  aspectRatio?: VideoAspectRatio;
+  referenceStyleDna?: ReferenceStyleDna;
+  autoPilot?: boolean;
+  llmProvider?: LlmProviderId;
 }
 
 export interface ScriptHookOption {
@@ -849,7 +867,7 @@ function buildDeterministicDemoResult(
           )
         ]
       : undefined;
-    const presetEmotion = preset
+    let presetEmotion = preset
       ? preset.voiceEmotions[index % preset.voiceEmotions.length]
       : undefined;
     const isFirst = index === 0;
@@ -1113,6 +1131,119 @@ function buildDeterministicDemoResult(
               : `${presetStageLabel ?? blueprint.label}`,
           5,
         );
+      } else if (preset.id === "paper_cutout_explainer") {
+        const gegaraScenes: Array<{
+          narration: string;
+          onScreenText: string;
+          voiceDirection: string;
+          emotion: "curious" | "conversational" | "empathetic" | "authoritative";
+          slidePoints?: string[];
+        }> = [
+          {
+            narration: `Kenapa begitu kita berhadapan dengan ${topicClean.toLowerCase()}, pikiran kita sering langsung buyar dan lupa mau ngapain?`,
+            onScreenText: `${shortTopic.toUpperCase()}...`,
+            voiceDirection: "Santai penasaran, nada naik lembut di akhir pertanyaan",
+            emotion: "curious",
+          },
+          {
+            narration: `Ternyata... salah satu biang kerok utamanya adalah batas perpindahan fokus di otak kita sendiri.`,
+            onScreenText: "BIANG KEROKNYA",
+            voiceDirection: "Tenang hangat, beri jeda dramatis setelah kata ternyata",
+            emotion: "conversational",
+          },
+          {
+            narration: `Buat otak, pindah konteks soal ${shortTopic.toLowerCase()} itu kayak ganti bab. Pikiran di ruangan sebelumnya langsung dianggap selesai.`,
+            onScreenText: "PINDAH = GANTI BAB",
+            voiceDirection: "Santai mengalir seperti menjelaskan ke teman dekat",
+            emotion: "conversational",
+          },
+          {
+            narration: `Ini pernah diuji dalam studi psikologi. Kelompok yang berpindah batas ruangan jauh lebih sering lupa dibanding yang tetap di satu konteks.`,
+            onScreenText: "BUKTI PENELITIAN",
+            voiceDirection: "Tenang meyakinkan, tekan kata perbandingan lebih sering lupa",
+            emotion: "conversational",
+            slidePoints: ["Lewat batas konteks: lebih sering lupa", "Satu konteks tetap: memori utuh"],
+          },
+          {
+            narration: `Tapi pemicu itu doang nggak cukup. Efeknya paling kerasa pas kepalamu lagi penuh mikirin banyak hal sekaligus.`,
+            onScreenText: "KEPALA LAGI PENUH",
+            voiceDirection: "Hangat empatik, tempo pelan dan tenang",
+            emotion: "empathetic",
+          },
+          {
+            narration: `Jadi sebelum mulai melangkah, ucapin pelan-pelan tujuanmu sekali saja biar niatnya ikut kebawa sampai selesai.`,
+            onScreenText: "UCAPIN PELAN DULU",
+            voiceDirection: "Lembut ramah dengan jeda singkat di solusi praktis",
+            emotion: "conversational",
+          },
+          {
+            narration: `Kamu lebih sering yang mana? Tim langsung lupa di tempat, atau tim ragu udah beres apa belum? Tulis di komentar.`,
+            onScreenText: "KAMU TIM YANG MANA?",
+            voiceDirection: "Santai interaktif, naik sedikit saat menyebut dua pilihan",
+            emotion: "curious",
+          },
+        ];
+        const picked = isFirst
+          ? gegaraScenes[0]
+          : isLast
+            ? gegaraScenes[gegaraScenes.length - 1]
+            : gegaraScenes[Math.min(gegaraScenes.length - 2, index)];
+        narration = picked.narration;
+        onScreenText = compactOnScreenHook(picked.onScreenText, 5);
+        if (picked.slidePoints) {
+          slidePoints = picked.slidePoints;
+        }
+        presetEmotion = picked.emotion;
+      } else if (preset.id === "stickman_lowpoly_story") {
+        const stickmanScenes: Array<{
+          narration: string;
+          onScreenText: string;
+          emotion: "curious" | "enthusiastic" | "conversational" | "authoritative";
+        }> = [
+          {
+            narration: `Hampir semua orang di sini nggak bisa lepas dari ${topicClean.toLowerCase()}. Tapi ratusan tahun lalu, ternyata ceritanya beda total!`,
+            onScreenText: `${shortTopic}`,
+            emotion: "curious",
+          },
+          {
+            narration: `Serius, hal yang kita kira sudah ada sejak dulu itu ternyata bukan berasal dari sini. Asalnya jauh dari seberang samudra.`,
+            onScreenText: "SERIUS, BUKAN ASLI SINI",
+            emotion: "enthusiastic",
+          },
+          {
+            narration: `Awalnya para penjelajah nemu versi aslinya secara nggak sengaja, lalu membawanya berlayar keliling dunia sampai akhirnya mendarat di Nusantara.`,
+            onScreenText: "BERLAYAR KELILING DUNIA",
+            emotion: "conversational",
+          },
+          {
+            narration: `Terus, sebelum itu datang, nenek moyang kita dulu pakai cara apa buat menggantikannya?`,
+            onScreenText: "SEBELUM ITU PAKAI APA?",
+            emotion: "curious",
+          },
+          {
+            narration: `Ternyata mereka punya racikan lokal sendiri yang unik dan sudah dipakai turun-temurun jauh sebelum versi modern dikenal.`,
+            onScreenText: "RACIKAN GENERASI PERTAMA",
+            emotion: "enthusiastic",
+          },
+          {
+            narration: `Begitu versi baru ini masuk, daya tariknya langsung meledak, gampang diolah, dan seketika merebut perhatian semua orang.`,
+            onScreenText: "LANGSUNG MEREBUT NAMA",
+            emotion: "enthusiastic",
+          },
+          {
+            narration: `Jadi yang benar-benar asli dari kita bukan cuma bahannya, tapi cara kita meraciknya. Dan itu... bukan cerita biasa.`,
+            onScreenText: "BUKAN CERITA BIASA",
+            emotion: "authoritative",
+          },
+        ];
+        const picked = isFirst
+          ? stickmanScenes[0]
+          : isLast
+            ? stickmanScenes[stickmanScenes.length - 1]
+            : stickmanScenes[Math.min(stickmanScenes.length - 2, index)];
+        narration = picked.narration;
+        onScreenText = compactOnScreenHook(picked.onScreenText, 5);
+        presetEmotion = picked.emotion;
       } else if (preset.id === "iklan_ugc") {
         narration = isFirst
           ? `Jujur, dulu aku juga sering kesel banget gara-gara masalah ${topicClean}...`
@@ -1140,16 +1271,35 @@ function buildDeterministicDemoResult(
     }
 
     const resolvedPresetLayout = preset
-      ? isFirst
+      ? preset.id === "paper_cutout_explainer" || preset.id === "stickman_lowpoly_story"
         ? "fullscreen"
-        : isLast
-          ? preset.preferredLayout === "fullscreen"
-            ? "notes_callout"
-            : "fullscreen"
-          : preset.preferredLayout === "fullscreen" && index % 2 === 1
-            ? "notes_callout"
-            : preset.preferredLayout
+        : isFirst
+          ? "fullscreen"
+          : isLast
+            ? preset.preferredLayout === "fullscreen"
+              ? "notes_callout"
+              : "fullscreen"
+            : preset.preferredLayout === "fullscreen" && index % 2 === 1
+              ? "notes_callout"
+              : preset.preferredLayout
       : undefined;
+
+    const customPresetVoiceDirection =
+      preset?.id === "paper_cutout_explainer"
+        ? isFirst
+          ? "Santai penasaran, nada naik lembut di akhir pertanyaan"
+          : isLast
+            ? "Santai interaktif dan ramah, tekankan dua pilihan komentar"
+            : "Tenang hangat seperti obrolan cerdas, beri jeda halus sebelum kata kunci"
+        : preset?.id === "stickman_lowpoly_story"
+          ? isFirst
+            ? "Cerita akrab penuh rasa ingin tahu, penekanan punchy di twist"
+            : isLast
+              ? "Mantap berkesan dengan jeda dramatis sebelum punchline penutup"
+              : "Storytelling lincah ekspresif dan ramah seperti bercerita ke teman"
+          : preset
+            ? `${preset.shortLabel}: ${preset.languageStyle}`
+            : undefined;
 
     const sceneLabel =
       presetStageLabel && !isFirst && !isLast ? presetStageLabel : blueprint.label;
@@ -1175,7 +1325,8 @@ function buildDeterministicDemoResult(
       ...(preset
         ? {
             voiceEmotion: presetEmotion,
-            voiceDirection: `${preset.shortLabel}: ${preset.languageStyle}`,
+            voiceDirection:
+              customPresetVoiceDirection ?? `${preset.shortLabel}: ${preset.languageStyle}`,
             layoutType: resolvedPresetLayout,
             sfxTrigger: isFirst
               ? preset.id === "berita_tech"
@@ -1280,32 +1431,56 @@ export async function runScriptwriterWorker(
     };
   }
 
-  const resolvedApiKey =
-    geminiOptions?.apiKey?.trim() || getGeminiApiKey(geminiOptions?.storage);
+  const explicitGeminiKey = geminiOptions?.apiKey?.trim();
+  const requestedProvider: LlmProviderId =
+    brief.llmProvider ??
+    (explicitGeminiKey ? "gemini" : getActiveLlmProvider(geminiOptions?.storage));
+  const llmStatus = getMultiLlmStatusSnapshot(geminiOptions?.storage);
+  const resolvedGeminiKey =
+    explicitGeminiKey || getGeminiApiKey(geminiOptions?.storage);
 
-  if (!resolvedApiKey) {
+  const canUseSelectedProvider =
+    requestedProvider === "claude"
+      ? llmStatus.hasClaudeKey
+      : requestedProvider === "openai_compatible"
+        ? llmStatus.hasOpenAiCompatKey
+        : Boolean(resolvedGeminiKey);
+
+  const effectiveProvider: LlmProviderId | null = canUseSelectedProvider
+    ? requestedProvider
+    : resolvedGeminiKey
+      ? "gemini"
+      : llmStatus.resolvedProvider;
+
+  if (!effectiveProvider) {
     if (input.allowDemoFallback === true) {
       return buildDeterministicDemoResult(input);
     }
     return {
       nextStatus: "failed",
-      stepLabel: "Gagal: Gemini API Key belum diatur",
+      stepLabel: "Gagal: API Key AI belum diatur",
       transitionMessage:
-        "Scriptwriter gagal: Gemini API Key belum diatur. Tambahkan Gemini API Key di Pengaturan lalu klik \"Coba Generate Ulang\".",
+        "Scriptwriter gagal: belum ada API Key AI (Gemini / Claude / OpenRouter) yang aktif. Tambahkan API Key di Pengaturan lalu klik \"Coba Generate Ulang\".",
       error: {
         code: "GEMINI_API_KEY_MISSING",
         message:
-          "Gemini API Key belum diatur. Buka Pengaturan lalu simpan Gemini API Key aktif agar naskah dibuat oleh Gemini AI (bukan template statis).",
+          "API Key AI belum diatur. Buka Pengaturan lalu simpan API Key Gemini, Claude, atau OpenAI/OpenRouter agar naskah dibuat oleh AI (bukan template statis).",
         retryable: true,
       },
     };
   }
 
   try {
-    const aiResult = await generateScriptWithGemini(brief, {
-      ...geminiOptions,
-      apiKey: resolvedApiKey,
-    });
+    const aiResult =
+      effectiveProvider === "gemini"
+        ? await generateScriptWithGemini(brief, {
+            ...geminiOptions,
+            ...(resolvedGeminiKey ? { apiKey: resolvedGeminiKey } : {}),
+          })
+        : await generateScriptWithActiveLlm(brief, {
+            ...geminiOptions,
+            provider: effectiveProvider,
+          });
     const outputRef = buildOutputRef("AI", task.projectId, slug, isApproved);
     const primaryHook = aiResult.hooks[0];
 
@@ -1395,11 +1570,20 @@ export async function runScriptwriterWorker(
       artifact,
     };
   } catch (error) {
-    const taskError = toGeminiTaskError(error, resolvedApiKey);
+    const taskError =
+      effectiveProvider === "gemini"
+        ? toGeminiTaskError(error, resolvedGeminiKey ?? undefined)
+        : toMultiLlmTaskError(error);
+    const providerDisplay =
+      effectiveProvider === "claude"
+        ? "Claude API"
+        : effectiveProvider === "openai_compatible"
+          ? "OpenAI-Compatible API"
+          : "Gemini API";
     return {
       nextStatus: "failed",
       stepLabel: `AI: Gagal menyusun naskah (${taskError.code})`,
-      transitionMessage: `AI: Scriptwriter gagal menghasilkan naskah via Gemini API — ${taskError.message}`,
+      transitionMessage: `AI: Scriptwriter gagal menghasilkan naskah via ${providerDisplay} — ${taskError.message}`,
       error: taskError,
     };
   }

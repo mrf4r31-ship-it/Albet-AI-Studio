@@ -37,12 +37,13 @@ export const OFFICE_WAYPOINTS: Record<OfficeWaypointId, OfficePoint> = {
   thumbnail_designer: { x: 18, y: 78 },
   voice_artist: { x: 49, y: 83 },
   quality_control: { x: 80, y: 78 },
+  social_publisher: { x: 64, y: 69 },
   central_hub: { x: 48, y: 46 },
   corridor_north: { x: 34, y: 28 },
   corridor_west: { x: 26, y: 50 },
   corridor_east: { x: 64, y: 36 },
   corridor_south: { x: 48, y: 70 },
-  corridor_se: { x: 66, y: 66 },
+  corridor_se: { x: 66, y: 60 },
   lounge_spot: { x: 85, y: 34 },
 };
 
@@ -56,13 +57,14 @@ const WAYPOINT_GRAPH: Record<OfficeWaypointId, readonly OfficeWaypointId[]> = {
   video_editor: ["corridor_east", "corridor_se"],
   thumbnail_designer: ["corridor_west", "corridor_south"],
   voice_artist: ["corridor_south", "corridor_se"],
-  quality_control: ["corridor_se", "lounge_spot"],
+  quality_control: ["corridor_se", "lounge_spot", "social_publisher"],
+  social_publisher: ["corridor_se", "corridor_south", "quality_control"],
   central_hub: ["corridor_north", "corridor_west", "corridor_east", "corridor_south", "animator", "manager"],
   corridor_north: ["researcher", "scriptwriter", "animator", "central_hub", "corridor_east"],
   corridor_west: ["researcher", "visual_designer", "thumbnail_designer", "animator", "central_hub", "corridor_south"],
   corridor_east: ["scriptwriter", "creative_director", "video_editor", "central_hub", "corridor_north", "lounge_spot"],
-  corridor_south: ["manager", "thumbnail_designer", "voice_artist", "central_hub", "corridor_west", "corridor_se"],
-  corridor_se: ["video_editor", "voice_artist", "quality_control", "corridor_south"],
+  corridor_south: ["manager", "thumbnail_designer", "voice_artist", "social_publisher", "central_hub", "corridor_west", "corridor_se"],
+  corridor_se: ["video_editor", "voice_artist", "quality_control", "social_publisher", "corridor_south"],
   lounge_spot: ["creative_director", "quality_control", "corridor_east"],
 };
 
@@ -250,12 +252,20 @@ function buildPeerDialogue(
       "Oke, durasi scene bakal ngunci penuh ke audio.",
     ],
     "thumbnail_designer->creative_director": [
-      `3 variasi thumbnail ${preset ? preset.thumbnailArchetype : "CTR"} siap uji mobile.`,
+      `3 variasi thumbnail ${preset ? preset.thumbnailArchetype : "CTR"} sesuai referensi siap uji mobile.`,
       "Pastikan aman dari zona timestamp YouTube ya!",
     ],
+    "quality_control->social_publisher": [
+      `Video ${genreTag} lolos QC! Siap naik ke YouTube, TikTok & Reels.`,
+      "Siap! Saya racik caption anti-AI, hashtag niche & jadwal WIB.",
+    ],
+    "thumbnail_designer->social_publisher": [
+      "3 variasi thumbnail kloning referensi sudah ter-ekspor!",
+      "Mantap, langsung saya pasangkan dengan judul CTR & caption sosmed!",
+    ],
     "manager->quality_control": [
-      "Semua alur tetap prinsip Rp 0 ya tim!",
-      "Terverifikasi: 0 biaya API & lolos checklist.",
+      "Semua alur tetap efisien & bebas klise AI ya tim!",
+      "Terverifikasi: lolos checklist & siap serah ke Social Publisher.",
     ],
   };
 
@@ -279,7 +289,8 @@ const AMBIENT_PAIRS: readonly [EmployeeRole, EmployeeRole][] = [
   ["creative_director", "visual_designer"],
   ["visual_designer", "animator"],
   ["voice_artist", "video_editor"],
-  ["thumbnail_designer", "creative_director"],
+  ["thumbnail_designer", "social_publisher"],
+  ["quality_control", "social_publisher"],
   ["manager", "quality_control"],
 ];
 
@@ -312,7 +323,7 @@ export function createInitialOfficeSimulation(
         fromRole: "manager",
         kind: "briefing",
         message:
-          "Tim 10 divisi Albet AI Studio (Rp 0) siap menerima brief & berkolaborasi.",
+          "Tim 11 divisi Albet AI Studio (termasuk Social Publisher & Thumbnail Cloner) siap menerima brief.",
       },
     ],
     activeLinks: [],

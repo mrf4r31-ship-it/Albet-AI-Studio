@@ -383,12 +383,12 @@ export const EMPLOYEE_SKILL_PROFILES: Record<EmployeeRole, EmployeeSkillProfile>
       role: "thumbnail_designer",
       displayName: "Desainer Thumbnail",
       codename: "Tia Klik",
-      specialtyTitle: "Anti-AI Thumbnail Lab High-CTR & Uji Mobile",
+      specialtyTitle: "Reference Thumbnail Cloner & Anti-AI High-CTR Lab",
       summary:
-        "Merancang 4 arketipe thumbnail CTR tinggi (Editorial Cutout, Depth Text-Behind, Split VS, Proof Magnifier) dengan 3 variasi A/B & Safe-Zone.",
-      masteryRating: 95,
+        "Mengkloning palet warna, mood, & arketipe thumbnail sesuai gambar/video referensi menjadi 3 variasi A/B ber-CTR tinggi & lulus Safe-Zone mobile.",
+      masteryRating: 97,
       qualityBenchmarks: [
-        "Arketipe otomatis cocok genre (Split VS untuk Review, Depth untuk Horor/Sejarah)",
+        "Ekstraksi palet warna & arketipe langsung dari gambar thumbnail referensi maupun DNA video referensi",
         "Lulus uji keterbacaan mobile 160x90 px & aman zona timestamp YouTube",
       ],
       avatarPalette: {
@@ -400,16 +400,16 @@ export const EMPLOYEE_SKILL_PROFILES: Record<EmployeeRole, EmployeeSkillProfile>
       },
       coreSkills: [
         {
-          name: "4 Arketipe Thumbnail Anti-AI",
+          name: "Reference Thumbnail Style Cloner",
           level: "Master",
-          zeroCostTool: "Modular Canvas Thumbnail Engine (Rp 0)",
-          impact: "Garis sobekan kertas, panah bezier organik & tipografi kontras tinggi.",
+          zeroCostTool: "Canvas Palette Analyzer + Gemini Visual Cloner",
+          impact: "Meniru atmosfer warna, kontras & arketipe thumbnail referensi tanpa teks kaku AI.",
         },
         {
-          name: "Generator 3 Variasi A/B & Safe-Zone YT",
-          level: "Spesialis",
-          zeroCostTool: "Thumbnail Lab Interactive",
-          impact: "Menghindari area timestamp YouTube & lulus uji keterbacaan 160x90 px.",
+          name: "4 Arketipe Thumbnail Anti-AI & 3 Variasi A/B",
+          level: "Master",
+          zeroCostTool: "Modular Canvas Thumbnail Engine (Rp 0)",
+          impact: "Garis sobekan kertas, panah bezier organik & aman zona timestamp YouTube.",
         },
         {
           name: "Ekspor Ringan < 2 MB (.JPG / .PNG)",
@@ -418,8 +418,8 @@ export const EMPLOYEE_SKILL_PROFILES: Record<EmployeeRole, EmployeeSkillProfile>
           impact: "Siap unggah langsung ke YouTube, Shorts, Reels, dan TikTok.",
         },
       ],
-      collaborationPeers: ["creative_director", "visual_designer", "quality_control"],
-      handoffPackageLabel: "3 Variasi Thumbnail CTR",
+      collaborationPeers: ["creative_director", "visual_designer", "social_publisher"],
+      handoffPackageLabel: "3 Variasi Thumbnail CTR Sesuai Referensi",
     },
     quality_control: {
       role: "quality_control",
@@ -460,8 +460,50 @@ export const EMPLOYEE_SKILL_PROFILES: Record<EmployeeRole, EmployeeSkillProfile>
           impact: "Memastikan judul, caption, hashtag, dan timestamp siap publikasi.",
         },
       ],
-      collaborationPeers: ["video_editor", "thumbnail_designer", "manager"],
+      collaborationPeers: ["video_editor", "social_publisher", "manager"],
       handoffPackageLabel: "Sertifikat Lolos QC",
+    },
+    social_publisher: {
+      role: "social_publisher",
+      displayName: "Social Publisher",
+      codename: "Sora Reach",
+      specialtyTitle: "Auto-Caption AI Multi-Model, SEO Hashtag & Jadwal WIB",
+      summary:
+        "Meracik judul SEO, caption organik bebas klise AI, hashtag terukur, dan komentar pin otomatis untuk YouTube, TikTok & Instagram Reels langsung dari naskah video.",
+      masteryRating: 98,
+      qualityBenchmarks: [
+        "Sinkronisasi 1-klik metadata & caption anti-AI dari proyek Studio/Editor ke 3 platform",
+        "Penjadwalan prime-time WIB + salin cepat judul, caption, hashtag, & pinned comment",
+      ],
+      avatarPalette: {
+        shirt: "#0284c7",
+        hair: "#0c4a6e",
+        skin: "#f4c8a6",
+        accent: "#38bdf8",
+        accessory: "spark",
+      },
+      coreSkills: [
+        {
+          name: "Auto-Caption & Hook Copywriter (Gemini / Claude / OpenRouter)",
+          level: "Master",
+          zeroCostTool: "Social Caption AI + Fallback Lokal Rp 0",
+          impact: "Menulis caption natural bahasa Indonesia sesuai gaya video tanpa bahasa robot.",
+        },
+        {
+          name: "Riset Hashtag Niche & Judul CTR Multi-Platform",
+          level: "Master",
+          zeroCostTool: "SEO Metadata Builder YT/TikTok/Reels",
+          impact: "Menyesuaikan panjang judul, jumlah hashtag, & CTA tiap algoritma sosmed.",
+        },
+        {
+          name: "Distribusi Terjadwal & Antrean Auto-Publish WIB",
+          level: "Spesialis",
+          zeroCostTool: "Auto-Publish Hub + Webhook / API",
+          impact: "Siap unggah otomatis atau 1-klik salin langsung saat jadwal tayang tiba.",
+        },
+      ],
+      collaborationPeers: ["quality_control", "thumbnail_designer", "scriptwriter"],
+      handoffPackageLabel: "Paket Caption, Hashtag & Jadwal Sosmed",
     },
   };
 
@@ -498,9 +540,11 @@ export function getEmployeePresetDirective(
     case "video_editor":
       return `Merakit timeline ${preset.recommendedAspectRatio} audio-locked agar voiceover ${preset.recommendedTtsRate.toFixed(2)}x utuh tanpa terpotong + ekspor .webm Rp 0.`;
     case "thumbnail_designer":
-      return `Menyiapkan 3 variasi thumbnail arketipe "${preset.thumbnailArchetype}" rasio ${preset.recommendedAspectRatio} dengan uji keterbacaan mobile.`;
+      return `Menyiapkan 3 variasi thumbnail arketipe "${preset.thumbnailArchetype}" rasio ${preset.recommendedAspectRatio} yang diselaraskan dengan referensi & uji keterbacaan mobile.`;
     case "quality_control":
       return `Memvalidasi kelengkapan ${preset.storyStructure.length} tahap alur ${preset.shortLabel}, konsistensi suara, dan skor Human-Feel sebelum rilis.`;
+    case "social_publisher":
+      return `Menyiapkan judul SEO, caption anti-AI, hashtag niche ${preset.shortLabel}, dan jadwal prime-time WIB untuk YouTube, TikTok & Instagram Reels.`;
   }
 }
 

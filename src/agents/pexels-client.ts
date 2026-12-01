@@ -410,6 +410,8 @@ const ID_TO_EN_VISUAL_MAP: Readonly<Record<string, string>> = {
 
 const PRESET_FALLBACK_QUERIES: Readonly<Record<ContentPresetId, string>> = {
   stickman_ai: "minimalist whiteboard sketch drawing illustration",
+  paper_cutout_explainer: "minimalist paper craft room door desk",
+  stickman_lowpoly_story: "traditional wooden market tropical ocean village",
   dongeng_anak: "magical colorful forest fairytale sunrise",
   komedi_storytime: "funny expressive young adult apartment",
   animasi_edukasi: "abstract science geometry infographic",
