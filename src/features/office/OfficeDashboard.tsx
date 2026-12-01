@@ -100,6 +100,7 @@ import CeoCommandCenter from "./CeoCommandCenter.tsx";
 import EmployeeDetailDrawer from "./EmployeeDetailDrawer.tsx";
 import PixelOfficeScene from "./PixelOfficeScene.tsx";
 import ProductionHistory from "./ProductionHistory.tsx";
+import { ScriptGenerationErrorBanner } from "./ScriptGenerationErrorBanner.tsx";
 import ProductionOverview from "./ProductionOverview.tsx";
 import { sessionVideoStore } from "./session-video-store.ts";
 import StoryboardEditor from "./StoryboardEditor.tsx";
@@ -2349,6 +2350,14 @@ function OfficeDashboard({
               </div>
             </section>
           </section>
+
+          <ScriptGenerationErrorBanner
+            tasks={snapshot.tasks}
+            orchestrator={orchestrator}
+            stepDelayMs={stepDelayMs}
+            onOpenSettings={() => setActiveView("settings")}
+            onRegenerated={(projectId) => setLatestProjectId(projectId)}
+          />
 
           <section className="grid items-start gap-5 xl:grid-cols-2">
             <div

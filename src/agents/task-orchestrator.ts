@@ -1,5 +1,9 @@
 import type { EmployeeRole, TaskError, WorkTask } from "./agent-types.ts";
 import {
+  sanitizeNarration,
+  sanitizeOnScreenText,
+} from "./anti-ai-rules.ts";
+import {
   DEFAULT_CINEMATIC_CONFIG,
   isValidFoleySfxType,
   isValidSceneLayoutType,
@@ -289,98 +293,109 @@ function runManagerCoordinator(
   };
 }
 
-// Adapter worker inti: Scriptwriter mendukung Gemini AI (atau fallback DEMO jika key kosong).
+// Adapter worker inti: mode produksi melarang fallback diam-diam ke template DEMO saat Gemini key kosong/error.
 // TODO: connect to Albet AI Studio v5.0 (ai/director-client.ts, audio/*, render/*, export/*)
-export const deterministicCoreWorkerAdapter: OrchestratorWorkerAdapter = {
-  async execute(task, { brief, projectTasks, isApproved, artifacts }) {
-    switch (task.role) {
-      case "manager":
-        return runManagerCoordinator(task, brief);
+function createCoreWorkerAdapter(options: {
+  allowDemoScriptFallback: boolean;
+}): OrchestratorWorkerAdapter {
+  return {
+    async execute(task, { brief, projectTasks, isApproved, artifacts }) {
+      switch (task.role) {
+        case "manager":
+          return runManagerCoordinator(task, brief);
 
-      case "scriptwriter": {
-        const result = await runScriptwriterWorker({
-          task,
-          brief,
-          isApproved,
-          existingScript: artifacts.script,
-        });
-        return {
-          nextStatus: result.nextStatus,
-          stepLabel: result.stepLabel,
-          outputRef: result.outputRef,
-          outputMessage: result.outputMessage,
-          transitionMessage: result.transitionMessage,
-          error: result.error,
-          ...(result.artifact ? { artifactsPatch: { script: result.artifact } } : {}),
-        };
+        case "scriptwriter": {
+          const result = await runScriptwriterWorker({
+            task,
+            brief,
+            isApproved,
+            existingScript: artifacts.script,
+            allowDemoFallback: options.allowDemoScriptFallback,
+          });
+          return {
+            nextStatus: result.nextStatus,
+            stepLabel: result.stepLabel,
+            outputRef: result.outputRef,
+            outputMessage: result.outputMessage,
+            transitionMessage: result.transitionMessage,
+            error: result.error,
+            ...(result.artifact ? { artifactsPatch: { script: result.artifact } } : {}),
+          };
+        }
+
+        case "animator": {
+          const result = await runAnimatorWorker({
+            task,
+            brief,
+            script: artifacts.script,
+          });
+          return {
+            nextStatus: result.nextStatus,
+            stepLabel: result.stepLabel,
+            outputRef: result.outputRef,
+            outputMessage: result.outputMessage,
+            transitionMessage: result.transitionMessage,
+            error: result.error,
+            ...(result.artifact
+              ? { artifactsPatch: { animationPlan: result.artifact } }
+              : {}),
+          };
+        }
+
+        case "video_editor": {
+          const result = runVideoEditorWorker({
+            task,
+            brief,
+            script: artifacts.script,
+            animationPlan: artifacts.animationPlan,
+          });
+          return {
+            nextStatus: result.nextStatus,
+            stepLabel: result.stepLabel,
+            outputRef: result.outputRef,
+            outputMessage: result.outputMessage,
+            additionalOutputRefs: result.additionalOutputRefs,
+            transitionMessage: result.transitionMessage,
+            error: result.error,
+            ...(result.artifact ? { artifactsPatch: { timeline: result.artifact } } : {}),
+          };
+        }
+
+        case "quality_control": {
+          const result = runQualityControlWorker({
+            task,
+            brief,
+            projectTasks,
+            script: artifacts.script,
+            timeline: artifacts.timeline,
+          });
+          return {
+            nextStatus: result.nextStatus,
+            stepLabel: result.stepLabel,
+            outputRef: result.outputRef,
+            outputMessage: result.outputMessage,
+            transitionMessage: result.transitionMessage,
+            error: result.error,
+            artifactsPatch: { qcReport: result.artifact },
+          };
+        }
+
+        default:
+          return {
+            nextStatus: "completed",
+            stepLabel: "DEMO: Tahap selesai",
+            transitionMessage: `DEMO: Peran ${task.role} menyelesaikan tugas.`,
+          };
       }
+    },
+  };
+}
 
-      case "animator": {
-        const result = await runAnimatorWorker({
-          task,
-          brief,
-          script: artifacts.script,
-        });
-        return {
-          nextStatus: result.nextStatus,
-          stepLabel: result.stepLabel,
-          outputRef: result.outputRef,
-          outputMessage: result.outputMessage,
-          transitionMessage: result.transitionMessage,
-          error: result.error,
-          ...(result.artifact
-            ? { artifactsPatch: { animationPlan: result.artifact } }
-            : {}),
-        };
-      }
+export const productionWorkerAdapter: OrchestratorWorkerAdapter =
+  createCoreWorkerAdapter({ allowDemoScriptFallback: false });
 
-      case "video_editor": {
-        const result = runVideoEditorWorker({
-          task,
-          brief,
-          script: artifacts.script,
-          animationPlan: artifacts.animationPlan,
-        });
-        return {
-          nextStatus: result.nextStatus,
-          stepLabel: result.stepLabel,
-          outputRef: result.outputRef,
-          outputMessage: result.outputMessage,
-          additionalOutputRefs: result.additionalOutputRefs,
-          transitionMessage: result.transitionMessage,
-          error: result.error,
-          ...(result.artifact ? { artifactsPatch: { timeline: result.artifact } } : {}),
-        };
-      }
-
-      case "quality_control": {
-        const result = runQualityControlWorker({
-          task,
-          brief,
-          projectTasks,
-          script: artifacts.script,
-          timeline: artifacts.timeline,
-        });
-        return {
-          nextStatus: result.nextStatus,
-          stepLabel: result.stepLabel,
-          outputRef: result.outputRef,
-          outputMessage: result.outputMessage,
-          transitionMessage: result.transitionMessage,
-          error: result.error,
-          artifactsPatch: { qcReport: result.artifact },
-        };
-      }
-
-      default:
-        return {
-          nextStatus: "completed",
-          stepLabel: "DEMO: Tahap selesai",
-          transitionMessage: `DEMO: Peran ${task.role} menyelesaikan tugas.`,
-        };
-    }
-  },
-};
+export const deterministicCoreWorkerAdapter: OrchestratorWorkerAdapter =
+  createCoreWorkerAdapter({ allowDemoScriptFallback: true });
 
 export const deterministicDemoWorkerAdapter: OrchestratorWorkerAdapter =
   deterministicCoreWorkerAdapter;
@@ -631,8 +646,11 @@ export class TaskOrchestrator {
 
     const normalizedScenes: ScriptScene[] = updatedScenes.map((scene, index) => {
       const label = scene.label.trim();
-      const narration = scene.narration.trim();
-      const onScreenText = scene.onScreenText.trim();
+      const narration =
+        sanitizeNarration(scene.narration, label) || scene.narration.trim();
+      const onScreenText =
+        sanitizeOnScreenText(scene.onScreenText, label, 5) ||
+        scene.onScreenText.trim();
       const visualCue = scene.visualCue.trim();
       const durationSeconds = Math.round(scene.durationSeconds);
 
@@ -1206,6 +1224,40 @@ export class TaskOrchestrator {
     return updated;
   }
 
+  /**
+   * Mengulang produksi yang gagal (mis. setelah API Key diperbaiki atau error kuota sementara).
+   * Jika task gagal tidak retryable (mis. 401/403 sebelumnya), memulai produksi baru dengan brief yang sama.
+   */
+  regenerateFailedProduction(
+    projectId: string,
+    options: AutoRunOptions = {},
+  ): { projectId: string; task: WorkTask } {
+    const context = this.projects.get(projectId);
+    if (!context) {
+      throw new Error(`Project "${projectId}" tidak ditemukan di TaskOrchestrator.`);
+    }
+
+    const projectTasks = this.store.getTasksByProject(projectId);
+    const failedTask = projectTasks.find((task) => task.status === "failed");
+    if (failedTask && canTransition(failedTask, "ready")) {
+      const retried = this.retryTask(failedTask.id, options);
+      return { projectId, task: retried };
+    }
+
+    if (failedTask) {
+      this.cancelProject(
+        projectId,
+        "Memulai ulang generate naskah dengan konfigurasi API terbaru.",
+      );
+    }
+    const plan = this.startProduction(context.brief, options);
+    return {
+      projectId: plan.projectId,
+      task:
+        plan.tasks.find((task) => task.role === "scriptwriter") ?? plan.tasks[0],
+    };
+  }
+
   cancelTask(taskId: string, reason?: string): WorkTask {
     const task = this.store.getTask(taskId);
     if (!task) {
@@ -1292,10 +1344,10 @@ export class TaskOrchestrator {
         return "DEMO: Memetakan brief ke rencana produksi";
       case "scriptwriter":
         if (isApproved) {
-          const modePrefix = artifacts.script?.mode ?? "DEMO";
+          const modePrefix = artifacts.script?.mode ?? "AI";
           return `${modePrefix}: Mengunci hook & naskah final`;
         }
-        return hasGeminiApiKey()
+        return this.workerAdapter === productionWorkerAdapter || hasGeminiApiKey()
           ? "AI: Menunggu respons provider Gemini"
           : "DEMO: Menyusun draf hook & naskah";
       case "animator":
@@ -1312,4 +1364,7 @@ export class TaskOrchestrator {
   }
 }
 
-export const taskOrchestrator = new TaskOrchestrator(taskStore);
+export const taskOrchestrator = new TaskOrchestrator(
+  taskStore,
+  productionWorkerAdapter,
+);

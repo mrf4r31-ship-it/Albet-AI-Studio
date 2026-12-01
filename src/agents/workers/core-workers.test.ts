@@ -313,6 +313,7 @@ test("Video Editor gagal jika naskah belum disetujui CEO", async () => {
     task: scriptTask,
     brief,
     isApproved: false,
+    allowDemoFallback: true,
   });
 
   const editorTask = store.createTask({
@@ -365,6 +366,7 @@ test("Quality Control menandai failed jika durasi, kelengkapan scene, atau statu
     task: scriptTask,
     brief,
     isApproved: true,
+    allowDemoFallback: true,
   });
   assert(Boolean(approvedScript.outputRef), "outputRef naskah harus tersedia");
   store.addTaskOutput(scriptTask.id, approvedScript.outputRef!);
@@ -491,6 +493,7 @@ test("Animator AI: analisis deterministik DEMO, Mode AI via Gemini, fallback ins
     task: scriptTask,
     brief,
     isApproved: false,
+    allowDemoFallback: true,
   });
 
   const animatorTask = store.createTask({
@@ -515,6 +518,7 @@ test("Animator AI: analisis deterministik DEMO, Mode AI via Gemini, fallback ins
     task: scriptTask,
     brief,
     isApproved: true,
+    allowDemoFallback: true,
   });
   assert(Boolean(approvedDraft.artifact), "Artefak naskah disetujui harus ada");
 
@@ -670,6 +674,7 @@ test("Scriptwriter menghasilkan visualCue 2-3 kata benda/aksi visual konkret Bah
     task,
     brief,
     isApproved: false,
+    allowDemoFallback: true,
   });
   const scenes = res.artifact?.scenes ?? [];
   assert(scenes.length === 5, "Harus menghasilkan 5 scene");

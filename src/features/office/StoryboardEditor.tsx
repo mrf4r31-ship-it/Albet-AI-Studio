@@ -208,6 +208,7 @@ import {
   renderStoryboardToWebm,
 } from "./video-canvas-renderer.ts";
 import VideoPreviewPlayer from "./VideoPreviewPlayer.tsx";
+import { ScriptGenerationErrorBanner } from "./ScriptGenerationErrorBanner.tsx";
 
 export interface StoryboardEditorProps {
   initialProjectId?: string | null;
@@ -412,6 +413,14 @@ export function StoryboardEditor({
           </div>
         )}
       </section>
+
+      <ScriptGenerationErrorBanner
+        tasks={snapshot.tasks}
+        orchestrator={orchestrator}
+        stepDelayMs={stepDelayMs}
+        onOpenSettings={onOpenSettings}
+        onRegenerated={(projectId) => setSelectedProjectId(projectId)}
+      />
 
       {!activeRecord || !activeScript ? (
         <section className="flex flex-col items-center justify-center rounded-xl border border-dashed border-white/[0.1] bg-[#0c1220] px-6 py-14 text-center">

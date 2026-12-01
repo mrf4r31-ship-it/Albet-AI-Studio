@@ -1,7 +1,8 @@
 import type { TaskError } from "./agent-types.ts";
 import {
-  compactSafeZoneOnScreenText,
   sanitizeAntiAiText,
+  sanitizeNarration,
+  sanitizeOnScreenText,
 } from "./anti-ai-rules.ts";
 import {
   isValidFoleySfxType,
@@ -24,7 +25,9 @@ import type {
 import { buildConcreteVisualCue } from "./workers/scriptwriter.worker.ts";
 
 export const GEMINI_API_KEY_STORAGE_KEY = "albet_ai_studio_gemini_api_key";
-export const DEFAULT_GEMINI_MODEL = "gemini-3.8-flash-lite";
+// Model aktif & stabil — gemini-2.5-flash diutamakan untuk produksi; 3.8 tetap ada agar discovery
+// mengembalikan urutan benar saat API melaporkan model tersebut, kemudian fallback ke 2.0.
+export const DEFAULT_GEMINI_MODEL = "gemini-2.5-flash";
 export const PREFERRED_GEMINI_MODELS: readonly string[] = [
   "gemini-3.8-flash-lite",
   "gemini-3.8-flash",
@@ -307,8 +310,8 @@ function buildScriptPrompt(brief: WorkerBriefInput): string {
     isLongForm
       ? "3. STRUKTUR YOUTUBE BERDURASI PANJANG (16:9): Scene 1 = Hook Pembuka + Open Loop, Scene 2 = Intro & Peta Pembahasan, scene tengah dibagi menjadi bab bernomor terstruktur (misal `Bab 1: ...`, `Bab 2: ...`, termasuk contoh/studi kasus), dan scene terakhir = Ringkasan, Payoff jelas & CTA diskusi alami (DILARANG 'jangan lupa like dan subscribe')."
       : "3. OPEN LOOP, PAYOFF & SEAMLESS LOOP (9:16): Tanam ketegangan/pertanyaan di Scene 1 (Open Loop) yang dijawab tuntas (Payoff) di scene akhir, lalu tutup dengan CTA pertanyaan diskusi alami atau kalimat yang menyambung mulus ke Scene 1 (Seamless Loop). DILARANG CTA generik 'jangan lupa like dan subscribe'.",
-    "4. SAFE ZONE TEXT HOOK, VARIASI LAYOUT & VISUAL CUE: `onScreenText` WAJIB singkat, padat, & kontras maksimal **3-6 kata** agar aman dari UI TikTok/Reels/Shorts. Variasikan `layoutType` antar scene (pilih dari `fullscreen`, `infographic_slide`, `chapter_bumper`, `notes_callout` — isi `slidePoints` 2-4 poin singkat bila memakai `infographic_slide`). `visualCue` WAJIB berupa **2-3 kata benda/aksi visual konkret dalam Bahasa Inggris** yang benar-benar cocok dengan isi `narration` scene tersebut (contoh: `person counting coins`, `dark hallway door`, `pouring coffee cup`, `student reading book`). DILARANG memakai kata abstrak seperti `foundation`, `success`, `strategy`, `concept`, `system`, atau `workflow`.",
-    "5. ARAHAN VOICE OVER & SFX PER SCENE: Sertakan `voiceEmotion` (`curious` | `enthusiastic` | `empathetic` | `conversational` | `authoritative`), `voiceDirection` singkat 4-10 kata (misal 'Pelan penuh jeda dramatis, naik di pertanyaan'), dan `sfxTrigger` (`sub_drop` | `whoosh` | `soft_pop` | `marker_scribble` | `camera_shutter` | `tape_stop` | `sparkle_chime` | `heartbeat_thud` | `news_sting`) yang cocok dengan mood tiap scene.",
+    "4. SAFE ZONE TEXT HOOK, VARIASI LAYOUT & VISUAL CUE: `onScreenText` WAJIB singkat, padat, & kontras maksimal **3-5 kata** (DILARANG awalan `HOOK:`, `TOP POIN:`, atau menyalin topik mentah dengan tanda kurung). Variasikan `layoutType` antar scene (pilih dari `fullscreen`, `infographic_slide`, `chapter_bumper`, `notes_callout` — isi `slidePoints` 2-4 poin singkat bila memakai `infographic_slide`). `visualCue` WAJIB berupa **2-3 kata benda/aksi visual konkret dalam Bahasa Inggris** yang benar-benar cocok dengan isi `narration` scene tersebut (contoh: `person counting coins`, `dark hallway door`, `pouring coffee cup`, `student reading book`). DILARANG memakai kata abstrak seperti `foundation`, `success`, `strategy`, `concept`, `system`, atau `workflow`.",
+    "5. ARAHAN VOICE OVER & SFX PER SCENE: `narration` WAJIB berupa kalimat lisan murni yang langsung diucapkan (DILARANG diawali label struktur seperti `Hook Pembuka:`, `Empati & Refleksi Diri:`, `Pergeseran Sudut Pandang:`, atau instruksi panggung dalam kurung). Sertakan `voiceEmotion` (`curious` | `enthusiastic` | `empathetic` | `conversational` | `authoritative`), `voiceDirection` singkat 4-10 kata (misal 'Pelan penuh jeda dramatis, naik di pertanyaan'), dan `sfxTrigger` (`sub_drop` | `whoosh` | `soft_pop` | `marker_scribble` | `camera_shutter` | `tape_stop` | `sparkle_chime` | `heartbeat_thud` | `news_sting`) yang cocok dengan mood tiap scene.",
     "6. Semua kolom inti (`id`, `angle`, `text`, `label`, `narration`, `onScreenText`, `visualCue`) wajib terisi Bahasa Indonesia yang jelas dan tidak kosong.",
     "7. Kembalikan HANYA satu objek JSON valid tanpa markdown fence atau penjelasan tambahan, mengikuti format persis ini:",
     "{",
@@ -382,7 +385,7 @@ function mapHttpErrorToTaskError(
   if (httpStatus === 401 || httpStatus === 403 || (httpStatus === 400 && looksLikeInvalidKey)) {
     return {
       code: "GEMINI_INVALID_API_KEY",
-      message: `Gemini API Key tidak valid atau ditolak oleh provider${safeDetail}. Periksa atau perbarui API Key di pengaturan.`,
+      message: `Gemini API Key tidak valid atau ditolak oleh provider (HTTP ${httpStatus})${safeDetail}. Periksa atau perbarui API Key di pengaturan.`,
       retryable: false,
     };
   }
@@ -846,15 +849,13 @@ function parseStructuredScriptJson(
     }
 
     const rawNarration = narrationRaw || onScreenTextRaw || visualCueRaw;
-    const narrationSanitized = sanitizeAntiAiText(rawNarration);
-    const narration = narrationSanitized.sanitized || rawNarration;
+    const narration = sanitizeNarration(rawNarration, label) || rawNarration;
 
     const rawOnScreen = onScreenTextRaw || label || narration.slice(0, 64);
-    const onScreenSanitized = sanitizeAntiAiText(rawOnScreen).sanitized || rawOnScreen;
     const onScreenText =
-      onScreenSanitized.trim().split(/\s+/).filter(Boolean).length > 7
-        ? compactSafeZoneOnScreenText(onScreenSanitized, 6)
-        : onScreenSanitized;
+      sanitizeOnScreenText(rawOnScreen, label, 5) ||
+      sanitizeAntiAiText(rawOnScreen).sanitized ||
+      rawOnScreen;
 
     const visualCue =
       visualCueRaw ||
@@ -1311,11 +1312,30 @@ export async function generateScriptWithGemini(
     (brief.durationSeconds >= 180 ? LONG_FORM_TIMEOUT_MS : DEFAULT_TIMEOUT_MS);
   const explicitModel = options.model?.trim();
 
-  const discoveredModels = await discoverAvailableGeminiModels(apiKey, {
-    fetchImpl,
-    signal: options.signal,
-    timeoutMs: Math.min(timeoutMs, DISCOVERY_TIMEOUT_MS),
-  });
+  let discoveredModels: readonly string[] = PREFERRED_GEMINI_MODELS;
+  try {
+    discoveredModels = await discoverAvailableGeminiModels(apiKey, {
+      fetchImpl,
+      signal: options.signal,
+      timeoutMs: Math.min(timeoutMs, DISCOVERY_TIMEOUT_MS),
+    });
+  } catch (error) {
+    const clientError =
+      error instanceof GeminiClientError
+        ? error
+        : new GeminiClientError(toGeminiTaskError(error, apiKey));
+    if (
+      clientError.taskError.code === "GEMINI_API_KEY_MISSING" ||
+      clientError.taskError.code === "GEMINI_INVALID_API_KEY" ||
+      clientError.taskError.code === "GEMINI_FETCH_UNAVAILABLE" ||
+      clientError.taskError.code === "GEMINI_NETWORK_ERROR" ||
+      clientError.taskError.code === "GEMINI_TIMEOUT" ||
+      options.signal?.aborted
+    ) {
+      throw clientError;
+    }
+    discoveredModels = PREFERRED_GEMINI_MODELS;
+  }
 
   const candidateModels = (
     explicitModel

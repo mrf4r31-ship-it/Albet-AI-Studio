@@ -205,9 +205,9 @@ export function resolveEditingStyleBehavior(
       };
     case "vox_editorial":
       return {
-        showTopChapterTag: true,
+        showTopChapterTag: false,
         showTimecodeInVideo: false,
-        showWatermarkInVideo: true,
+        showWatermarkInVideo: false,
         framelessHeadline: false,
         hideMiddleSceneHeadline: false,
         framelessSubtitle: false,

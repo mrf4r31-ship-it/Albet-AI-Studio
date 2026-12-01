@@ -291,6 +291,70 @@ const SPOKEN_PHONETIC_REPLACEMENTS: ReadonlyArray<readonly [RegExp, string]> = [
   [/\b(\d+)\s*[xX]\b/g, "$1 kali"],
 ];
 
+const STRUCTURAL_LABEL_PREFIX_PATTERN =
+  /^(?:hook(?:\s+pembuka)?|top\s*poin|narasi|voice\s*over|voiceover|vo|dialog|scene\s*\d+|adegan\s*\d+|bab\s*\d+|bagian\s*\d+|poin\s*\d+|pilar\s*\d+|langkah\s*\d+|intro(?:\s*&\s*[^:]+)?|pembuka|penutup|kesimpulan|ringkasan(?:\s*&\s*cta(?:\s+penutup)?)?|cta(?:\s+penutup)?|judul|teks(?:\s+layar)?|screen\s*text|studi\s+kasus|kontras(?:\s+masalah)?|akar\s+masalah|solusi(?:\s+terarah)?|empati\s*&\s*refleksi\s+diri|pergeseran\s+sudut\s+pandang|realita\s+pahit(?:\s*\/\s*tamparan\s+halus)?|aksi\s+nyata\s+hari\s+ini)\s*[:\-–—]\s*/i;
+
+const STAGE_DIRECTION_PATTERN =
+  /\[[^\]]{2,80}\]|\((?:tersenyum|berbisik|tertawa|terkejut|nada\s+[^)]*|jeda\s*[^)]*|musik\s*[^)]*|sfx\s*[^)]*|vo\s*[:-]?[^)]*|voice\s*over\s*[^)]*|kamera\s*[^)]*|ekspresi\s*[^)]*|instruksi\s*[^)]*)\)/gi;
+
+function escapeRegexLiteral(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function stripLeadingStructuralLabel(text: string, sceneLabel?: string): string {
+  let working = text.trim();
+  for (let pass = 0; pass < 3; pass += 1) {
+    const before = working;
+    working = working.replace(STRUCTURAL_LABEL_PREFIX_PATTERN, "").trim();
+    if (sceneLabel && sceneLabel.trim().length >= 2) {
+      const labelRe = new RegExp(
+        `^${escapeRegexLiteral(sceneLabel.trim())}\\s*[:\\-–—]\\s*`,
+        "i",
+      );
+      working = working.replace(labelRe, "").trim();
+    }
+    if (working === before) {
+      break;
+    }
+  }
+  return working;
+}
+
+/**
+ * Membersihkan narasi dari awalan label struktural ("HOOK:", "Empati & Refleksi Diri:", dll.),
+ * instruksi panggung dalam kurung, dan frasa klise AI sebelum disimpan atau dibacakan TTS.
+ */
+export function sanitizeNarration(text: string, sceneLabel?: string): string {
+  let working = text.replace(STAGE_DIRECTION_PATTERN, " ").replace(/\s{2,}/g, " ").trim();
+  working = stripLeadingStructuralLabel(working, sceneLabel);
+  const { sanitized } = sanitizeAntiAiText(working);
+  const cleaned = sanitized || working;
+  if (!cleaned) {
+    return "";
+  }
+  return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
+}
+
+/**
+ * Membersihkan teks layar (onScreenText) dari awalan "HOOK:", "TOP POIN:", label scene,
+ * memperbaiki spasi tanda kurung, dan memadatkannya ke maksimal `maxWords` kata (default 5).
+ */
+export function sanitizeOnScreenText(
+  text: string,
+  sceneLabel?: string,
+  maxWords = 5,
+): string {
+  let working = text
+    .replace(/\[[^\]]{1,80}\]/g, " ")
+    .replace(/([A-Za-z0-9])\(/g, "$1 (")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+  working = stripLeadingStructuralLabel(working, sceneLabel);
+  const { sanitized } = sanitizeAntiAiText(working);
+  const cleaned = (sanitized || working).replace(/^[:\-–—·•\s]+|[:,\s]+$/g, "").trim();
+  return compactSafeZoneOnScreenText(cleaned, maxWords);
+}
+
 export function compactSafeZoneOnScreenText(
   text: string,
   maxWords = 6,
@@ -473,25 +537,30 @@ export function polishScenesAntiAi(scenes: readonly ScriptScene[]): {
   const affectedSet = new Set<number>();
 
   const polished: ScriptScene[] = scenes.map((scene) => {
+    const cleanNar = sanitizeNarration(scene.narration, scene.label);
+    const cleanOst = sanitizeOnScreenText(scene.onScreenText, scene.label, 5);
     const nar = sanitizeAntiAiText(scene.narration);
     const ost = sanitizeAntiAiText(scene.onScreenText);
     const count = nar.removedCliches.length + ost.removedCliches.length;
-    let nextOnScreen = ost.sanitized || scene.onScreenText;
+    const nextNarration = cleanNar || scene.narration;
+    const nextOnScreen = cleanOst || scene.onScreenText;
 
-    const wordCount = nextOnScreen.trim().split(/\s+/).filter(Boolean).length;
-    let safeZoneChanged = false;
-    if (wordCount > 7) {
-      nextOnScreen = compactSafeZoneOnScreenText(nextOnScreen, 6);
-      safeZoneFixedCount += 1;
-      safeZoneChanged = true;
-    }
+    const changed =
+      count > 0 ||
+      nextNarration !== scene.narration ||
+      nextOnScreen !== scene.onScreenText;
+    const prevWordCount = scene.onScreenText.trim().split(/\s+/).filter(Boolean).length;
+    const safeZoneChanged = prevWordCount > 5 && nextOnScreen !== scene.onScreenText;
 
-    if (count > 0 || safeZoneChanged) {
-      totalClichesFixed += count;
+    if (changed) {
+      totalClichesFixed += count > 0 ? count : nextNarration !== scene.narration ? 1 : 0;
+      if (safeZoneChanged) {
+        safeZoneFixedCount += 1;
+      }
       affectedSet.add(scene.sceneNumber);
       return {
         ...scene,
-        narration: nar.sanitized || scene.narration,
+        narration: nextNarration,
         onScreenText: nextOnScreen,
       };
     }

@@ -27,6 +27,7 @@ import {
   extractInfographicPoints,
   resolveSceneFoleySfx,
   resolveSceneLayoutType,
+  sanitizeOnScreenText,
 } from "../../agents/anti-ai-rules.ts";
 import {
   computeEffectiveSceneRanges,
@@ -1543,17 +1544,24 @@ export function VideoPreviewPlayer({
       ? Math.sin(transitionProgress * Math.PI) * 0.85
       : 0;
 
+  // Teks layar bersih (tanpa awalan HOOK:/label scene, maks 5 kata) — sama dengan render .webm.
+  const cleanOnScreenText = sanitizeOnScreenText(
+    currentScene.onScreenText,
+    currentScene.label,
+    5,
+  );
+
   const headlineDisplay =
     activeAnimation.textAnimation === "typewriter" &&
     !reducedMotion &&
     (isPlaying || sceneElapsedSec > 0.02)
       ? computeTypewriterText(
-          currentScene.onScreenText,
+          cleanOnScreenText,
           sceneElapsedSec,
           effectiveSceneDurationSec,
         )
       : {
-          visibleText: currentScene.onScreenText || "(Teks layar kosong)",
+          visibleText: cleanOnScreenText || "(Teks layar kosong)",
           showCursor: false,
         };
 
@@ -1866,28 +1874,7 @@ export function VideoPreviewPlayer({
               />
             )}
 
-            {/* Top Chapter Tag (Hanya tampil pada gaya Editorial Vox; gaya Clean Viral/Story/Doc bersih 100%) */}
-            {editBehavior.showTopChapterTag && (
-              <div className="relative z-10 flex items-center justify-start px-3 pt-3">
-                <span className="max-w-[72%] truncate rounded-md border border-white/20 bg-[#090e1c]/75 px-2 py-0.5 text-[9px] font-bold tracking-wider text-slate-100 uppercase backdrop-blur-xs">
-                  {String(currentScene.sceneNumber).padStart(2, "0")} ·{" "}
-                  {currentScene.label}
-                </span>
-              </div>
-            )}
-
-            {/* Hook Banner Retensi (hanya pada gaya Editorial Vox) */}
-            {safeSceneIndex === 0 &&
-              cinematic.showHookBanner &&
-              cinematic.editingStyle === "vox_editorial" &&
-              currentScene.onScreenText.trim() &&
-              sceneElapsedSec <= 2.45 && (
-                <div className="relative z-10 mt-2 flex justify-center px-3">
-                  <span className="-rotate-1 truncate rounded-md border-2 border-[#090c12] bg-amber-300 px-2.5 py-0.5 text-[10px] font-black tracking-wide text-[#090c12] shadow-md uppercase">
-                    ⚡ HOOK · 3 DETIK PERTAMA
-                  </span>
-                </div>
-              )}
+            {/* Flash-cut / overlay bersih — tanpa badge debug atau stiker hook di dalam frame video */}
 
             {/* Panduan Safe Zone 9:16 (15% atas, 25% bawah, 15% kanan — TikTok/Reels/Shorts) */}
             {isPortrait && cinematic.safeZoneOverlay && (
@@ -1935,7 +1922,7 @@ export function VideoPreviewPlayer({
                       className="rounded px-1"
                       style={{ backgroundColor: `${gradientPreset.accent}44` }}
                     >
-                      {currentScene.onScreenText || currentScene.label}
+                      {cleanOnScreenText || currentScene.label}
                     </span>
                   </p>
                   <ul className="space-y-1">
@@ -1999,7 +1986,7 @@ export function VideoPreviewPlayer({
                       isPortrait ? "text-base sm:text-lg" : "text-xl sm:text-2xl"
                     }`}
                   >
-                    {currentScene.onScreenText || currentScene.label}
+                    {cleanOnScreenText || currentScene.label}
                   </p>
                   <div
                     className="mx-auto h-1 w-16 rounded-full"
@@ -2022,7 +2009,7 @@ export function VideoPreviewPlayer({
                           isPortrait ? "text-xs sm:text-sm" : "text-sm sm:text-base"
                         }`}
                       >
-                        {currentScene.onScreenText || currentScene.label}
+                        {cleanOnScreenText || currentScene.label}
                       </p>
                       <p className="line-clamp-2 text-[10px] leading-4 text-slate-300">
                         {currentScene.narration}
@@ -2034,7 +2021,7 @@ export function VideoPreviewPlayer({
                 safeSceneIndex > 0 &&
                 safeSceneIndex < scenes.length - 1 ? null : editBehavior.framelessHeadline ? (
                 <div
-                  key={`ost-${currentScene.sceneNumber}-${activeAnimation.textAnimation}-${currentScene.onScreenText}`}
+                  key={`ost-${currentScene.sceneNumber}-${activeAnimation.textAnimation}-${cleanOnScreenText}`}
                   className={`mt-1 w-full px-1 text-center ${getTextAnimationClass(
                     activeAnimation.textAnimation,
                     reducedMotion,
@@ -2061,7 +2048,7 @@ export function VideoPreviewPlayer({
                 </div>
               ) : (
                 <div
-                  key={`ost-${currentScene.sceneNumber}-${activeAnimation.textAnimation}-${currentScene.onScreenText}`}
+                  key={`ost-${currentScene.sceneNumber}-${activeAnimation.textAnimation}-${cleanOnScreenText}`}
                   className={`mt-1 w-full rounded-xl border border-violet-300/35 bg-[#080d18]/72 px-3.5 py-2.5 text-center shadow-lg backdrop-blur-sm ${getTextAnimationClass(
                     activeAnimation.textAnimation,
                     reducedMotion,
@@ -2157,28 +2144,6 @@ export function VideoPreviewPlayer({
               </div>
             )}
 
-            {/* Footer Watermark (hanya saat Editorial Vox; gaya lain bersih siap upload!) */}
-            {editBehavior.showWatermarkInVideo && (
-              <div className="pointer-events-none absolute bottom-2 left-3 right-3 z-10 flex items-center justify-between text-[9px] font-semibold tracking-wider text-slate-300/70">
-                <span>ALBET AI STUDIO</span>
-                {(currentScene.media?.source === "pexels" ||
-                  currentScene.media?.source === "pixabay") &&
-                currentScene.media.photographer ? (
-                  <span className="truncate pl-2 font-normal text-slate-400">
-                    {currentScene.media.source === "pixabay" ? "Pixabay" : "Pexels"}{" "}
-                    · {currentScene.media.photographer}
-                  </span>
-                ) : currentScene.media?.source === "google_flow" ? (
-                  <span className="truncate pl-2 font-normal text-sky-300/95">
-                    {currentScene.media.photographer ?? "Google Flow"}
-                  </span>
-                ) : currentScene.media?.source === "ai_generated" ? (
-                  <span className="truncate pl-2 font-normal text-fuchsia-300/90">
-                    {currentScene.media.photographer ?? "Ilustrasi AI · Gemini"}
-                  </span>
-                ) : null}
-              </div>
-            )}
             <div className="absolute bottom-0 left-0 right-0 z-10 h-1 bg-white/15">
               <div
                 className="h-full bg-gradient-to-r from-violet-400 to-cyan-400"
@@ -3129,15 +3094,6 @@ export function VideoPreviewPlayer({
                             filmGrainStrength: nextOn ? 0.3 : 0,
                           });
                         },
-                      },
-                      {
-                        key: "showHookBanner",
-                        label: "Hook Banner",
-                        active: cinematic.showHookBanner,
-                        onToggle: () =>
-                          updateCinematicConfig({
-                            showHookBanner: !cinematic.showHookBanner,
-                          }),
                       },
                       {
                         key: "safeZoneOverlay",

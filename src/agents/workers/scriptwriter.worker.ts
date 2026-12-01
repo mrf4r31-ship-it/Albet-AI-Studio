@@ -15,6 +15,10 @@ import type { VoiceEmotion } from "../voice-emotion.ts";
 import type { VoiceEngineId } from "../voice-engine-store.ts";
 import type { SceneAnimationOverride } from "./animator.worker.ts";
 import {
+  sanitizeNarration,
+  sanitizeOnScreenText,
+} from "../anti-ai-rules.ts";
+import {
   generateScriptWithGemini,
   getGeminiApiKey,
   toGeminiTaskError,
@@ -129,6 +133,8 @@ export interface ScriptwriterWorkerInput {
   isApproved: boolean;
   existingScript?: ScriptDraftArtifact;
   geminiOptions?: GenerateScriptWithGeminiOptions;
+  /** Harus eksplisit `true` untuk fixture uji offline; pipeline produksi dilarang fallback diam-diam ke DEMO. */
+  allowDemoFallback?: boolean;
 }
 
 export interface ScriptwriterWorkerResult {
@@ -156,12 +162,13 @@ interface SceneBlueprint {
   visualCue: string;
 }
 
+// Hanya dipakai fixture DEMO offline (opt-in `allowDemoFallback`); pembuka lisan natural tanpa titik dua/label.
 const TONE_PREFIX: Record<WorkerBriefTone, string> = {
-  edukatif: "Mari pahami secara ringkas:",
-  santai: "Singkatnya begini,",
-  profesional: "Secara strategis,",
-  energik: "Langsung praktik sekarang!",
-  storytelling: "Bayangkan situasi ini:",
+  edukatif: "Coba perhatikan,",
+  santai: "Jujur aja,",
+  profesional: "Faktanya,",
+  energik: "Dengar baik-baik,",
+  storytelling: "Bayangkan ini,",
 };
 
 const TONE_LABELS: Record<WorkerBriefTone, string> = {
@@ -181,24 +188,24 @@ const SCENE_BLUEPRINTS_BY_DURATION: Record<
       label: "Hook Pembuka",
       durationSeconds: 3,
       buildNarration: (_topic, _tonePrefix, hookText) => hookText,
-      buildOnScreenText: (topic) => `HOOK: ${topic}`,
-      visualCue: "Close-up judul utama dengan aksen neon kontras tinggi",
+      buildOnScreenText: (topic) => topic,
+      visualCue: "person looking surprised screen",
     },
     {
       label: "Inti Solusi",
       durationSeconds: 8,
       buildNarration: (topic, tonePrefix) =>
-        `${tonePrefix} fokus pada satu langkah inti untuk mengeksekusi ${topic} secara konsisten.`,
-      buildOnScreenText: (topic) => `Poin Inti: ${topic}`,
-      visualCue: "Visual poin langkah utama dengan highlight teks sinkron",
+        `${tonePrefix} pegang satu langkah paling menentukan saat menghadapi ${topic} agar hasilnya langsung terasa.`,
+      buildOnScreenText: (topic) => `Kunci Utama ${topic}`,
+      visualCue: "hands writing notebook desk",
     },
     {
       label: "CTA Penutup",
       durationSeconds: 4,
       buildNarration: (topic) =>
-        `Simpan panduan singkat ${topic} ini dan mulai terapkan hari ini.`,
+        `Simpan catatan ${topic} ini dan mulai praktikkan satu langkah pertamanya hari ini.`,
       buildOnScreenText: () => "Simpan & Terapkan Sekarang",
-      visualCue: "End-card Albet AI Studio dengan tombol ajakan jelas",
+      visualCue: "person smiling pointing camera",
     },
   ],
   30: [
@@ -206,32 +213,32 @@ const SCENE_BLUEPRINTS_BY_DURATION: Record<
       label: "Hook Pembuka",
       durationSeconds: 4,
       buildNarration: (_topic, _tonePrefix, hookText) => hookText,
-      buildOnScreenText: (topic) => `HOOK: ${topic}`,
-      visualCue: "Opening frame dinamis dengan judul besar di tengah layar",
+      buildOnScreenText: (topic) => topic,
+      visualCue: "person thinking desk lamp",
     },
     {
       label: "Masalah & Konteks",
       durationSeconds: 8,
       buildNarration: (topic, tonePrefix) =>
-        `${tonePrefix} banyak orang gagal di ${topic} karena tidak memiliki struktur kerja yang terukur.`,
-      buildOnScreenText: () => "Kesalahan Umum yang Sering Terjadi",
-      visualCue: "Perbandingan singkat kondisi sebelum vs sesudah",
+        `${tonePrefix} jebakan terbesar dalam ${topic} muncul saat orang terburu-buru tanpa memahami polanya lebih dulu.`,
+      buildOnScreenText: () => "Jebakan yang Sering Terjadi",
+      visualCue: "tired person working laptop",
     },
     {
       label: "Langkah Inti",
       durationSeconds: 13,
       buildNarration: (topic) =>
-        `Terapkan alur tiga tahap untuk ${topic}: tentukan target, eksekusi terarah, lalu evaluasi cepat.`,
-      buildOnScreenText: (topic) => `3 Langkah ${topic}`,
-      visualCue: "Daftar 3 poin berurutan dengan indikator progres visual",
+        `Pecah ${topic} jadi tiga tahap konkret: kenali pemicunya, latih respons singkat, lalu ukur perubahan tiap minggu.`,
+      buildOnScreenText: (topic) => `3 Tahap ${topic}`,
+      visualCue: "student writing checklist notebook",
     },
     {
       label: "CTA Penutup",
       durationSeconds: 5,
       buildNarration: (topic) =>
-        `Bagikan video ${topic} ini ke tim Anda dan coba langkah pertamanya sekarang.`,
-      buildOnScreenText: () => "Mulai Langkah Pertama Hari Ini",
-      visualCue: "End-card ringkas dengan CTA dan identitas brand",
+        `Menurutmu bagian mana dari ${topic} yang paling menantang untuk dicoba hari ini?`,
+      buildOnScreenText: () => "Mulai Langkah Pertama",
+      visualCue: "person typing laptop smiling",
     },
   ],
   45: [
@@ -239,8 +246,8 @@ const SCENE_BLUEPRINTS_BY_DURATION: Record<
       label: "Hook Pembuka",
       durationSeconds: 5,
       buildNarration: (_topic, _tonePrefix, hookText) => hookText,
-      buildOnScreenText: (topic) => `HOOK: ${topic}`,
-      visualCue: "Shot pembuka tajam dengan headline utama",
+      buildOnScreenText: (topic) => topic,
+      visualCue: "person looking camera serious",
     },
     {
       label: "Konteks Masalah",
@@ -280,8 +287,8 @@ const SCENE_BLUEPRINTS_BY_DURATION: Record<
       label: "Hook Pembuka",
       durationSeconds: 5,
       buildNarration: (_topic, _tonePrefix, hookText) => hookText,
-      buildOnScreenText: (topic) => `HOOK: ${topic}`,
-      visualCue: "Opening visual tegas dengan teks hook kontras tinggi",
+      buildOnScreenText: (topic) => topic,
+      visualCue: "person looking camera dramatic",
     },
     {
       label: "Konteks Masalah",
@@ -329,8 +336,8 @@ const SCENE_BLUEPRINTS_BY_DURATION: Record<
       label: "Hook Pembuka",
       durationSeconds: 10,
       buildNarration: (_topic, _tonePrefix, hookText) => hookText,
-      buildOnScreenText: (topic) => `HOOK: ${topic}`,
-      visualCue: "Opening YouTube berenergi dengan headline utama dan teaser hasil akhir",
+      buildOnScreenText: (topic) => topic,
+      visualCue: "creator speaking microphone studio",
     },
     {
       label: "Intro & Peta Pembahasan",
@@ -402,8 +409,8 @@ const SCENE_BLUEPRINTS_BY_DURATION: Record<
       label: "Hook Pembuka",
       durationSeconds: 12,
       buildNarration: (_topic, _tonePrefix, hookText) => hookText,
-      buildOnScreenText: (topic) => `HOOK: ${topic}`,
-      visualCue: "Cold open sinematik dengan headline besar dan preview hasil akhir",
+      buildOnScreenText: (topic) => topic,
+      visualCue: "creator speaking microphone studio",
     },
     {
       label: "Intro & Gambaran Besar",
@@ -778,19 +785,19 @@ export function buildHookAlternatives(
     {
       id: "hook_1_pertanyaan",
       angle: "Pertanyaan langsung",
-      text: `Masih bingung cara menjalankan ${topic} dalam ${durationPhrase} secara terstruktur dan efektif?`,
+      text: `Pernah sadar kenapa banyak orang tersandung di bagian paling sepele soal ${topic}?`,
       estimatedSeconds: hookSeconds,
     },
     {
       id: "hook_2_kontras",
       angle: "Kontras masalah",
-      text: `Jangan lanjutkan ${topic} sebelum tahu satu pola kerja yang sering bikin hasil meleset.`,
+      text: `Sebelum lanjut soal ${topic}, cek dulu satu kebiasaan kecil yang diam-diam menentukan hasilnya.`,
       estimatedSeconds: hookSeconds,
     },
     {
       id: "hook_3_manfaat",
       angle: "Janji hasil cepat",
-      text: `Ini kerangka lengkap ${topic} (${durationPhrase}) bergaya ${TONE_LABELS[brief.tone].toLowerCase()} yang bisa langsung dipakai.`,
+      text: `Dalam ${durationPhrase}, kita bedah detail paling penting dari ${topic} dengan bahasa ${TONE_LABELS[brief.tone].toLowerCase()}.`,
       estimatedSeconds: hookSeconds,
     },
   ];
@@ -1121,12 +1128,12 @@ function buildDeterministicDemoResult(
           5,
         );
       } else if (!isFirst && !isLast && presetStageLabel) {
-        narration = `${presetStageLabel}: ${baseNarration}`;
+        narration = baseNarration;
         if (preset.preferredLayout === "infographic_slide") {
           slidePoints = [
-            `${presetStageLabel}: Konsep inti`,
-            "Analogi mudah dipahami",
-            "Dampak nyata di lapangan",
+            "Konsep inti yang langsung relevan",
+            "Analogi harian yang mudah dipahami",
+            "Dampak nyata saat langsung diterapkan",
           ];
         }
       }
@@ -1144,12 +1151,19 @@ function buildDeterministicDemoResult(
             : preset.preferredLayout
       : undefined;
 
+    const sceneLabel =
+      presetStageLabel && !isFirst && !isLast ? presetStageLabel : blueprint.label;
+    const cleanedNarration = sanitizeNarration(narration, sceneLabel) || narration;
+    const cleanedOnScreenText =
+      sanitizeOnScreenText(onScreenText, sceneLabel, 5) ||
+      compactOnScreenHook(onScreenText, 5);
+
     return {
       sceneNumber: index + 1,
-      label: presetStageLabel && !isFirst && !isLast ? presetStageLabel : blueprint.label,
+      label: sceneLabel,
       durationSeconds: blueprint.durationSeconds,
-      narration,
-      onScreenText: compactOnScreenHook(onScreenText, 6),
+      narration: cleanedNarration,
+      onScreenText: cleanedOnScreenText,
       visualCue: buildConcreteVisualCue({
         narration,
         label: presetStageLabel && !isFirst && !isLast ? presetStageLabel : blueprint.label,
@@ -1245,6 +1259,13 @@ export async function runScriptwriterWorker(
     );
     const approvedArtifact: ScriptDraftArtifact = {
       ...existingScript,
+      // Naskah lama/hasil edit tetap disaring ulang sebelum dikunci agar label struktur tidak bocor ke video.
+      scenes: existingScript.scenes.map((scene) => ({
+        ...scene,
+        narration: sanitizeNarration(scene.narration, scene.label) || scene.narration,
+        onScreenText:
+          sanitizeOnScreenText(scene.onScreenText, scene.label, 5) || scene.onScreenText,
+      })),
       approved: true,
       outputRef,
     };
@@ -1263,7 +1284,21 @@ export async function runScriptwriterWorker(
     geminiOptions?.apiKey?.trim() || getGeminiApiKey(geminiOptions?.storage);
 
   if (!resolvedApiKey) {
-    return buildDeterministicDemoResult(input);
+    if (input.allowDemoFallback === true) {
+      return buildDeterministicDemoResult(input);
+    }
+    return {
+      nextStatus: "failed",
+      stepLabel: "Gagal: Gemini API Key belum diatur",
+      transitionMessage:
+        "Scriptwriter gagal: Gemini API Key belum diatur. Tambahkan Gemini API Key di Pengaturan lalu klik \"Coba Generate Ulang\".",
+      error: {
+        code: "GEMINI_API_KEY_MISSING",
+        message:
+          "Gemini API Key belum diatur. Buka Pengaturan lalu simpan Gemini API Key aktif agar naskah dibuat oleh Gemini AI (bukan template statis).",
+        retryable: true,
+      },
+    };
   }
 
   try {
@@ -1276,8 +1311,14 @@ export async function runScriptwriterWorker(
 
     const modelUsed = aiResult.modelUsed;
     const preset = getContentPresetById(brief.contentPresetId);
+    const sanitizedAiScenes: ScriptScene[] = aiResult.scenes.map((scene) => ({
+      ...scene,
+      narration: sanitizeNarration(scene.narration, scene.label) || scene.narration,
+      onScreenText:
+        sanitizeOnScreenText(scene.onScreenText, scene.label, 5) || scene.onScreenText,
+    }));
     const enrichedAiScenes: ScriptScene[] = preset
-      ? aiResult.scenes.map((scene, index, arr) => {
+      ? sanitizedAiScenes.map((scene, index, arr) => {
           const isFirst = index === 0;
           const isLast = index === arr.length - 1;
           const fallbackLayout = isFirst
@@ -1306,13 +1347,13 @@ export async function runScriptwriterWorker(
             layoutType: scene.layoutType ?? fallbackLayout,
             sfxTrigger: scene.sfxTrigger ?? fallbackSfx,
             media: scene.media ?? {
-              kind: "gradient",
-              source: "gradient",
+              kind: "gradient" as const,
+              source: "gradient" as const,
               gradientPresetId: preset.gradientPresetId,
             },
           };
         })
-      : [...aiResult.scenes];
+      : sanitizedAiScenes;
 
     const artifact: ScriptDraftArtifact = {
       mode: "AI",

@@ -2,6 +2,7 @@ import {
   extractInfographicPoints,
   resolveSceneFoleySfx,
   resolveSceneLayoutType,
+  sanitizeOnScreenText,
 } from "../../agents/anti-ai-rules.ts";
 import {
   AUDIO_SCENE_BREATH_PADDING_SEC,
@@ -48,7 +49,6 @@ import {
   drawChapterBumperLayer,
   drawChromaticImpactFlash,
   drawFilmGrain,
-  drawHookBannerOverlay,
   drawInfographicSlideLayer,
   drawKineticSubtitle,
   drawNotesCalloutLayer,
@@ -1205,51 +1205,11 @@ function drawSceneFrame(
   }
 
   const padX = isPortrait ? 44 : 64;
-  const padTop = isPortrait ? 48 : 38;
 
-  // 3. Top HUD: Hanya tampil pada gaya Editorial Vox (bersih tanpa HUD debug pada Clean Viral / Story / Doc)
-  if (editBehavior.showTopChapterTag) {
-    ctx.save();
-    ctx.font = `700 ${isPortrait ? 18 : 16}px Inter, system-ui, sans-serif`;
-    const sceneBadgeText = `${String(sceneIndex + 1).padStart(2, "0")} · ${scene.label.toUpperCase()}`.slice(
-      0,
-      36,
-    );
-    const badgeTextW = ctx.measureText(sceneBadgeText).width;
-    const badgeW = Math.min(width - padX * 2 - 120, badgeTextW + 28);
-    const badgeH = 34;
-
-    drawRoundedRect(ctx, padX, padTop, badgeW, badgeH, 10);
-    ctx.fillStyle = "rgba(10, 15, 27, 0.72)";
-    ctx.fill();
-    ctx.strokeStyle = `${preset.accent}88`;
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
-
-    ctx.fillStyle = "#f8fafc";
-    ctx.textBaseline = "middle";
-    ctx.textAlign = "left";
-    ctx.fillText(sceneBadgeText, padX + 14, padTop + badgeH / 2, badgeW - 28);
-    ctx.restore();
-  }
-
-  // 3b. Hook Banner Retensi pada Scene 1 (hanya pada gaya editorial atau saat diminta)
-  if (
-    sceneIndex === 0 &&
-    cinematic.showHookBanner &&
-    scene.onScreenText.trim() &&
-    cinematic.editingStyle === "vox_editorial"
-  ) {
-    drawHookBannerOverlay(
-      ctx,
-      width,
-      padX,
-      padTop,
-      isPortrait,
-      "HOOK · 3 DETIK PERTAMA",
-      sceneElapsedSec,
-    );
-  }
+  // 3. Frame video bersih: tanpa badge scene, stiker "HOOK · 3 DETIK PERTAMA", atau HUD debug.
+  //    Info scene/sumber media hanya tampil di kontrol UI di luar kanvas.
+  // Teks layar selalu disaring ulang saat render (aman untuk proyek lama): tanpa awalan HOOK:/label scene, maks 5 kata.
+  const displayOnScreenText = sanitizeOnScreenText(scene.onScreenText, scene.label, 5);
 
   // 4. Layout Visual Scene: Infographic Slide / Chapter Bumper / Notes Callout / Fullscreen Headline
   const layoutType = resolveSceneLayoutType(
@@ -1270,7 +1230,7 @@ function drawSceneFrame(
       height,
       padX,
       isPortrait,
-      title: scene.onScreenText || scene.label,
+      title: displayOnScreenText || scene.label,
       points: extractInfographicPoints(scene),
       accentColor: preset.accent,
       sceneElapsedSec,
@@ -1284,7 +1244,7 @@ function drawSceneFrame(
       isPortrait,
       sceneNumber: scene.sceneNumber,
       label: scene.label,
-      headline: scene.onScreenText,
+      headline: displayOnScreenText,
       accentColor: preset.accent,
       sceneElapsedSec,
     });
@@ -1295,12 +1255,12 @@ function drawSceneFrame(
       padX,
       isPortrait,
       label: scene.label,
-      headline: scene.onScreenText,
+      headline: displayOnScreenText,
       narration: scene.narration,
       accentColor: preset.accent,
       sceneElapsedSec,
     });
-  } else if (scene.onScreenText.trim() && !shouldSkipHeadline) {
+  } else if (displayOnScreenText.trim() && !shouldSkipHeadline) {
     const textAnimState = computeTextEntranceState(
       animation.textAnimation,
       sceneElapsedSec,
@@ -1309,13 +1269,13 @@ function drawSceneFrame(
       animation.textAnimation === "typewriter"
         ? (() => {
             const tw = computeTypewriterText(
-              scene.onScreenText,
+              displayOnScreenText,
               sceneElapsedSec,
               sceneDurationSec,
             );
             return tw.showCursor ? `${tw.visibleText}|` : tw.visibleText;
           })()
-        : scene.onScreenText;
+        : displayOnScreenText;
 
     ctx.save();
     ctx.globalAlpha = Math.max(0, Math.min(1, textAnimState.alpha));
@@ -1499,46 +1459,8 @@ function drawSceneFrame(
     });
   }
 
-  // 6. Brand footer (hanya tampil pada mode Editorial Vox; mode Clean Viral/Story/Doc bersih siap upload!)
+  // 6. Tanpa watermark/kredit di dalam frame (kredit B-Roll ditampilkan di panel UI, bukan di video).
   ctx.save();
-  if (editBehavior.showWatermarkInVideo) {
-    ctx.font = `600 ${isPortrait ? 18 : 15}px Inter, system-ui, sans-serif`;
-    ctx.fillStyle = "rgba(226, 232, 240, 0.68)";
-    ctx.textAlign = "left";
-    ctx.textBaseline = "bottom";
-    ctx.fillText("ALBET AI STUDIO", padX, height - 30);
-
-    if (
-      (scene.media?.source === "pexels" || scene.media?.source === "pixabay") &&
-      scene.media.photographer
-    ) {
-      const providerLabel =
-        scene.media.source === "pixabay" ? "Pixabay" : "Pexels";
-      ctx.textAlign = "right";
-      ctx.fillStyle = "rgba(148, 163, 184, 0.72)";
-      ctx.fillText(
-        `B-Roll: ${scene.media.photographer} / ${providerLabel}`,
-        width - padX,
-        height - 30,
-      );
-    } else if (scene.media?.source === "google_flow") {
-      ctx.textAlign = "right";
-      ctx.fillStyle = "rgba(125, 211, 252, 0.88)";
-      ctx.fillText(
-        scene.media.photographer ?? "Visual: Google Flow",
-        width - padX,
-        height - 30,
-      );
-    } else if (scene.media?.source === "ai_generated") {
-      ctx.textAlign = "right";
-      ctx.fillStyle = "rgba(196, 181, 253, 0.82)";
-      ctx.fillText(
-        scene.media.photographer ?? "Ilustrasi AI · Gemini",
-        width - padX,
-        height - 30,
-      );
-    }
-  }
 
   // Timeline bar tipis di tepi bawah
   const barH = 6;

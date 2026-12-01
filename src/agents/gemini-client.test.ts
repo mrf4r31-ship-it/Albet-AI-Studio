@@ -1,4 +1,8 @@
 import {
+  sanitizeNarration,
+  sanitizeOnScreenText,
+} from "./anti-ai-rules.ts";
+import {
   GEMINI_API_BASE_URL,
   GEMINI_API_KEY_STORAGE_KEY,
   GeminiClientError,
@@ -19,6 +23,7 @@ import { TaskEventLog } from "./task-event-log.ts";
 import {
   TaskOrchestrator,
   deterministicCoreWorkerAdapter,
+  productionWorkerAdapter,
   type OrchestratorWorkerAdapter,
 } from "./task-orchestrator.ts";
 import { TaskStore } from "./task-store.ts";
@@ -490,10 +495,29 @@ test("Fallback otomatis ke Mode DEMO saat Gemini API Key kosong tanpa memanggil 
     title: "Draft Fallback DEMO",
   });
 
+  // Mode produksi (default): tanpa key harus gagal jujur, bukan diam-diam memakai template DEMO.
+  const productionResult = await runScriptwriterWorker({
+    task: scriptTask,
+    brief: SAMPLE_BRIEF,
+    isApproved: false,
+    geminiOptions: {
+      storage: emptyStorage,
+      fetchImpl: guardFetch,
+    },
+  });
+  assert(
+    productionResult.nextStatus === "failed" &&
+      productionResult.error?.code === "GEMINI_API_KEY_MISSING" &&
+      productionResult.error.retryable === true &&
+      !productionResult.artifact,
+    "Mode produksi tanpa API key harus failed (GEMINI_API_KEY_MISSING, retryable) tanpa artefak DEMO",
+  );
+
   const result = await runScriptwriterWorker({
     task: scriptTask,
     brief: SAMPLE_BRIEF,
     isApproved: false,
+    allowDemoFallback: true,
     geminiOptions: {
       storage: emptyStorage,
       fetchImpl: guardFetch,
@@ -636,7 +660,7 @@ test("Fallback dinamis berpindah model saat menerima HTTP 503 (high demand) dan 
       );
     }
 
-    if (url.includes("gemini-3.8-flash:")) {
+    if (url.includes("gemini-3.8-flash:") && !url.includes("flash-lite")) {
       return createMockGeminiResponse(
         {
           error: {
@@ -967,6 +991,289 @@ test("Gemini client mendukung durasi YouTube panjang (3m / 180d & 5m / 300d) den
     result.totalDurationSeconds === 180,
     `Total durasi hasil Gemini 3m harus tepat 180d, aktual: ${result.totalDurationSeconds}d`,
   );
+});
+
+test("sanitizeNarration & sanitizeOnScreenText membersihkan awalan HOOK:, label scene, dan instruksi panggung (maks 5 kata)", () => {
+  const cleanNar1 = sanitizeNarration(
+    "Empati & Refleksi Diri: [tersenyum] Pernah merasa lelah padahal baru mulai hari? (jeda 1 detik)",
+    "Empati & Refleksi Diri",
+  );
+  assert(
+    !/^empati|\[tersenyum\]|\(jeda/i.test(cleanNar1) &&
+      cleanNar1.includes("Pernah merasa lelah"),
+    `Narasi harus bersih dari label struktur & instruksi panggung, aktual: "${cleanNar1}"`,
+  );
+
+  const cleanNar2 = sanitizeNarration(
+    "Pergeseran Sudut Pandang: Fokus bukan soal jam kerja panjang, tapi ritme istirahat.",
+    "Pergeseran Sudut Pandang",
+  );
+  assert(
+    !cleanNar2.toLowerCase().startsWith("pergeseran sudut pandang") &&
+      cleanNar2.includes("Fokus bukan soal jam kerja"),
+    `Label scene harus terhapus dari awal narasi, aktual: "${cleanNar2}"`,
+  );
+
+  const cleanNar3 = sanitizeNarration(
+    "HOOK: (nada berbisik) Rahasia kecil ini jarang dibahas orang.",
+    "Hook Pembuka",
+  );
+  assert(
+    !/hook:/i.test(cleanNar3) && !/berbisik/i.test(cleanNar3),
+    `HOOK: dan instruksi suara harus terhapus dari narasi, aktual: "${cleanNar3}"`,
+  );
+
+  const cleanOst1 = sanitizeOnScreenText(
+    "HOOK: Cara Mengatur Keuangan Pribadi Anak Muda Modern Biar Cepat Kaya",
+    "Hook Pembuka",
+    5,
+  );
+  const ost1Words = cleanOst1.split(/\s+/).filter(Boolean);
+  assert(
+    !/^hook:/i.test(cleanOst1) && ost1Words.length <= 5 && ost1Words.length > 0,
+    `onScreenText harus tanpa HOOK: dan maks 5 kata, aktual: "${cleanOst1}" (${ost1Words.length} kata)`,
+  );
+
+  const cleanOst2 = sanitizeOnScreenText(
+    "Pergeseran Sudut Pandang: Ubah Cara Pikir Kamu Sekarang Juga",
+    "Pergeseran Sudut Pandang",
+    5,
+  );
+  const ost2Words = cleanOst2.split(/\s+/).filter(Boolean);
+  assert(
+    !cleanOst2.toLowerCase().includes("pergeseran sudut pandang") &&
+      ost2Words.length <= 5,
+    `Judul scene tidak boleh bocor ke onScreenText, aktual: "${cleanOst2}"`,
+  );
+});
+
+test("Respons Gemini dengan awalan HOOK:/judul scene dibersihkan sebelum masuk ke artefak dan TaskStore", async () => {
+  clearDiscoveredGeminiModelsCache();
+  const fakeKey = "AIzaSyMockSanitizeLeakKey321";
+
+  const leakyPayload = {
+    hooks: VALID_AI_SCRIPT_JSON.hooks,
+    scenes: [
+      {
+        sceneNumber: 1,
+        label: "Hook Pembuka",
+        durationSeconds: 4,
+        narration: "HOOK: [nada antusias] Kenapa banyak orang kehabisan energi sebelum siang?",
+        onScreenText: "HOOK: Energi Habis Sebelum Siang Hari Banget",
+        visualCue: "tired person office desk",
+      },
+      {
+        sceneNumber: 2,
+        label: "Empati & Refleksi Diri",
+        durationSeconds: 10,
+        narration: "Empati & Refleksi Diri: Kamu tidak malas, hanya pola kerjamu terlalu padat.",
+        onScreenText: "Empati & Refleksi Diri: Pola Kerja Terlalu Padat Sekali",
+        visualCue: "person looking window coffee",
+      },
+      {
+        sceneNumber: 3,
+        label: "Pergeseran Sudut Pandang",
+        durationSeconds: 11,
+        narration: "Pergeseran Sudut Pandang: (jeda 1 detik) Ubah target harian jadi tiga blok fokus singkat.",
+        onScreenText: "TOP POIN: Tiga Blok Fokus Singkat Harian",
+        visualCue: "hands writing timer notebook",
+      },
+      {
+        sceneNumber: 4,
+        label: "CTA Penutup",
+        durationSeconds: 5,
+        narration: "CTA Penutup: Blok waktu mana yang paling cocok untukmu besok pagi?",
+        onScreenText: "CTA: Pilih Blok Fokusmu",
+        visualCue: "person smiling desk morning",
+      },
+    ],
+  };
+
+  const mockFetch: typeof fetch = async (input, init) => {
+    const url = String(input);
+    if (url === GEMINI_API_BASE_URL && (init?.method ?? "GET") === "GET") {
+      return createMockGeminiResponse({
+        models: [
+          {
+            name: "models/gemini-2.5-flash",
+            supportedGenerationMethods: ["generateContent"],
+          },
+        ],
+      });
+    }
+    return createMockGeminiResponse({
+      candidates: [
+        {
+          content: {
+            parts: [{ text: JSON.stringify(leakyPayload) }],
+          },
+        },
+      ],
+    });
+  };
+
+  const result = await generateScriptWithGemini(SAMPLE_BRIEF, {
+    apiKey: fakeKey,
+    fetchImpl: mockFetch,
+  });
+
+  for (const scene of result.scenes) {
+    assert(
+      !/^(hook|top\s*poin|cta|empati|pergeseran)/i.test(scene.narration) &&
+        !/\[nada|\(jeda/i.test(scene.narration),
+      `Narasi Scene ${scene.sceneNumber} tidak boleh mengandung label struktur/instruksi, aktual: "${scene.narration}"`,
+    );
+    const words = scene.onScreenText.split(/\s+/).filter(Boolean);
+    assert(
+      !/^(hook|top\s*poin|cta|empati|pergeseran)/i.test(scene.onScreenText) &&
+        words.length <= 5,
+      `onScreenText Scene ${scene.sceneNumber} harus bersih & maks 5 kata, aktual: "${scene.onScreenText}"`,
+    );
+  }
+
+  // Pastikan updateProjectScriptScenes di TaskOrchestrator juga menyaring ulang sebelum menyimpan ke store.
+  const log = new TaskEventLog();
+  const store = new TaskStore(log);
+  const orchestrator = new TaskOrchestrator(store, deterministicCoreWorkerAdapter);
+  const plan = orchestrator.createProductionPlan(SAMPLE_BRIEF);
+  await orchestrator.runUntilPauseOrDone(plan.projectId);
+  const current = orchestrator.getProjectArtifacts(plan.projectId)?.script;
+  assert(Boolean(current), "Draf naskah harus tersedia untuk uji updateProjectScriptScenes");
+
+  const updated = orchestrator.updateProjectScriptScenes(
+    plan.projectId,
+    current!.scenes.map((scene, idx) =>
+      idx === 0
+        ? {
+            ...scene,
+            narration: "HOOK: [tersenyum] Ini kalimat pembuka yang bersih.",
+            onScreenText: "HOOK: Teks Layar Sangat Panjang Sekali Melebihi Batas",
+          }
+        : scene,
+    ),
+  );
+  assert(
+    !/^hook:|\[tersenyum\]/i.test(updated.scenes[0].narration),
+    `updateProjectScriptScenes wajib membersihkan narasi, aktual: "${updated.scenes[0].narration}"`,
+  );
+  assert(
+    !/^hook:/i.test(updated.scenes[0].onScreenText) &&
+      updated.scenes[0].onScreenText.split(/\s+/).filter(Boolean).length <= 5,
+    `updateProjectScriptScenes wajib membersihkan onScreenText (maks 5 kata), aktual: "${updated.scenes[0].onScreenText}"`,
+  );
+});
+
+test("Error API Gemini (401/403, 429, jaringan) diteruskan secara jujur di Scriptwriter & TaskOrchestrator tanpa fallback diam-diam ke template DEMO", async () => {
+  clearDiscoveredGeminiModelsCache();
+  const log = new TaskEventLog();
+  const store = new TaskStore(log);
+  const task = store.createTask({
+    projectId: "proj-honest-errors",
+    role: "scriptwriter",
+    title: "Uji Error Jujur",
+  });
+
+  // 1. HTTP 401 -> GEMINI_INVALID_API_KEY, tidak menghasilkan artefak DEMO
+  const res401 = await runScriptwriterWorker({
+    task,
+    brief: SAMPLE_BRIEF,
+    isApproved: false,
+    geminiOptions: {
+      apiKey: "AIzaSyInvalid401SecretKey999",
+      fetchImpl: async () =>
+        createMockGeminiResponse(
+          { error: { code: 401, status: "UNAUTHENTICATED", message: "API key not valid" } },
+          401,
+        ),
+    },
+  });
+  assert(
+    res401.nextStatus === "failed" &&
+      res401.error?.code === "GEMINI_INVALID_API_KEY" &&
+      res401.error.message.includes("401") &&
+      !res401.error.message.includes("AIzaSyInvalid401SecretKey999") &&
+      !res401.artifact,
+    `HTTP 401 harus gagal jujur tanpa bocor key & tanpa artefak DEMO, aktual: ${JSON.stringify(res401.error)}`,
+  );
+
+  // 2. HTTP 429 -> GEMINI_RATE_LIMIT, retryable: true, tanpa artefak DEMO
+  clearDiscoveredGeminiModelsCache();
+  const res429 = await runScriptwriterWorker({
+    task,
+    brief: SAMPLE_BRIEF,
+    isApproved: false,
+    geminiOptions: {
+      apiKey: "AIzaSyQuota429Key888",
+      fetchImpl: async (input, init) => {
+        const url = String(input);
+        if (url === GEMINI_API_BASE_URL && (init?.method ?? "GET") === "GET") {
+          return createMockGeminiResponse({
+            models: [
+              { name: "models/gemini-2.5-flash", supportedGenerationMethods: ["generateContent"] },
+            ],
+          });
+        }
+        return createMockGeminiResponse(
+          { error: { code: 429, status: "RESOURCE_EXHAUSTED", message: "Quota exceeded" } },
+          429,
+        );
+      },
+    },
+  });
+  assert(
+    res429.nextStatus === "failed" &&
+      res429.error?.code === "GEMINI_RATE_LIMIT" &&
+      res429.error.retryable === true &&
+      !res429.artifact,
+    `HTTP 429 harus gagal jujur (GEMINI_RATE_LIMIT, retryable) tanpa artefak DEMO`,
+  );
+
+  // 3. Error jaringan -> GEMINI_NETWORK_ERROR, retryable: true, tanpa artefak DEMO
+  clearDiscoveredGeminiModelsCache();
+  const resNet = await runScriptwriterWorker({
+    task,
+    brief: SAMPLE_BRIEF,
+    isApproved: false,
+    geminiOptions: {
+      apiKey: "AIzaSyNetworkErrKey777",
+      fetchImpl: async () => {
+        throw new Error("Failed to fetch");
+      },
+    },
+  });
+  assert(
+    resNet.nextStatus === "failed" &&
+      resNet.error?.code === "GEMINI_NETWORK_ERROR" &&
+      resNet.error.retryable === true &&
+      !resNet.artifact,
+    `Error jaringan harus gagal jujur (GEMINI_NETWORK_ERROR, retryable) tanpa artefak DEMO`,
+  );
+
+  // 4. TaskOrchestrator mode produksi tanpa API key berhenti failed (tidak membuat template DEMO)
+  //    dan regenerateFailedProduction menjadwalkan ulang tugas gagal.
+  const prodLog = new TaskEventLog();
+  const prodStore = new TaskStore(prodLog);
+  const prodOrchestrator = new TaskOrchestrator(prodStore, productionWorkerAdapter);
+  const plan = prodOrchestrator.createProductionPlan(SAMPLE_BRIEF);
+  const stopped = await prodOrchestrator.runUntilPauseOrDone(plan.projectId);
+  assert(
+    stopped.kind === "failed" &&
+      stopped.task.role === "scriptwriter" &&
+      stopped.task.error?.code === "GEMINI_API_KEY_MISSING",
+    `Pipeline produksi tanpa API key harus berhenti di failed (GEMINI_API_KEY_MISSING), aktual: ${stopped.kind}`,
+  );
+  assert(
+    !prodOrchestrator.getProjectArtifacts(plan.projectId)?.script,
+    "Pipeline produksi yang gagal tidak boleh menyimpan artefak naskah DEMO",
+  );
+  const regenerated = prodOrchestrator.regenerateFailedProduction(plan.projectId, {
+    stepDelayMs: 60_000,
+  });
+  assert(
+    regenerated.task.status === "ready",
+    `regenerateFailedProduction harus memindahkan task gagal retryable ke ready, aktual: ${regenerated.task.status}`,
+  );
+  prodOrchestrator.dispose();
 });
 
 async function runAll(): Promise<void> {
