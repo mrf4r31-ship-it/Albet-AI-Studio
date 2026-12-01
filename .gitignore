@@ -22,3 +22,20 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Backend Python & Secrets
+.env
+.env.local
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+backend/__pycache__/
+
+# Runtime Production Artifacts
+input/*
+!input/.gitkeep
+output/*
+!output/.gitkeep
+workspace/*
+!workspace/.gitkeep

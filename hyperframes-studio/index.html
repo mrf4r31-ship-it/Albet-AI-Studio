@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Albet AI Studio — HyperFrames Engine</title>
+    <style>
+      :root {
+        --bg: #0b0e1a;
+        --surface: #13182b;
+        --primary: #7c3aed;
+        --accent: #22d3ee;
+        --text: #f8fafc;
+        --ease: cubic-bezier(0.16, 1, 0.3, 1);
+      }
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+      body {
+        background: var(--bg);
+        color: var(--text);
+        font-family: "Plus Jakarta Sans", "Inter", system-ui, sans-serif;
+        display: grid;
+        place-items: center;
+        min-height: 100vh;
+        overflow: hidden;
+      }
+      #stage {
+        position: relative;
+        width: 1080px;
+        height: 1920px;
+        background:
+          radial-gradient(circle at 20% 20%, rgba(124, 58, 237, 0.28), transparent 45%),
+          radial-gradient(circle at 80% 78%, rgba(34, 211, 238, 0.2), transparent 45%),
+          var(--bg);
+        overflow: hidden;
+      }
+      #stage.landscape {
+        width: 1920px;
+        height: 1080px;
+      }
+      .safe-frame {
+        position: absolute;
+        inset: 15% 15% 25% 8%;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        gap: 32px;
+      }
+      #stage.landscape .safe-frame {
+        inset: 10% 8% 12% 8%;
+      }
+      .brand-pill {
+        display: inline-flex;
+        align-self: flex-start;
+        padding: 10px 22px;
+        border-radius: 999px;
+        border: 1px solid rgba(124, 58, 237, 0.45);
+        background: rgba(19, 24, 43, 0.85);
+        color: var(--accent);
+        font-size: 24px;
+        font-weight: 700;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+      }
+      .headline {
+        font-size: 76px;
+        line-height: 1.08;
+        font-weight: 800;
+        letter-spacing: -0.02em;
+        transform-origin: left center;
+      }
+      .card {
+        background: rgba(19, 24, 43, 0.9);
+        border: 1px solid rgba(248, 250, 252, 0.14);
+        border-radius: 28px;
+        padding: 36px;
+        display: flex;
+        flex-direction: column;
+        gap: 20px;
+      }
+      .bar-row {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+      .bar-meta {
+        display: flex;
+        justify-content: space-between;
+        font-size: 28px;
+        font-weight: 700;
+      }
+      .bar-track {
+        height: 28px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.08);
+        overflow: hidden;
+      }
+      .bar-fill {
+        height: 100%;
+        border-radius: 999px;
+        background: linear-gradient(90deg, var(--primary), var(--accent));
+      }
+      .narration-caption {
+        font-size: 38px;
+        line-height: 1.38;
+        font-weight: 600;
+        color: #e2e8f0;
+      }
+      .highlight {
+        color: var(--accent);
+      }
+    </style>
+  </head>
+  <body>
+    <main id="stage" aria-label="Albet AI Studio HyperFrames Stage">
+      <div class="safe-frame" id="safeFrame"></div>
+    </main>
+
+    <script>
+      let activeBlueprint = null;
+
+      function escapeHtml(value) {
+        return String(value ?? "")
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;")
+          .replace(/'/g, "&#39;");
+      }
+
+      function easeOutExpo(t) {
+        const clamped = Math.max(0, Math.min(1, t));
+        return clamped === 1 ? 1 : 1 - Math.pow(2, -10 * clamped);
+      }
+
+      function computeOvershootScale(t, overshoot = 1.04) {
+        const clamped = Math.max(0, Math.min(1, t));
+        if (clamped < 0.7) {
+          return 0.92 + (overshoot - 0.92) * easeOutExpo(clamped / 0.7);
+        }
+        const settle = (clamped - 0.7) / 0.3;
+        return overshoot - (overshoot - 1) * easeOutExpo(settle);
+      }
+
+      function renderSceneAtTime(sec) {
+        const bp = activeBlueprint;
+        if (!bp || !Array.isArray(bp.scenes) || bp.scenes.length === 0) return;
+        const stage = document.getElementById("stage");
+        const frame = document.getElementById("safeFrame");
+        const isLandscape = bp.config && bp.config.format === "youtube";
+        stage.classList.toggle("landscape", isLandscape);
+
+        const palette = (bp.style_dna && bp.style_dna.color_palette) || {};
+        if (palette.background) document.documentElement.style.setProperty("--bg", palette.background);
+        if (palette.primary) document.documentElement.style.setProperty("--primary", palette.primary);
+        if (palette.accent) document.documentElement.style.setProperty("--accent", palette.accent);
+
+        const scene =
+          bp.scenes.find((s) => sec >= s.start_sec && sec < s.end_sec) ||
+          bp.scenes[bp.scenes.length - 1];
+        const localTime = Math.max(0, sec - scene.start_sec);
+        const staggerSec = ((bp.style_dna?.motion_skills_profile?.stagger_ms ?? 55) / 1000);
+        const overshoot = bp.style_dna?.motion_skills_profile?.overshoot_scale ?? 1.04;
+
+        const titleP = easeOutExpo(localTime / 0.45);
+        const cardP = easeOutExpo(Math.max(0, localTime - staggerSec) / 0.5);
+        const scale = computeOvershootScale(localTime / 0.55, overshoot);
+
+        const highlights = new Set((scene.highlight_words || []).map((w) => w.toLowerCase()));
+        const captionHtml = String(scene.narration || "")
+          .split(/\s+/)
+          .map((word) => {
+            const safeWord = escapeHtml(word);
+            const clean = word.toLowerCase().replace(/[^a-z0-9]/g, "");
+            return highlights.has(clean) ? `<span class="highlight">${safeWord}</span>` : safeWord;
+          })
+          .join(" ");
+
+        let bodyHtml = "";
+        const payload = scene.visual_payload || {};
+        if (Array.isArray(payload.bars) && payload.bars.length > 0) {
+          bodyHtml = payload.bars
+            .map((bar, idx) => {
+              const barP = easeOutExpo(Math.max(0, localTime - staggerSec * (idx + 2)) / 0.65);
+              const pct = Math.min(100, Math.max(5, Number(bar.value || 0))) * barP;
+              return `
+                <div class="bar-row">
+                  <div class="bar-meta"><span>${escapeHtml(bar.label)}</span><span>${escapeHtml(bar.value)}${escapeHtml(bar.unit || "")}</span></div>
+                  <div class="bar-track"><div class="bar-fill" style="width:${pct.toFixed(1)}%"></div></div>
+                </div>`;
+            })
+            .join("");
+        } else if (Array.isArray(payload.items) && payload.items.length > 0) {
+          bodyHtml = payload.items
+            .map((item, idx) => {
+              const itemP = easeOutExpo(Math.max(0, localTime - staggerSec * (idx + 2)) / 0.5);
+              return `<div style="opacity:${itemP.toFixed(2)};transform:translateY(${((1 - itemP) * 18).toFixed(1)}px);font-size:32px;font-weight:700;">• ${escapeHtml(item)}</div>`;
+            })
+            .join("");
+        } else {
+          bodyHtml = `<div style="font-size:44px;font-weight:800;color:var(--accent)">${escapeHtml(payload.headline || scene.on_screen_text || "")}</div>`;
+        }
+
+        frame.innerHTML = `
+          <div class="brand-pill" style="opacity:${titleP.toFixed(2)}">${escapeHtml(bp.studio_name || "Albet AI Studio")} · ${escapeHtml(bp.config?.video_style || "motion_graph")}</div>
+          <h1 class="headline" style="opacity:${titleP.toFixed(2)};transform:scale(${scale.toFixed(3)}) translateY(${((1 - titleP) * 28).toFixed(1)}px)">
+            ${escapeHtml(scene.on_screen_text || bp.config?.theme || "")}
+          </h1>
+          <section class="card" style="opacity:${cardP.toFixed(2)};transform:translateY(${((1 - cardP) * 24).toFixed(1)}px)">
+            ${bodyHtml}
+            <p class="narration-caption">${captionHtml}</p>
+          </section>
+        `;
+      }
+
+      window.__loadBlueprint = function (blueprint) {
+        activeBlueprint = blueprint;
+        renderSceneAtTime(0);
+      };
+
+      window.__seekToTime = function (seconds) {
+        renderSceneAtTime(Number(seconds) || 0);
+      };
+
+      async function boot() {
+        for (const url of ["../workspace/blueprint.json", "../contracts/blueprint.example.json"]) {
+          try {
+            const resp = await fetch(url);
+            if (resp.ok) {
+              activeBlueprint = await resp.json();
+              renderSceneAtTime(0.6);
+              return;
+            }
+          } catch (_) {
+            // Try next fallback
+          }
+        }
+      }
+      boot();
+    </script>
+  </body>
+</html>

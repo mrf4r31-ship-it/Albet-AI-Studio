@@ -1,0 +1,35 @@
+{
+  "source": "input/reference.mp4",
+  "analyzed_at": "2026-12-01T19:00:00+07:00",
+  "avg_cut_duration_sec": 2.6,
+  "typography": {
+    "display_font": "Plus Jakarta Sans",
+    "body_font": "Inter",
+    "max_words_per_screen": 6
+  },
+  "color_palette": {
+    "background": "#0B0E1A",
+    "surface": "#13182B",
+    "primary": "#7C3AED",
+    "accent": "#22D3EE",
+    "text": "#F8FAFC"
+  },
+  "motion_skills_profile": {
+    "easing": "cubic-bezier(0.16, 1, 0.3, 1)",
+    "stagger_ms": 55,
+    "overshoot_scale": 1.04,
+    "safe_zone_pct": {
+      "top": 15,
+      "bottom": 25,
+      "left": 8,
+      "right": 15
+    }
+  },
+  "sfx_mapping": {
+    "transition": "assets/sfx/whoosh_fast.wav",
+    "chart_pop": "assets/sfx/pop_chart.wav",
+    "impact": "assets/sfx/bass_impact.wav",
+    "tension": "assets/sfx/riser_tension.wav",
+    "sketch": "assets/sfx/marker_draw.wav"
+  }
+}

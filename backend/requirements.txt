@@ -1,0 +1,13 @@
+# Core API Server (opsional: backend/server.py juga punya fallback http.server bawaan Python)
+fastapi>=0.115.0
+uvicorn[standard]>=0.32.0
+python-multipart>=0.0.12
+pydantic>=2.9.0
+jsonschema>=4.23.0
+
+# Voice Over (sudah mendukung id-ID-ArdiNeural & id-ID-GadisNeural)
+edge-tts>=6.1.12
+
+# Opsional untuk analisis video & word timestamps lokal (disarankan Python 3.11/3.12 venv):
+# faster-whisper>=1.0.3
+# scenedetect[opencv]>=0.6.4

@@ -1,0 +1,351 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://albet.studio/contracts/blueprint.schema.json",
+  "title": "Albet AI Studio v1.1 Production Blueprint",
+  "description": "Kontrak data tunggal untuk orkestrasi 9 karyawan AI + Creative Director, Dual Rendering Engine, dan Auto-Publish Sosmed.",
+  "type": "object",
+  "required": [
+    "studio_name",
+    "project_id",
+    "version",
+    "status",
+    "config",
+    "style_dna",
+    "scenes",
+    "audio",
+    "qc_report",
+    "publish_schedule",
+    "revision_history"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "studio_name": {
+      "type": "string",
+      "const": "Albet AI Studio"
+    },
+    "project_id": {
+      "type": "string",
+      "minLength": 3
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^v[0-9]+\\.[0-9]+$"
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "researching",
+        "scripting",
+        "waiting_script_approval",
+        "producing_audio",
+        "assembling",
+        "qc_review",
+        "waiting_video_approval",
+        "revising",
+        "scheduled_publish",
+        "published"
+      ]
+    },
+    "created_at": {
+      "type": "string"
+    },
+    "updated_at": {
+      "type": "string"
+    },
+    "research_notes": {
+      "type": "object",
+      "properties": {
+        "viral_angle": { "type": "string" },
+        "hook_formula": { "type": "string" },
+        "contrast_metrics": {
+          "type": "array",
+          "minItems": 2,
+          "items": {
+            "type": "object",
+            "required": ["label", "value", "unit"],
+            "properties": {
+              "label": { "type": "string" },
+              "value": { "type": "number" },
+              "unit": { "type": "string" },
+              "context": { "type": "string" }
+            }
+          }
+        }
+      }
+    },
+    "config": {
+      "type": "object",
+      "required": [
+        "theme",
+        "format",
+        "video_style",
+        "render_engine",
+        "production_mode"
+      ],
+      "properties": {
+        "theme": { "type": "string", "minLength": 3 },
+        "format": {
+          "type": "string",
+          "enum": ["reels", "youtube"]
+        },
+        "aspect_ratio": {
+          "type": "string",
+          "enum": ["9:16", "16:9"]
+        },
+        "resolution": {
+          "type": "object",
+          "required": ["width", "height", "fps"],
+          "properties": {
+            "width": { "type": "integer", "minimum": 720 },
+            "height": { "type": "integer", "minimum": 720 },
+            "fps": { "type": "integer", "minimum": 24, "maximum": 60 }
+          }
+        },
+        "video_style": {
+          "type": "string",
+          "enum": [
+            "motion_graph",
+            "cartoon_2d",
+            "illustration_3d",
+            "hybrid_talking_head",
+            "cinematic_storytelling",
+            "whiteboard_doodle"
+          ]
+        },
+        "render_engine": {
+          "type": "string",
+          "enum": ["hyperframes", "remotion"]
+        },
+        "production_mode": {
+          "type": "string",
+          "enum": ["hybrid_personal", "full_ai"]
+        },
+        "auto_pilot": { "type": "boolean" },
+        "reference_video_path": { "type": ["string", "null"] },
+        "personal_video_path": { "type": ["string", "null"] }
+      }
+    },
+    "style_dna": {
+      "type": "object",
+      "required": [
+        "source",
+        "avg_cut_duration_sec",
+        "typography",
+        "color_palette",
+        "motion_skills_profile",
+        "sfx_mapping"
+      ],
+      "properties": {
+        "source": { "type": "string" },
+        "avg_cut_duration_sec": { "type": "number", "minimum": 0.5 },
+        "typography": {
+          "type": "object",
+          "required": ["display_font", "body_font", "max_words_per_screen"],
+          "properties": {
+            "display_font": { "type": "string" },
+            "body_font": { "type": "string" },
+            "max_words_per_screen": { "type": "integer", "minimum": 3, "maximum": 12 }
+          }
+        },
+        "color_palette": {
+          "type": "object",
+          "required": ["background", "surface", "primary", "accent", "text"],
+          "properties": {
+            "background": { "type": "string" },
+            "surface": { "type": "string" },
+            "primary": { "type": "string" },
+            "accent": { "type": "string" },
+            "text": { "type": "string" }
+          }
+        },
+        "motion_skills_profile": {
+          "type": "object",
+          "required": ["easing", "stagger_ms", "overshoot_scale", "safe_zone_pct"],
+          "properties": {
+            "easing": { "type": "string" },
+            "stagger_ms": { "type": "integer", "minimum": 20, "maximum": 200 },
+            "overshoot_scale": { "type": "number", "minimum": 1.0, "maximum": 1.2 },
+            "safe_zone_pct": {
+              "type": "object",
+              "required": ["top", "bottom", "left", "right"],
+              "properties": {
+                "top": { "type": "number" },
+                "bottom": { "type": "number" },
+                "left": { "type": "number" },
+                "right": { "type": "number" }
+              }
+            }
+          }
+        },
+        "sfx_mapping": {
+          "type": "object",
+          "additionalProperties": { "type": "string" }
+        }
+      }
+    },
+    "scenes": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": [
+          "scene_id",
+          "start_sec",
+          "end_sec",
+          "narration",
+          "highlight_words",
+          "visual_component",
+          "visual_payload",
+          "motion_preset",
+          "sfx_cue"
+        ],
+        "properties": {
+          "scene_id": { "type": "string" },
+          "phase": {
+            "type": "string",
+            "enum": ["hook", "retention", "data_proof", "payoff", "cta"]
+          },
+          "start_sec": { "type": "number", "minimum": 0 },
+          "end_sec": { "type": "number", "minimum": 0.5 },
+          "narration": { "type": "string", "minLength": 5 },
+          "on_screen_text": { "type": "string" },
+          "highlight_words": {
+            "type": "array",
+            "items": { "type": "string" }
+          },
+          "visual_component": { "type": "string" },
+          "visual_payload": { "type": "object" },
+          "motion_preset": { "type": "string" },
+          "sfx_cue": { "type": ["string", "null"] }
+        }
+      }
+    },
+    "audio": {
+      "type": "object",
+      "required": [
+        "voice_id",
+        "vo_path",
+        "bgm_path",
+        "bgm_ducking_db",
+        "target_lufs",
+        "word_timestamps"
+      ],
+      "properties": {
+        "voice_id": { "type": "string" },
+        "vo_path": { "type": ["string", "null"] },
+        "bgm_path": { "type": ["string", "null"] },
+        "bgm_ducking_db": { "type": "number" },
+        "target_lufs": { "type": "number" },
+        "word_timestamps": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["word", "start", "end"],
+            "properties": {
+              "word": { "type": "string" },
+              "start": { "type": "number" },
+              "end": { "type": "number" }
+            }
+          }
+        }
+      }
+    },
+    "thumbnails": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["variant_id", "hook_text", "path"],
+        "properties": {
+          "variant_id": { "type": "string" },
+          "hook_text": { "type": "string" },
+          "archetype": { "type": "string" },
+          "path": { "type": "string" }
+        }
+      }
+    },
+    "master_video_path": { "type": ["string", "null"] },
+    "qc_report": {
+      "type": "object",
+      "required": ["score", "passed", "checked_frames", "issues"],
+      "properties": {
+        "score": { "type": "number", "minimum": 0, "maximum": 10 },
+        "passed": { "type": "boolean" },
+        "anti_cliche_passed": { "type": "boolean" },
+        "safe_zone_passed": { "type": "boolean" },
+        "checked_frames": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "issues": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    },
+    "publish_schedule": {
+      "type": "object",
+      "required": ["mode", "scheduled_at_wib", "platforms"],
+      "properties": {
+        "mode": { "type": "string", "enum": ["immediate", "scheduled"] },
+        "scheduled_at_wib": { "type": ["string", "null"] },
+        "delivery_channel": {
+          "type": "string",
+          "enum": ["official_api", "webhook_aggregator", "local_queue"]
+        },
+        "platforms": {
+          "type": "object",
+          "required": ["youtube", "tiktok", "instagram_reels"],
+          "properties": {
+            "youtube": { "$ref": "#/definitions/platformPublishConfig" },
+            "tiktok": { "$ref": "#/definitions/platformPublishConfig" },
+            "instagram_reels": { "$ref": "#/definitions/platformPublishConfig" }
+          }
+        }
+      }
+    },
+    "revision_history": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["version", "target", "note", "timestamp", "affected_roles"],
+        "properties": {
+          "version": { "type": "string" },
+          "target": {
+            "type": "string",
+            "enum": ["script", "personal_cut", "visual_motion", "audio_sfx"]
+          },
+          "note": { "type": "string" },
+          "timestamp": { "type": "string" },
+          "affected_roles": {
+            "type": "array",
+            "items": { "type": "string" }
+          }
+        }
+      }
+    }
+  },
+  "definitions": {
+    "platformPublishConfig": {
+      "type": "object",
+      "required": ["enabled", "visibility", "title", "caption", "hashtags"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "visibility": {
+          "type": "string",
+          "enum": ["public", "unlisted", "private", "draft"]
+        },
+        "title": { "type": "string" },
+        "caption": { "type": "string" },
+        "hashtags": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "status": {
+          "type": "string",
+          "enum": ["idle", "queued", "scheduled", "uploading", "published", "failed"]
+        },
+        "external_url": { "type": ["string", "null"] }
+      }
+    }
+  }
+}

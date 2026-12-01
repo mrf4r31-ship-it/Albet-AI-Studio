@@ -26,6 +26,7 @@ import {
   Loader2,
   Mic,
   RotateCcw,
+  Send,
   Settings,
   ShieldCheck,
   Sparkles,
@@ -96,6 +97,7 @@ import {
 import { TaskStore, taskStore } from "../../agents/task-store.ts";
 import ActivityFeed from "./ActivityFeed.tsx";
 import AssetLibrary from "./AssetLibrary.tsx";
+import AutoPublishHub from "./AutoPublishHub.tsx";
 import CeoCommandCenter from "./CeoCommandCenter.tsx";
 import EmployeeDetailDrawer from "./EmployeeDetailDrawer.tsx";
 import PixelOfficeScene from "./PixelOfficeScene.tsx";
@@ -125,6 +127,7 @@ type WorkspaceView =
   | "studio"
   | "production"
   | "editor"
+  | "autopublish"
   | "thumbnail"
   | "assets"
   | "history"
@@ -179,6 +182,13 @@ const WORKSPACE_NAVIGATION: readonly {
     breadcrumb: "Editor",
     subtitle: "Video preview, B-Roll Pixabay/Pexels, TTS & ekspor .webm",
     icon: Film,
+  },
+  {
+    id: "autopublish",
+    label: "Auto-Publish Sosmed",
+    breadcrumb: "Auto-Publish & Pipeline v1.1",
+    subtitle: "6 Style Video, Dual Engine, 2-Gate Approval & Jadwal Sosmed WIB",
+    icon: Send,
   },
   {
     id: "thumbnail",
@@ -994,6 +1004,20 @@ function OfficeDashboard({
                 {isAiActive ? "AI Aktif" : "Mode DEMO"}
               </span>
 
+              <button
+                type="button"
+                onClick={() => setActiveView("autopublish")}
+                title="Buka Auto-Publish Sosmed & Pipeline v1.1"
+                className={`inline-flex h-9 items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400/70 ${
+                  activeView === "autopublish"
+                    ? "border-cyan-400/40 bg-cyan-500/15 text-cyan-100"
+                    : "border-white/[0.09] bg-white/[0.03] text-slate-200 hover:border-cyan-400/35 hover:bg-cyan-500/10 hover:text-cyan-100"
+                }`}
+              >
+                <Send size={13} aria-hidden="true" />
+                <span className="hidden lg:inline">Auto-Publish Sosmed</span>
+              </button>
+
               <div ref={apiKeyPopoverRef} className="relative">
                 <button
                   type="button"
@@ -1444,6 +1468,8 @@ function OfficeDashboard({
               onOpenSettings={() => setActiveView("settings")}
             />
           )}
+
+          {activeView === "autopublish" && <AutoPublishHub />}
 
           {activeView === "thumbnail" && (
             <ThumbnailLab

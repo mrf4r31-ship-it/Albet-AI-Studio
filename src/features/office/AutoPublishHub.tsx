@@ -1,0 +1,1097 @@
+import { useEffect, useState, type ChangeEvent, type FormEvent } from "react";
+import {
+  AlertCircle,
+  CalendarClock,
+  CheckCircle2,
+  Clapperboard,
+  Clock3,
+  Cpu,
+  FileCode2,
+  Layers,
+  Loader2,
+  RefreshCw,
+  Rocket,
+  Send,
+  ShieldCheck,
+  Sparkles,
+  Upload,
+  Video,
+  Wand2,
+  X,
+} from "lucide-react";
+import {
+  VIDEO_STYLE_OPTIONS,
+  approveStudioScript,
+  approveStudioVideoAndPublish,
+  buildPrimeTimeWibIso,
+  fetchStudioBackendStatus,
+  resolveDefaultRenderEngine,
+  reviseStudioProject,
+  runDueStudioPublishJobs,
+  startStudioProject,
+  updateStudioPublishSettings,
+  uploadPersonalVideo,
+  uploadReferenceVideo,
+  type BackendEmployeeSkill,
+  type BlueprintFormat,
+  type BlueprintVideoStyle,
+  type DeliveryChannel,
+  type ProductionMode,
+  type RenderEngineId,
+  type RevisionTarget,
+  type SocialPlatformKey,
+  type StudioBackendStatus,
+} from "../../agents/studio-api-client.ts";
+
+const THEME_PRESETS = [
+  "Kenapa 1 Notifikasi HP Merampas 23 Menit Fokusmu",
+  "3 Kebiasaan Kecil yang Menggandakan Produktivitas Kerja",
+  "Cara Mengatur Waktu Belajar 45 Menit Anti Burnout",
+];
+
+const PLATFORM_META: Record<
+  SocialPlatformKey,
+  { label: string; badgeClass: string; hint: string }
+> = {
+  youtube: {
+    label: "YouTube (Shorts / Reguler)",
+    badgeClass: "border-rose-400/30 bg-rose-500/10 text-rose-200",
+    hint: "YouTube Data API v3 · OAuth2",
+  },
+  tiktok: {
+    label: "TikTok",
+    badgeClass: "border-cyan-400/30 bg-cyan-500/10 text-cyan-200",
+    hint: "TikTok Content Posting API",
+  },
+  instagram_reels: {
+    label: "Instagram Reels",
+    badgeClass: "border-fuchsia-400/30 bg-fuchsia-500/10 text-fuchsia-200",
+    hint: "Instagram Graph API (Business/Creator)",
+  },
+};
+
+const REVISION_TARGETS: readonly { id: RevisionTarget; label: string; desc: string }[] = [
+  { id: "script", label: "Naskah & Hook", desc: "Hanya Research + Scriptwriter + QC" },
+  { id: "visual_motion", label: "Visual & Motion", desc: "Hanya Visual Director + Assembler + QC" },
+  { id: "audio_sfx", label: "Audio, VO & SFX", desc: "Hanya Audio Engineer + Assembler + QC" },
+  { id: "personal_cut", label: "Auto-Cut Pribadi", desc: "Hanya Assembler + QC" },
+];
+
+function formatLiveWibClock(now: Date): string {
+  return new Intl.DateTimeFormat("id-ID", {
+    timeZone: "Asia/Jakarta",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+  }).format(now);
+}
+
+export default function AutoPublishHub() {
+  const [status, setStatus] = useState<StudioBackendStatus | null>(null);
+  const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+  const [wibClock, setWibClock] = useState<string>(() => formatLiveWibClock(new Date()));
+
+  // Project config form state
+  const [theme, setTheme] = useState(THEME_PRESETS[0]);
+  const [format, setFormat] = useState<BlueprintFormat>("reels");
+  const [videoStyle, setVideoStyle] = useState<BlueprintVideoStyle>("motion_graph");
+  const [renderEngine, setRenderEngine] = useState<RenderEngineId>("hyperframes");
+  const [productionMode, setProductionMode] = useState<ProductionMode>("full_ai");
+  const [voiceId, setVoiceId] = useState("id-ID-ArdiNeural");
+  const [autoPilot, setAutoPilot] = useState(false);
+
+  // Upload indicators
+  const [refUploadName, setRefUploadName] = useState<string | null>(null);
+  const [personalUploadName, setPersonalUploadName] = useState<string | null>(null);
+
+  // Revision form
+  const [revisionTarget, setRevisionTarget] = useState<RevisionTarget>("audio_sfx");
+  const [revisionNote, setRevisionNote] = useState("");
+
+  // Skill inspector modal
+  const [inspectedEmployee, setInspectedEmployee] = useState<BackendEmployeeSkill | null>(null);
+  const [showBlueprintJson, setShowBlueprintJson] = useState(false);
+
+  useEffect(() => {
+    void refreshStatus();
+    const timer = window.setInterval(() => {
+      if (!document.hidden) {
+        setWibClock(formatLiveWibClock(new Date()));
+      }
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    if (!inspectedEmployee) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setInspectedEmployee(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [inspectedEmployee]);
+
+  async function refreshStatus() {
+    setBusyAction("Memeriksa status backend...");
+    try {
+      const next = await fetchStudioBackendStatus();
+      setStatus(next);
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  function handleSelectStyle(nextStyle: BlueprintVideoStyle) {
+    setVideoStyle(nextStyle);
+    setRenderEngine(resolveDefaultRenderEngine(nextStyle));
+  }
+
+  async function handleUploadFile(kind: "reference" | "personal", event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    setBusyAction(kind === "reference" ? "Mengunggah video referensi..." : "Mengunggah video pribadi...");
+    setFeedback(null);
+    try {
+      const res =
+        kind === "reference" ? await uploadReferenceVideo(file) : await uploadPersonalVideo(file);
+      if (kind === "reference") {
+        setRefUploadName(file.name);
+      } else {
+        setPersonalUploadName(file.name);
+        setProductionMode("hybrid_personal");
+      }
+      setFeedback({
+        kind: "ok",
+        text: `File tersimpan ke ${res.path} (${res.mode === "backend" ? "Backend Aktif" : "DEMO Lokal"}).`,
+      });
+      await refreshStatus();
+    } catch (err) {
+      setFeedback({
+        kind: "err",
+        text: err instanceof Error ? err.message : "Gagal mengunggah file.",
+      });
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  async function handleStartProject(event: FormEvent) {
+    event.preventDefault();
+    if (theme.trim().length < 3) {
+      setFeedback({ kind: "err", text: "Isi tema konten minimal 3 karakter." });
+      return;
+    }
+    setBusyAction(autoPilot ? "Menjalankan Auto-Pilot end-to-end..." : "Memulai riset & penulisan naskah...");
+    setFeedback(null);
+    try {
+      const next = await startStudioProject({
+        theme: theme.trim(),
+        format,
+        video_style: videoStyle,
+        render_engine: renderEngine,
+        production_mode: productionMode,
+        voice_id: voiceId,
+        auto_pilot: autoPilot,
+      });
+      setStatus(next);
+      setFeedback({
+        kind: "ok",
+        text: autoPilot
+          ? "Pipeline Auto-Pilot selesai hingga antrean Auto-Publish!"
+          : "Gate 1 siap: tinjau draf naskah lalu klik ACC Naskah.",
+      });
+    } catch (err) {
+      setFeedback({
+        kind: "err",
+        text: err instanceof Error ? err.message : "Gagal memulai proyek.",
+      });
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  async function handleApproveGate1() {
+    setBusyAction("Menjalankan Audio (-14 LUFS), Visual, Thumbnail & Audit QC...");
+    setFeedback(null);
+    try {
+      const next = await approveStudioScript();
+      setStatus(next);
+      setFeedback({
+        kind: "ok",
+        text: "Gate 1 disetujui. Audit QC selesai — silakan cek Gate 2 & jadwal Auto-Publish.",
+      });
+    } catch (err) {
+      setFeedback({ kind: "err", text: err instanceof Error ? err.message : "Gagal ACC Gate 1." });
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  async function handleTargetedRevision(event: FormEvent) {
+    event.preventDefault();
+    setBusyAction(`Menjalankan revisi spesifik (${revisionTarget})...`);
+    setFeedback(null);
+    try {
+      const next = await reviseStudioProject(revisionTarget, revisionNote.trim());
+      setStatus(next);
+      setRevisionNote("");
+      setFeedback({
+        kind: "ok",
+        text: `Revisi spesifik selesai — versi naik ke ${next.blueprint?.version ?? "baru"} tanpa mengulang divisi lain.`,
+      });
+    } catch (err) {
+      setFeedback({ kind: "err", text: err instanceof Error ? err.message : "Gagal menjalankan revisi." });
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  function updatePlatformDraftLocally(
+    platKey: SocialPlatformKey,
+    patch: Partial<StudioBackendStatus["blueprint"] extends infer B
+      ? B extends { publish_schedule: { platforms: Record<SocialPlatformKey, infer P> } }
+        ? P
+        : never
+      : never>,
+  ) {
+    setStatus((prev) => {
+      if (!prev?.blueprint) return prev;
+      return {
+        ...prev,
+        blueprint: {
+          ...prev.blueprint,
+          publish_schedule: {
+            ...prev.blueprint.publish_schedule,
+            platforms: {
+              ...prev.blueprint.publish_schedule.platforms,
+              [platKey]: {
+                ...prev.blueprint.publish_schedule.platforms[platKey],
+                ...patch,
+              },
+            },
+          },
+        },
+      };
+    });
+  }
+
+  async function handleUpdatePublishField(patch: Record<string, unknown>, silent = false) {
+    if (!status?.blueprint) return;
+    if (!silent) {
+      setBusyAction("Menyimpan pengaturan Auto-Publish...");
+    }
+    try {
+      const next = await updateStudioPublishSettings(patch);
+      setStatus(next);
+    } finally {
+      if (!silent) {
+        setBusyAction(null);
+      }
+    }
+  }
+
+  async function handleApproveGate2AndPublish() {
+    setBusyAction("Mengunci ACC Final & mengirim ke Social Publisher...");
+    setFeedback(null);
+    try {
+      const next = await approveStudioVideoAndPublish();
+      setStatus(next);
+      setFeedback({
+        kind: "ok",
+        text: "ACC Final berhasil! Konten masuk ke antrean Auto-Publish Sosmed.",
+      });
+    } catch (err) {
+      setFeedback({ kind: "err", text: err instanceof Error ? err.message : "Gagal Auto-Publish." });
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  async function handleRunDueJobs() {
+    setBusyAction("Mengeksekusi antrean jatuh tempo WIB...");
+    try {
+      const next = await runDueStudioPublishJobs();
+      setStatus(next);
+      setFeedback({ kind: "ok", text: "Pemeriksaan antrean tayang WIB selesai." });
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  const bp = status?.blueprint ?? null;
+  const isBackendOnline = status?.mode === "backend";
+  const caps = status?.capabilities;
+
+  return (
+    <div className="space-y-6">
+      {/* Header Strip: Live WIB + Backend Status + Capabilities */}
+      <section className="rounded-2xl border border-white/[0.08] bg-[#13182B]/80 p-5">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h2 className="text-lg font-semibold text-white">
+                Pipeline Otomatis & Auto-Publish Sosmed v1.1
+              </h2>
+              <span
+                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${
+                  isBackendOnline
+                    ? "border-emerald-400/30 bg-emerald-500/10 text-emerald-200"
+                    : "border-amber-400/30 bg-amber-500/10 text-amber-200"
+                }`}
+              >
+                <span
+                  className={`size-1.5 rounded-full ${
+                    isBackendOnline ? "bg-emerald-300" : "bg-amber-300"
+                  }`}
+                />
+                {isBackendOnline ? "Backend API Online (localhost:8000)" : "Fallback Lokal · DEMO"}
+              </span>
+            </div>
+            <p className="mt-1 text-xs text-slate-400">
+              Kontrak tunggal <code className="text-cyan-300">workspace/blueprint.json</code> · 2-Gate CEO Approval ·
+              Targeted Revision (<code className="text-violet-300">v1.0 → v1.1</code>) · Dual Engine (HyperFrames / Remotion).
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="inline-flex items-center gap-2 rounded-xl border border-white/10 bg-[#0B0E1A] px-3 py-1.5 text-xs text-slate-200">
+              <Clock3 size={14} className="text-cyan-300" />
+              <span className="font-mono font-semibold">{wibClock} WIB</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => void refreshStatus()}
+              disabled={Boolean(busyAction)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.04] px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-white/[0.08] disabled:opacity-50"
+            >
+              <RefreshCw size={13} className={busyAction ? "animate-spin" : ""} />
+              Sinkronkan
+            </button>
+          </div>
+        </div>
+
+        {/* Honest Capability Pills */}
+        <div className="mt-4 flex flex-wrap gap-2 border-t border-white/[0.06] pt-3.5 text-[11px]">
+          <CapabilityBadge label="FFmpeg (-14 LUFS & MP4)" ok={Boolean(caps?.ffmpeg)} />
+          <CapabilityBadge label="Edge-TTS Neural" ok={Boolean(caps?.edge_tts)} />
+          <CapabilityBadge label="YouTube Data API v3" ok={Boolean(caps?.youtube_configured)} />
+          <CapabilityBadge label="Instagram Graph API" ok={Boolean(caps?.instagram_configured)} />
+          <CapabilityBadge label="TikTok Posting API" ok={Boolean(caps?.tiktok_configured)} />
+          <CapabilityBadge label="Webhook / n8n / Agregator" ok={Boolean(caps?.webhook_configured)} />
+        </div>
+
+        {!isBackendOnline && (
+          <div className="mt-3 rounded-xl border border-amber-400/20 bg-amber-500/[0.06] px-3.5 py-2.5 text-xs text-amber-200/90">
+            Menjalankan simulasi lokal (<span className="font-semibold">DEMO</span>). Untuk menjalankan pipeline Python & Auto-Publish nyata, buka terminal dan jalankan:{" "}
+            <code className="rounded bg-black/40 px-1.5 py-0.5 text-cyan-200">python -m backend.server</code>
+          </div>
+        )}
+
+        {busyAction && (
+          <div className="mt-3 flex items-center gap-2 rounded-xl border border-violet-400/25 bg-violet-500/10 px-3.5 py-2 text-xs text-violet-200">
+            <Loader2 size={14} className="animate-spin" />
+            <span>{busyAction}</span>
+          </div>
+        )}
+
+        {feedback && (
+          <div
+            className={`mt-3 flex items-center gap-2 rounded-xl border px-3.5 py-2 text-xs ${
+              feedback.kind === "ok"
+                ? "border-emerald-400/25 bg-emerald-500/10 text-emerald-200"
+                : "border-rose-400/30 bg-rose-500/10 text-rose-200"
+            }`}
+          >
+            {feedback.kind === "ok" ? <CheckCircle2 size={14} /> : <AlertCircle size={14} />}
+            <span>{feedback.text}</span>
+          </div>
+        )}
+      </section>
+
+      {/* Main 2-Column Workspace */}
+      <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
+        {/* LEFT COLUMN (7 cols): Brief, 6 Styles, Dual Engine, Upload, 2-Gate Approval */}
+        <div className="space-y-6 xl:col-span-7">
+          <form
+            onSubmit={handleStartProject}
+            className="rounded-2xl border border-white/[0.08] bg-[#13182B]/70 p-5 space-y-5"
+          >
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <Sparkles size={16} className="text-violet-300" />
+                <h3 className="text-sm font-semibold text-white">
+                  1. Perintah CEO, Gaya Video & Input Studio
+                </h3>
+              </div>
+              <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-300">
+                <input
+                  type="checkbox"
+                  checked={autoPilot}
+                  onChange={(e) => setAutoPilot(e.target.checked)}
+                  className="accent-violet-500"
+                />
+                <span>Mode Auto-Pilot (Langsung sampai Antrean Publish)</span>
+              </label>
+            </div>
+
+            {/* Format & Mode Toggles */}
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div className="rounded-xl border border-white/[0.07] bg-[#0B0E1A] p-3">
+                <p className="text-[11px] font-medium text-slate-400">Format & Rasio</p>
+                <div className="mt-2 grid grid-cols-2 gap-1.5">
+                  {(["reels", "youtube"] as const).map((f) => (
+                    <button
+                      key={f}
+                      type="button"
+                      onClick={() => setFormat(f)}
+                      className={`rounded-lg px-2 py-1.5 text-xs font-medium transition ${
+                        format === f
+                          ? "bg-violet-500/25 text-violet-100 border border-violet-400/40"
+                          : "bg-white/[0.03] text-slate-400 border border-transparent hover:text-slate-200"
+                      }`}
+                    >
+                      {f === "reels" ? "Reels 9:16" : "YouTube 16:9"}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-white/[0.07] bg-[#0B0E1A] p-3">
+                <p className="text-[11px] font-medium text-slate-400">Mode Produksi</p>
+                <div className="mt-2 grid grid-cols-2 gap-1.5">
+                  {(
+                    [
+                      { id: "full_ai", label: "Full AI" },
+                      { id: "hybrid_personal", label: "Hybrid" },
+                    ] as const
+                  ).map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => setProductionMode(m.id)}
+                      className={`rounded-lg px-2 py-1.5 text-xs font-medium transition ${
+                        productionMode === m.id
+                          ? "bg-cyan-500/20 text-cyan-100 border border-cyan-400/40"
+                          : "bg-white/[0.03] text-slate-400 border border-transparent hover:text-slate-200"
+                      }`}
+                    >
+                      {m.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-white/[0.07] bg-[#0B0E1A] p-3">
+                <p className="text-[11px] font-medium text-slate-400">Dual Render Engine</p>
+                <div className="mt-2 grid grid-cols-2 gap-1.5">
+                  {(["hyperframes", "remotion"] as const).map((eng) => (
+                    <button
+                      key={eng}
+                      type="button"
+                      onClick={() => setRenderEngine(eng)}
+                      className={`rounded-lg px-2 py-1.5 text-xs font-medium capitalize transition ${
+                        renderEngine === eng
+                          ? "bg-emerald-500/20 text-emerald-100 border border-emerald-400/40"
+                          : "bg-white/[0.03] text-slate-400 border border-transparent hover:text-slate-200"
+                      }`}
+                    >
+                      {eng}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            {/* 6 Video Style Cards */}
+            <div>
+              <p className="mb-2 text-xs font-medium text-slate-300">
+                Pilih 1 dari 6 Kategori Style Video
+              </p>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                {VIDEO_STYLE_OPTIONS.map((opt) => {
+                  const active = videoStyle === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => handleSelectStyle(opt.id)}
+                      className={`rounded-xl border p-3 text-left transition ${
+                        active
+                          ? "border-violet-400/50 bg-violet-500/15"
+                          : "border-white/[0.07] bg-[#0B0E1A]/80 hover:border-white/15"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-white">{opt.label}</span>
+                        <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] text-cyan-200">
+                          {opt.defaultEngine}
+                        </span>
+                      </div>
+                      <p className="mt-1 text-[11px] leading-4 text-slate-400">{opt.shortDesc}</p>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Upload Reference & Personal Footage */}
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <label className="flex cursor-pointer items-center gap-3 rounded-xl border border-dashed border-white/15 bg-[#0B0E1A]/70 p-3 hover:border-violet-400/40">
+                <Upload size={16} className="shrink-0 text-violet-300" />
+                <div className="min-w-0">
+                  <p className="text-xs font-medium text-slate-200">
+                    Slot 1: Upload Video Referensi
+                  </p>
+                  <p className="truncate text-[11px] text-slate-400">
+                    {refUploadName ?? "Opsional · bedah ritme cut -> style_dna.json"}
+                  </p>
+                </div>
+                <input
+                  type="file"
+                  accept="video/mp4,video/*"
+                  className="hidden"
+                  onChange={(e) => void handleUploadFile("reference", e)}
+                />
+              </label>
+
+              <label className="flex cursor-pointer items-center gap-3 rounded-xl border border-dashed border-white/15 bg-[#0B0E1A]/70 p-3 hover:border-cyan-400/40">
+                <Video size={16} className="shrink-0 text-cyan-300" />
+                <div className="min-w-0">
+                  <p className="text-xs font-medium text-slate-200">
+                    Slot 2: Upload Video Pribadi
+                  </p>
+                  <p className="truncate text-[11px] text-slate-400">
+                    {personalUploadName ?? "Opsional · auto-cut hening >0.35d + zoom 108%"}
+                  </p>
+                </div>
+                <input
+                  type="file"
+                  accept="video/mp4,video/*"
+                  className="hidden"
+                  onChange={(e) => void handleUploadFile("personal", e)}
+                />
+              </label>
+            </div>
+
+            {/* Theme + Voice + Submit */}
+            <div className="space-y-3">
+              <div className="flex flex-wrap gap-1.5">
+                {THEME_PRESETS.map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => setTheme(preset)}
+                    className="rounded-full border border-white/10 bg-white/[0.03] px-2.5 py-1 text-[11px] text-slate-300 hover:border-violet-400/40 hover:text-white"
+                  >
+                    {preset}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex flex-col gap-2.5 sm:flex-row">
+                <input
+                  type="text"
+                  value={theme}
+                  onChange={(e) => setTheme(e.target.value)}
+                  placeholder="Tulis tema konten yang ingin diproduksi..."
+                  className="flex-1 rounded-xl border border-white/10 bg-[#0B0E1A] px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 focus:border-violet-400 focus:outline-none"
+                />
+                <select
+                  aria-label="Pilih Suara Edge-TTS"
+                  value={voiceId}
+                  onChange={(e) => setVoiceId(e.target.value)}
+                  className="rounded-xl border border-white/10 bg-[#0B0E1A] px-3 py-2.5 text-xs text-slate-200 focus:border-violet-400 focus:outline-none"
+                >
+                  <option value="id-ID-ArdiNeural">Ardi (Pria · Edge-TTS)</option>
+                  <option value="id-ID-GadisNeural">Gadis (Wanita · Edge-TTS)</option>
+                </select>
+                <button
+                  type="submit"
+                  disabled={Boolean(busyAction)}
+                  className="inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-violet-600 to-cyan-600 px-4 py-2.5 text-xs font-semibold text-white shadow-lg shadow-violet-900/30 hover:brightness-110 disabled:opacity-50"
+                >
+                  <Rocket size={14} />
+                  {autoPilot ? "Jalankan Auto-Pilot" : "Mulai Produksi"}
+                </button>
+              </div>
+            </div>
+          </form>
+
+          {/* 2-Gate CEO Approval & Targeted Revision Card */}
+          {bp && (
+            <section className="rounded-2xl border border-white/[0.08] bg-[#13182B]/70 p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <ShieldCheck size={16} className="text-emerald-300" />
+                  <h3 className="text-sm font-semibold text-white">
+                    2. Pos Konfirmasi CEO & Revisi Spesifik
+                  </h3>
+                </div>
+                <div className="flex items-center gap-2 text-[11px]">
+                  <span className="rounded-full border border-violet-400/30 bg-violet-500/10 px-2.5 py-0.5 font-mono text-violet-200">
+                    {bp.version}
+                  </span>
+                  <span className="rounded-full border border-cyan-400/30 bg-cyan-500/10 px-2.5 py-0.5 font-medium text-cyan-200">
+                    {bp.status}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowBlueprintJson((v) => !v)}
+                    className="inline-flex items-center gap-1 rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-0.5 text-slate-300 hover:text-white"
+                  >
+                    <FileCode2 size={12} />
+                    JSON
+                  </button>
+                </div>
+              </div>
+
+              {/* Contrast Metrics from Viral Researcher */}
+              {bp.research_notes?.contrast_metrics && bp.research_notes.contrast_metrics.length > 0 && (
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  {bp.research_notes.contrast_metrics.map((m, idx) => (
+                    <div
+                      key={`${m.label}-${idx}`}
+                      className="rounded-xl border border-white/[0.07] bg-[#0B0E1A] p-3"
+                    >
+                      <p className="text-[11px] text-slate-400">{m.label}</p>
+                      <p className="mt-1 text-lg font-bold text-cyan-300">
+                        {m.value}
+                        <span className="ml-1 text-xs font-medium text-slate-400">{m.unit}</span>
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* Scenes Preview */}
+              <div className="space-y-2">
+                {bp.scenes.map((scene) => (
+                  <div
+                    key={scene.scene_id}
+                    className="rounded-xl border border-white/[0.06] bg-[#0B0E1A]/80 p-3"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                      <span className="font-semibold uppercase tracking-wide text-violet-300">
+                        {scene.scene_id} · {scene.phase}
+                      </span>
+                      <span className="font-mono text-slate-400">
+                        {scene.start_sec.toFixed(1)}s – {scene.end_sec.toFixed(1)}s · {scene.visual_component}
+                      </span>
+                    </div>
+                    {scene.on_screen_text && (
+                      <p className="mt-1 text-xs font-bold text-cyan-200">{scene.on_screen_text}</p>
+                    )}
+                    <p className="mt-1 text-xs leading-5 text-slate-200">{scene.narration}</p>
+                  </div>
+                ))}
+              </div>
+
+              {/* Gate 1 & Gate 2 Actions */}
+              <div className="flex flex-wrap items-center gap-3 border-t border-white/[0.06] pt-3">
+                {bp.status === "waiting_script_approval" && (
+                  <button
+                    type="button"
+                    onClick={() => void handleApproveGate1()}
+                    disabled={Boolean(busyAction)}
+                    className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
+                  >
+                    <CheckCircle2 size={14} />
+                    Gate 1: ACC Naskah & Produksi Video
+                  </button>
+                )}
+
+                {(bp.status === "waiting_video_approval" || bp.status === "scheduled_publish") && (
+                  <>
+                    <div className="flex items-center gap-2 rounded-xl border border-emerald-400/25 bg-emerald-500/10 px-3 py-1.5 text-xs text-emerald-200">
+                      <ShieldCheck size={14} />
+                      <span>
+                        QC Skor: <strong>{bp.qc_report.score}/10</strong> · Anti-Klise:{" "}
+                        {bp.qc_report.anti_cliche_passed ? "Lulus" : "Perlu cek"}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void handleApproveGate2AndPublish()}
+                      disabled={Boolean(busyAction)}
+                      className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-emerald-600 to-cyan-600 px-4 py-2 text-xs font-semibold text-white hover:brightness-110 disabled:opacity-50"
+                    >
+                      <Send size={14} />
+                      Gate 2: ACC Final & Jalankan Auto-Publish
+                    </button>
+                  </>
+                )}
+              </div>
+
+              {bp.qc_report.issues.length > 0 && (
+                <ul className="space-y-1 rounded-xl border border-amber-400/20 bg-amber-500/[0.06] p-3 text-[11px] text-amber-200">
+                  {bp.qc_report.issues.map((issue, idx) => (
+                    <li key={idx}>• {issue}</li>
+                  ))}
+                </ul>
+              )}
+
+              {/* Targeted Revision Form */}
+              <form
+                onSubmit={handleTargetedRevision}
+                className="rounded-xl border border-white/[0.07] bg-[#0B0E1A]/90 p-3.5 space-y-2.5"
+              >
+                <div className="flex items-center gap-2 text-xs font-semibold text-slate-200">
+                  <Wand2 size={14} className="text-violet-300" />
+                  <span>Minta Revisi Spesifik (Hanya Divisi Terdampak)</span>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+                  {REVISION_TARGETS.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => setRevisionTarget(item.id)}
+                      className={`rounded-lg border px-2 py-1.5 text-left text-[11px] transition ${
+                        revisionTarget === item.id
+                          ? "border-violet-400/50 bg-violet-500/20 text-white"
+                          : "border-white/[0.07] bg-white/[0.02] text-slate-400 hover:text-slate-200"
+                      }`}
+                    >
+                      <div className="font-semibold">{item.label}</div>
+                    </button>
+                  ))}
+                </div>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={revisionNote}
+                    onChange={(e) => setRevisionNote(e.target.value)}
+                    placeholder="Contoh: Pertajam hook 3 detik pertama agar lebih punchy..."
+                    className="flex-1 rounded-lg border border-white/10 bg-[#13182B] px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-violet-400 focus:outline-none"
+                  />
+                  <button
+                    type="submit"
+                    disabled={Boolean(busyAction)}
+                    className="rounded-lg border border-violet-400/40 bg-violet-500/20 px-3.5 py-2 text-xs font-semibold text-violet-100 hover:bg-violet-500/30 disabled:opacity-50"
+                  >
+                    Revisi ({bp.version} → +0.1)
+                  </button>
+                </div>
+              </form>
+
+              {bp.revision_history.length > 0 && (
+                <div className="rounded-xl border border-white/[0.06] bg-[#0B0E1A]/80 p-3 space-y-1.5">
+                  <p className="text-[11px] font-semibold text-slate-300">
+                    Riwayat Revisi Spesifik ({bp.revision_history.length})
+                  </p>
+                  {bp.revision_history.map((rev, idx) => (
+                    <div
+                      key={`${rev.version}-${idx}`}
+                      className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400"
+                    >
+                      <span>
+                        <strong className="text-violet-300">{rev.version}</strong> ({rev.target}):{" "}
+                        {rev.note}
+                      </span>
+                      <span className="font-mono text-[10px] text-cyan-300">
+                        {rev.affected_roles.join(", ")}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {showBlueprintJson && (
+                <pre className="max-h-72 overflow-auto rounded-xl border border-white/10 bg-black/50 p-3 text-[11px] text-cyan-200">
+                  {JSON.stringify(bp, null, 2)}
+                </pre>
+              )}
+            </section>
+          )}
+        </div>
+
+        {/* RIGHT COLUMN (5 cols): Auto-Publish Scheduler & 10 AI Employees Inspector */}
+        <div className="space-y-6 xl:col-span-5">
+          {/* Social Publisher & WIB Schedule */}
+          <section className="rounded-2xl border border-white/[0.08] bg-[#13182B]/70 p-5 space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <CalendarClock size={16} className="text-cyan-300" />
+                <h3 className="text-sm font-semibold text-white">
+                  3. Auto-Publish & Jadwal Sosmed (WIB)
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleRunDueJobs()}
+                disabled={Boolean(busyAction)}
+                className="rounded-lg border border-white/10 bg-white/[0.04] px-2.5 py-1 text-[11px] text-slate-300 hover:bg-white/[0.08]"
+              >
+                Cek Jadwal Jatuh Tempo
+              </button>
+            </div>
+
+            {bp ? (
+              <>
+                {/* Delivery Channel & Mode */}
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  <div>
+                    <label className="text-[11px] font-medium text-slate-400">Jalur Pengiriman</label>
+                    <select
+                      aria-label="Jalur pengiriman sosmed"
+                      value={bp.publish_schedule.delivery_channel ?? "local_queue"}
+                      onChange={(e) =>
+                        void handleUpdatePublishField({
+                          delivery_channel: e.target.value as DeliveryChannel,
+                        })
+                      }
+                      className="mt-1 w-full rounded-xl border border-white/10 bg-[#0B0E1A] px-3 py-2 text-xs text-slate-100"
+                    >
+                      <option value="local_queue">Antrean Lokal (publish_queue.json)</option>
+                      <option value="webhook_aggregator">Webhook / n8n / Blotato / Ayrshare</option>
+                      <option value="official_api">API Resmi (YouTube / IG / TikTok)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="text-[11px] font-medium text-slate-400">Waktu Tayang</label>
+                    <div className="mt-1 grid grid-cols-2 gap-1.5">
+                      {(["immediate", "scheduled"] as const).map((m) => (
+                        <button
+                          key={m}
+                          type="button"
+                          onClick={() => void handleUpdatePublishField({ mode: m })}
+                          className={`rounded-xl border px-2.5 py-2 text-xs font-medium ${
+                            bp.publish_schedule.mode === m
+                              ? "border-cyan-400/40 bg-cyan-500/20 text-cyan-100"
+                              : "border-white/10 bg-[#0B0E1A] text-slate-400"
+                          }`}
+                        >
+                          {m === "immediate" ? "Langsung" : "Terjadwal"}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Prime-Time WIB Buttons */}
+                {bp.publish_schedule.mode === "scheduled" && (
+                  <div className="rounded-xl border border-white/[0.07] bg-[#0B0E1A] p-3 space-y-2">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="text-slate-400">Slot Prime-Time WIB:</span>
+                      <span className="font-mono text-cyan-300">
+                        {bp.publish_schedule.scheduled_at_wib ?? "-"}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {[
+                        { label: "Siang 12:00 WIB", h: 12, m: 0 },
+                        { label: "Sore 18:30 WIB", h: 18, m: 30 },
+                        { label: "Malam 20:00 WIB", h: 20, m: 0 },
+                      ].map((slot) => (
+                        <button
+                          key={slot.label}
+                          type="button"
+                          onClick={() =>
+                            void handleUpdatePublishField({
+                              scheduled_at_wib: buildPrimeTimeWibIso(slot.h, slot.m),
+                            })
+                          }
+                          className="rounded-lg border border-white/10 bg-white/[0.04] px-2.5 py-1 text-[11px] text-slate-200 hover:border-cyan-400/40"
+                        >
+                          {slot.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Platform Cards */}
+                <div className="space-y-2.5">
+                  {(["youtube", "tiktok", "instagram_reels"] as const).map((platKey) => {
+                    const plat = bp.publish_schedule.platforms[platKey];
+                    const meta = PLATFORM_META[platKey];
+                    return (
+                      <div
+                        key={platKey}
+                        className="rounded-xl border border-white/[0.07] bg-[#0B0E1A]/90 p-3 space-y-2"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <label className="inline-flex cursor-pointer items-center gap-2">
+                            <input
+                              type="checkbox"
+                              checked={plat.enabled}
+                              onChange={(e) =>
+                                void handleUpdatePublishField({
+                                  platforms: { [platKey]: { ...plat, enabled: e.target.checked } },
+                                })
+                              }
+                              className="accent-violet-500"
+                            />
+                            <span className={`rounded-full border px-2 py-0.5 text-[11px] font-medium ${meta.badgeClass}`}>
+                              {meta.label}
+                            </span>
+                          </label>
+                          <span className="text-[10px] text-slate-500">{meta.hint}</span>
+                        </div>
+
+                        {plat.enabled && (
+                          <div className="space-y-1.5">
+                            <input
+                              type="text"
+                              value={plat.title}
+                              onChange={(e) =>
+                                updatePlatformDraftLocally(platKey, { title: e.target.value })
+                              }
+                              onBlur={(e) =>
+                                void handleUpdatePublishField(
+                                  { platforms: { [platKey]: { ...plat, title: e.target.value } } },
+                                  true,
+                                )
+                              }
+                              className="w-full rounded-lg border border-white/10 bg-[#13182B] px-2.5 py-1.5 text-xs font-medium text-white"
+                              placeholder="Judul SEO..."
+                            />
+                            <textarea
+                              rows={2}
+                              value={plat.caption}
+                              onChange={(e) =>
+                                updatePlatformDraftLocally(platKey, { caption: e.target.value })
+                              }
+                              onBlur={(e) =>
+                                void handleUpdatePublishField(
+                                  { platforms: { [platKey]: { ...plat, caption: e.target.value } } },
+                                  true,
+                                )
+                              }
+                              className="w-full rounded-lg border border-white/10 bg-[#13182B] px-2.5 py-1.5 text-[11px] text-slate-200"
+                            />
+                            <p className="text-[11px] text-cyan-300/90">{plat.hashtags.join(" ")}</p>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </>
+            ) : (
+              <p className="rounded-xl border border-white/[0.06] bg-[#0B0E1A] p-4 text-xs text-slate-400">
+                Mulai proyek di panel kiri terlebih dahulu untuk mengaktifkan editor judul, caption, dan jadwal tayang WIB.
+              </p>
+            )}
+
+            {/* Scheduled Queue Tracker */}
+            <div className="border-t border-white/[0.06] pt-3">
+              <p className="mb-2 text-xs font-semibold text-slate-300">
+                Antrean Auto-Publish ({status?.publish_queue.length ?? 0})
+              </p>
+              {status && status.publish_queue.length > 0 ? (
+                <div className="space-y-2">
+                  {status.publish_queue.slice(0, 5).map((job) => (
+                    <div
+                      key={job.job_id}
+                      className="rounded-xl border border-white/[0.07] bg-[#0B0E1A] p-2.5 text-[11px]"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="truncate font-semibold text-white">
+                          {job.theme} ({job.version})
+                        </span>
+                        <span className="rounded-full border border-emerald-400/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] text-emerald-200">
+                          {job.status}
+                        </span>
+                      </div>
+                      <p className="mt-1 font-mono text-[10px] text-slate-400">
+                        {job.delivery_channel} · {job.scheduled_at_wib}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-[11px] text-slate-500">
+                  Belum ada job di <code className="text-slate-400">workspace/publish_queue.json</code>.
+                </p>
+              )}
+            </div>
+          </section>
+
+          {/* 10 AI Employees & SKILL.md Inspector */}
+          <section className="rounded-2xl border border-white/[0.08] bg-[#13182B]/70 p-5 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Cpu size={16} className="text-violet-300" />
+                <h3 className="text-sm font-semibold text-white">
+                  Tim 9 Karyawan AI + Creative Director (Klik untuk Inspeksi SKILL.md)
+                </h3>
+              </div>
+              <Layers size={14} className="text-slate-500" />
+            </div>
+
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              {(status?.employees ?? []).map((emp) => (
+                <button
+                  key={emp.id}
+                  type="button"
+                  onClick={() => setInspectedEmployee(emp)}
+                  className="flex items-center justify-between gap-2 rounded-xl border border-white/[0.07] bg-[#0B0E1A]/90 px-3 py-2 text-left hover:border-violet-400/40"
+                >
+                  <div className="min-w-0">
+                    <p className="truncate text-xs font-semibold text-white">{emp.name}</p>
+                    <p className="truncate text-[10px] text-slate-400">{emp.workstation}</p>
+                  </div>
+                  <span className="shrink-0 rounded-full border border-white/10 bg-white/[0.05] px-2 py-0.5 text-[10px] text-cyan-200">
+                    {emp.status}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </section>
+        </div>
+      </div>
+
+      {/* Modal Inspeksi SKILL.md */}
+      {inspectedEmployee && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Inspeksi ${inspectedEmployee.name}`}
+          onClick={() => setInspectedEmployee(null)}
+        >
+          <div
+            className="max-h-[82vh] w-full max-w-2xl overflow-hidden rounded-2xl border border-white/15 bg-[#13182B] shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-white/10 px-5 py-3.5">
+              <div>
+                <h4 className="text-sm font-semibold text-white">{inspectedEmployee.name}</h4>
+                <p className="text-[11px] font-mono text-cyan-300">{inspectedEmployee.skill_path}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setInspectedEmployee(null)}
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-white/10 hover:text-white"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <pre className="max-h-[65vh] overflow-auto whitespace-pre-wrap p-5 font-mono text-xs leading-6 text-slate-200">
+              {inspectedEmployee.skill_markdown || "File SKILL.md belum dimuat."}
+            </pre>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function CapabilityBadge({ label, ok }: { label: string; ok: boolean }) {
+  return (
+    <span
+      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 ${
+        ok
+          ? "border-emerald-400/25 bg-emerald-500/10 text-emerald-200"
+          : "border-white/10 bg-white/[0.03] text-slate-400"
+      }`}
+    >
+      <Clapperboard size={11} className={ok ? "text-emerald-300" : "text-slate-500"} />
+      <span>{label}</span>
+    </span>
+  );
+}

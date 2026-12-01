@@ -1,0 +1,16 @@
+{
+  "engine": "hyperframes",
+  "entry": "hyperframes-studio/index.html",
+  "seekFunction": "window.__seekToTime",
+  "blueprintPath": "workspace/blueprint.json",
+  "motionProfile": {
+    "easing": "cubic-bezier(0.16, 1, 0.3, 1)",
+    "staggerMs": 55,
+    "overshootScale": 1.04
+  },
+  "presets": {
+    "reels": { "width": 1080, "height": 1920, "fps": 30 },
+    "youtube": { "width": 1920, "height": 1080, "fps": 30 }
+  },
+  "defaultStyles": ["motion_graph", "whiteboard_doodle", "cinematic_storytelling"]
+}

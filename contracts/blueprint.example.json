@@ -1,0 +1,216 @@
+{
+  "studio_name": "Albet AI Studio",
+  "project_id": "proj-demo-kebiasaan-fokus-01",
+  "version": "v1.0",
+  "status": "waiting_video_approval",
+  "created_at": "2026-12-01T19:00:00+07:00",
+  "updated_at": "2026-12-01T19:04:12+07:00",
+  "research_notes": {
+    "viral_angle": "Mengapa 25 menit kerja tanpa notifikasi mengalahkan 3 jam kerja sambil cek HP tiap 5 menit",
+    "hook_formula": "Kontras angka langsung di 2 detik pertama",
+    "contrast_metrics": [
+      {
+        "label": "Waktu pulih fokus setelah satu notifikasi",
+        "value": 23,
+        "unit": "menit",
+        "context": "Studi gangguan kognitif University of California Irvine"
+      },
+      {
+        "label": "Peningkatan output harian mode blok fokus",
+        "value": 240,
+        "unit": "%",
+        "context": "Perbandingan sesi kerja terpecah vs blok 90 menit"
+      }
+    ]
+  },
+  "config": {
+    "theme": "Kenapa 1 Notifikasi HP Menghancurkan 23 Menit Fokusmu",
+    "format": "reels",
+    "aspect_ratio": "9:16",
+    "resolution": { "width": 1080, "height": 1920, "fps": 30 },
+    "video_style": "motion_graph",
+    "render_engine": "hyperframes",
+    "production_mode": "full_ai",
+    "auto_pilot": false,
+    "reference_video_path": null,
+    "personal_video_path": null
+  },
+  "style_dna": {
+    "source": "default_albet_motion_dna",
+    "avg_cut_duration_sec": 2.8,
+    "typography": {
+      "display_font": "Plus Jakarta Sans",
+      "body_font": "Inter",
+      "max_words_per_screen": 6
+    },
+    "color_palette": {
+      "background": "#0B0E1A",
+      "surface": "#13182B",
+      "primary": "#7C3AED",
+      "accent": "#22D3EE",
+      "text": "#F8FAFC"
+    },
+    "motion_skills_profile": {
+      "easing": "cubic-bezier(0.16, 1, 0.3, 1)",
+      "stagger_ms": 55,
+      "overshoot_scale": 1.04,
+      "safe_zone_pct": { "top": 15, "bottom": 25, "left": 8, "right": 15 }
+    },
+    "sfx_mapping": {
+      "transition": "assets/sfx/whoosh_fast.wav",
+      "chart_pop": "assets/sfx/pop_chart.wav",
+      "impact": "assets/sfx/bass_impact.wav",
+      "tension": "assets/sfx/riser_tension.wav",
+      "sketch": "assets/sfx/marker_draw.wav"
+    }
+  },
+  "scenes": [
+    {
+      "scene_id": "scene-01",
+      "phase": "hook",
+      "start_sec": 0.0,
+      "end_sec": 3.2,
+      "narration": "Satu bunyi notifikasi HP langsung merampas 23 menit fokus otakmu!",
+      "on_screen_text": "1 NOTIFIKASI = 23 MENIT HILANG",
+      "highlight_words": ["notifikasi", "23", "menit", "fokus"],
+      "visual_component": "StatCounterBurst",
+      "visual_payload": { "headline": "23 MENIT", "sublabel": "Waktu otak pulih ke fokus penuh" },
+      "motion_preset": "pop_overshoot",
+      "sfx_cue": "assets/sfx/bass_impact.wav"
+    },
+    {
+      "scene_id": "scene-02",
+      "phase": "data_proof",
+      "start_sec": 3.2,
+      "end_sec": 9.8,
+      "narration": "Setiap kali matamu melirik layar sebentar, otakmu terjebak efek residu perhatian. Hasilnya, pekerjaan yang selesai dalam satu jam molor jadi tiga jam penuh.",
+      "on_screen_text": "EFEK RESIDU PERHATIAN",
+      "highlight_words": ["residu", "perhatian", "tiga", "jam"],
+      "visual_component": "ComparisonBarChart",
+      "visual_payload": {
+        "bars": [
+          { "label": "Sesi Terpecah", "value": 35, "unit": "%" },
+          { "label": "Blok Fokus 90m", "value": 88, "unit": "%" }
+        ]
+      },
+      "motion_preset": "stagger_rise",
+      "sfx_cue": "assets/sfx/pop_chart.wav"
+    },
+    {
+      "scene_id": "scene-03",
+      "phase": "payoff",
+      "start_sec": 9.8,
+      "end_sec": 16.5,
+      "narration": "Aktifkan mode pesawat 45 menit, letakkan HP di luar jangkauan tangan, dan selesaikan satu tugas terberat lebih dulu. Rasakan langsung lonjakan energimu hari ini!",
+      "on_screen_text": "BLOK 45 MENIT MODE PESAWAT",
+      "highlight_words": ["mode", "pesawat", "45", "menit"],
+      "visual_component": "ChecklistCards",
+      "visual_payload": {
+        "items": ["Mode Pesawat 45 Menit", "HP di Ruangan Lain", "Kunci 1 Tugas Utama"]
+      },
+      "motion_preset": "slide_snap",
+      "sfx_cue": "assets/sfx/whoosh_fast.wav"
+    },
+    {
+      "scene_id": "scene-04",
+      "phase": "cta",
+      "start_sec": 16.5,
+      "end_sec": 20.0,
+      "narration": "Simpan video ini sekarang dan coba blok fokus pertamamu sebelum jam makan siang!",
+      "on_screen_text": "SIMPAN & PRAKTIK HARI INI",
+      "highlight_words": ["simpan", "coba", "fokus"],
+      "visual_component": "KineticCtaCard",
+      "visual_payload": { "cta": "Simpan & Coba 45 Menit Hari Ini" },
+      "motion_preset": "pop_overshoot",
+      "sfx_cue": "assets/sfx/marker_draw.wav"
+    }
+  ],
+  "audio": {
+    "voice_id": "id-ID-ArdiNeural",
+    "vo_path": "workspace/vo_v1_0.mp3",
+    "bgm_path": "assets/bgm/ambient_pulse.wav",
+    "bgm_ducking_db": -18,
+    "target_lufs": -14,
+    "word_timestamps": [
+      { "word": "Satu", "start": 0.0, "end": 0.32 },
+      { "word": "bunyi", "start": 0.34, "end": 0.65 },
+      { "word": "notifikasi", "start": 0.68, "end": 1.25 },
+      { "word": "HP", "start": 1.28, "end": 1.56 },
+      { "word": "langsung", "start": 1.58, "end": 1.98 },
+      { "word": "merampas", "start": 2.0, "end": 2.45 },
+      { "word": "23", "start": 2.48, "end": 2.75 },
+      { "word": "menit", "start": 2.77, "end": 3.0 },
+      { "word": "fokus", "start": 3.02, "end": 3.2 }
+    ]
+  },
+  "thumbnails": [
+    {
+      "variant_id": "thumb-a",
+      "hook_text": "23 MENIT HILANG!",
+      "archetype": "data_shock",
+      "path": "output/thumb_a_v1_0.png"
+    },
+    {
+      "variant_id": "thumb-b",
+      "hook_text": "STOP CEK HP!",
+      "archetype": "bold_warning",
+      "path": "output/thumb_b_v1_0.png"
+    },
+    {
+      "variant_id": "thumb-c",
+      "hook_text": "FOKUS 2X LIPAT",
+      "archetype": "clean_promise",
+      "path": "output/thumb_c_v1_0.png"
+    }
+  ],
+  "master_video_path": "output/master_v1_0.mp4",
+  "qc_report": {
+    "score": 9.4,
+    "passed": true,
+    "anti_cliche_passed": true,
+    "safe_zone_passed": true,
+    "checked_frames": [
+      "workspace/qc_frame_01.png",
+      "workspace/qc_frame_02.png",
+      "workspace/qc_frame_03.png",
+      "workspace/qc_frame_04.png",
+      "workspace/qc_frame_05.png"
+    ],
+    "issues": []
+  },
+  "publish_schedule": {
+    "mode": "scheduled",
+    "scheduled_at_wib": "2026-12-01T19:00:00+07:00",
+    "delivery_channel": "local_queue",
+    "platforms": {
+      "youtube": {
+        "enabled": true,
+        "visibility": "public",
+        "title": "1 Notifikasi HP Merampas 23 Menit Fokusmu #Shorts",
+        "caption": "Setiap lirikan cepat ke layar meninggalkan residu perhatian di otak. Terapkan blok mode pesawat 45 menit hari ini dan rasakan langsung lonjakan hasil kerjamu!",
+        "hashtags": ["#produktif", "#fokus", "#deepwork", "#shorts"],
+        "status": "scheduled",
+        "external_url": null
+      },
+      "tiktok": {
+        "enabled": true,
+        "visibility": "public",
+        "title": "Stop Cek HP Tiap 5 Menit!",
+        "caption": "Satu bunyi chat langsung bikin otak butuh 23 menit buat balik fokus penuh. Coba trik mode pesawat 45 menit ini sekarang!",
+        "hashtags": ["#produktivitasharian", "#tipskerja", "#deepwork", "#fyp"],
+        "status": "scheduled",
+        "external_url": null
+      },
+      "instagram_reels": {
+        "enabled": true,
+        "visibility": "public",
+        "title": "Trik Fokus 45 Menit Anti Distraksi",
+        "caption": "Kerjaan satu jam sering molor jadi tiga jam gara-gara satu lirikan ke HP. Simpan Reels ini dan praktikkan blok 45 menit sebelum makan siang!",
+        "hashtags": ["#reelsedukasi", "#manajemenwaktu", "#fokuskerja"],
+        "status": "scheduled",
+        "external_url": null
+      }
+    }
+  },
+  "revision_history": []
+}

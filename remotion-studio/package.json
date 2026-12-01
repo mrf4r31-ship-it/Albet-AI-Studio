@@ -1,0 +1,21 @@
+{
+  "name": "albet-remotion-studio",
+  "version": "1.1.0",
+  "private": true,
+  "description": "Remotion Dual Rendering Engine untuk Albet AI Studio v1.1 (illustration_3d, cartoon_2d, hybrid_talking_head, dll).",
+  "scripts": {
+    "dev": "remotion studio src/index.ts",
+    "render:reels": "remotion render src/index.ts AlbetReels ../output/master_remotion_reels.mp4",
+    "render:youtube": "remotion render src/index.ts AlbetYouTube ../output/master_remotion_youtube.mp4"
+  },
+  "dependencies": {
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "remotion": "^4.0.0"
+  },
+  "devDependencies": {
+    "@remotion/cli": "^4.0.0",
+    "@types/react": "^19.0.0",
+    "typescript": "^5.6.0"
+  }
+}
