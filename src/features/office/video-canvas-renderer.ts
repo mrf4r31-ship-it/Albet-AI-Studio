@@ -2279,6 +2279,9 @@ export async function renderStoryboardToWebm(
       (s) =>
         s.media?.aiStyle === "comic_opinion_2d" ||
         s.media?.aiStyle === "stickman" ||
+        s.media?.aiStyle === "anime_ghibli" ||
+        s.media?.aiStyle === "isometric_3d" ||
+        s.media?.aiStyle === "watercolor_book" ||
         s.media?.mediaSubType === "illustration",
     );
   const staticOverlayCanvas = createStaticFrameOverlayCanvas(

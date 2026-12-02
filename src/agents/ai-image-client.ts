@@ -154,6 +154,10 @@ export type AiImageStyleId =
   | "stickman"
   | "cartoon_2d"
   | "comic_opinion_2d"
+  | "anime_ghibli"
+  | "isometric_3d"
+  | "noir_comic"
+  | "watercolor_book"
   | "editorial_kurzgesagt"
   | "cinematic";
 
@@ -194,6 +198,42 @@ export const AI_IMAGE_STYLE_PRESETS: readonly AiImageStylePreset[] = [
       "Minimalist 2D YouTube explainer webcomic illustration, round pure-white circular stickman head with simple black dot eyes, subtle eyebrows, minimal line mouth, wearing a muted grey pullover hoodie with thin black stick-figure legs, clean hand-drawn black ink outlines, flat muted pastel cel-shading on cozy warm cream-beige interior rooms, soft warm desk lamp lighting, no realism, no neon",
   },
   {
+    id: "anime_ghibli",
+    label: "Anime / Studio Ghibli 2D (Hangat & Sinematik)",
+    shortLabel: "Anime 2D",
+    description:
+      "Ilustrasi anime 2D bergaya lukisan tangan Studio Ghibli / Makoto Shinkai dengan langit awan lembut, cahaya golden-hour, dan suasana hangat penuh emosi.",
+    promptDirective:
+      "Hand-painted 2D Studio Ghibli anime film still illustration, lush painterly backgrounds, warm golden-hour sunlight filtering through soft clouds, expressive Japanese anime cel-shading with delicate linework, serene nostalgic cinematic atmosphere",
+  },
+  {
+    id: "isometric_3d",
+    label: "3D Clay / Isometric (Pixar Cute & Modern)",
+    shortLabel: "3D Clay / Iso",
+    description:
+      "Diorama 3D isometric bergaya clay/Pixar halus yang rapi, bersih, dan modern — sangat cocok untuk bisnis, keuangan, investasi, & teknologi.",
+    promptDirective:
+      "Stylized 3D isometric clay diorama illustration in Pixar miniature aesthetic, smooth matte soft-touch clay textures, clean rounded geometric props on a floating pastel stage, soft diffused studio rim lighting, crisp modern explainer look",
+  },
+  {
+    id: "noir_comic",
+    label: "Komik Noir / Misteri Dramatis (Gelap & Tajam)",
+    shortLabel: "Komik Noir",
+    description:
+      "Gaya novel grafis noir kontras tinggi dengan bayangan tinta dramatis, aksen merah/amber tajam, dan atmosfer misterius untuk horor, sejarah kelam, atau kritik tajam.",
+    promptDirective:
+      "Dark graphic novel noir 2D comic illustration, dramatic chiaroscuro heavy black ink shadows, moody charcoal-indigo palette with sharp crimson and warm amber rim lighting, subtle rain streaks, tense cinematic storytelling",
+  },
+  {
+    id: "watercolor_book",
+    label: "Cat Air / Buku Cerita Pastel (Watercolor)",
+    shortLabel: "Cat Air",
+    description:
+      "Lukisan cat air lembut di atas kertas krem bertekstur dengan garis pena tipis — cocok untuk refleksi diri, filosofi, sejarah Nusantara, dan dongeng.",
+    promptDirective:
+      "Hand-painted soft watercolor storybook illustration on warm textured cream paper, delicate fine ink outlines, gentle translucent pastel washes of sage green, terracotta, sky blue, and warm ochre, poetic editorial book art",
+  },
+  {
     id: "editorial_kurzgesagt",
     label: "Ilustrasi Editorial / Kurzgesagt",
     shortLabel: "Editorial",
@@ -220,6 +260,10 @@ export function isValidAiImageStyleId(value: unknown): value is AiImageStyleId {
     value === "stickman" ||
     value === "cartoon_2d" ||
     value === "comic_opinion_2d" ||
+    value === "anime_ghibli" ||
+    value === "isometric_3d" ||
+    value === "noir_comic" ||
+    value === "watercolor_book" ||
     value === "editorial_kurzgesagt" ||
     value === "cinematic"
   );
@@ -257,6 +301,18 @@ export function resolveDefaultAiImageStyleForPreset(
       return "editorial_kurzgesagt";
     default: {
       const lower = (topic ?? "").toLowerCase();
+      if (/(anime|ghibli|shinkai|jepang|manga)/i.test(lower)) {
+        return "anime_ghibli";
+      }
+      if (/(3d|isometrik|isometric|clay|pixar|diorama)/i.test(lower)) {
+        return "isometric_3d";
+      }
+      if (/(noir|detektif|kriminal|konspirasi|gelap)/i.test(lower)) {
+        return "noir_comic";
+      }
+      if (/(cat air|watercolor|estetik|puisi|filosofi|tenang)/i.test(lower)) {
+        return "watercolor_book";
+      }
       if (/(kartun|cartoon|komik|dongeng|animasi\s+2d|animasi\s+kartun)/i.test(lower)) {
         return "cartoon_2d";
       }
@@ -659,6 +715,18 @@ export function buildProjectVisualBible(input: {
   if (style.id === "comic_opinion_2d") {
     protagonistAnchor =
       "EXACT same minimalist 2D stickman-hoodie character in every panel: big pure-white blank circular head (no hair, no nose) with simple black dot eyes, subtle curved eyebrows, minimal line mouth, wearing a relaxed muted grey pullover hoodie with thin black stick-figure legs and simple oval stick feet";
+  } else if (style.id === "anime_ghibli") {
+    protagonistAnchor =
+      "EXACT same warm Studio Ghibli 2D anime protagonist across all panels: expressive young character with windswept dark hair, casual jacket over cream shirt, gentle hand-painted cel shading";
+  } else if (style.id === "isometric_3d") {
+    protagonistAnchor =
+      "EXACT same cute stylized 3D Pixar-clay miniature character in every panel: smooth rounded matte clay head, oversized expressive eyes, soft pastel sweater on a miniature isometric diorama";
+  } else if (style.id === "noir_comic") {
+    protagonistAnchor =
+      "EXACT same dramatic graphic-novel noir observer across all panels: silhouetted figure in structured dark trench coat with sharp high-contrast ink rim lighting";
+  } else if (style.id === "watercolor_book") {
+    protagonistAnchor =
+      "EXACT same gentle illustrated storybook character across all panels: hand-inked fine contour lines with soft translucent watercolor washes and warm expressive posture";
   } else if (/(guru|s\.pd|pendidik|honorer|sekolah)/.test(fullContext)) {
     protagonistAnchor =
       "consistent recurring protagonist across all panels: Indonesian teacher wearing a brown batik shirt and black peci with expressive 2D comic face";
@@ -690,6 +758,18 @@ export function buildProjectVisualBible(input: {
   } else if (style.id === "cinematic") {
     colorPaletteLock =
       "IDENTICAL cinematic teal-and-amber film color grading, consistent 35mm lens depth of field, and atmospheric volumetric lighting across every scene";
+  } else if (style.id === "anime_ghibli") {
+    colorPaletteLock =
+      "IDENTICAL Studio Ghibli golden-hour palette across all panels: warm cerulean sky (#7CC3E8), sunlit cream clouds (#FFF6DF), lush sage-emerald hills (#5EA36B), and golden amber rim light (#F5B863)";
+  } else if (style.id === "isometric_3d") {
+    colorPaletteLock =
+      "IDENTICAL soft pastel 3D clay studio palette across all panels: clean warm off-white cyclorama (#F4F1EA), mint teal (#6FD4C1), coral peach (#F59684), soft lavender (#A79BF2), and plush ambient occlusion shadows";
+  } else if (style.id === "noir_comic") {
+    colorPaletteLock =
+      "IDENTICAL Sin-City graphic novel noir palette across all panels: deep ink charcoal (#0D1117), cold midnight slate (#1E293B), stark chalk white highlights (#F8FAFC), and a single selective crimson-amber accent (#E11D48 / #F59E0B)";
+  } else if (style.id === "watercolor_book") {
+    colorPaletteLock =
+      "IDENTICAL warm storybook watercolor palette across all panels: cold-press cream paper (#FDF8EF), soft sage green (#8BB08F), muted terracotta (#D98A6C), dusty sky blue (#8FB2CC), and delicate sepia-ink outlines";
   }
 
   return {
@@ -2291,6 +2371,235 @@ export function renderLocalStudioIllustrationSvg(input: {
         <path d="M-56 112 C-54 12, -34 -16, 0 -16 C34 -16, 54 12, 56 112 Z" fill="#0f172a" stroke="${tone.beam}" stroke-width="3.5"/>
       </g>
       <rect x="0" y="${Math.round(height * 0.74)}" width="${width}" height="${Math.round(height * 0.26)}" fill="#050814" opacity="0.84"/>
+    </svg>`;
+  }
+
+  if (input.styleId === "anime_ghibli") {
+    const skies = [
+      { top: "#4f9fd8", mid: "#9bd3ee", horizon: "#fbe4b4", hillBack: "#5c9e78", hillFront: "#3f7d59", jacket: "#4f6d9a" },
+      { top: "#5b86c5", mid: "#c7a9d4", horizon: "#f9cda3", hillBack: "#5a8c7b", hillFront: "#3a6b5c", jacket: "#9a5a4f" },
+      { top: "#3d8cc4", mid: "#88c9e8", horizon: "#fff1c9", hillBack: "#68ab6c", hillFront: "#488552", jacket: "#5f7d52" },
+      { top: "#4c78a8", mid: "#f0a988", horizon: "#fde2a8", hillBack: "#6d7d62", hillFront: "#495944", jacket: "#4a5d7a" },
+    ];
+    const pal = skies[variant];
+    const propSvg = renderLocalPropSvg(motif, propX, propY, propScale, {
+      primary: "#f59e0b",
+      secondary: "#4f9fd8",
+      accent: "#fef3c7",
+      stroke: "#2d3b4e",
+      surface: "#fffaf0",
+    });
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">
+      <defs>
+        <linearGradient id="ghibliSky" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="${pal.top}"/>
+          <stop offset="56%" stop-color="${pal.mid}"/>
+          <stop offset="100%" stop-color="${pal.horizon}"/>
+        </linearGradient>
+        <radialGradient id="ghibliSun" cx="76%" cy="22%" r="36%">
+          <stop offset="0%" stop-color="#fffbeb" stop-opacity="0.92"/>
+          <stop offset="45%" stop-color="#fde68a" stop-opacity="0.34"/>
+          <stop offset="100%" stop-color="#fde68a" stop-opacity="0"/>
+        </radialGradient>
+      </defs>
+      <rect width="${width}" height="${height}" fill="url(#ghibliSky)"/>
+      <rect width="${width}" height="${height}" fill="url(#ghibliSun)"/>
+      <!-- Awan Ghibli berlapis lembut -->
+      <g fill="#fffdf7" opacity="0.9">
+        <circle cx="${Math.round(width * 0.18)}" cy="${Math.round(height * 0.22)}" r="56"/>
+        <circle cx="${Math.round(width * 0.23)}" cy="${Math.round(height * 0.20)}" r="72"/>
+        <circle cx="${Math.round(width * 0.29)}" cy="${Math.round(height * 0.23)}" r="50"/>
+        <circle cx="${Math.round(width * 0.72)}" cy="${Math.round(height * 0.27)}" r="48"/>
+        <circle cx="${Math.round(width * 0.78)}" cy="${Math.round(height * 0.24)}" r="66"/>
+        <circle cx="${Math.round(width * 0.84)}" cy="${Math.round(height * 0.27)}" r="44"/>
+      </g>
+      <!-- Perbukitan lukis tangan -->
+      <path d="M0 ${Math.round(height * 0.66)} Q${Math.round(width * 0.26)} ${Math.round(height * 0.50)} ${Math.round(width * 0.56)} ${Math.round(height * 0.64)} T${width} ${Math.round(height * 0.58)} L${width} ${height} L0 ${height} Z" fill="${pal.hillBack}"/>
+      <path d="M0 ${Math.round(height * 0.74)} Q${Math.round(width * 0.34)} ${Math.round(height * 0.62)} ${Math.round(width * 0.68)} ${Math.round(height * 0.74)} T${width} ${Math.round(height * 0.70)} L${width} ${height} L0 ${height} Z" fill="${pal.hillFront}"/>
+      ${propSvg}
+      <!-- Protagonis Anime 2D hangat -->
+      <g transform="translate(${charX}, ${charY}) scale(${charScale})">
+        <ellipse cx="0" cy="134" rx="66" ry="14" fill="#1e3a2f" opacity="0.34"/>
+        <path d="M-46 112 L-38 -2 C-34 -22, 34 -22, 38 -2 L46 112 Z" fill="${pal.jacket}" stroke="#2d3b4e" stroke-width="4.5" stroke-linejoin="round"/>
+        <path d="M-16 -6 L0 26 L16 -6 Z" fill="#fef3c7" stroke="#2d3b4e" stroke-width="3.2"/>
+        <circle cx="0" cy="-58" r="46" fill="#fde3c8" stroke="#2d3b4e" stroke-width="4.2"/>
+        <path d="M-48 -64 C-46 -116, 48 -116, 50 -62 C38 -84, 16 -86, 4 -74 C-8 -88, -32 -86, -48 -64 Z" fill="#2c3445" stroke="#1f2937" stroke-width="3.5"/>
+        <ellipse cx="-16" cy="-56" rx="5.5" ry="7.5" fill="#1f2937"/>
+        <ellipse cx="16" cy="-56" rx="5.5" ry="7.5" fill="#1f2937"/>
+        <circle cx="-14" cy="-59" r="2.2" fill="#ffffff"/>
+        <circle cx="18" cy="-59" r="2.2" fill="#ffffff"/>
+        <ellipse cx="-26" cy="-45" rx="7" ry="4" fill="#f472b6" opacity="0.32"/>
+        <ellipse cx="26" cy="-45" rx="7" ry="4" fill="#f472b6" opacity="0.32"/>
+        <path d="${mouthPath}" transform="translate(0, -56)" fill="none" stroke="#2d3b4e" stroke-width="4" stroke-linecap="round"/>
+      </g>
+    </svg>`;
+  }
+
+  if (input.styleId === "isometric_3d") {
+    const studioTones = [
+      { bgTop: "#f5f3ff", bgBot: "#e0f2fe", deckTop: "#ffffff", deckLeft: "#cbd5e1", deckRight: "#94a3b8", accent: "#6366f1", sweater: "#f472b6", mint: "#34d399" },
+      { bgTop: "#fff7ed", bgBot: "#fef3c7", deckTop: "#ffffff", deckLeft: "#e2e8f0", deckRight: "#cbd5e1", accent: "#f97316", sweater: "#38bdf8", mint: "#a78bfa" },
+      { bgTop: "#ecfdf5", bgBot: "#e0f2fe", deckTop: "#ffffff", deckLeft: "#cbd5e1", deckRight: "#94a3b8", accent: "#10b981", sweater: "#818cf8", mint: "#fb923c" },
+      { bgTop: "#fdf2f8", bgBot: "#ede9fe", deckTop: "#ffffff", deckLeft: "#d8b4fe", deckRight: "#a78bfa", accent: "#ec4899", sweater: "#2dd4bf", mint: "#fbbf24" },
+    ];
+    const st = studioTones[variant];
+    const isoCx = Math.round(width * 0.5);
+    const isoCy = Math.round(height * 0.62);
+    const isoRx = Math.round(width * 0.36);
+    const isoRy = Math.round(height * 0.14);
+    const propSvg = renderLocalPropSvg(motif, propX, propY, propScale * 0.96, {
+      primary: st.accent,
+      secondary: st.mint,
+      accent: "#fbbf24",
+      stroke: "#334155",
+      surface: "#ffffff",
+    });
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">
+      <defs>
+        <linearGradient id="isoBg" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stop-color="${st.bgTop}"/>
+          <stop offset="100%" stop-color="${st.bgBot}"/>
+        </linearGradient>
+        <radialGradient id="clayHead" cx="35%" cy="30%" r="68%">
+          <stop offset="0%" stop-color="#fff1e6"/>
+          <stop offset="70%" stop-color="#fed7aa"/>
+          <stop offset="100%" stop-color="#f3b683"/>
+        </radialGradient>
+        <radialGradient id="clayBody" cx="32%" cy="28%" r="72%">
+          <stop offset="0%" stop-color="#ffffff" stop-opacity="0.45"/>
+          <stop offset="100%" stop-color="#0f172a" stop-opacity="0.16"/>
+        </radialGradient>
+      </defs>
+      <rect width="${width}" height="${height}" fill="url(#isoBg)"/>
+      <!-- Ornamen clay pastel mengambang -->
+      <circle cx="${Math.round(width * 0.14)}" cy="${Math.round(height * 0.2)}" r="54" fill="${st.mint}" opacity="0.28"/>
+      <circle cx="${Math.round(width * 0.86)}" cy="${Math.round(height * 0.22)}" r="68" fill="${st.accent}" opacity="0.2"/>
+      <!-- Bayangan lembut diorama isometrik -->
+      <ellipse cx="${isoCx}" cy="${isoCy + 78}" rx="${Math.round(isoRx * 0.92)}" ry="${Math.round(isoRy * 0.72)}" fill="#475569" opacity="0.14"/>
+      <!-- Platform Isometrik 3D Clay -->
+      <polygon points="${isoCx},${isoCy - isoRy} ${isoCx + isoRx},${isoCy} ${isoCx},${isoCy + isoRy} ${isoCx - isoRx},${isoCy}" fill="${st.deckTop}" stroke="#e2e8f0" stroke-width="3"/>
+      <polygon points="${isoCx - isoRx},${isoCy} ${isoCx},${isoCy + isoRy} ${isoCx},${isoCy + isoRy + 42} ${isoCx - isoRx},${isoCy + 42}" fill="${st.deckLeft}"/>
+      <polygon points="${isoCx + isoRx},${isoCy} ${isoCx},${isoCy + isoRy} ${isoCx},${isoCy + isoRy + 42} ${isoCx + isoRx},${isoCy + 42}" fill="${st.deckRight}"/>
+      ${propSvg}
+      <!-- Karakter 3D Clay Cute -->
+      <g transform="translate(${charX}, ${charY}) scale(${charScale})">
+        <ellipse cx="0" cy="128" rx="62" ry="15" fill="#334155" opacity="0.22"/>
+        <rect x="-46" y="-8" width="92" height="106" rx="42" fill="${st.sweater}"/>
+        <rect x="-46" y="-8" width="92" height="106" rx="42" fill="url(#clayBody)"/>
+        <circle cx="-56" cy="40" r="18" fill="${st.sweater}"/>
+        <circle cx="56" cy="34" r="18" fill="${st.sweater}"/>
+        <circle cx="0" cy="-64" r="54" fill="url(#clayHead)"/>
+        <ellipse cx="-18" cy="-64" rx="8" ry="10" fill="#1e293b"/>
+        <ellipse cx="18" cy="-64" rx="8" ry="10" fill="#1e293b"/>
+        <circle cx="-15" cy="-68" r="3" fill="#ffffff"/>
+        <circle cx="21" cy="-68" r="3" fill="#ffffff"/>
+        <circle cx="-32" cy="-50" r="8" fill="#fb7185" opacity="0.34"/>
+        <circle cx="32" cy="-50" r="8" fill="#fb7185" opacity="0.34"/>
+        <path d="${mouthPath}" transform="translate(0, -60)" fill="none" stroke="#334155" stroke-width="5" stroke-linecap="round"/>
+        <rect x="-32" y="90" width="24" height="36" rx="12" fill="#475569"/>
+        <rect x="8" y="90" width="24" height="36" rx="12" fill="#475569"/>
+      </g>
+    </svg>`;
+  }
+
+  if (input.styleId === "noir_comic") {
+    const noirAccents = ["#e11d48", "#f59e0b", "#ef4444", "#fb923c"];
+    const accent = noirAccents[variant];
+    const propSvg = renderLocalPropSvg(motif, propX, propY, propScale, {
+      primary: accent,
+      secondary: "#94a3b8",
+      accent: "#f8fafc",
+      stroke: "#f8fafc",
+      surface: "#111827",
+    });
+    const slats: string[] = [];
+    for (let i = 0; i < 8; i += 1) {
+      const y = Math.round(height * (0.08 + i * 0.085));
+      slats.push(
+        `<polygon points="0,${y} ${Math.round(width * 0.68)},${y + 42} ${Math.round(width * 0.68)},${y + 62} 0,${y + 20}" fill="#f8fafc" opacity="0.06"/>`,
+      );
+    }
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">
+      <defs>
+        <linearGradient id="noirBg" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stop-color="#090b10"/>
+          <stop offset="55%" stop-color="#141824"/>
+          <stop offset="100%" stop-color="#05070b"/>
+        </linearGradient>
+        <radialGradient id="noirRim" cx="62%" cy="34%" r="48%">
+          <stop offset="0%" stop-color="${accent}" stop-opacity="0.28"/>
+          <stop offset="100%" stop-color="#090b10" stop-opacity="0"/>
+        </radialGradient>
+      </defs>
+      <rect width="${width}" height="${height}" fill="url(#noirBg)"/>
+      <rect width="${width}" height="${height}" fill="url(#noirRim)"/>
+      <!-- Bayangan tirai Venetian blind khas komik noir -->
+      ${slats.join("")}
+      <!-- Garis hujan diagonal tajam -->
+      <g stroke="#cbd5e1" stroke-width="1.5" opacity="0.16">
+        <line x1="${Math.round(width * 0.14)}" y1="20" x2="${Math.round(width * 0.08)}" y2="210"/>
+        <line x1="${Math.round(width * 0.34)}" y1="60" x2="${Math.round(width * 0.27)}" y2="290"/>
+        <line x1="${Math.round(width * 0.62)}" y1="30" x2="${Math.round(width * 0.55)}" y2="260"/>
+        <line x1="${Math.round(width * 0.84)}" y1="50" x2="${Math.round(width * 0.76)}" y2="300"/>
+      </g>
+      ${propSvg}
+      <!-- Detektif / Pengamat Siluet Noir ber-trench-coat dengan rim-light tajam -->
+      <g transform="translate(${charX}, ${charY}) scale(${charScale})">
+        <path d="M-66 128 L-48 -10 L-18 -24 L18 -24 L48 -10 L66 128 Z" fill="#0b0f17" stroke="${accent}" stroke-width="4" stroke-linejoin="round"/>
+        <path d="M-24 -22 L0 18 L24 -22" fill="none" stroke="#f8fafc" stroke-width="3.5"/>
+        <circle cx="0" cy="-60" r="40" fill="#0b0f17" stroke="#f8fafc" stroke-width="3.5"/>
+        <!-- Topi fedora noir -->
+        <ellipse cx="0" cy="-88" rx="64" ry="12" fill="#0b0f17" stroke="#f8fafc" stroke-width="3.5"/>
+        <path d="M-36 -88 L-26 -124 Q0 -132 26 -124 L36 -88 Z" fill="#0b0f17" stroke="#f8fafc" stroke-width="3.5"/>
+        <line x1="-30" y1="-96" x2="30" y2="-96" stroke="${accent}" stroke-width="4.5"/>
+        <!-- Sorot mata tajam -->
+        <polygon points="-20,-62 -6,-60 -10,-54" fill="#f8fafc"/>
+        <polygon points="20,-62 6,-60 10,-54" fill="#f8fafc"/>
+      </g>
+      <rect x="0" y="${Math.round(height * 0.76)}" width="${width}" height="${Math.round(height * 0.24)}" fill="#04060a" opacity="0.88"/>
+    </svg>`;
+  }
+
+  if (input.styleId === "watercolor_book") {
+    const washes = [
+      { wash1: "#93c5fd", wash2: "#86efac", wash3: "#fdba74", coat: "#7c9ab0" },
+      { wash1: "#fbcfe8", wash2: "#fde68a", wash3: "#a5f3fc", coat: "#c98574" },
+      { wash1: "#bbf7d0", wash2: "#bae6fd", wash3: "#fed7aa", coat: "#7a9e7e" },
+      { wash1: "#ddd6fe", wash2: "#fecdd3", wash3: "#fef08a", coat: "#8c7aa9" },
+    ];
+    const wc = washes[variant];
+    const ink = "#473b33";
+    const propSvg = renderLocalPropSvg(motif, propX, propY, propScale * 0.96, {
+      primary: wc.coat,
+      secondary: "#8bb08f",
+      accent: "#e2a76f",
+      stroke: ink,
+      surface: "#fffdf8",
+    });
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">
+      <rect width="${width}" height="${height}" fill="#fdf8ef"/>
+      <!-- Sapuan cat air pastel transparan bertumpuk -->
+      <ellipse cx="${Math.round(width * 0.22)}" cy="${Math.round(height * 0.26)}" rx="240" ry="150" fill="${wc.wash1}" opacity="0.34"/>
+      <ellipse cx="${Math.round(width * 0.74)}" cy="${Math.round(height * 0.28)}" rx="260" ry="165" fill="${wc.wash2}" opacity="0.32"/>
+      <ellipse cx="${Math.round(width * 0.52)}" cy="${Math.round(height * 0.64)}" rx="340" ry="130" fill="${wc.wash3}" opacity="0.3"/>
+      <!-- Garis horizon buku cerita lembut -->
+      <path d="M0 ${Math.round(height * 0.73)} Q${Math.round(width * 0.35)} ${Math.round(height * 0.69)} ${Math.round(width * 0.7)} ${Math.round(height * 0.74)} T${width} ${Math.round(height * 0.71)} L${width} ${height} L0 ${height} Z" fill="#efe4cf" opacity="0.88"/>
+      <path d="M0 ${Math.round(height * 0.73)} Q${Math.round(width * 0.35)} ${Math.round(height * 0.69)} ${Math.round(width * 0.7)} ${Math.round(height * 0.74)} T${width} ${Math.round(height * 0.71)}" fill="none" stroke="${ink}" stroke-width="2.2" opacity="0.45"/>
+      ${propSvg}
+      <!-- Tokoh buku cerita tinta halus + sapuan cat air -->
+      <g transform="translate(${charX}, ${charY}) scale(${charScale})">
+        <ellipse cx="0" cy="130" rx="58" ry="12" fill="#8b7355" opacity="0.22"/>
+        <path d="M-44 106 C-46 28, -32 -8, 0 -8 C32 -8, 46 28, 44 106 Z" fill="${wc.coat}" opacity="0.88" stroke="${ink}" stroke-width="3.2" stroke-linejoin="round"/>
+        <path d="M-24 -6 Q0 16 24 -6" fill="none" stroke="#fffdf8" stroke-width="5" stroke-linecap="round"/>
+        <circle cx="0" cy="-58" r="44" fill="#fbe8d3" stroke="${ink}" stroke-width="3.2"/>
+        <path d="M-42 -68 C-34 -110, 38 -110, 44 -66 C26 -82, -18 -84, -42 -68 Z" fill="#6b5344" opacity="0.9" stroke="${ink}" stroke-width="2.8"/>
+        <circle cx="-14" cy="-58" r="4.5" fill="${ink}"/>
+        <circle cx="14" cy="-58" r="4.5" fill="${ink}"/>
+        <circle cx="-24" cy="-47" r="7" fill="#e5989b" opacity="0.45"/>
+        <circle cx="24" cy="-47" r="7" fill="#e5989b" opacity="0.45"/>
+        <path d="${mouthPath}" transform="translate(0, -56)" fill="none" stroke="${ink}" stroke-width="3.2" stroke-linecap="round"/>
+        <path d="M-16 106 L-18 128 M16 106 L18 128" stroke="${ink}" stroke-width="5.5" stroke-linecap="round"/>
+      </g>
     </svg>`;
   }
 

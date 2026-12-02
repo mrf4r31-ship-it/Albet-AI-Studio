@@ -2183,9 +2183,12 @@ export function VideoPreviewPlayer({
                 </div>
               )}
 
-              {/* Vignette Sinematik Radial + Scrim keterbacaan teks (ringan & cerah saat panel komik 2D / ilustrasi pastel aktif) */}
+              {/* Vignette Sinematik Radial + Scrim keterbacaan teks (ringan & cerah saat panel komik 2D / anime cerah / clay 3D / cat air aktif) */}
               {activeDisplayMedia?.aiStyle === "comic_opinion_2d" ||
               activeDisplayMedia?.aiStyle === "stickman" ||
+              activeDisplayMedia?.aiStyle === "anime_ghibli" ||
+              activeDisplayMedia?.aiStyle === "isometric_3d" ||
+              activeDisplayMedia?.aiStyle === "watercolor_book" ||
               activeDisplayMedia?.mediaSubType === "illustration" ||
               (cinematic.editingStyle === "comic_mascot" && hasRealVisualMedia) ? (
                 <div

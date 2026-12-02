@@ -57,11 +57,11 @@ function createTinyPngBytes(): Uint8Array {
 }
 
 await runCase(
-  "Gaya Ilustrasi AI (Stickman, Kartun 2D, Komik Opini 2D, Editorial, Sinematik) memodifikasi prompt dan rasio 9:16 vs 16:9",
+  "9 Gaya Ilustrasi AI (termasuk Anime Ghibli, 3D Clay/Iso, Komik Noir, Cat Air) memodifikasi prompt dan rasio 9:16 vs 16:9",
   () => {
     assert(
-      AI_IMAGE_STYLE_PRESETS.length === 5,
-      `Harus ada tepat 5 gaya ilustrasi AI, aktual: ${AI_IMAGE_STYLE_PRESETS.length}`,
+      AI_IMAGE_STYLE_PRESETS.length === 9,
+      `Harus ada tepat 9 gaya ilustrasi AI, aktual: ${AI_IMAGE_STYLE_PRESETS.length}`,
     );
 
     const dimsPortrait = resolveAiImageDimensions("9:16");
@@ -132,6 +132,51 @@ await runCase(
         cinematicPrompt.toLowerCase().includes("volumetric lighting") &&
         cinematicPrompt.includes("720x1280"),
       `Prompt Sinematik harus menyertakan gaya photorealistic & ukuran 720x1280: ${cinematicPrompt}`,
+    );
+
+    const animePrompt = buildAiImagePrompt({
+      scene: baseScene,
+      styleId: "anime_ghibli",
+      aspectRatio: "16:9",
+    });
+    assert(
+      animePrompt.toLowerCase().includes("ghibli") &&
+        animePrompt.includes("1280x720") &&
+        animePrompt.includes("no text"),
+      `Prompt Anime Ghibli harus menyertakan gaya Ghibli & ukuran 1280x720: ${animePrompt}`,
+    );
+
+    const isoPrompt = buildAiImagePrompt({
+      scene: baseScene,
+      styleId: "isometric_3d",
+      aspectRatio: "16:9",
+    });
+    assert(
+      isoPrompt.toLowerCase().includes("3d clay") &&
+        isoPrompt.includes("1280x720"),
+      `Prompt 3D Clay/Isometric harus menyertakan gaya 3d clay: ${isoPrompt}`,
+    );
+
+    const noirPrompt = buildAiImagePrompt({
+      scene: baseScene,
+      styleId: "noir_comic",
+      aspectRatio: "9:16",
+    });
+    assert(
+      noirPrompt.toLowerCase().includes("noir") &&
+        noirPrompt.includes("720x1280"),
+      `Prompt Komik Noir harus menyertakan gaya noir: ${noirPrompt}`,
+    );
+
+    const watercolorPrompt = buildAiImagePrompt({
+      scene: baseScene,
+      styleId: "watercolor_book",
+      aspectRatio: "16:9",
+    });
+    assert(
+      watercolorPrompt.toLowerCase().includes("watercolor") &&
+        watercolorPrompt.includes("1280x720"),
+      `Prompt Cat Air harus menyertakan gaya watercolor: ${watercolorPrompt}`,
     );
 
     assert(
