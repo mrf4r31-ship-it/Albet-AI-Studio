@@ -3,7 +3,6 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
-  type ChangeEvent,
   type FormEvent,
   type KeyboardEvent,
 } from "react";
@@ -40,7 +39,6 @@ import {
   Smartphone,
   Sparkles,
   Trash2,
-  Upload,
   UsersRound,
   Wifi,
   X,
@@ -120,11 +118,14 @@ import {
   subscribePixabayApiKey,
 } from "../../agents/pixabay-client.ts";
 import {
+  getAiImageStylePreset,
+  getPreferredAiImageStyle,
   hasHuggingFaceToken,
   hasPollinationsApiKey,
   setHuggingFaceToken,
   setPollinationsApiKey,
   subscribeAiImageApiKeys,
+  subscribePreferredAiImageStyle,
 } from "../../agents/ai-image-client.ts";
 import { EMPLOYEE_SKILL_PROFILES } from "../../agents/employee-skills.ts";
 import { TaskEventLog, taskEventLog } from "../../agents/task-event-log.ts";
@@ -235,34 +236,34 @@ const WORKSPACE_NAVIGATION: readonly {
   {
     id: "studio",
     group: "PRODUKSI",
-    label: "Beranda / Studio",
-    breadcrumb: "Beranda / Studio",
-    subtitle: "Kantor virtual & CEO Command Center",
+    label: "Buat Video",
+    breadcrumb: "Buat Video YouTube & Shorts",
+    subtitle: "Tulis topik, pilih format 16:9 / 9:16 & gaya visual referensi",
     icon: LayoutDashboard,
-  },
-  {
-    id: "production",
-    group: "PRODUKSI",
-    label: "Daftar Proyek",
-    breadcrumb: "Produksi",
-    subtitle: "Daftar & status seluruh proyek",
-    icon: Clapperboard,
   },
   {
     id: "editor",
     group: "PRODUKSI",
     label: "Editor Video",
-    breadcrumb: "Editor",
-    subtitle: "Video preview, B-Roll Pixabay/Pexels, TTS & ekspor .webm",
+    breadcrumb: "Editor Video",
+    subtitle: "Preview, suara AI, panel gambar & render .webm mulus",
     icon: Film,
   },
   {
     id: "thumbnail",
     group: "PRODUKSI",
-    label: "Thumbnail Lab",
-    breadcrumb: "Thumbnail Lab",
-    subtitle: "Anti-AI Thumbnail High-CTR (4 Archetype, 3x A/B, Safe-Zone)",
+    label: "Thumbnail & Cloning",
+    breadcrumb: "Thumbnail & Cloning",
+    subtitle: "Kloning referensi gambar & bongkar-edit teks/gambar bebas",
     icon: ImageIcon,
+  },
+  {
+    id: "production",
+    group: "PRODUKSI",
+    label: "Daftar Proyek",
+    breadcrumb: "Daftar Proyek",
+    subtitle: "Daftar & status seluruh proyek video",
+    icon: Clapperboard,
   },
   {
     id: "autopublish",
@@ -936,19 +937,13 @@ function OfficeDashboard({
     setOpenAiKeyFeedback("API Key OpenAI-Compatible dihapus.");
   };
 
-  const handleUploadReferenceVideo = (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    event.target.value = "";
-    if (!file) return;
-    void studioReferenceStore.uploadReferenceVideo(file);
-  };
-
-  const handleUploadPersonalFootage = (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    event.target.value = "";
-    if (!file) return;
-    void studioReferenceStore.uploadPersonalFootage(file);
-  };
+  const preferredAiStyleId = useSyncExternalStore(
+    (listener) => subscribePreferredAiImageStyle(listener),
+    () => getPreferredAiImageStyle(),
+    () => getPreferredAiImageStyle(),
+  );
+  const preferredAiStyleMeta = getAiImageStylePreset(preferredAiStyleId);
+  const [showVirtualOffice, setShowVirtualOffice] = useState(false);
 
   const snapshot = useSyncExternalStore(
     (listener) => store.subscribe(listener),
@@ -1491,114 +1486,71 @@ function OfficeDashboard({
           </nav>
         </div>
 
-        {/* Bottom "Input Studio & Upload" 2-Slot Card matching Reference */}
-        <div className="space-y-2.5 rounded-2xl border border-violet-500/45 bg-[#0B0E1A] p-3 shadow-[0_0_24px_rgba(124,58,237,0.2)]">
+        {/* Kartu Ringkas Format Target YouTube / Shorts & Gaya Aktif */}
+        <div className="space-y-2.5 rounded-2xl border border-violet-500/35 bg-[#0B0E1A] p-3">
           <div className="flex items-center justify-between">
             <span className="flex items-center gap-1.5 text-xs font-bold text-white">
-              <Upload size={13} className="text-cyan-400" aria-hidden="true" />
-              Input Studio &amp; Upload
+              <Sparkles size={13} className="text-violet-400" aria-hidden="true" />
+              Target Konten
             </span>
-            <span className="font-mono text-[9px] text-violet-300">2-Slot</span>
+            <span className="font-mono text-[9.5px] text-cyan-300">
+              {refState.aspectRatio}
+            </span>
           </div>
 
-          {/* Slot 1: Video Referensi (Gaya & DNA) */}
-          <div className="space-y-1.5 rounded-xl border border-fuchsia-500/35 bg-[#13182B] p-2.5">
-            <div className="flex items-center justify-between gap-1">
-              <span className="text-[10px] font-bold text-fuchsia-300">
-                1. Video Referensi (Gaya)
-              </span>
-              <span className="font-mono text-[9px] text-slate-400">
-                Cut {refState.activeReferenceDna.avgCutDurationSec}s
-              </span>
-            </div>
-            <p
-              className="truncate font-mono text-[10px] text-slate-200"
-              title={refState.activeReferenceDna.label}
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              onClick={() => studioReferenceStore.setAspectRatio("16:9")}
+              className={`inline-flex items-center justify-center gap-1 rounded-lg border py-1.5 text-[10.5px] font-bold transition ${
+                refState.aspectRatio === "16:9"
+                  ? "border-violet-400 bg-violet-500/25 text-white"
+                  : "border-[#252D54] bg-[#13182B] text-slate-400 hover:text-white"
+              }`}
             >
-              {refState.analyzingReference
-                ? "Menganalisis DNA video..."
-                : refState.activeReferenceDna.fileName}
-            </p>
-            <div className="flex items-center gap-1.5">
-              <label className="flex-1 cursor-pointer rounded-lg border border-fuchsia-400/40 bg-fuchsia-600/25 px-2 py-1 text-center text-[10px] font-semibold text-fuchsia-100 transition hover:bg-fuchsia-600/40">
-                + Upload Ref
-                <input
-                  type="file"
-                  accept="video/*"
-                  onChange={handleUploadReferenceVideo}
-                  className="hidden"
+              <Monitor size={11} aria-hidden="true" />
+              YouTube
+            </button>
+            <button
+              type="button"
+              onClick={() => studioReferenceStore.setAspectRatio("9:16")}
+              className={`inline-flex items-center justify-center gap-1 rounded-lg border py-1.5 text-[10.5px] font-bold transition ${
+                refState.aspectRatio === "9:16"
+                  ? "border-cyan-400 bg-cyan-500/20 text-cyan-100"
+                  : "border-[#252D54] bg-[#13182B] text-slate-400 hover:text-white"
+              }`}
+            >
+              <Smartphone size={11} aria-hidden="true" />
+              Shorts
+            </button>
+          </div>
+
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-white/[0.06] bg-[#13182B] px-2.5 py-2">
+            <div className="min-w-0">
+              <p className="text-[9.5px] text-slate-400">Gaya Visual Aktif</p>
+              <p className="truncate text-[11px] font-bold text-white">
+                {preferredAiStyleMeta.shortLabel}
+              </p>
+            </div>
+            <div className="flex shrink-0 overflow-hidden rounded border border-white/20">
+              {preferredAiStyleMeta.swatches.map((hex) => (
+                <span
+                  key={hex}
+                  className="h-3.5 w-2.5"
+                  style={{ backgroundColor: hex }}
                 />
-              </label>
-              <button
-                type="button"
-                onClick={() => studioReferenceStore.cycleReferencePreset()}
-                className="rounded-lg border border-[#2A3366] bg-[#0B0E1A] px-2 py-1 text-[10px] text-slate-300 transition hover:bg-slate-800"
-              >
-                Ganti
-              </button>
+              ))}
             </div>
           </div>
 
-          {/* Slot 2: Video Pribadi (Bahan Hybrid) */}
-          <div className="space-y-1.5 rounded-xl border border-cyan-500/35 bg-[#13182B] p-2.5">
-            <div className="flex items-center justify-between gap-1">
-              <span className="text-[10px] font-bold text-cyan-300">
-                2. Video Pribadi (Bahan)
-              </span>
-              <span
-                className={`font-mono text-[9px] ${
-                  refState.productionMode === "hybrid"
-                    ? "text-emerald-400"
-                    : "text-slate-500"
-                }`}
-              >
-                {refState.productionMode === "hybrid" ? "Hybrid On" : "Full AI"}
-              </span>
-            </div>
-            <p
-              className="truncate font-mono text-[10px] text-slate-200"
-              title={
-                refState.personalFootage?.fileName ??
-                "Opsional: unggah rekaman talking-head Anda"
-              }
-            >
-              {refState.personalFootage
-                ? refState.personalFootage.fileName
-                : "Belum ada footage lokal"}
-            </p>
-            <div className="flex items-center gap-1.5">
-              <label className="flex-1 cursor-pointer rounded-lg border border-cyan-400/40 bg-cyan-600/25 px-2 py-1 text-center text-[10px] font-semibold text-cyan-100 transition hover:bg-cyan-600/40">
-                + Upload Bahan
-                <input
-                  type="file"
-                  accept="video/*"
-                  onChange={handleUploadPersonalFootage}
-                  className="hidden"
-                />
-              </label>
-              {refState.personalFootage ? (
-                <button
-                  type="button"
-                  onClick={() => studioReferenceStore.clearPersonalFootage()}
-                  className="rounded-lg border border-rose-500/35 bg-rose-500/10 px-2 py-1 text-[10px] text-rose-200 transition hover:bg-rose-500/20"
-                >
-                  Hapus
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() =>
-                    studioReferenceStore.setProductionMode(
-                      refState.productionMode === "hybrid" ? "full_ai" : "hybrid",
-                    )
-                  }
-                  className="rounded-lg border border-[#2A3366] bg-[#0B0E1A] px-2 py-1 text-[10px] text-slate-300 transition hover:bg-slate-800"
-                >
-                  Mode
-                </button>
-              )}
-            </div>
-          </div>
+          <button
+            type="button"
+            onClick={() => setActiveView("thumbnail")}
+            className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-amber-400/35 bg-amber-500/15 px-2.5 py-1.5 text-[10.5px] font-semibold text-amber-100 transition hover:bg-amber-500/25"
+          >
+            <ImageIcon size={12} aria-hidden="true" />
+            Buka Cloning Thumbnail
+          </button>
         </div>
       </aside>
 
@@ -4047,6 +3999,33 @@ function OfficeDashboard({
               <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-12">
                 {/* ZONE 2B & ZONE 3: CENTER COLUMN */}
                 <div className="flex flex-col gap-4 xl:col-span-8">
+                  <ScriptGenerationErrorBanner
+                    tasks={snapshot.tasks}
+                    orchestrator={orchestrator}
+                    stepDelayMs={stepDelayMs}
+                    onOpenSettings={() => setActiveView("settings")}
+                    onRegenerated={(projectId) => setLatestProjectId(projectId)}
+                  />
+
+                  {/* STUDIO UTAMA: BUAT VIDEO YOUTUBE & SHORTS (PALING ATAS) */}
+                  <div id="panel-production">
+                    <CeoCommandCenter
+                      store={store}
+                      orchestrator={orchestrator}
+                      stepDelayMs={stepDelayMs}
+                      activeProjectId={latestProjectId}
+                      onProjectStarted={(projectId, meta) => {
+                        setLatestProjectId(projectId);
+                        if (meta?.autoPilotRender) {
+                          setPendingAutoProduceProjectId(projectId);
+                        }
+                      }}
+                      onOpenEditor={openEditorForProject}
+                      onOpenSettings={() => openSettingsTab("ai")}
+                      onOpenAutoPilotSettings={() => openSettingsTab("autopilot")}
+                    />
+                  </div>
+
                   {/* 5-CARD KPI STRIP (REAL TASKSTORE METRICS) */}
                   <section
                     aria-label="Ringkasan KPI operasional"
@@ -4172,30 +4151,46 @@ function OfficeDashboard({
                     </article>
                   </section>
 
-                  {/* ISOMETRIC 2.5D/3D VIRTUAL OFFICE CANVAS */}
-                  <section
-                    id="panel-office"
-                    aria-labelledby="office-title"
-                    className={`overflow-hidden rounded-2xl border border-[#252D54] bg-[#0F1426] shadow-[0_0_35px_rgba(15,23,42,0.85)] ${
-                      activeMobileTab === "office" ? "block" : "hidden xl:block"
-                    }`}
-                  >
-                    <PixelOfficeScene
-                      tasks={snapshot.tasks}
-                      roleSummaries={roleSummaries}
-                      selectedRole={selectedRole}
-                      activePresetId={activePresetId}
-                      reducedMotion={reducedMotion}
-                      isPageVisible={isPageVisible}
-                      onToggleReducedMotion={() =>
-                        setUserReducedMotion(!reducedMotion)
-                      }
-                      onSelectRole={(role, taskId) => openRoleDrawer(role, taskId)}
-                    />
-                  </section>
+                  {/* KANTOR VIRTUAL TIM AI (DAPAT DIBUKA/TUTUP AGAR BERANDA RINGKAS) */}
+                  <div className="rounded-2xl border border-[#252D54] bg-[#13182B]">
+                    <button
+                      type="button"
+                      onClick={() => setShowVirtualOffice((prev) => !prev)}
+                      className="flex w-full items-center justify-between gap-2 px-4 py-3 text-left transition hover:bg-white/[0.02]"
+                    >
+                      <span className="flex items-center gap-2 text-xs font-bold text-white">
+                        <UsersRound size={15} className="text-violet-400" aria-hidden="true" />
+                        Kantor Virtual Tim AI ({runningRolesCount} aktif · {roleSummaries.length} divisi)
+                      </span>
+                      <span className="rounded-lg border border-white/10 bg-[#0B0E1A] px-2.5 py-1 text-[10.5px] font-semibold text-cyan-300">
+                        {showVirtualOffice ? "Sembunyikan Kantor" : "Tampilkan Kantor"}
+                      </span>
+                    </button>
 
-                  {/* WORKSTATION INSPECTOR SUMMARY BAR (MATCHING REFERENCE) */}
-                  <section className="flex flex-col justify-between gap-3 rounded-2xl border border-[#252D54] bg-[#13182B] p-3.5 lg:flex-row lg:items-center">
+                    {(showVirtualOffice || activeMobileTab === "office") && (
+                      <div className="space-y-3 border-t border-[#252D54] p-3">
+                        {/* ISOMETRIC 2.5D/3D VIRTUAL OFFICE CANVAS */}
+                        <section
+                          id="panel-office"
+                          aria-labelledby="office-title"
+                          className="overflow-hidden rounded-xl border border-[#252D54] bg-[#0F1426]"
+                        >
+                          <PixelOfficeScene
+                            tasks={snapshot.tasks}
+                            roleSummaries={roleSummaries}
+                            selectedRole={selectedRole}
+                            activePresetId={activePresetId}
+                            reducedMotion={reducedMotion}
+                            isPageVisible={isPageVisible}
+                            onToggleReducedMotion={() =>
+                              setUserReducedMotion(!reducedMotion)
+                            }
+                            onSelectRole={(role, taskId) => openRoleDrawer(role, taskId)}
+                          />
+                        </section>
+
+                        {/* WORKSTATION INSPECTOR SUMMARY BAR */}
+                        <section className="flex flex-col justify-between gap-3 rounded-xl border border-[#252D54] bg-[#0B0E1A] p-3 lg:flex-row lg:items-center">
                     <div className="flex min-w-0 items-start gap-3">
                       <div className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-violet-400/40 bg-[#0B0E1A] text-cyan-300">
                         <UsersRound size={17} />
@@ -4304,108 +4299,9 @@ function OfficeDashboard({
                         </dl>
                       )}
                     </div>
-                  </section>
-
-                  {/* MULTI-CATEGORY VIDEO STYLE STUDIO BAR (6 KATEGORI STYLE) */}
-                  <section className="space-y-2.5 rounded-2xl border border-violet-500/40 bg-[#13182B] p-3.5 shadow-lg">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <Clapperboard
-                          size={16}
-                          className="text-violet-400"
-                          aria-hidden="true"
-                        />
-                        <h3 className="text-xs font-bold text-white sm:text-sm">
-                          Multi-Category Video Style Studio (6 Gaya Produksi)
-                        </h3>
+                        </section>
                       </div>
-                      <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px]">
-                        <span className="inline-flex items-center gap-1 rounded-full border border-cyan-500/40 bg-[#0B0E1A] px-2.5 py-0.5 text-cyan-300">
-                          <Cpu size={11} />
-                          {activeStyleMeta.engine}
-                        </span>
-                        <span className="hidden rounded-full border border-violet-500/35 bg-[#0B0E1A] px-2.5 py-0.5 text-violet-200 sm:inline-flex">
-                          {activeStyleMeta.qualityPipeline}
-                        </span>
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
-                      {VIDEO_STYLE_CATEGORIES.map((cat) => {
-                        const isSelected =
-                          cat.id === refState.selectedStyleCategoryId;
-                        return (
-                          <button
-                            key={cat.id}
-                            type="button"
-                            onClick={() =>
-                              studioReferenceStore.setStyleCategory(cat.id)
-                            }
-                            className={`flex flex-col justify-between gap-1 rounded-xl border p-2 text-left transition ${
-                              isSelected
-                                ? "border-violet-400 bg-gradient-to-br from-violet-600/30 to-indigo-900/60 shadow-[0_0_16px_rgba(139,92,246,0.35)]"
-                                : "border-[#252D54] bg-[#0B0E1A] text-slate-300 hover:bg-[#19203B]"
-                            }`}
-                          >
-                            <div className="flex items-center justify-between gap-1">
-                              <span
-                                className="size-2 shrink-0 rounded-full"
-                                style={{ backgroundColor: cat.accentColor }}
-                              />
-                              {isSelected && (
-                                <span className="font-mono text-[8.5px] font-bold text-emerald-300">
-                                  AKTIF
-                                </span>
-                              )}
-                            </div>
-                            <span
-                              className={`text-[11px] font-bold leading-tight ${
-                                isSelected ? "text-white" : "text-slate-200"
-                              }`}
-                            >
-                              {cat.label}
-                            </span>
-                            <span className="truncate font-mono text-[9px] text-slate-400">
-                              {cat.engine}
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </section>
-
-                  <ScriptGenerationErrorBanner
-                    tasks={snapshot.tasks}
-                    orchestrator={orchestrator}
-                    stepDelayMs={stepDelayMs}
-                    onOpenSettings={() => setActiveView("settings")}
-                    onRegenerated={(projectId) => setLatestProjectId(projectId)}
-                  />
-
-                  {/* BOTTOM CEO COMMAND CENTER */}
-                  <div
-                    id="panel-production"
-                    className={
-                      activeMobileTab === "production"
-                        ? "block"
-                        : "hidden xl:block"
-                    }
-                  >
-                    <CeoCommandCenter
-                      store={store}
-                      orchestrator={orchestrator}
-                      stepDelayMs={stepDelayMs}
-                      activeProjectId={latestProjectId}
-                      onProjectStarted={(projectId, meta) => {
-                        setLatestProjectId(projectId);
-                        if (meta?.autoPilotRender) {
-                          setPendingAutoProduceProjectId(projectId);
-                        }
-                      }}
-                      onOpenEditor={openEditorForProject}
-                      onOpenSettings={() => openSettingsTab("ai")}
-                      onOpenAutoPilotSettings={() => openSettingsTab("autopilot")}
-                    />
+                    )}
                   </div>
                 </div>
 

@@ -1,8 +1,10 @@
 import {
   generateSceneAiImage,
+  getAiImageStylePreset,
   type AiImageStyleId,
 } from "./ai-image-client.ts";
 import {
+  DEFAULT_GEMINI_MODEL,
   GEMINI_API_BASE_URL,
   getGeminiApiKey,
   type GeminiStorageLike,
@@ -12,8 +14,13 @@ import type { ReferenceStyleDna } from "./reference-style-dna.ts";
 import { resolveSafeFetch } from "./safe-fetch.ts";
 import {
   buildAntiAiThumbnailSpecFromTopic,
+  createNewShapeLayer,
+  createNewTextLayer,
+  createThumbnailDocumentFromSpec,
   type ThumbnailArchetype,
   type ThumbnailAspect,
+  type ThumbnailDocument,
+  type ThumbnailLayer,
   type ThumbnailSpec,
 } from "../features/office/thumbnail-engine.ts";
 
@@ -504,6 +511,8 @@ function isRecord(v: unknown): v is Record<string, unknown> {
 export async function generateAiThumbnailBackgroundFromReference(params: {
   topic: string;
   spec: ThumbnailSpec;
+  aiStyleId?: AiImageStyleId;
+  scenePromptOverride?: string;
   imageRefAnalysis?: ReferenceThumbnailAnalysis | null;
   videoRefDna?: ReferenceStyleDna | null;
   geminiApiKey?: string;
@@ -512,18 +521,23 @@ export async function generateAiThumbnailBackgroundFromReference(params: {
 }): Promise<GenerateRefThumbnailBgResult> {
   const apiKey = params.geminiApiKey?.trim() || getGeminiApiKey(params.storage) || "";
   const fetchImpl = resolveSafeFetch(params.fetchImpl);
+  const chosenStyleId: AiImageStyleId =
+    params.aiStyleId ?? mapStyleToAiImageStyle(params.videoRefDna);
+  const stylePreset = getAiImageStylePreset(chosenStyleId);
 
-  const colorDirective = params.imageRefAnalysis
-    ? `Replicate the exact lighting atmosphere, camera angle, color grading (${params.imageRefAnalysis.dominantBgColor}, ${params.imageRefAnalysis.secondaryBgColor}, highlight ${params.imageRefAnalysis.accentColor}), and visual energy of the attached reference thumbnail.`
-    : params.videoRefDna
-      ? `Match the visual DNA of "${params.videoRefDna.label}": ${params.videoRefDna.promptDirective}`
-      : `Use dramatic high-contrast YouTube thumbnail lighting with accent color ${params.spec.accentColor}.`;
+  const colorDirective = params.scenePromptOverride?.trim()
+    ? `${params.scenePromptOverride.trim()}. Visual art style: ${stylePreset.promptDirective}.`
+    : params.imageRefAnalysis
+      ? `Replicate the exact composition, lighting atmosphere, camera angle, and color grading (${params.imageRefAnalysis.dominantBgColor}, ${params.imageRefAnalysis.secondaryBgColor}, highlight ${params.imageRefAnalysis.accentColor}) in ${stylePreset.promptDirective}.`
+      : params.videoRefDna
+        ? `Match the visual DNA of "${params.videoRefDna.label}": ${stylePreset.promptDirective}`
+        : `Use ${stylePreset.promptDirective} with high-contrast YouTube thumbnail lighting and accent color ${params.spec.accentColor}.`;
 
   const multimodalPrompt = [
-    `Create a high-CTR YouTube/Reels thumbnail BACKGROUND illustration for the topic: "${params.topic}".`,
+    `Create a clean YouTube/Shorts thumbnail BACKGROUND illustration for the topic: "${params.topic}".`,
     colorDirective,
     `Aspect ratio: ${params.spec.aspect === "9:16" ? "9:16 vertical portrait" : "16:9 widescreen landscape"}.`,
-    "CRITICAL RULE: Leave clean negative space on the left/upper side for headline typography. ABSOLUTELY ZERO text, ZERO letters, ZERO words, ZERO numbers, ZERO watermarks inside the image.",
+    "CRITICAL RULE: REMOVE all original text/logos/watermarks from the reference. Leave clean negative space for editable headline typography. ABSOLUTELY ZERO text, ZERO letters, ZERO words, ZERO numbers inside the generated image.",
   ].join(" ");
 
   if (apiKey && fetchImpl && params.imageRefAnalysis?.referenceDataUrl) {
@@ -584,7 +598,7 @@ export async function generateAiThumbnailBackgroundFromReference(params: {
                     providerUsed: "gemini_reference_multimodal",
                     modelUsed: modelName,
                     isFallback: false,
-                    notice: `Visual latar thumbnail dikloning langsung dari referensi oleh ${modelName}.`,
+                    notice: `Latar thumbnail bersih (tanpa teks lama) berhasil dikloning dari referensi oleh ${modelName}.`,
                   };
                 }
               }
@@ -597,7 +611,7 @@ export async function generateAiThumbnailBackgroundFromReference(params: {
     }
   }
 
-  // Fallback ke mesin generateSceneAiImage (mendukung Gemini Image + Local Vector Illustration Rp 0)
+  // Fallback ke mesin generateSceneAiImage (Pollinations / HuggingFace / Gemini / Studio Lokal Rp 0)
   const fallbackRes = await generateSceneAiImage(
     {
       sceneNumber: 99,
@@ -610,7 +624,7 @@ export async function generateAiThumbnailBackgroundFromReference(params: {
       projectId: "thumbnail_reference_lab",
       topic: params.topic,
       aspectRatio: params.spec.aspect,
-      styleId: mapStyleToAiImageStyle(params.videoRefDna),
+      styleId: chosenStyleId,
       geminiApiKey: apiKey || undefined,
       storage: params.storage,
       fetchImpl: fetchImpl ?? undefined,
@@ -626,7 +640,272 @@ export async function generateAiThumbnailBackgroundFromReference(params: {
     modelUsed: fallbackRes.asset.modelUsed,
     isFallback: isLocal,
     notice: isLocal
-      ? "Kuota Gemini Image tidak tersedia — latar thumbnail dibuat instan via Ilustrasi Vektor Lokal Rp 0 dengan palet warna referensi."
-      : `Latar thumbnail visual dibuat via ${fallbackRes.asset.modelUsed} mengikuti arahan referensi.`,
+      ? `Latar thumbnail dibuat instan via Studio Lokal (${stylePreset.shortLabel}, Rp 0) dengan palet warna referensi — siap dibongkar & diedit.`
+      : `Latar thumbnail bersih dibuat via ${fallbackRes.asset.modelUsed} (${stylePreset.shortLabel}) mengikuti komposisi referensi.`,
+  };
+}
+
+export interface DetectedReferenceTextBlock {
+  text: string;
+  role: "headline" | "highlight" | "badge";
+  x: number;
+  y: number;
+  color: string;
+  bgColor?: string;
+  fontSize: number;
+}
+
+export interface DeconstructReferenceResult {
+  analysis: ReferenceThumbnailAnalysis;
+  document: ThumbnailDocument;
+  detectedTextCount: number;
+  analysisMode: "gemini_vision" | "local_analyzer";
+  summaryNotice: string;
+}
+
+function clampNorm(value: unknown, fallback: number, min = 0.08, max = 0.92): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    return fallback;
+  }
+  return Math.max(min, Math.min(max, value));
+}
+
+function sanitizeHex(value: unknown, fallback: string): string {
+  if (typeof value === "string" && /^#[0-9a-fA-F]{6}$/.test(value.trim())) {
+    return value.trim().toLowerCase();
+  }
+  return fallback;
+}
+
+function parseVisionDeconstructionJson(rawText: string): {
+  visualScenePrompt?: string;
+  scrimMode?: "none" | "left" | "bottom" | "radial";
+  textBlocks: DetectedReferenceTextBlock[];
+} | null {
+  const cleaned = rawText
+    .replace(/^```json\s*/i, "")
+    .replace(/^```\s*/i, "")
+    .replace(/```\s*$/i, "")
+    .trim();
+  const start = cleaned.indexOf("{");
+  const end = cleaned.lastIndexOf("}");
+  if (start === -1 || end <= start) return null;
+
+  try {
+    const parsed: unknown = JSON.parse(cleaned.slice(start, end + 1));
+    if (!isRecord(parsed)) return null;
+
+    const visualScenePrompt =
+      typeof parsed.visualScenePrompt === "string" &&
+      parsed.visualScenePrompt.trim().length > 6
+        ? parsed.visualScenePrompt.trim()
+        : undefined;
+
+    const rawScrim = parsed.scrimMode;
+    const scrimMode =
+      rawScrim === "none" ||
+      rawScrim === "left" ||
+      rawScrim === "bottom" ||
+      rawScrim === "radial"
+        ? rawScrim
+        : undefined;
+
+    const textBlocks: DetectedReferenceTextBlock[] = [];
+    if (Array.isArray(parsed.textBlocks)) {
+      for (const item of parsed.textBlocks.slice(0, 5)) {
+        if (!isRecord(item) || typeof item.text !== "string") continue;
+        const text = item.text.trim();
+        if (!text) continue;
+        const role =
+          item.role === "badge" || item.role === "highlight"
+            ? item.role
+            : "headline";
+        textBlocks.push({
+          text: text.slice(0, 38),
+          role,
+          x: clampNorm(item.x, 0.34),
+          y: clampNorm(item.y, role === "badge" ? 0.16 : 0.42),
+          color: sanitizeHex(item.color, role === "highlight" ? "#090c12" : "#ffffff"),
+          bgColor:
+            typeof item.bgColor === "string" &&
+            /^#[0-9a-fA-F]{6}$/.test(item.bgColor.trim())
+              ? item.bgColor.trim().toLowerCase()
+              : undefined,
+          fontSize:
+            typeof item.fontSize === "number" && Number.isFinite(item.fontSize)
+              ? Math.max(24, Math.min(130, Math.round(item.fontSize)))
+              : role === "badge"
+                ? 30
+                : 86,
+        });
+      }
+    }
+
+    return { visualScenePrompt, scrimMode, textBlocks };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Membongkar (deconstruct) gambar thumbnail referensi menjadi ThumbnailDocument berlapis:
+ * - Ekstraksi warna & kontras lokal (selalu berhasil Rp 0)
+ * - Jika Gemini API Key tersedia: Gemini Vision mendeteksi teks asli, posisi X/Y, warna,
+ *   dan deskripsi latar visual tanpa teks agar bisa langsung di-edit / diganti!
+ */
+export async function deconstructReferenceThumbnailToDocument(params: {
+  file: File;
+  topic: string;
+  hookText?: string;
+  fallbackAspect?: ThumbnailAspect;
+  videoRefDna?: ReferenceStyleDna | null;
+  geminiApiKey?: string;
+  storage?: GeminiStorageLike | null;
+  fetchImpl?: typeof fetch;
+}): Promise<DeconstructReferenceResult> {
+  const analysis = await analyzeReferenceThumbnailImage(params.file);
+  const spec = buildThumbnailSpecFromReference({
+    topic: params.topic,
+    hookText: params.hookText,
+    imageRefAnalysis: analysis,
+    videoRefDna: params.videoRefDna,
+    fallbackAspect: params.fallbackAspect,
+  });
+
+  const apiKey = params.geminiApiKey?.trim() || getGeminiApiKey(params.storage) || "";
+  const fetchImpl = resolveSafeFetch(params.fetchImpl);
+
+  let visionData: ReturnType<typeof parseVisionDeconstructionJson> = null;
+  if (apiKey && fetchImpl && analysis.referenceDataUrl) {
+    const match = analysis.referenceDataUrl.match(
+      /^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/,
+    );
+    if (match) {
+      try {
+        const endpoint = `${GEMINI_API_BASE_URL}/${encodeURIComponent(DEFAULT_GEMINI_MODEL)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+        const response = await fetchImpl(endpoint, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            contents: [
+              {
+                role: "user",
+                parts: [
+                  { inlineData: { mimeType: match[1], data: match[2] } },
+                  {
+                    text: [
+                      "Analyze this YouTube/Shorts thumbnail image and deconstruct it into editable JSON layers.",
+                      "Return ONLY raw JSON (no markdown) with this exact shape:",
+                      '{"visualScenePrompt":"English description of the visual background & subject WITHOUT any text or words","scrimMode":"left|bottom|radial|none","textBlocks":[{"text":"EXACT VISIBLE TEXT","role":"headline|highlight|badge","x":0.35,"y":0.40,"color":"#ffffff","bgColor":"#facc15 or null","fontSize":88}]}',
+                      "Coordinates x and y MUST be normalized 0.1..0.9 center positions. Include up to 4 main text blocks if visible.",
+                    ].join(" "),
+                  },
+                ],
+              },
+            ],
+            generationConfig: {
+              temperature: 0.2,
+              maxOutputTokens: 600,
+            },
+          }),
+        });
+
+        if (response.ok) {
+          const json: unknown = await response.json();
+          if (isRecord(json) && Array.isArray(json.candidates)) {
+            const first = json.candidates[0];
+            if (isRecord(first) && isRecord(first.content) && Array.isArray(first.content.parts)) {
+              const textPart = first.content.parts.find(
+                (p) => isRecord(p) && typeof p.text === "string",
+              ) as { text: string } | undefined;
+              if (textPart?.text) {
+                visionData = parseVisionDeconstructionJson(textPart.text);
+              }
+            }
+          }
+        }
+      } catch {
+        // Fallback aman ke analyzer lokal
+      }
+    }
+  }
+
+  if (visionData && visionData.textBlocks.length > 0) {
+    const layers: ThumbnailLayer[] = visionData.textBlocks.map((block, idx) =>
+      createNewTextLayer({
+        name:
+          block.role === "badge"
+            ? `Badge Referensi ${idx + 1}`
+            : block.role === "highlight"
+              ? `Teks Sorotan ${idx + 1}`
+              : `Teks Referensi ${idx + 1}`,
+        text: block.text,
+        x: block.x,
+        y: block.y,
+        fontSize: block.fontSize,
+        fontStyle: block.role === "badge" ? "mono" : "impact",
+        color: block.color,
+        strokeColor: "#090c12",
+        strokeWidth: block.bgColor ? 0 : 10,
+        bgColor: block.bgColor,
+        shadow: true,
+      }),
+    );
+
+    layers.push(
+      createNewShapeLayer("arrow", {
+        name: "Panah Aksen",
+        x: 0.56,
+        y: 0.72,
+        color: analysis.accentColor,
+        visible: false,
+      }),
+    );
+
+    const doc: ThumbnailDocument = {
+      aspect: analysis.aspectRatio,
+      background: {
+        imageUrl: analysis.previewUrl,
+        primaryColor: analysis.dominantBgColor,
+        secondaryColor: analysis.secondaryBgColor,
+        scale: 1,
+        offsetX: 0,
+        offsetY: 0,
+        brightness: 0.9,
+        contrast: 1.05,
+        blur: 0,
+        scrimMode: visionData.scrimMode ?? "left",
+        scrimOpacity: 0.45,
+      },
+      layers,
+      showSafeZone: false,
+      referenceLabel: `Kloning Referensi: ${analysis.fileName}`,
+      referencePrompt: visionData.visualScenePrompt ?? analysis.promptDirective,
+      referenceAnalysisMode: "gemini_vision",
+    };
+
+    return {
+      analysis,
+      document: doc,
+      detectedTextCount: visionData.textBlocks.length,
+      analysisMode: "gemini_vision",
+      summaryNotice: `Referensi "${analysis.fileName}" berhasil dibongkar oleh AI Vision (${visionData.textBlocks.length} layer teks terdeteksi + palet warna). Klik layer di kanvas untuk geser/edit, atau klik "Clone Latar Bersih AI" untuk menghapus teks asli di background.`,
+    };
+  }
+
+  // Fallback deterministik Rp 0 (tanpa API Key / offline): tetap bongkar palet + layout editable penuh!
+  const doc = createThumbnailDocumentFromSpec(spec, {
+    backgroundImageUrl: analysis.previewUrl,
+    referencePrompt: analysis.promptDirective,
+    referenceAnalysisMode: "local_analyzer",
+  });
+  doc.background.scrimOpacity = 0.55;
+
+  return {
+    analysis,
+    document: doc,
+    detectedTextCount: doc.layers.filter((l) => l.kind === "text").length,
+    analysisMode: "local_analyzer",
+    summaryNotice: `Referensi "${analysis.fileName}" dikloning ke layer editable (palet ${analysis.dominantBgColor} · aksen ${analysis.accentColor}). Anda bisa langsung geser/edit semua teks, tutup teks lama, atau klik "Clone Latar Bersih AI" agar teks asli pada gambar referensi hilang bersih!`,
   };
 }

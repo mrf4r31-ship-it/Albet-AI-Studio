@@ -106,6 +106,7 @@ import {
 } from "../../agents/workers/animator.worker.ts";
 import {
   AI_IMAGE_DENSITY_OPTIONS,
+  AI_IMAGE_STYLE_GROUPS,
   AI_IMAGE_STYLE_PRESETS,
   countPlannedAiPanels,
   type AiImageDensityMode,
@@ -2183,8 +2184,11 @@ export function VideoPreviewPlayer({
                 </div>
               )}
 
-              {/* Vignette Sinematik Radial + Scrim keterbacaan teks (ringan & cerah saat panel komik 2D / anime cerah / clay 3D / cat air aktif) */}
+              {/* Vignette Sinematik Radial + Scrim keterbacaan teks (ringan agar gaya ilustrasi & referensi tetap jernih) */}
               {activeDisplayMedia?.aiStyle === "comic_opinion_2d" ||
+              activeDisplayMedia?.aiStyle === "stickman_moody_glow" ||
+              activeDisplayMedia?.aiStyle === "stickman_spotlight" ||
+              activeDisplayMedia?.aiStyle === "pixel_art_cozy" ||
               activeDisplayMedia?.aiStyle === "stickman" ||
               activeDisplayMedia?.aiStyle === "anime_ghibli" ||
               activeDisplayMedia?.aiStyle === "isometric_3d" ||
@@ -3419,24 +3423,70 @@ export function VideoPreviewPlayer({
                 ) : (
                   <div className="space-y-1.5">
                     {onAiImageStyleChange && (
-                      <label className="block space-y-0.5 text-[10px] text-slate-300">
-                        <span>Gaya Gambar AI (Terkunci Seragam Semua Scene)</span>
-                        <select
-                          aria-label="Pilih gaya gambar AI"
-                          value={aiImageStyle}
-                          onChange={(e) =>
-                            onAiImageStyleChange(e.target.value as AiImageStyleId)
-                          }
-                          disabled={isGeneratingAiVisuals}
-                          className="w-full rounded-md border border-fuchsia-400/35 bg-[#070b14] px-2 py-1 text-[10.5px] text-fuchsia-100 focus:border-fuchsia-400 focus:outline-none"
-                        >
-                          {AI_IMAGE_STYLE_PRESETS.map((st) => (
-                            <option key={st.id} value={st.id}>
-                              {st.label}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
+                      <div className="space-y-1.5">
+                        <span className="block text-[10px] font-medium text-slate-300">
+                          4 Gaya Referensi Utama (1-Klik)
+                        </span>
+                        <div className="grid grid-cols-2 gap-1">
+                          {AI_IMAGE_STYLE_PRESETS.filter(
+                            (st) => st.isReferenceCore,
+                          ).map((st) => {
+                            const active = aiImageStyle === st.id;
+                            return (
+                              <button
+                                key={st.id}
+                                type="button"
+                                disabled={isGeneratingAiVisuals}
+                                onClick={() => onAiImageStyleChange(st.id)}
+                                className={`flex items-center gap-1.5 rounded-md border px-2 py-1 text-left text-[9.5px] font-semibold transition ${
+                                  active
+                                    ? "border-fuchsia-400 bg-fuchsia-500/20 text-white"
+                                    : "border-white/10 bg-[#070b14] text-slate-300 hover:border-white/25 hover:text-white"
+                                }`}
+                              >
+                                <span
+                                  className="inline-flex shrink-0 overflow-hidden rounded-sm border border-white/20"
+                                  aria-hidden="true"
+                                >
+                                  {st.swatches.map((hex) => (
+                                    <span
+                                      key={hex}
+                                      className="h-2.5 w-1.5"
+                                      style={{ backgroundColor: hex }}
+                                    />
+                                  ))}
+                                </span>
+                                <span className="truncate">{st.shortLabel}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                        <label className="block space-y-0.5 text-[10px] text-slate-300">
+                          <span>Semua Gaya Gambar AI (3 Kelompok)</span>
+                          <select
+                            aria-label="Pilih gaya gambar AI"
+                            value={aiImageStyle}
+                            onChange={(e) =>
+                              onAiImageStyleChange(e.target.value as AiImageStyleId)
+                            }
+                            disabled={isGeneratingAiVisuals}
+                            className="w-full rounded-md border border-fuchsia-400/35 bg-[#070b14] px-2 py-1 text-[10.5px] text-fuchsia-100 focus:border-fuchsia-400 focus:outline-none"
+                          >
+                            {AI_IMAGE_STYLE_GROUPS.map((group) => (
+                              <optgroup key={group.id} label={group.label}>
+                                {AI_IMAGE_STYLE_PRESETS.filter(
+                                  (st) => st.groupId === group.id,
+                                ).map((st) => (
+                                  <option key={st.id} value={st.id}>
+                                    {st.isReferenceCore ? "★ " : ""}
+                                    {st.label}
+                                  </option>
+                                ))}
+                              </optgroup>
+                            ))}
+                          </select>
+                        </label>
+                      </div>
                     )}
                     {(onGenerateAiIllustrations || onGenerateComicAiVisuals) && (
                       <button

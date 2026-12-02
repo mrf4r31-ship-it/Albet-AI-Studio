@@ -151,101 +151,198 @@ export function hasDedicatedAiImageApiKey(
 }
 
 export type AiImageStyleId =
-  | "stickman"
-  | "cartoon_2d"
   | "comic_opinion_2d"
+  | "stickman_moody_glow"
+  | "stickman_spotlight"
+  | "stickman"
+  | "pixel_art_cozy"
   | "anime_ghibli"
-  | "isometric_3d"
-  | "noir_comic"
+  | "cartoon_2d"
   | "watercolor_book"
   | "editorial_kurzgesagt"
+  | "isometric_3d"
+  | "noir_comic"
   | "cinematic";
+
+export type AiImageStyleGroupId =
+  | "stickman_youtube"
+  | "pixel_story"
+  | "editorial_cinematic";
+
+export interface AiImageStyleGroup {
+  id: AiImageStyleGroupId;
+  label: string;
+  shortLabel: string;
+  description: string;
+}
+
+export const AI_IMAGE_STYLE_GROUPS: readonly AiImageStyleGroup[] = [
+  {
+    id: "stickman_youtube",
+    label: "Stickman & Komik YouTube (Referensi Utama)",
+    shortLabel: "Stickman YouTube",
+    description:
+      "Gaya stickman hoodie cerah, stickman bohlam reflektif, stickman spotlight editorial, & sketsa kertas.",
+  },
+  {
+    id: "pixel_story",
+    label: "Pixel Art & Ilustrasi Cerita",
+    shortLabel: "Pixel & Cerita",
+    description:
+      "Pixel art 16-bit lofi retro, anime Studio Ghibli hangat, kartun 2D cerah, & cat air pastel.",
+  },
+  {
+    id: "editorial_cinematic",
+    label: "Editorial, 3D & Sinematik",
+    shortLabel: "Editorial & 3D",
+    description:
+      "Infografis Kurzgesagt, diorama 3D Clay/Isometric, komik noir misteri, & sinematik realistis.",
+  },
+] as const;
 
 export interface AiImageStylePreset {
   id: AiImageStyleId;
+  groupId: AiImageStyleGroupId;
   label: string;
   shortLabel: string;
   description: string;
   promptDirective: string;
+  swatches: readonly [string, string, string];
+  isReferenceCore?: boolean;
 }
 
 export const AI_IMAGE_STYLE_PRESETS: readonly AiImageStylePreset[] = [
   {
-    id: "stickman",
-    label: "Stickman / Whiteboard Sketch",
-    shortLabel: "Stickman",
-    description:
-      "Karakter stickman ekspresif dengan garis hitam tebal bersih di latar kertas atau minimalis gelap, cocok untuk edukasi & komedi.",
-    promptDirective:
-      "Expressive hand-drawn stickman character illustration, thick bold clean black ink lines on crisp minimalist warm off-white paper with high-contrast dark ink accents, expressive stick figure posture and facial emotion, clean whiteboard sketch explainer aesthetic",
-  },
-  {
-    id: "cartoon_2d",
-    label: "Kartun 2D / Animasi Anak",
-    shortLabel: "Kartun 2D",
-    description:
-      "Warna cerah hangat, karakter ramah ekspresif, dan komposisi bersih bergaya buku cerita animasi.",
-    promptDirective:
-      "Vibrant 2D cartoon storybook animation illustration, warm bright cheerful colors, friendly rounded expressive characters, clean smooth cel-shaded outlines, charming children picture book aesthetic",
-  },
-  {
     id: "comic_opinion_2d",
-    label: "Komik Stickman Hoodie 2D (Cozy Webcomic)",
-    shortLabel: "Komik 2D",
+    groupId: "stickman_youtube",
+    isReferenceCore: true,
+    label: "Stickman Hoodie Cozy (Webcomic Cerah)",
+    shortLabel: "Stickman Cozy",
+    swatches: ["#E8DFC8", "#9CA3AF", "#708FAD"],
     description:
-      "Ilustrasi komik 2D bergaya YouTube explainer cozy: karakter berkepala bulat putih + hoodie abu-abu + kaki stickman, garis tinta hitam bersih, palet pastel krem hangat & interior kamar/meja nyaman.",
+      "Kepala bulat putih + hoodie abu-abu + kaki stickman, garis tinta bersih, latar kamar/meja krem hangat ala explainer YouTube.",
     promptDirective:
       "Minimalist 2D YouTube explainer webcomic illustration, round pure-white circular stickman head with simple black dot eyes, subtle eyebrows, minimal line mouth, wearing a muted grey pullover hoodie with thin black stick-figure legs, clean hand-drawn black ink outlines, flat muted pastel cel-shading on cozy warm cream-beige interior rooms, soft warm desk lamp lighting, no realism, no neon",
   },
   {
+    id: "stickman_moody_glow",
+    groupId: "stickman_youtube",
+    isReferenceCore: true,
+    label: "Stickman Reflektif (Bohlam Hangat)",
+    shortLabel: "Stickman Bohlam",
+    swatches: ["#14191F", "#F5B863", "#6B5E4F"],
+    description:
+      "Stickman merenung di ruangan gelap smoky dengan sorotan cahaya bohlam amber hangat di lantai — pas untuk self-improvement & frugal living.",
+    promptDirective:
+      "Moody 2D minimalist stickman storytelling illustration beside a warm glowing amber lightbulb on the floor in a dark smoky charcoal room, round cream-shaded stickman sitting thoughtfully, soft chalk grain texture, warm golden light glow contrasting against deep muted shadows, emotional YouTube video essay look",
+  },
+  {
+    id: "stickman_spotlight",
+    groupId: "stickman_youtube",
+    isReferenceCore: true,
+    label: "Stickman Editorial Spotlight (Sorotan Kerucut)",
+    shortLabel: "Stickman Spotlight",
+    swatches: ["#1E2D3B", "#D9D2B8", "#3B4A58"],
+    description:
+      "Stickman duduk di meja di bawah sorotan lampu kerucut krem dengan latar siluet keramaian biru-gelap — cocok untuk ekonomi, psikologi & opini.",
+    promptDirective:
+      "Minimalist 2D dark-editorial YouTube essay stickman illustration, simple cream round-headed black stick figure seated at a minimalist desk inside a sharp warm beige-cream conical overhead spotlight beam, surrounded by a dark muted blue-slate background with faint silhouetted walking crowd figures and floating minimal paper notes, clean bold dark outlines, muted flat matte shading",
+  },
+  {
+    id: "stickman",
+    groupId: "stickman_youtube",
+    label: "Stickman Sketsa Kertas (Whiteboard)",
+    shortLabel: "Stickman Sketsa",
+    swatches: ["#F8FAFC", "#0F172A", "#FACC15"],
+    description:
+      "Karakter stickman ekspresif dengan garis hitam tebal bersih di latar kertas putih minimalis, cocok untuk edukasi cepat & komedi.",
+    promptDirective:
+      "Expressive hand-drawn stickman character illustration, thick bold clean black ink lines on crisp minimalist warm off-white paper with high-contrast dark ink accents, expressive stick figure posture and facial emotion, clean whiteboard sketch explainer aesthetic",
+  },
+  {
+    id: "pixel_art_cozy",
+    groupId: "pixel_story",
+    isReferenceCore: true,
+    label: "Pixel Art Cozy 16-Bit (Lofi Retro Desk)",
+    shortLabel: "Pixel Art 16-Bit",
+    swatches: ["#1E294A", "#3B82C4", "#D48C56"],
+    description:
+      "Pixel art 16-bit modern penuh detail di meja komputer malam, karakter hoodie ekspresif, jendela kota malam & pencahayaan hangat retro.",
+    promptDirective:
+      "Crisp modern 16-bit retro pixel art storytelling illustration, expressive young character in a cozy blue hoodie at a warm wooden computer desk with glowing retro CRT/desktop monitor, wall clock, potted plant, coffee mug, and night city skyline outside window, authentic visible pixel grid, rich warm-lamp vs cool-night-blue lighting, indie adventure game cutscene aesthetic",
+  },
+  {
     id: "anime_ghibli",
+    groupId: "pixel_story",
     label: "Anime / Studio Ghibli 2D (Hangat & Sinematik)",
     shortLabel: "Anime 2D",
+    swatches: ["#4F9FD8", "#FBE4B4", "#5C9E78"],
     description:
-      "Ilustrasi anime 2D bergaya lukisan tangan Studio Ghibli / Makoto Shinkai dengan langit awan lembut, cahaya golden-hour, dan suasana hangat penuh emosi.",
+      "Ilustrasi anime 2D lukisan tangan bergaya Studio Ghibli dengan langit awan lembut, cahaya golden-hour, dan suasana hangat penuh emosi.",
     promptDirective:
       "Hand-painted 2D Studio Ghibli anime film still illustration, lush painterly backgrounds, warm golden-hour sunlight filtering through soft clouds, expressive Japanese anime cel-shading with delicate linework, serene nostalgic cinematic atmosphere",
   },
   {
-    id: "isometric_3d",
-    label: "3D Clay / Isometric (Pixar Cute & Modern)",
-    shortLabel: "3D Clay / Iso",
+    id: "cartoon_2d",
+    groupId: "pixel_story",
+    label: "Kartun 2D / Animasi Cerah",
+    shortLabel: "Kartun 2D",
+    swatches: ["#38BDF8", "#F97316", "#FEF3C7"],
     description:
-      "Diorama 3D isometric bergaya clay/Pixar halus yang rapi, bersih, dan modern — sangat cocok untuk bisnis, keuangan, investasi, & teknologi.",
+      "Warna cerah hangat, karakter ramah ekspresif, dan komposisi bersih bergaya buku cerita animasi modern.",
     promptDirective:
-      "Stylized 3D isometric clay diorama illustration in Pixar miniature aesthetic, smooth matte soft-touch clay textures, clean rounded geometric props on a floating pastel stage, soft diffused studio rim lighting, crisp modern explainer look",
-  },
-  {
-    id: "noir_comic",
-    label: "Komik Noir / Misteri Dramatis (Gelap & Tajam)",
-    shortLabel: "Komik Noir",
-    description:
-      "Gaya novel grafis noir kontras tinggi dengan bayangan tinta dramatis, aksen merah/amber tajam, dan atmosfer misterius untuk horor, sejarah kelam, atau kritik tajam.",
-    promptDirective:
-      "Dark graphic novel noir 2D comic illustration, dramatic chiaroscuro heavy black ink shadows, moody charcoal-indigo palette with sharp crimson and warm amber rim lighting, subtle rain streaks, tense cinematic storytelling",
+      "Vibrant 2D cartoon storybook animation illustration, warm bright cheerful colors, friendly rounded expressive characters, clean smooth cel-shaded outlines, charming children picture book aesthetic",
   },
   {
     id: "watercolor_book",
+    groupId: "pixel_story",
     label: "Cat Air / Buku Cerita Pastel (Watercolor)",
     shortLabel: "Cat Air",
+    swatches: ["#FDF8EF", "#8BB08F", "#D98A6C"],
     description:
-      "Lukisan cat air lembut di atas kertas krem bertekstur dengan garis pena tipis — cocok untuk refleksi diri, filosofi, sejarah Nusantara, dan dongeng.",
+      "Lukisan cat air lembut di atas kertas krem bertekstur dengan garis pena tipis — cocok untuk refleksi diri, filosofi, & dongeng.",
     promptDirective:
       "Hand-painted soft watercolor storybook illustration on warm textured cream paper, delicate fine ink outlines, gentle translucent pastel washes of sage green, terracotta, sky blue, and warm ochre, poetic editorial book art",
   },
   {
     id: "editorial_kurzgesagt",
+    groupId: "editorial_cinematic",
     label: "Ilustrasi Editorial / Kurzgesagt",
-    shortLabel: "Editorial",
+    shortLabel: "Editorial Vector",
+    swatches: ["#0B1126", "#22D3EE", "#A855F7"],
     description:
       "Flat vector modern dengan bentuk geometris bersih dan palet warna kontras ala video edukasi sains.",
     promptDirective:
       "Modern flat vector editorial illustration in Kurzgesagt style, crisp geometric shapes, rich high-contrast cyan violet amber color palette on deep dark navy slate backdrop, clean modern educational vector art",
   },
   {
+    id: "isometric_3d",
+    groupId: "editorial_cinematic",
+    label: "3D Clay / Isometric (Pixar Cute & Modern)",
+    shortLabel: "3D Clay / Iso",
+    swatches: ["#F5F3FF", "#6366F1", "#34D399"],
+    description:
+      "Diorama 3D isometric bergaya clay/Pixar halus yang rapi, bersih, dan modern — cocok untuk bisnis, keuangan, & teknologi.",
+    promptDirective:
+      "Stylized 3D isometric clay diorama illustration in Pixar miniature aesthetic, smooth matte soft-touch clay textures, clean rounded geometric props on a floating pastel stage, soft diffused studio rim lighting, crisp modern explainer look",
+  },
+  {
+    id: "noir_comic",
+    groupId: "editorial_cinematic",
+    label: "Komik Noir / Misteri Dramatis (Gelap & Tajam)",
+    shortLabel: "Komik Noir",
+    swatches: ["#090B10", "#E11D48", "#F8FAFC"],
+    description:
+      "Gaya novel grafis noir kontras tinggi dengan bayangan tinta dramatis & aksen merah/amber tajam untuk misteri atau kritik tajam.",
+    promptDirective:
+      "Dark graphic novel noir 2D comic illustration, dramatic chiaroscuro heavy black ink shadows, moody charcoal-indigo palette with sharp crimson and warm amber rim lighting, subtle rain streaks, tense cinematic storytelling",
+  },
+  {
     id: "cinematic",
-    label: "Sinematik / Realistis",
+    groupId: "editorial_cinematic",
+    label: "Sinematik / Realistis 35mm",
     shortLabel: "Sinematik",
+    swatches: ["#090D1A", "#38BDF8", "#F59E0B"],
     description:
       "Pencahayaan dramatis, detail tinggi realistis, dan depth of field untuk sejarah, motivasi, atau horor.",
     promptDirective:
@@ -253,18 +350,68 @@ export const AI_IMAGE_STYLE_PRESETS: readonly AiImageStylePreset[] = [
   },
 ] as const;
 
-export const DEFAULT_AI_IMAGE_STYLE: AiImageStyleId = "stickman";
+export const DEFAULT_AI_IMAGE_STYLE: AiImageStyleId = "comic_opinion_2d";
+export const PREFERRED_AI_IMAGE_STYLE_STORAGE_KEY =
+  "albet_ai_studio_preferred_ai_image_style";
+
+const preferredStyleListeners = new Set<() => void>();
+
+export function subscribePreferredAiImageStyle(listener: () => void): () => void {
+  preferredStyleListeners.add(listener);
+  return () => {
+    preferredStyleListeners.delete(listener);
+  };
+}
+
+export function getPreferredAiImageStyle(
+  storage?: GeminiStorageLike | null,
+): AiImageStyleId {
+  const target = resolveAiImageStorage(storage);
+  if (!target) return DEFAULT_AI_IMAGE_STYLE;
+  try {
+    const raw = target.getItem(PREFERRED_AI_IMAGE_STYLE_STORAGE_KEY);
+    return isValidAiImageStyleId(raw) ? raw : DEFAULT_AI_IMAGE_STYLE;
+  } catch {
+    return DEFAULT_AI_IMAGE_STYLE;
+  }
+}
+
+export function savePreferredAiImageStyle(
+  styleId: AiImageStyleId,
+  storage?: GeminiStorageLike | null,
+): boolean {
+  const target = resolveAiImageStorage(storage);
+  if (!target || !isValidAiImageStyleId(styleId)) return false;
+  try {
+    target.setItem(PREFERRED_AI_IMAGE_STYLE_STORAGE_KEY, styleId);
+    for (const listener of preferredStyleListeners) {
+      listener();
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function getAiImageStylesByGroup(
+  groupId: AiImageStyleGroupId,
+): readonly AiImageStylePreset[] {
+  return AI_IMAGE_STYLE_PRESETS.filter((item) => item.groupId === groupId);
+}
 
 export function isValidAiImageStyleId(value: unknown): value is AiImageStyleId {
   return (
-    value === "stickman" ||
-    value === "cartoon_2d" ||
     value === "comic_opinion_2d" ||
+    value === "stickman_moody_glow" ||
+    value === "stickman_spotlight" ||
+    value === "stickman" ||
+    value === "pixel_art_cozy" ||
     value === "anime_ghibli" ||
-    value === "isometric_3d" ||
-    value === "noir_comic" ||
+    value === "cartoon_2d" ||
     value === "watercolor_book" ||
     value === "editorial_kurzgesagt" ||
+    value === "isometric_3d" ||
+    value === "noir_comic" ||
     value === "cinematic"
   );
 }
@@ -301,6 +448,15 @@ export function resolveDefaultAiImageStyleForPreset(
       return "editorial_kurzgesagt";
     default: {
       const lower = (topic ?? "").toLowerCase();
+      if (/(pixel|16-bit|8-bit|retro|linux|coding\s+malam|lofi|game)/i.test(lower)) {
+        return "pixel_art_cozy";
+      }
+      if (/(frugal|hemat|keuangan|finansial|utang|boros|kerja\s+keras)/i.test(lower)) {
+        return "stickman_moody_glow";
+      }
+      if (/(spotlight|ekonomi|psikologi|keramaian|overthinking|kesepian)/i.test(lower)) {
+        return "stickman_spotlight";
+      }
       if (/(anime|ghibli|shinkai|jepang|manga)/i.test(lower)) {
         return "anime_ghibli";
       }
@@ -715,6 +871,15 @@ export function buildProjectVisualBible(input: {
   if (style.id === "comic_opinion_2d") {
     protagonistAnchor =
       "EXACT same minimalist 2D stickman-hoodie character in every panel: big pure-white blank circular head (no hair, no nose) with simple black dot eyes, subtle curved eyebrows, minimal line mouth, wearing a relaxed muted grey pullover hoodie with thin black stick-figure legs and simple oval stick feet";
+  } else if (style.id === "stickman_moody_glow") {
+    protagonistAnchor =
+      "EXACT same minimalist 2D stickman character in every panel: round cream-shaded blank head with simple expressive eyebrows and dot eyes, slim dark-outlined stick figure body illuminated softly by a warm glowing amber lightbulb on the floor in a dark smoky charcoal room";
+  } else if (style.id === "stickman_spotlight") {
+    protagonistAnchor =
+      "EXACT same minimalist 2D dark-editorial stickman in every panel: clean matte cream circular head with dot eyes and bold black outline, slim solid charcoal-black stick body seated under a sharp conical warm beige overhead spotlight beam while faint silhouetted crowds walk behind";
+  } else if (style.id === "pixel_art_cozy") {
+    protagonistAnchor =
+      "EXACT same crisp 16-bit pixel art young protagonist in every panel: shoulder-length brown pixel hair, expressive large pixel eyes, wearing a cozy blue pullover hoodie with white drawstrings at a warm wooden computer desk at night";
   } else if (style.id === "anime_ghibli") {
     protagonistAnchor =
       "EXACT same warm Studio Ghibli 2D anime protagonist across all panels: expressive young character with windswept dark hair, casual jacket over cream shirt, gentle hand-painted cel shading";
@@ -746,6 +911,15 @@ export function buildProjectVisualBible(input: {
   if (style.id === "comic_opinion_2d") {
     colorPaletteLock =
       "IDENTICAL cozy muted pastel webcomic palette across all panels: warm cream-beige walls (#E8DFC8), soft taupe wood (#A68C72), muted dusty slate-blue (#708FAD), grey hoodie (#9CA3AF), warm beige lamp glow (#E6C387), crisp uniform hand-drawn black ink outlines, flat soft cel-shading";
+  } else if (style.id === "stickman_moody_glow") {
+    colorPaletteLock =
+      "IDENTICAL moody dark smoky charcoal palette across all panels: deep dusty charcoal (#14191F), smoky dark slate (#222A33), warm glowing amber-gold lightbulb light (#F5B863), soft warm cream-brown rim highlights (#C9A87C), subtle grainy chalk shading";
+  } else if (style.id === "stickman_spotlight") {
+    colorPaletteLock =
+      "IDENTICAL dark-editorial spotlight palette across all panels: muted dark blue-slate background (#1E2D3B), silhouette slate (#15202B), sharp warm beige-cream conical spotlight (#C7C0A8), cream stickman head (#ECE3C8), solid charcoal ink lines (#18212A)";
+  } else if (style.id === "pixel_art_cozy") {
+    colorPaletteLock =
+      "IDENTICAL 16-bit retro pixel art lofi palette across all panels: deep night navy room (#1E294A), warm oak desk wood (#9B6743), cozy cobalt-blue hoodie (#3B82C4), soft cream monitor light (#E2E8F0), warm amber lamp accents (#E5A95C), authentic crisp pixel clusters";
   } else if (style.id === "stickman") {
     colorPaletteLock =
       "IDENTICAL warm off-white sketchbook paper background, uniform bold black ink strokes, and subtle yellow-cyan highlighter accents in every panel";
@@ -2599,6 +2773,222 @@ export function renderLocalStudioIllustrationSvg(input: {
         <circle cx="24" cy="-47" r="7" fill="#e5989b" opacity="0.45"/>
         <path d="${mouthPath}" transform="translate(0, -56)" fill="none" stroke="${ink}" stroke-width="3.2" stroke-linecap="round"/>
         <path d="M-16 106 L-18 128 M16 106 L18 128" stroke="${ink}" stroke-width="5.5" stroke-linecap="round"/>
+      </g>
+    </svg>`;
+  }
+
+  if (input.styleId === "stickman_moody_glow") {
+    // Referensi Gambar 3: Stickman reflektif di ruangan gelap smoky dengan bohlam amber hangat di lantai
+    const bulbX = Math.round(width * 0.52);
+    const bulbY = Math.round(height * 0.72);
+    const figX = Math.round(width * (isLandscape ? 0.34 : 0.36));
+    const figY = Math.round(height * 0.56);
+    const figScale = isLandscape ? 1.04 : 0.84;
+    const propSvg = renderLocalPropSvg(
+      motif,
+      Math.round(width * 0.76),
+      Math.round(height * 0.42),
+      propScale * 0.82,
+      {
+        primary: "#c99b5b",
+        secondary: "#4b5563",
+        accent: "#fbbf24",
+        stroke: "#262c34",
+        surface: "#1f252d",
+      },
+    );
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">
+      <defs>
+        <radialGradient id="moodyRoom" cx="52%" cy="72%" r="68%">
+          <stop offset="0%" stop-color="#6b4e2a" stop-opacity="0.72"/>
+          <stop offset="32%" stop-color="#2c2924" stop-opacity="0.92"/>
+          <stop offset="100%" stop-color="#0f1419" stop-opacity="1"/>
+        </radialGradient>
+        <radialGradient id="bulbAura" cx="50%" cy="50%" r="50%">
+          <stop offset="0%" stop-color="#fef08a" stop-opacity="0.96"/>
+          <stop offset="35%" stop-color="#f59e0b" stop-opacity="0.48"/>
+          <stop offset="100%" stop-color="#f59e0b" stop-opacity="0"/>
+        </radialGradient>
+        <linearGradient id="moodyHead" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stop-color="#3c4248"/>
+          <stop offset="55%" stop-color="#8b775b"/>
+          <stop offset="100%" stop-color="#e5c592"/>
+        </linearGradient>
+      </defs>
+      <rect width="${width}" height="${height}" fill="#0f1419"/>
+      <rect width="${width}" height="${height}" fill="url(#moodyRoom)"/>
+      <!-- Siluet samar tas belanja / beban latar -->
+      <g fill="#1a1f25" opacity="0.58">
+        <rect x="${Math.round(width * 0.78)}" y="${Math.round(height * 0.62)}" width="74" height="92" rx="6"/>
+        <path d="M${Math.round(width * 0.78) + 18} ${Math.round(height * 0.62)} Q${Math.round(width * 0.78) + 37} ${Math.round(height * 0.57)} ${Math.round(width * 0.78) + 56} ${Math.round(height * 0.62)}" fill="none" stroke="#1a1f25" stroke-width="8"/>
+        <rect x="${Math.round(width * 0.68)}" y="${Math.round(height * 0.72)}" width="68" height="84" rx="6"/>
+        <rect x="${Math.round(width * 0.08)}" y="${Math.round(height * 0.66)}" width="66" height="86" rx="6"/>
+      </g>
+      ${propSvg}
+      <!-- Pendaran cahaya bohlam hangat -->
+      <circle cx="${bulbX}" cy="${bulbY}" r="${Math.round(width * 0.24)}" fill="url(#bulbAura)"/>
+      <!-- Bohlam menyala di lantai -->
+      <g transform="translate(${bulbX}, ${bulbY})">
+        <rect x="-15" y="34" width="30" height="22" rx="5" fill="#2d333b" stroke="#11161c" stroke-width="3"/>
+        <path d="M-24 22 C-34 4, -34 -34, 0 -38 C34 -34, 34 4, 24 22 L16 34 L-16 34 Z" fill="#fcd37c" stroke="#d99a45" stroke-width="3"/>
+        <path d="M-8 16 L-10 -4 Q0 -14 10 -4 L8 16" fill="none" stroke="#fffbeb" stroke-width="3.5" stroke-linecap="round"/>
+      </g>
+      <!-- Stickman reflektif duduk merenung -->
+      <g transform="translate(${figX}, ${figY}) scale(${figScale})">
+        <!-- Kotak tempat duduk gelap -->
+        <rect x="-92" y="102" width="136" height="96" rx="6" fill="#171b20" stroke="#0b0e12" stroke-width="5"/>
+        <!-- Tubuh stickman membungkuk merenung -->
+        <path d="M-54 102 C-66 44, -44 -2, -6 -2 C22 -2, 34 32, 22 98 Z" fill="url(#moodyHead)" stroke="#0d1117" stroke-width="7" stroke-linejoin="round"/>
+        <!-- Kaki ditekuk -->
+        <path d="M-8 98 L58 98 L42 182" fill="none" stroke="#0d1117" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
+        <!-- Lengan menopang dagu -->
+        <path d="M10 34 L46 66 L58 6" fill="none" stroke="#0d1117" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+        <!-- Kepala bulat menghadap bohlam -->
+        <circle cx="8" cy="-58" r="64" fill="url(#moodyHead)" stroke="#0d1117" stroke-width="7"/>
+        <path d="M-14 -78 L2 -86 M22 -84 L38 -74" fill="none" stroke="#0d1117" stroke-width="5" stroke-linecap="round"/>
+        <ellipse cx="4" cy="-60" rx="5.5" ry="7.5" fill="#0d1117"/>
+        <ellipse cx="26" cy="-58" rx="5.5" ry="7.5" fill="#0d1117"/>
+        <path d="M-2 -34 Q14 -44 30 -32" fill="none" stroke="#0d1117" stroke-width="5" stroke-linecap="round"/>
+      </g>
+    </svg>`;
+  }
+
+  if (input.styleId === "stickman_spotlight") {
+    // Referensi Gambar 5: Stickman di meja di bawah sorotan lampu kerucut krem + latar siluet keramaian
+    const cx = Math.round(width * 0.5);
+    const deskY = Math.round(height * 0.64);
+    const deskW = Math.round(width * (isLandscape ? 0.28 : 0.44));
+    const beamTopHalf = Math.round(width * 0.11);
+    const beamBotHalf = Math.round(width * (isLandscape ? 0.25 : 0.38));
+    const propSvg = renderLocalPropSvg(
+      motif,
+      Math.round(width * 0.78),
+      Math.round(height * 0.36),
+      propScale * 0.72,
+      {
+        primary: "#ece3c8",
+        secondary: "#526575",
+        accent: "#d9c99e",
+        stroke: "#18212a",
+        surface: "#243544",
+      },
+    );
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">
+      <defs>
+        <linearGradient id="slateBg" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#192632"/>
+          <stop offset="100%" stop-color="#223240"/>
+        </linearGradient>
+        <linearGradient id="coneBeam" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#c9c3aa" stop-opacity="0.46"/>
+          <stop offset="100%" stop-color="#dcd5bc" stop-opacity="0.82"/>
+        </linearGradient>
+      </defs>
+      <rect width="${width}" height="${height}" fill="url(#slateBg)"/>
+      <!-- Siluet keramaian berjalan di belakang -->
+      <g fill="#121c25" opacity="0.52">
+        <circle cx="${Math.round(width * 0.14)}" cy="${Math.round(height * 0.18)}" r="22"/>
+        <path d="M${Math.round(width * 0.14)} ${Math.round(height * 0.22)} L${Math.round(width * 0.14)} ${Math.round(height * 0.44)} M${Math.round(width * 0.14)} ${Math.round(height * 0.44)} L${Math.round(width * 0.11)} ${Math.round(height * 0.62)} M${Math.round(width * 0.14)} ${Math.round(height * 0.44)} L${Math.round(width * 0.18)} ${Math.round(height * 0.62)}" stroke="#121c25" stroke-width="18" stroke-linecap="round"/>
+        <circle cx="${Math.round(width * 0.82)}" cy="${Math.round(height * 0.18)}" r="22"/>
+        <path d="M${Math.round(width * 0.82)} ${Math.round(height * 0.22)} L${Math.round(width * 0.82)} ${Math.round(height * 0.44)} M${Math.round(width * 0.82)} ${Math.round(height * 0.44)} L${Math.round(width * 0.78)} ${Math.round(height * 0.62)} M${Math.round(width * 0.82)} ${Math.round(height * 0.44)} L${Math.round(width * 0.86)} ${Math.round(height * 0.62)}" stroke="#121c25" stroke-width="18" stroke-linecap="round"/>
+      </g>
+      ${propSvg}
+      <!-- Sorotan lampu kerucut krem -->
+      <polygon points="${cx - beamTopHalf},0 ${cx + beamTopHalf},0 ${cx + beamBotHalf},${Math.round(height * 0.90)} ${cx - beamBotHalf},${Math.round(height * 0.90)}" fill="url(#coneBeam)"/>
+      <ellipse cx="${cx}" cy="${Math.round(height * 0.89)}" rx="${beamBotHalf}" ry="34" fill="#dcd5bc" opacity="0.72"/>
+      <!-- Kertas tagihan / catatan melayang di dalam spotlight -->
+      <g fill="#f5efe0" stroke="#18212a" stroke-width="3">
+        <rect x="${cx - 175}" y="${Math.round(height * 0.22)}" width="54" height="70" rx="4" transform="rotate(-14 ${cx - 148} ${Math.round(height * 0.26)})"/>
+        <rect x="${cx + 92}" y="${Math.round(height * 0.20)}" width="54" height="70" rx="4" transform="rotate(11 ${cx + 119} ${Math.round(height * 0.24)})"/>
+        <rect x="${cx - 210}" y="${Math.round(height * 0.44)}" width="52" height="66" rx="4" transform="rotate(-8 ${cx - 184} ${Math.round(height * 0.47)})"/>
+      </g>
+      <!-- Stickman duduk di meja di tengah spotlight -->
+      <g transform="translate(${cx}, ${deskY - 12})">
+        <!-- Tubuh & tangan menggaruk kepala -->
+        <path d="M0 -88 L-6 18" stroke="#18212a" stroke-width="18" stroke-linecap="round"/>
+        <path d="M-8 -58 L-54 -4 L-12 2" fill="none" stroke="#18212a" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="M4 -58 L64 -68 L36 -112" fill="none" stroke="#18212a" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/>
+        <!-- Kepala bulat krem -->
+        <circle cx="-18" cy="-118" r="54" fill="#ece3c8" stroke="#18212a" stroke-width="7"/>
+        <ellipse cx="-30" cy="-118" rx="5.5" ry="9" fill="#18212a"/>
+        <ellipse cx="-8" cy="-118" rx="5.5" ry="9" fill="#18212a"/>
+        <path d="M-30 -92 Q-18 -102 -6 -92" fill="none" stroke="#18212a" stroke-width="5" stroke-linecap="round"/>
+        <!-- Meja minimalis -->
+        <rect x="${-Math.round(deskW / 2)}" y="2" width="${deskW}" height="18" rx="4" fill="#465766" stroke="#18212a" stroke-width="5"/>
+        <line x1="${-Math.round(deskW / 2) + 22}" y1="20" x2="${-Math.round(deskW / 2) + 22}" y2="128" stroke="#18212a" stroke-width="10" stroke-linecap="round"/>
+        <line x1="${Math.round(deskW / 2) - 22}" y1="20" x2="${Math.round(deskW / 2) - 22}" y2="128" stroke="#18212a" stroke-width="10" stroke-linecap="round"/>
+        <!-- Tas belanja di kiri & kanan meja -->
+        <rect x="${-Math.round(deskW / 2) - 72}" y="58" width="56" height="72" rx="4" fill="#3a4a58" stroke="#18212a" stroke-width="5"/>
+        <rect x="${Math.round(deskW / 2) + 18}" y="58" width="56" height="72" rx="4" fill="#3a4a58" stroke="#18212a" stroke-width="5"/>
+      </g>
+    </svg>`;
+  }
+
+  if (input.styleId === "pixel_art_cozy") {
+    // Referensi Gambar 4: Pixel Art Cozy 16-Bit (Lofi Desk malam hari)
+    const deskY = Math.round(height * 0.72);
+    const monX = Math.round(width * 0.14);
+    const monY = Math.round(height * 0.24);
+    const monW = Math.round(width * 0.32);
+    const monH = Math.round(height * 0.34);
+    const pxCharX = Math.round(width * 0.64);
+    const pxCharY = Math.round(height * 0.52);
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" shape-rendering="crispEdges">
+      <!-- Dinding kamar malam 16-bit -->
+      <rect width="${width}" height="${height}" fill="#232c45"/>
+      <rect x="0" y="0" width="${width}" height="${Math.round(height * 0.16)}" fill="#1b2338"/>
+      <!-- Jendela kota malam di kanan -->
+      <rect x="${Math.round(width * 0.82)}" y="${Math.round(height * 0.06)}" width="${Math.round(width * 0.15)}" height="${Math.round(height * 0.44)}" fill="#162447" stroke="#111827" stroke-width="8"/>
+      <rect x="${Math.round(width * 0.84)}" y="${Math.round(height * 0.26)}" width="24" height="${Math.round(height * 0.22)}" fill="#0f172a"/>
+      <rect x="${Math.round(width * 0.89)}" y="${Math.round(height * 0.20)}" width="28" height="${Math.round(height * 0.28)}" fill="#1e293b"/>
+      <rect x="${Math.round(width * 0.90)}" y="${Math.round(height * 0.24)}" width="8" height="8" fill="#fbbf24"/>
+      <rect x="${Math.round(width * 0.90)}" y="${Math.round(height * 0.30)}" width="8" height="8" fill="#fbbf24"/>
+      <rect x="${Math.round(width * 0.85)}" y="${Math.round(height * 0.32)}" width="8" height="8" fill="#38bdf8"/>
+      <!-- Jam dinding pixel -->
+      <rect x="${Math.round(width * 0.36)}" y="${Math.round(height * 0.05)}" width="92" height="92" fill="#e2e8f0" stroke="#1e293b" stroke-width="8"/>
+      <rect x="${Math.round(width * 0.36) + 42}" y="${Math.round(height * 0.05) + 18}" width="8" height="32" fill="#1e293b"/>
+      <rect x="${Math.round(width * 0.36) + 42}" y="${Math.round(height * 0.05) + 44}" width="26" height="8" fill="#ef4444"/>
+      <!-- Meja kayu hangat pixel -->
+      <rect x="0" y="${deskY}" width="${width}" height="${height - deskY}" fill="#8c5a3c"/>
+      <rect x="0" y="${deskY}" width="${width}" height="14" fill="#b37852"/>
+      <rect x="0" y="${deskY}" width="${width}" height="4" fill="#111827"/>
+      <!-- Monitor komputer retro pixel -->
+      <rect x="${monX}" y="${monY}" width="${monW}" height="${monH}" fill="#1f2937" stroke="#0f172a" stroke-width="8"/>
+      <rect x="${monX + 16}" y="${monY + 16}" width="${monW - 32}" height="${monH - 40}" fill="#dbeafe"/>
+      <!-- Bar judul aplikasi retro -->
+      <rect x="${monX + 16}" y="${monY + 16}" width="${monW - 32}" height="24" fill="#2563eb"/>
+      <!-- Ilustrasi gunung pixel di dalam layar monitor -->
+      <rect x="${monX + 56}" y="${monY + 52}" width="${monW - 112}" height="${monH - 110}" fill="#93c5fd" stroke="#1e293b" stroke-width="4"/>
+      <polygon points="${monX + 64},${monY + monH - 62} ${monX + 122},${monY + 94} ${monX + 184},${monY + monH - 62}" fill="#64748b"/>
+      <polygon points="${monX + 132},${monY + monH - 62} ${monX + 196},${monY + 82} ${monX + monW - 64},${monY + monH - 62}" fill="#475569"/>
+      <rect x="${monX + 56}" y="${monY + monH - 80}" width="${monW - 112}" height="22" fill="#4ade80"/>
+      <!-- Kaki monitor + keyboard + cangkir kopi -->
+      <rect x="${monX + Math.round(monW * 0.42)}" y="${monY + monH}" width="${Math.round(monW * 0.16)}" height="36" fill="#1e293b"/>
+      <rect x="${monX + Math.round(monW * 0.25)}" y="${deskY - 12}" width="${Math.round(monW * 0.5)}" height="14" fill="#334155"/>
+      <rect x="${monX + 20}" y="${deskY + 18}" width="44" height="48" fill="#f1f5f9" stroke="#1e293b" stroke-width="4"/>
+      <rect x="${monX + 110}" y="${deskY + 26}" width="180" height="34" fill="#334155" stroke="#0f172a" stroke-width="4"/>
+      <!-- Karakter Hoodie Biru Pixel Art 16-bit -->
+      <g transform="translate(${pxCharX}, ${pxCharY})">
+        <!-- Rambut coklat pixel -->
+        <rect x="-72" y="-138" width="144" height="128" fill="#5c3621" stroke="#111827" stroke-width="6"/>
+        <!-- Wajah pixel -->
+        <rect x="-52" y="-110" width="104" height="92" fill="#f9cba5" stroke="#111827" stroke-width="5"/>
+        <!-- Poni rambut -->
+        <rect x="-56" y="-128" width="112" height="32" fill="#7c4728"/>
+        <!-- Mata besar ekspresif pixel -->
+        <rect x="-36" y="-76" width="22" height="24" fill="#ffffff"/>
+        <rect x="-32" y="-72" width="14" height="16" fill="#1e293b"/>
+        <rect x="-30" y="-70" width="6" height="6" fill="#ffffff"/>
+        <rect x="8" y="-76" width="22" height="24" fill="#ffffff"/>
+        <rect x="12" y="-72" width="14" height="16" fill="#1e293b"/>
+        <rect x="14" y="-70" width="6" height="6" fill="#ffffff"/>
+        <!-- Mulut ekspresif -->
+        <rect x="-12" y="-36" width="24" height="8" fill="#7c2d12"/>
+        <!-- Hoodie biru cozy pixel -->
+        <rect x="-86" y="-16" width="172" height="164" fill="#2563eb" stroke="#111827" stroke-width="6"/>
+        <rect x="-66" y="-16" width="132" height="34" fill="#3b82f6"/>
+        <rect x="-20" y="12" width="8" height="44" fill="#e2e8f0"/>
+        <rect x="12" y="12" width="8" height="44" fill="#e2e8f0"/>
       </g>
     </svg>`;
   }

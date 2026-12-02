@@ -1,5 +1,6 @@
 import {
   AI_IMAGE_DENSITY_OPTIONS,
+  AI_IMAGE_STYLE_GROUPS,
   AI_IMAGE_STYLE_PRESETS,
   AiImageClientError,
   POLLINATIONS_IMAGE_BASE_URL,
@@ -11,6 +12,7 @@ import {
   countPlannedAiPanels,
   generateBatchSceneAiImages,
   generateSceneAiImage,
+  getAiImageStylesByGroup,
   parseGeminiImageHttpError,
   renderLocalStudioIllustrationSvg,
   resolveAiImageDimensions,
@@ -57,11 +59,23 @@ function createTinyPngBytes(): Uint8Array {
 }
 
 await runCase(
-  "9 Gaya Ilustrasi AI (termasuk Anime Ghibli, 3D Clay/Iso, Komik Noir, Cat Air) memodifikasi prompt dan rasio 9:16 vs 16:9",
+  "12 Gaya Ilustrasi AI terbagi dalam 3 Kelompok (termasuk 4 Referensi Utama YouTube) memodifikasi prompt dan rasio 9:16 vs 16:9",
   () => {
     assert(
-      AI_IMAGE_STYLE_PRESETS.length === 9,
-      `Harus ada tepat 9 gaya ilustrasi AI, aktual: ${AI_IMAGE_STYLE_PRESETS.length}`,
+      AI_IMAGE_STYLE_PRESETS.length === 12,
+      `Harus ada tepat 12 gaya ilustrasi AI, aktual: ${AI_IMAGE_STYLE_PRESETS.length}`,
+    );
+    assert(
+      AI_IMAGE_STYLE_GROUPS.length === 3,
+      `Harus ada 3 kelompok gaya visual, aktual: ${AI_IMAGE_STYLE_GROUPS.length}`,
+    );
+    const totalGrouped = AI_IMAGE_STYLE_GROUPS.reduce(
+      (sum, g) => sum + getAiImageStylesByGroup(g.id).length,
+      0,
+    );
+    assert(
+      totalGrouped === AI_IMAGE_STYLE_PRESETS.length,
+      `Semua gaya harus tercakup dalam 3 kelompok (${totalGrouped}/${AI_IMAGE_STYLE_PRESETS.length})`,
     );
 
     const dimsPortrait = resolveAiImageDimensions("9:16");
@@ -177,6 +191,40 @@ await runCase(
       watercolorPrompt.toLowerCase().includes("watercolor") &&
         watercolorPrompt.includes("1280x720"),
       `Prompt Cat Air harus menyertakan gaya watercolor: ${watercolorPrompt}`,
+    );
+
+    const moodyGlowPrompt = buildAiImagePrompt({
+      scene: baseScene,
+      styleId: "stickman_moody_glow",
+      aspectRatio: "16:9",
+    });
+    assert(
+      moodyGlowPrompt.toLowerCase().includes("lightbulb") &&
+        moodyGlowPrompt.includes("1280x720") &&
+        moodyGlowPrompt.includes("no text"),
+      `Prompt Stickman Bohlam harus menyertakan lightbulb & ukuran 1280x720: ${moodyGlowPrompt}`,
+    );
+
+    const spotlightPrompt = buildAiImagePrompt({
+      scene: baseScene,
+      styleId: "stickman_spotlight",
+      aspectRatio: "16:9",
+    });
+    assert(
+      spotlightPrompt.toLowerCase().includes("spotlight") &&
+        spotlightPrompt.includes("1280x720"),
+      `Prompt Stickman Spotlight harus menyertakan spotlight: ${spotlightPrompt}`,
+    );
+
+    const pixelCozyPrompt = buildAiImagePrompt({
+      scene: baseScene,
+      styleId: "pixel_art_cozy",
+      aspectRatio: "16:9",
+    });
+    assert(
+      pixelCozyPrompt.toLowerCase().includes("pixel art") &&
+        pixelCozyPrompt.includes("1280x720"),
+      `Prompt Pixel Art Cozy harus menyertakan pixel art: ${pixelCozyPrompt}`,
     );
 
     assert(

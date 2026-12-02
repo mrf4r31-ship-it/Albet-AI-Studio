@@ -6,13 +6,14 @@ import {
   ChevronUp,
   Clock3,
   Cpu,
-  Crown,
-  FileText,
   Film,
   Loader2,
-  Scissors,
+  Monitor,
+  Palette,
   Send,
   Settings,
+  SlidersHorizontal,
+  Smartphone,
   Sparkles,
   XCircle,
   Zap,
@@ -22,6 +23,17 @@ import type {
   TaskStatus,
   WorkTask,
 } from "../../agents/agent-types.ts";
+import {
+  AI_IMAGE_STYLE_GROUPS,
+  AI_IMAGE_STYLE_PRESETS,
+  getAiImageStylePreset,
+  getAiImageStylesByGroup,
+  getPreferredAiImageStyle,
+  savePreferredAiImageStyle,
+  subscribePreferredAiImageStyle,
+  type AiImageStyleGroupId,
+  type AiImageStyleId,
+} from "../../agents/ai-image-client.ts";
 import {
   getAutoPilotDefaultsSnapshot,
   getRawAssetSourceLabel,
@@ -43,11 +55,10 @@ import {
   type LlmProviderId,
 } from "../../agents/multi-llm-client.ts";
 import {
-  getVideoStyleCategoryById,
   studioReferenceStore,
+  type VideoStyleCategoryId,
 } from "../../agents/reference-style-dna.ts";
 import {
-  BRIEF_DURATIONS,
   BRIEF_FORMATS,
   TaskOrchestrator,
   formatDurationShort,
@@ -90,61 +101,49 @@ const ROLE_LABELS: Record<EmployeeRole, string> = {
 
 const TONE_OPTIONS: readonly { value: BriefTone; label: string }[] = [
   { value: "edukatif", label: "Edukatif" },
+  { value: "storytelling", label: "Storytelling" },
   { value: "santai", label: "Santai" },
   { value: "profesional", label: "Profesional" },
   { value: "energik", label: "Energik" },
-  { value: "storytelling", label: "Storytelling" },
 ];
 
-const FORMAT_OPTIONS: readonly {
-  value: BriefFormat;
-  label: string;
-  description: string;
-}[] = [
-  { value: "voice", label: "Voice", description: "Narasi suara + visual" },
-  { value: "text", label: "Text", description: "Teks layar + visual" },
-];
+const YOUTUBE_DURATIONS: readonly BriefDurationSeconds[] = [60, 180, 300];
+const SHORTS_DURATIONS: readonly BriefDurationSeconds[] = [15, 30, 45, 60];
 
-const QUICK_PROMPTS: readonly {
+const QUICK_IDEAS: readonly {
   label: string;
   topic: string;
-  styleId:
-    | "motion_graph"
-    | "cartoon_2d"
-    | "illustration_3d"
-    | "hybrid_talking"
-    | "whiteboard_doodle";
+  aiStyleId: AiImageStyleId;
+  aspectRatio: "16:9" | "9:16";
   duration: BriefDurationSeconds;
-  presetId?: ContentPresetId;
-  refPresetId?: string;
 }[] = [
   {
-    label: "Gaya Paper-Cutout (Ala Gegara)",
-    topic: "Kenapa begitu masuk kamar kita langsung lupa mau ngapain",
-    styleId: "motion_graph",
+    label: "Stickman Cozy · Tanpa Sosmed",
+    topic: "Hidupmu jika tanpa sosial media selama 1 tahun",
+    aiStyleId: "comic_opinion_2d",
+    aspectRatio: "16:9",
+    duration: 180,
+  },
+  {
+    label: "Stickman Bohlam · Frugal Living",
+    topic: "Kerja keras tiap hari tapi kok nggak pernah merasa cukup",
+    aiStyleId: "stickman_moody_glow",
+    aspectRatio: "16:9",
+    duration: 180,
+  },
+  {
+    label: "Stickman Spotlight · Hemat vs Pelit",
+    topic: "Cara diam-diam jadi kaya lewat frugal living bukan pelit tapi sadar",
+    aiStyleId: "stickman_spotlight",
+    aspectRatio: "9:16",
     duration: 60,
-    presetId: "paper_cutout_explainer",
-    refPresetId: "paper_cutout_gegara",
   },
   {
-    label: "Gaya Stickman 3D Low-Poly (Sejarah)",
-    topic: "Asal usul sambal Nusantara ternyata cabai bukan asli Indonesia",
-    styleId: "cartoon_2d",
-    duration: 60,
-    presetId: "stickman_lowpoly_story",
-    refPresetId: "stickman_lowpoly_sejarah",
-  },
-  {
-    label: "Visualisasi investasi pakai Ilustrasi 3D",
-    topic: "Strategi investasi pemula yang sering dilewatkan anak muda",
-    styleId: "illustration_3d",
-    duration: 45,
-  },
-  {
-    label: "Edit video pribadi jadi Reels viral",
-    topic: "Cara membangun rutinitas produktif dalam 5 menit tiap pagi",
-    styleId: "hybrid_talking",
-    duration: 30,
+    label: "Pixel Art 16-Bit · Eksperimen Tech",
+    topic: "30 hari bertahan hidup pakai Linux nyerah atau ketagihan",
+    aiStyleId: "pixel_art_cozy",
+    aspectRatio: "16:9",
+    duration: 180,
   },
 ];
 
@@ -216,6 +215,27 @@ function renderStatusIcon(status: TaskStatus) {
   }
 }
 
+function mapAiStyleToVideoCategory(styleId: AiImageStyleId): VideoStyleCategoryId {
+  switch (styleId) {
+    case "stickman":
+    case "stickman_moody_glow":
+    case "stickman_spotlight":
+      return "whiteboard_doodle";
+    case "comic_opinion_2d":
+    case "pixel_art_cozy":
+    case "anime_ghibli":
+    case "cartoon_2d":
+    case "watercolor_book":
+      return "cartoon_2d";
+    case "isometric_3d":
+      return "illustration_3d";
+    case "editorial_kurzgesagt":
+      return "motion_graph";
+    default:
+      return "cinematic_story";
+  }
+}
+
 export function CeoCommandCenter({
   store = taskStore,
   orchestrator = taskOrchestrator,
@@ -231,19 +251,42 @@ export function CeoCommandCenter({
     () => getAutoPilotDefaultsSnapshot(),
     () => getAutoPilotDefaultsSnapshot(),
   );
+  const preferredStyleId = useSyncExternalStore(
+    (listener) => subscribePreferredAiImageStyle(listener),
+    () => getPreferredAiImageStyle(),
+    () => getPreferredAiImageStyle(),
+  );
+  const refState = useSyncExternalStore(
+    (listener) => studioReferenceStore.subscribe(listener),
+    () => studioReferenceStore.getSnapshot(),
+    () => studioReferenceStore.getSnapshot(),
+  );
+  const llmStatus = useSyncExternalStore(
+    (listener) => subscribeMultiLlmConfig(listener),
+    () => getMultiLlmStatusSnapshot(),
+    () => getMultiLlmStatusSnapshot(),
+  );
+  const snapshot = useSyncExternalStore(
+    (listener) => store.subscribe(listener),
+    () => store.getSnapshot(),
+    () => store.getSnapshot(),
+  );
+
   const [topic, setTopic] = useState("");
+  const [selectedStyleGroup, setSelectedStyleGroup] =
+    useState<AiImageStyleGroupId>(() => getAiImageStylePreset(preferredStyleId).groupId);
   const [selectedCategory, setSelectedCategory] = useState<
     ContentPresetCategoryId | "all"
   >("all");
   const [contentPresetId, setContentPresetId] = useState<ContentPresetId | "">(
     "",
   );
-  const [showPresets, setShowPresets] = useState(false);
+  const [showAdvanced, setShowAdvanced] = useState(false);
   const [durationSeconds, setDurationSeconds] = useState<BriefDurationSeconds>(
-    () => savedDefaults.durationSeconds,
+    () => (refState.aspectRatio === "16:9" ? 180 : savedDefaults.durationSeconds),
   );
   const [tone, setTone] = useState<BriefTone>(() => savedDefaults.tone);
-  const [format, setFormat] = useState<BriefFormat>(BRIEF_FORMATS[0]);
+  const [format] = useState<BriefFormat>(BRIEF_FORMATS[0]);
   const [autoPilotEnabled, setAutoPilotEnabled] = useState<boolean>(
     () => savedDefaults.autoPilotEnabled,
   );
@@ -253,28 +296,38 @@ export function CeoCommandCenter({
   const [formError, setFormError] = useState<string | null>(null);
   const [localProjectId, setLocalProjectId] = useState<string | null>(null);
 
-  const refState = useSyncExternalStore(
-    (listener) => studioReferenceStore.subscribe(listener),
-    () => studioReferenceStore.getSnapshot(),
-    () => studioReferenceStore.getSnapshot(),
-  );
+  const activeStylePreset = getAiImageStylePreset(preferredStyleId);
+  const visibleGroupStyles = getAiImageStylesByGroup(selectedStyleGroup);
+  const isYouTubeMode = refState.aspectRatio === "16:9";
+  const durationChoices = isYouTubeMode ? YOUTUBE_DURATIONS : SHORTS_DURATIONS;
 
-  const llmStatus = useSyncExternalStore(
-    (listener) => subscribeMultiLlmConfig(listener),
-    () => getMultiLlmStatusSnapshot(),
-    () => getMultiLlmStatusSnapshot(),
-  );
-
-  const activeStyleMeta = getVideoStyleCategoryById(
-    refState.selectedStyleCategoryId,
-  );
-  const effectivePresetId: ContentPresetId =
-    (contentPresetId || undefined) ?? activeStyleMeta.contentPresetId;
-  const activePreset = getContentPresetById(effectivePresetId);
   const visiblePresets =
     selectedCategory === "all"
       ? CONTENT_PRESETS
       : CONTENT_PRESETS.filter((item) => item.category === selectedCategory);
+
+  const handleSelectTargetPlatform = (target: "youtube" | "shorts") => {
+    if (target === "youtube") {
+      studioReferenceStore.setAspectRatio("16:9");
+      if (durationSeconds < 60) {
+        setDurationSeconds(180);
+      }
+    } else {
+      studioReferenceStore.setAspectRatio("9:16");
+      if (durationSeconds > 60) {
+        setDurationSeconds(60);
+      }
+    }
+  };
+
+  const handleSelectAiStyle = (styleId: AiImageStyleId) => {
+    savePreferredAiImageStyle(styleId);
+    const preset = getAiImageStylePreset(styleId);
+    setSelectedStyleGroup(preset.groupId);
+    studioReferenceStore.setProductionMode("full_ai");
+    studioReferenceStore.setStyleCategory(mapAiStyleToVideoCategory(styleId));
+    saveAutoPilotDefaults({ rawAssetSource: "ai_illustration" });
+  };
 
   const handleSelectPreset = (nextId: ContentPresetId | "") => {
     setContentPresetId(nextId);
@@ -285,12 +338,6 @@ export function CeoCommandCenter({
       studioReferenceStore.setAspectRatio(chosen.recommendedAspectRatio);
     }
   };
-
-  const snapshot = useSyncExternalStore(
-    (listener) => store.subscribe(listener),
-    () => store.getSnapshot(),
-    () => store.getSnapshot(),
-  );
 
   const resolvedProjectId =
     controlledProjectId !== undefined
@@ -320,39 +367,40 @@ export function CeoCommandCenter({
     activeTasks.every((task) => task.status === "completed");
 
   const expectedScenes = getExpectedSceneCount(durationSeconds);
-  const isLongFormSelected = durationSeconds >= 180;
 
   const launchProduction = (
     overrideTopic?: string,
     overrideDuration?: BriefDurationSeconds,
-    overrideStyleId?: typeof refState.selectedStyleCategoryId,
-    overridePresetId?: ContentPresetId,
+    overrideAiStyleId?: AiImageStyleId,
+    overrideAspectRatio?: "16:9" | "9:16",
   ) => {
     const chosenTopic = (overrideTopic ?? topic).trim();
     const chosenDuration = overrideDuration ?? durationSeconds;
-    const chosenStyleId = overrideStyleId ?? refState.selectedStyleCategoryId;
-    const chosenStyleMeta = getVideoStyleCategoryById(chosenStyleId);
-    const chosenPresetId =
-      overridePresetId ?? (contentPresetId || undefined) ?? chosenStyleMeta.contentPresetId;
-    const chosenPresetObj = getContentPresetById(chosenPresetId);
-    const liveRefState = studioReferenceStore.getSnapshot();
+    const chosenAiStyle = overrideAiStyleId ?? preferredStyleId;
+    const chosenAspect = overrideAspectRatio ?? refState.aspectRatio;
+    const mappedCategory = mapAiStyleToVideoCategory(chosenAiStyle);
+
+    savePreferredAiImageStyle(chosenAiStyle);
+    studioReferenceStore.setProductionMode("full_ai");
+    studioReferenceStore.setAspectRatio(chosenAspect);
+    studioReferenceStore.setStyleCategory(mappedCategory);
 
     const validation = validateProductionBrief({
       topic: chosenTopic,
       durationSeconds: chosenDuration,
-      tone: overridePresetId && chosenPresetObj ? chosenPresetObj.recommendedTone : tone,
+      tone,
       format,
-      contentPresetId: chosenPresetId,
-      videoStyleCategory: chosenStyleId,
-      productionMode: liveRefState.productionMode,
-      aspectRatio: liveRefState.aspectRatio,
-      referenceStyleDna: liveRefState.activeReferenceDna,
+      contentPresetId: (contentPresetId || undefined) ?? "stickman_ai",
+      videoStyleCategory: mappedCategory,
+      productionMode: "full_ai",
+      aspectRatio: chosenAspect,
+      referenceStyleDna: studioReferenceStore.getSnapshot().activeReferenceDna,
       autoPilot: autoPilotEnabled,
       llmProvider: llmStatus.activeProvider,
     });
 
     if (!validation.valid) {
-      setFormError(validation.errors[0] ?? "Periksa kembali input brief Anda.");
+      setFormError(validation.errors[0] ?? "Periksa kembali topik video Anda.");
       return;
     }
 
@@ -372,16 +420,12 @@ export function CeoCommandCenter({
   };
 
   const handleApprove = () => {
-    if (!waitingApprovalTask) {
-      return;
-    }
+    if (!waitingApprovalTask) return;
     orchestrator.approveTask(waitingApprovalTask.id, undefined, { stepDelayMs });
   };
 
   const handleCancelProject = () => {
-    if (!resolvedProjectId) {
-      return;
-    }
+    if (!resolvedProjectId) return;
     orchestrator.cancelProject(resolvedProjectId);
   };
 
@@ -397,431 +441,541 @@ export function CeoCommandCenter({
       aria-labelledby="ceo-command-center-title"
       className="rounded-2xl border border-[#252D54] bg-[#13182B] text-slate-100 shadow-xl"
     >
-      {/* Header matching Reference CEO Command Center */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-[#252D54] px-4 py-3.5">
-        <div className="flex items-center gap-2">
-          <Crown size={16} className="text-amber-400" aria-hidden="true" />
-          <h2
-            id="ceo-command-center-title"
-            className="text-sm font-bold text-white"
-          >
-            CEO Command Center
-          </h2>
-          {autoPilotEnabled && (
-            <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/40 bg-emerald-500/15 px-2 py-0.5 font-mono text-[9.5px] font-bold text-emerald-200">
-              <Zap size={10} aria-hidden="true" />
-              AUTO-PILOT ON
-            </span>
-          )}
+      {/* Header bersih & langsung ke inti */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-[#252D54] px-4 py-3.5 sm:px-5">
+        <div className="flex items-center gap-2.5">
+          <div className="flex size-8 items-center justify-center rounded-xl bg-gradient-to-br from-violet-600 to-cyan-500 text-white shadow">
+            <Sparkles size={15} aria-hidden="true" />
+          </div>
+          <div>
+            <h2
+              id="ceo-command-center-title"
+              className="text-sm font-bold text-white sm:text-base"
+            >
+              Buat Konten YouTube &amp; Shorts
+            </h2>
+            <p className="text-[11px] text-slate-400">
+              Cukup 3 langkah: tulis topik → pilih format → pilih gaya gambar referensi.
+            </p>
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px]">
-          <span
-            title={refState.activeReferenceDna.label}
-            className="inline-flex items-center gap-1 rounded-full border border-fuchsia-400/40 bg-fuchsia-500/15 px-2.5 py-1 text-fuchsia-200"
-          >
-            <Film size={11} aria-hidden="true" />
-            Ref: {refState.activeReferenceDna.fileName} (Cut{" "}
-            {refState.activeReferenceDna.avgCutDurationSec}s)
+          <span className="rounded-full border border-violet-400/35 bg-violet-500/15 px-2.5 py-1 text-violet-100">
+            {isYouTubeMode ? "YouTube 16:9" : "Shorts 9:16"} · {formatDurationShort(durationSeconds)}
           </span>
-          {refState.productionMode === "hybrid" && refState.personalFootage ? (
-            <span className="inline-flex items-center gap-1 rounded-full border border-cyan-400/40 bg-cyan-500/15 px-2.5 py-1 text-cyan-200">
-              <Scissors size={11} aria-hidden="true" />
-              Pribadi: {refState.personalFootage.fileName}
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-cyan-400/35 bg-cyan-500/10 px-2.5 py-1 text-cyan-100">
+            <span
+              className="inline-flex overflow-hidden rounded-sm border border-white/25"
+              aria-hidden="true"
+            >
+              {activeStylePreset.swatches.map((hex) => (
+                <span
+                  key={hex}
+                  className="h-2.5 w-1.5"
+                  style={{ backgroundColor: hex }}
+                />
+              ))}
             </span>
-          ) : (
-            <span className="rounded-full border border-violet-400/35 bg-violet-500/15 px-2.5 py-1 text-violet-200">
-              Style: {activeStyleMeta.shortLabel} ({refState.aspectRatio})
-            </span>
-          )}
+            {activeStylePreset.shortLabel}
+          </span>
         </div>
       </div>
 
-      <form onSubmit={handleSubmit} noValidate className="space-y-3.5 p-4">
-        {/* Primary Prompt Input Row (matches Reference!) */}
-        <div className="flex flex-col items-stretch gap-2 sm:flex-row sm:items-center">
-          <div className="relative flex-1">
-            <Sparkles
-              size={15}
-              aria-hidden="true"
-              className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-amber-400"
-            />
-            <label htmlFor="ceo-brief-topic" className="sr-only">
-              Topik Video
-            </label>
-            <input
-              id="ceo-brief-topic"
-              name="topic"
-              type="text"
-              required
-              maxLength={180}
-              value={topic}
-              onChange={(event) => {
-                setTopic(event.target.value);
-                if (formError) {
-                  setFormError(null);
-                }
-              }}
-              placeholder="Masukkan tema konten untuk tim AI (otomatis selaras dengan Video Referensi & Style)..."
-              aria-invalid={formError !== null}
-              aria-describedby={formError ? "ceo-brief-topic-error" : undefined}
-              className="w-full rounded-xl border border-[#2A3366] bg-[#0B0E1A] py-2.5 pl-10 pr-4 text-xs text-white placeholder-slate-500 outline-none transition focus:border-violet-500 focus:ring-1 focus:ring-violet-500 sm:text-sm"
-            />
-          </div>
-          <button
-            type="submit"
-            disabled={hasActivePipeline}
-            className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 px-4 py-2.5 text-xs font-bold text-white shadow-[0_0_20px_rgba(124,58,237,0.45)] transition hover:from-violet-500 hover:to-indigo-500 disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            {autoPilotEnabled ? <Zap size={14} /> : <Send size={14} />}
-            <span>
-              {autoPilotEnabled ? "Jalankan Auto-Pilot" : "Mulai Produksi"}
-            </span>
-          </button>
-        </div>
-
-        {formError && (
-          <p
-            id="ceo-brief-topic-error"
-            role="alert"
-            className="flex items-center gap-1.5 text-[11px] text-rose-300"
-          >
-            <AlertCircle size={13} />
-            {formError}
-          </p>
-        )}
-
-        {/* Quick Prompts matching Reference */}
-        <div className="flex flex-wrap items-center gap-1.5">
-          {QUICK_PROMPTS.map((preset) => (
-            <button
-              key={preset.label}
-              type="button"
-              disabled={hasActivePipeline}
-              onClick={() => {
-                setTopic(preset.topic);
-                setDurationSeconds(preset.duration);
-                if (preset.presetId) {
-                  setContentPresetId(preset.presetId);
-                  const chosen = getContentPresetById(preset.presetId);
-                  if (chosen) {
-                    setTone(chosen.recommendedTone);
-                  }
-                }
-                if (preset.refPresetId) {
-                  studioReferenceStore.setReferencePreset(preset.refPresetId);
-                }
-                studioReferenceStore.setStyleCategory(preset.styleId);
-                launchProduction(
-                  preset.topic,
-                  preset.duration,
-                  preset.styleId,
-                  preset.presetId,
-                );
-              }}
-              className={`rounded-full border px-3 py-1 text-[11px] transition disabled:opacity-45 ${
-                preset.presetId
-                  ? "border-amber-400/45 bg-amber-500/10 font-semibold text-amber-100 hover:bg-amber-500/25 hover:text-white"
-                  : "border-[#283160] bg-[#0B0E1A] text-slate-300 hover:border-violet-400/50 hover:bg-violet-600/25 hover:text-white"
-              }`}
+      <form onSubmit={handleSubmit} noValidate className="space-y-4 p-4 sm:p-5">
+        {/* LANGKAH 1: TOPIK VIDEO */}
+        <div className="space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <label
+              htmlFor="ceo-brief-topic"
+              className="text-xs font-bold text-white"
             >
-              {preset.label}
-            </button>
-          ))}
-        </div>
-
-        {/* Auto-Pilot + Multi-AI Model Controls */}
-        <div className="grid gap-3 rounded-xl border border-[#252D54] bg-[#0B0E1A] p-3 lg:grid-cols-2">
-          {/* Multi-AI Provider Selector (Gemini / Claude / OpenAI-Compatible) */}
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between gap-2">
-              <span className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-200">
-                <Cpu size={13} className="text-cyan-400" aria-hidden="true" />
-                Model AI Produksi
-              </span>
-              {!isSelectedProviderReady && onOpenSettings && (
-                <button
-                  type="button"
-                  onClick={onOpenSettings}
-                  className="text-[10px] font-semibold text-amber-300 underline hover:text-amber-200"
-                >
-                  Atur API Key
-                </button>
-              )}
-            </div>
-            <div className="grid grid-cols-3 gap-1.5">
-              {LLM_PROVIDER_OPTIONS.map((opt) => {
-                const selected = llmStatus.activeProvider === opt.id;
-                const keyReady =
-                  opt.id === "claude"
-                    ? llmStatus.hasClaudeKey
-                    : opt.id === "openai_compatible"
-                      ? llmStatus.hasOpenAiCompatKey
-                      : llmStatus.hasGeminiKey;
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    aria-pressed={selected}
-                    onClick={() => setActiveLlmProvider(opt.id as LlmProviderId)}
-                    title={opt.description}
-                    className={`rounded-lg border px-2 py-1.5 text-left transition ${
-                      selected
-                        ? "border-cyan-400/60 bg-cyan-500/15 text-white"
-                        : "border-[#252D54] bg-[#13182B] text-slate-400 hover:border-slate-500 hover:text-slate-200"
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-1">
-                      <span className="truncate text-[11px] font-bold">
-                        {opt.shortLabel}
-                      </span>
-                      <span
-                        className={`size-1.5 shrink-0 rounded-full ${
-                          keyReady ? "bg-emerald-400" : "bg-slate-600"
-                        }`}
-                        title={keyReady ? "API Key aktif" : "API Key belum diisi"}
-                      />
-                    </div>
-                    <span className="block truncate text-[9px] text-slate-400">
-                      {keyReady ? "Siap" : "Perlu Key"}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
+              1. Tulis Topik atau Judul Video
+            </label>
+            <span className="font-mono text-[10px] text-slate-400">
+              Estimasi {expectedScenes} scene · Gambar AI konsisten
+            </span>
           </div>
 
-          {/* Auto-Pilot Switches */}
-          <div className="flex flex-col justify-between gap-2">
-            <div className="flex items-center justify-between gap-2">
-              <div>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <p className="text-[11px] font-semibold text-white">
-                    Auto-Pilot Penuh ({getRawAssetSourceLabel(savedDefaults.rawAssetSource)})
-                  </p>
-                  {onOpenAutoPilotSettings && (
-                    <button
-                      type="button"
-                      onClick={onOpenAutoPilotSettings}
-                      className="inline-flex items-center gap-1 text-[10px] font-semibold text-cyan-300 underline hover:text-cyan-200"
-                    >
-                      <Settings size={10} aria-hidden="true" />
-                      Setel Default
-                    </button>
-                  )}
-                </div>
-                <p className="text-[10px] text-slate-400">
-                  {savedDefaults.holdForReviewBeforePublish
-                    ? "Otomatis ACC naskah, rakit video, lalu simpan & tunggu cek Anda (Gate 2)."
-                    : "Otomatis ACC naskah, sinkron DNA referensi, Animator AI & QC."}
-                </p>
-              </div>
+          <div className="flex flex-col items-stretch gap-2 sm:flex-row sm:items-center">
+            <div className="relative flex-1">
+              <Sparkles
+                size={15}
+                aria-hidden="true"
+                className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-amber-400"
+              />
+              <input
+                id="ceo-brief-topic"
+                name="topic"
+                type="text"
+                required
+                maxLength={180}
+                value={topic}
+                onChange={(event) => {
+                  setTopic(event.target.value);
+                  if (formError) setFormError(null);
+                }}
+                placeholder="Contoh: Hidupmu jika tanpa sosial media selama 1 tahun..."
+                aria-invalid={formError !== null}
+                aria-describedby={
+                  formError ? "ceo-brief-topic-error" : undefined
+                }
+                className="w-full rounded-xl border border-[#2A3366] bg-[#0B0E1A] py-3 pl-10 pr-4 text-xs text-white placeholder-slate-500 outline-none transition focus:border-violet-500 focus:ring-1 focus:ring-violet-500 sm:text-sm"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={hasActivePipeline}
+              className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 px-5 py-3 text-xs font-bold text-white shadow-[0_0_20px_rgba(124,58,237,0.45)] transition hover:from-violet-500 hover:to-indigo-500 disabled:cursor-not-allowed disabled:opacity-50 sm:text-sm"
+            >
+              {autoPilotEnabled ? <Zap size={15} /> : <Send size={15} />}
+              <span>
+                {autoPilotEnabled ? "Buat Video Otomatis" : "Mulai Produksi"}
+              </span>
+            </button>
+          </div>
+
+          {formError && (
+            <p
+              id="ceo-brief-topic-error"
+              role="alert"
+              className="flex items-center gap-1.5 text-xs text-rose-300"
+            >
+              <AlertCircle size={14} />
+              {formError}
+            </p>
+          )}
+
+          {/* 4 Ide Cepat sesuai 4 Gaya Referensi */}
+          <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+            <span className="text-[10.5px] font-medium text-slate-400">
+              Coba cepat:
+            </span>
+            {QUICK_IDEAS.map((idea) => (
+              <button
+                key={idea.label}
+                type="button"
+                disabled={hasActivePipeline}
+                onClick={() => {
+                  setTopic(idea.topic);
+                  setDurationSeconds(idea.duration);
+                  handleSelectAiStyle(idea.aiStyleId);
+                  launchProduction(
+                    idea.topic,
+                    idea.duration,
+                    idea.aiStyleId,
+                    idea.aspectRatio,
+                  );
+                }}
+                className="rounded-full border border-[#283160] bg-[#0B0E1A] px-2.5 py-1 text-[10.5px] text-slate-300 transition hover:border-violet-400/60 hover:bg-violet-600/20 hover:text-white disabled:opacity-45"
+              >
+                {idea.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* LANGKAH 2: FORMAT TARGET (YOUTUBE 16:9 vs SHORTS 9:16) + DURASI */}
+        <div className="grid gap-3 rounded-xl border border-[#252D54] bg-[#0B0E1A] p-3.5 md:grid-cols-2">
+          <div className="space-y-2">
+            <p className="text-xs font-bold text-white">2. Pilih Format Konten</p>
+            <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
-                role="switch"
-                aria-checked={autoPilotEnabled}
-                onClick={() => {
-                  const next = !autoPilotEnabled;
-                  setAutoPilotEnabled(next);
-                  saveAutoPilotDefaults({ autoPilotEnabled: next });
-                }}
-                className={`flex h-6 w-11 shrink-0 items-center rounded-full p-0.5 transition-colors ${
-                  autoPilotEnabled
-                    ? "justify-end bg-emerald-500"
-                    : "justify-start bg-slate-700"
+                aria-pressed={isYouTubeMode}
+                onClick={() => handleSelectTargetPlatform("youtube")}
+                className={`flex items-center gap-2.5 rounded-xl border p-2.5 text-left transition ${
+                  isYouTubeMode
+                    ? "border-violet-400 bg-violet-500/20 text-white shadow-[0_0_16px_rgba(139,92,246,0.22)]"
+                    : "border-[#252D54] bg-[#13182B] text-slate-300 hover:border-slate-500"
                 }`}
-                aria-label="Aktifkan Auto-Pilot Penuh"
               >
-                <span className="block size-5 rounded-full bg-white shadow" />
+                <div
+                  className={`flex size-8 shrink-0 items-center justify-center rounded-lg ${
+                    isYouTubeMode
+                      ? "bg-violet-500 text-white"
+                      : "bg-slate-800 text-slate-400"
+                  }`}
+                >
+                  <Monitor size={15} />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-xs font-bold">YouTube (16:9)</p>
+                  <p className="truncate text-[10px] text-slate-400">
+                    Video landscape 1280×720
+                  </p>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                aria-pressed={!isYouTubeMode}
+                onClick={() => handleSelectTargetPlatform("shorts")}
+                className={`flex items-center gap-2.5 rounded-xl border p-2.5 text-left transition ${
+                  !isYouTubeMode
+                    ? "border-cyan-400 bg-cyan-500/20 text-white shadow-[0_0_16px_rgba(34,211,238,0.2)]"
+                    : "border-[#252D54] bg-[#13182B] text-slate-300 hover:border-slate-500"
+                }`}
+              >
+                <div
+                  className={`flex size-8 shrink-0 items-center justify-center rounded-lg ${
+                    !isYouTubeMode
+                      ? "bg-cyan-500 text-slate-950"
+                      : "bg-slate-800 text-slate-400"
+                  }`}
+                >
+                  <Smartphone size={15} />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-xs font-bold">YT Shorts (9:16)</p>
+                  <p className="truncate text-[10px] text-slate-400">
+                    Video vertikal 720×1280
+                  </p>
+                </div>
               </button>
             </div>
-
-            {autoPilotEnabled && (
-              <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-violet-500/30 bg-violet-500/10 px-2.5 py-1.5 text-[10.5px] font-medium text-violet-100">
-                <input
-                  type="checkbox"
-                  checked={autoRenderWebm}
-                  onChange={(event) => {
-                    const next = event.target.checked;
-                    setAutoRenderWebm(next);
-                    saveAutoPilotDefaults({ autoRenderWebm: next });
-                  }}
-                  className="rounded border-violet-400 bg-[#0B0E1A] text-violet-500"
-                />
-                <span>
-                  Lanjut otomatis ke Editor → {getRawAssetSourceLabel(savedDefaults.rawAssetSource)} → Suara → Render .webm &amp; Simpan
-                </span>
-              </label>
-            )}
           </div>
-        </div>
 
-        {/* Compact Duration / Tone / Format Row */}
-        <div className="grid gap-3 sm:grid-cols-3">
-          <fieldset className="sm:col-span-2">
-            <div className="mb-1 flex items-center justify-between gap-2">
-              <legend className="text-[11px] font-semibold text-slate-300">
-                Durasi Video
-              </legend>
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-bold text-white">Durasi Video</p>
               <span className="font-mono text-[10px] text-cyan-300">
-                {expectedScenes} scene ·{" "}
-                {isLongFormSelected ? "YouTube Panjang" : "Short-form"}
+                {expectedScenes} scene otomatis
               </span>
             </div>
-            <div className="grid grid-cols-6 gap-1.5">
-              {BRIEF_DURATIONS.map((seconds) => {
+            <div
+              className={`grid gap-2 ${
+                durationChoices.length === 3 ? "grid-cols-3" : "grid-cols-4"
+              }`}
+            >
+              {durationChoices.map((seconds) => {
                 const selected = durationSeconds === seconds;
-                const isLongForm = seconds >= 180;
-                const shortLabel = formatDurationShort(seconds);
                 return (
                   <button
                     key={seconds}
                     type="button"
                     aria-pressed={selected}
-                    onClick={() => {
-                      setDurationSeconds(seconds);
-                      if (seconds >= 180) {
-                        studioReferenceStore.setAspectRatio("16:9");
-                      }
-                    }}
-                    className={`rounded-lg border px-1.5 py-1.5 text-xs font-semibold transition-colors ${
+                    onClick={() => setDurationSeconds(seconds)}
+                    className={`rounded-xl border px-2 py-2.5 text-xs font-bold transition ${
                       selected
-                        ? isLongForm
-                          ? "border-cyan-400/60 bg-cyan-500/20 text-cyan-100"
-                          : "border-violet-400/60 bg-violet-500/25 text-violet-100"
-                        : "border-[#252D54] bg-[#0B0E1A] text-slate-400 hover:border-slate-500 hover:text-white"
+                        ? isYouTubeMode
+                          ? "border-violet-400 bg-violet-500/25 text-white"
+                          : "border-cyan-400 bg-cyan-500/20 text-cyan-100"
+                        : "border-[#252D54] bg-[#13182B] text-slate-400 hover:border-slate-500 hover:text-white"
                     }`}
                   >
-                    {shortLabel}
+                    {formatDurationShort(seconds)}
                   </button>
                 );
               })}
             </div>
-          </fieldset>
-
-          <div className="grid grid-cols-2 gap-2">
-            <div>
-              <label
-                htmlFor="ceo-brief-tone"
-                className="mb-1 block text-[11px] font-semibold text-slate-300"
-              >
-                Gaya Bahasa
-              </label>
-              <select
-                id="ceo-brief-tone"
-                name="tone"
-                value={tone}
-                onChange={(event) => setTone(event.target.value as BriefTone)}
-                className="w-full rounded-lg border border-[#252D54] bg-[#0B0E1A] px-2 py-1.5 text-xs text-white outline-none focus:border-violet-400"
-              >
-                {TONE_OPTIONS.map((option) => (
-                  <option key={option.value} value={option.value}>
-                    {option.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label
-                htmlFor="ceo-brief-format"
-                className="mb-1 block text-[11px] font-semibold text-slate-300"
-              >
-                Format
-              </label>
-              <select
-                id="ceo-brief-format"
-                name="format"
-                value={format}
-                onChange={(event) => setFormat(event.target.value as BriefFormat)}
-                className="w-full rounded-lg border border-[#252D54] bg-[#0B0E1A] px-2 py-1.5 text-xs text-white outline-none focus:border-violet-400"
-              >
-                {FORMAT_OPTIONS.map((option) => (
-                  <option key={option.value} value={option.value}>
-                    {option.label}
-                  </option>
-                ))}
-              </select>
-            </div>
           </div>
         </div>
 
-        {/* Collapsible 13 Content Presets Drawer */}
+        {/* LANGKAH 3: GAYA VISUAL GAMBAR (DIKELOMPOKKAN 3 KATEGORI) */}
+        <div className="space-y-2.5 rounded-xl border border-[#252D54] bg-[#0B0E1A] p-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              <Palette size={14} className="text-fuchsia-400" aria-hidden="true" />
+              <p className="text-xs font-bold text-white">
+                3. Pilih Gaya Visual Gambar (Terkunci Konsisten Semua Scene)
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-1">
+              {AI_IMAGE_STYLE_GROUPS.map((group) => {
+                const active = selectedStyleGroup === group.id;
+                const count = AI_IMAGE_STYLE_PRESETS.filter(
+                  (item) => item.groupId === group.id,
+                ).length;
+                return (
+                  <button
+                    key={group.id}
+                    type="button"
+                    onClick={() => setSelectedStyleGroup(group.id)}
+                    className={`rounded-lg border px-2.5 py-1 text-[10.5px] font-semibold transition ${
+                      active
+                        ? "border-fuchsia-400/70 bg-fuchsia-500/20 text-white"
+                        : "border-[#252D54] bg-[#13182B] text-slate-400 hover:border-slate-500 hover:text-slate-200"
+                    }`}
+                  >
+                    {group.shortLabel} ({count})
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+            {visibleGroupStyles.map((style) => {
+              const selected = preferredStyleId === style.id;
+              return (
+                <button
+                  key={style.id}
+                  type="button"
+                  aria-pressed={selected}
+                  onClick={() => handleSelectAiStyle(style.id)}
+                  className={`flex flex-col justify-between gap-1.5 rounded-xl border p-3 text-left transition ${
+                    selected
+                      ? "border-fuchsia-400 bg-gradient-to-br from-fuchsia-500/20 via-violet-500/15 to-[#13182B] text-white shadow-[0_0_16px_rgba(217,70,239,0.22)]"
+                      : "border-[#252D54] bg-[#13182B] text-slate-300 hover:border-slate-500 hover:text-white"
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div
+                      className="flex items-center overflow-hidden rounded-md border border-white/20"
+                      aria-hidden="true"
+                    >
+                      {style.swatches.map((hex) => (
+                        <span
+                          key={hex}
+                          className="h-3.5 w-3.5"
+                          style={{ backgroundColor: hex }}
+                        />
+                      ))}
+                    </div>
+                    {selected ? (
+                      <span className="rounded-full bg-emerald-500/25 px-1.5 py-0.5 font-mono text-[9px] font-bold text-emerald-200">
+                        DIPILIH
+                      </span>
+                    ) : style.isReferenceCore ? (
+                      <span className="rounded-full bg-amber-500/20 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-amber-200">
+                        REFERENSI
+                      </span>
+                    ) : null}
+                  </div>
+                  <div>
+                    <p className="text-xs font-bold leading-snug text-white">
+                      {style.shortLabel}
+                    </p>
+                    <p className="mt-0.5 line-clamp-2 text-[10px] leading-relaxed text-slate-400">
+                      {style.description}
+                    </p>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* PENGATURAN LANJUTAN (TERLIPAT RAPI AGAR UI RINGKAS) */}
         <div className="rounded-xl border border-[#252D54] bg-[#0B0E1A]">
           <button
             type="button"
-            onClick={() => setShowPresets((prev) => !prev)}
-            className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-[11px] font-semibold text-slate-200 hover:text-white"
+            onClick={() => setShowAdvanced((prev) => !prev)}
+            className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left text-[11px] font-semibold text-slate-300 hover:text-white"
           >
-            <span className="flex items-center gap-2">
-              <FileText size={13} className="text-violet-400" />
-              Preset Niche Detail (13 Jenis · Rp 0):{" "}
-              <span className="font-mono text-cyan-300">
-                {activePreset?.shortLabel ?? "Otomatis dari Style"}
+            <span className="flex flex-wrap items-center gap-2">
+              <SlidersHorizontal size={13} className="text-cyan-400" />
+              <span>Pengaturan Lanjutan (Opsional)</span>
+              <span className="font-mono text-[10px] text-slate-400">
+                · AI: {llmStatus.resolvedLabel} ·{" "}
+                {autoPilotEnabled ? "Auto-Pilot ON" : "Manual"} · Gaya:{" "}
+                {TONE_OPTIONS.find((t) => t.value === tone)?.label ?? tone}
               </span>
             </span>
-            {showPresets ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+            {showAdvanced ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
           </button>
 
-          {showPresets && (
-            <div className="space-y-2 border-t border-[#1E2547] p-3">
-              <div className="flex flex-wrap gap-1">
-                <button
-                  type="button"
-                  onClick={() => setSelectedCategory("all")}
-                  className={`rounded-md border px-2 py-1 text-[10px] font-medium ${
-                    selectedCategory === "all"
-                      ? "border-cyan-400/50 bg-cyan-500/15 text-cyan-100"
-                      : "border-[#252D54] bg-[#13182B] text-slate-400 hover:text-white"
-                  }`}
-                >
-                  Semua ({CONTENT_PRESETS.length})
-                </button>
-                {CONTENT_PRESET_CATEGORIES.map((cat) => (
-                  <button
-                    key={cat.id}
-                    type="button"
-                    onClick={() => setSelectedCategory(cat.id)}
-                    className={`rounded-md border px-2 py-1 text-[10px] font-medium ${
-                      selectedCategory === cat.id
-                        ? "border-cyan-400/50 bg-cyan-500/15 text-cyan-100"
-                        : "border-[#252D54] bg-[#13182B] text-slate-400 hover:text-white"
-                    }`}
-                  >
-                    {cat.shortLabel}
-                  </button>
-                ))}
+          {showAdvanced && (
+            <div className="space-y-3.5 border-t border-[#1E2547] p-3.5">
+              <div className="grid gap-3 lg:grid-cols-2">
+                {/* Model AI */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-200">
+                      <Cpu size={13} className="text-cyan-400" aria-hidden="true" />
+                      Model AI Penulis Naskah
+                    </span>
+                    {!isSelectedProviderReady && onOpenSettings && (
+                      <button
+                        type="button"
+                        onClick={onOpenSettings}
+                        className="text-[10px] font-semibold text-amber-300 underline hover:text-amber-200"
+                      >
+                        Atur API Key
+                      </button>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {LLM_PROVIDER_OPTIONS.map((opt) => {
+                      const selected = llmStatus.activeProvider === opt.id;
+                      const keyReady =
+                        opt.id === "claude"
+                          ? llmStatus.hasClaudeKey
+                          : opt.id === "openai_compatible"
+                            ? llmStatus.hasOpenAiCompatKey
+                            : llmStatus.hasGeminiKey;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          aria-pressed={selected}
+                          onClick={() =>
+                            setActiveLlmProvider(opt.id as LlmProviderId)
+                          }
+                          className={`rounded-lg border px-2 py-1.5 text-left transition ${
+                            selected
+                              ? "border-cyan-400/60 bg-cyan-500/15 text-white"
+                              : "border-[#252D54] bg-[#13182B] text-slate-400 hover:border-slate-500 hover:text-slate-200"
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="truncate text-[11px] font-bold">
+                              {opt.shortLabel}
+                            </span>
+                            <span
+                              className={`size-1.5 shrink-0 rounded-full ${
+                                keyReady ? "bg-emerald-400" : "bg-slate-600"
+                              }`}
+                            />
+                          </div>
+                          <span className="block truncate text-[9px] text-slate-400">
+                            {keyReady ? "Siap" : "Perlu Key"}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Auto-Pilot & Gaya Bahasa */}
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <div className="flex items-center gap-1.5">
+                        <p className="text-[11px] font-semibold text-white">
+                          Auto-Pilot ({getRawAssetSourceLabel(savedDefaults.rawAssetSource)})
+                        </p>
+                        {onOpenAutoPilotSettings && (
+                          <button
+                            type="button"
+                            onClick={onOpenAutoPilotSettings}
+                            className="inline-flex items-center gap-1 text-[10px] font-semibold text-cyan-300 underline hover:text-cyan-200"
+                          >
+                            <Settings size={10} aria-hidden="true" />
+                            Setel
+                          </button>
+                        )}
+                      </div>
+                      <p className="text-[10px] text-slate-400">
+                        Otomatis ACC naskah &amp; langsung buka Editor Video.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={autoPilotEnabled}
+                      onClick={() => {
+                        const next = !autoPilotEnabled;
+                        setAutoPilotEnabled(next);
+                        saveAutoPilotDefaults({ autoPilotEnabled: next });
+                      }}
+                      className={`flex h-6 w-11 shrink-0 items-center rounded-full p-0.5 transition-colors ${
+                        autoPilotEnabled
+                          ? "justify-end bg-emerald-500"
+                          : "justify-start bg-slate-700"
+                      }`}
+                      aria-label="Aktifkan Auto-Pilot"
+                    >
+                      <span className="block size-5 rounded-full bg-white shadow" />
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <label className="block text-[10.5px] text-slate-300">
+                      <span className="mb-1 block font-semibold">Gaya Bahasa</span>
+                      <select
+                        id="ceo-brief-tone"
+                        name="tone"
+                        value={tone}
+                        onChange={(event) =>
+                          setTone(event.target.value as BriefTone)
+                        }
+                        className="w-full rounded-lg border border-[#252D54] bg-[#13182B] px-2 py-1.5 text-xs text-white outline-none focus:border-violet-400"
+                      >
+                        {TONE_OPTIONS.map((option) => (
+                          <option key={option.value} value={option.value}>
+                            {option.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+
+                    <label className="flex cursor-pointer items-center gap-2 self-end rounded-lg border border-violet-500/30 bg-violet-500/10 px-2.5 py-2 text-[10px] font-medium text-violet-100">
+                      <input
+                        type="checkbox"
+                        checked={autoRenderWebm}
+                        disabled={!autoPilotEnabled}
+                        onChange={(event) => {
+                          const next = event.target.checked;
+                          setAutoRenderWebm(next);
+                          saveAutoPilotDefaults({ autoRenderWebm: next });
+                        }}
+                        className="rounded border-violet-400 bg-[#0B0E1A] text-violet-500"
+                      />
+                      <span>Auto-Render .webm</span>
+                    </label>
+                  </div>
+                </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
-                {visiblePresets.map((preset) => {
-                  const selected = effectivePresetId === preset.id;
-                  return (
+              {/* Preset Niche Opsional */}
+              <div className="space-y-2 border-t border-[#1E2547] pt-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold text-slate-300">
+                    Preset Niche Naskah (Opsional)
+                  </span>
+                  <div className="flex flex-wrap gap-1">
                     <button
-                      key={preset.id}
                       type="button"
-                      aria-pressed={selected}
-                      onClick={() => handleSelectPreset(preset.id)}
-                      className={`rounded-lg border px-2.5 py-1.5 text-left transition ${
-                        selected
-                          ? "border-violet-400/60 bg-violet-500/20 text-white"
-                          : "border-[#252D54] bg-[#13182B] text-slate-300 hover:border-slate-500"
+                      onClick={() => setSelectedCategory("all")}
+                      className={`rounded-md border px-2 py-0.5 text-[10px] ${
+                        selectedCategory === "all"
+                          ? "border-cyan-400/50 bg-cyan-500/15 text-cyan-100"
+                          : "border-[#252D54] bg-[#13182B] text-slate-400"
                       }`}
                     >
-                      <div className="flex items-center justify-between gap-1">
-                        <span className="truncate text-[11px] font-semibold">
+                      Semua
+                    </button>
+                    {CONTENT_PRESET_CATEGORIES.map((cat) => (
+                      <button
+                        key={cat.id}
+                        type="button"
+                        onClick={() => setSelectedCategory(cat.id)}
+                        className={`rounded-md border px-2 py-0.5 text-[10px] ${
+                          selectedCategory === cat.id
+                            ? "border-cyan-400/50 bg-cyan-500/15 text-cyan-100"
+                            : "border-[#252D54] bg-[#13182B] text-slate-400"
+                        }`}
+                      >
+                        {cat.shortLabel}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+                  {visiblePresets.map((preset) => {
+                    const selected = contentPresetId === preset.id;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() =>
+                          handleSelectPreset(selected ? "" : preset.id)
+                        }
+                        className={`rounded-lg border px-2.5 py-1.5 text-left text-[10.5px] transition ${
+                          selected
+                            ? "border-violet-400/60 bg-violet-500/20 text-white"
+                            : "border-[#252D54] bg-[#13182B] text-slate-300 hover:border-slate-500"
+                        }`}
+                      >
+                        <span className="block truncate font-semibold">
                           {preset.shortLabel}
                         </span>
-                        <span className="shrink-0 font-mono text-[9px] text-cyan-300">
-                          {preset.recommendedAspectRatio}
-                        </span>
-                      </div>
-                      <p className="mt-0.5 truncate text-[9px] text-slate-400">
-                        {preset.recommendedTtsRate.toFixed(2)}x ·{" "}
-                        {preset.voiceEmotions[0]}
-                      </p>
-                    </button>
-                  );
-                })}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             </div>
           )}
@@ -830,32 +984,32 @@ export function CeoCommandCenter({
 
       {/* Active Pipeline Tracker */}
       {activeTasks.length > 0 && (
-        <div className="border-t border-[#252D54] px-4 py-3.5">
+        <div className="border-t border-[#252D54] px-4 py-3.5 sm:px-5">
           <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
             <div>
               <p className="text-xs font-bold text-white">
-                Status Pipeline Aktif{" "}
+                Progres Produksi Aktif{" "}
                 <span className="font-mono text-[10px] font-normal text-slate-400">
                   ({resolvedProjectId})
                 </span>
               </p>
               <p className="mt-0.5 text-[11px] text-slate-400">
                 {isCompleted
-                  ? "Seluruh tahap produksi selesai — siap diputar & dirender ke .webm."
+                  ? "Naskah & persiapan selesai — siap dibuka di Editor Video untuk generate gambar & render .webm."
                   : waitingApprovalTask
-                    ? "Pipeline berhenti sementara di Gate 1 menunggu ACC CEO."
-                    : "Tim AI sedang memproses tahapan produksi sesuai Reference DNA."}
+                    ? "Menunggu persetujuan Anda di Gate 1 sebelum lanjut."
+                    : "Tim AI sedang memproses tahapan produksi video Anda."}
               </p>
             </div>
             <div className="flex items-center gap-1.5">
               {isCompleted && onOpenEditor && resolvedProjectId && (
                 <button
                   type="button"
-                  onClick={() => onOpenEditor(resolvedProjectId, true)}
+                  onClick={() => onOpenEditor(resolvedProjectId, false)}
                   className="inline-flex items-center gap-1.5 rounded-lg bg-gradient-to-r from-emerald-500 to-cyan-500 px-3 py-1.5 text-[11px] font-extrabold text-slate-950 transition hover:from-emerald-400 hover:to-cyan-400"
                 >
-                  <Zap size={12} />
-                  Auto-Render .webm
+                  <Film size={12} />
+                  Buka Editor Video
                 </button>
               )}
               {hasActivePipeline && (
@@ -901,10 +1055,10 @@ export function CeoCommandCenter({
             <div className="mt-3 flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-amber-400/40 bg-amber-500/10 p-3">
               <div className="min-w-0">
                 <p className="text-xs font-bold text-amber-200">
-                  Gate 1: Persetujuan Hook &amp; Naskah Diperlukan
+                  Gate 1: Persetujuan Naskah Diperlukan
                 </p>
                 <p className="mt-0.5 text-[11px] text-amber-100/80">
-                  {waitingApprovalTask.title} siap ditinjau sebelum lanjut ke Animator AI, Editor &amp; QC.
+                  {waitingApprovalTask.title} siap ditinjau sebelum lanjut ke Editor Video.
                 </p>
               </div>
               <div className="flex flex-wrap gap-2">

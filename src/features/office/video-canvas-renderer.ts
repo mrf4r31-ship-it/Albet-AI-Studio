@@ -2278,6 +2278,9 @@ export async function renderStoryboardToWebm(
     scenes.some(
       (s) =>
         s.media?.aiStyle === "comic_opinion_2d" ||
+        s.media?.aiStyle === "stickman_moody_glow" ||
+        s.media?.aiStyle === "stickman_spotlight" ||
+        s.media?.aiStyle === "pixel_art_cozy" ||
         s.media?.aiStyle === "stickman" ||
         s.media?.aiStyle === "anime_ghibli" ||
         s.media?.aiStyle === "isometric_3d" ||

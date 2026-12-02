@@ -1,49 +1,81 @@
 import {
+  useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
   type ChangeEvent,
+  type PointerEvent as ReactPointerEvent,
 } from "react";
 import {
+  ArrowDown,
+  ArrowUp,
+  Circle,
+  Copy,
   Download,
   Eye,
+  EyeOff,
   Film,
+  FlipHorizontal2,
   Image as ImageIcon,
+  Layers,
   Loader2,
+  MoveRight,
   Palette,
-  RefreshCw,
+  Plus,
   Send,
   ShieldAlert,
   Smartphone,
   Sparkles,
+  Square,
   Trash2,
+  Type,
+  Undo2,
   Upload,
   Wand2,
 } from "lucide-react";
-import { studioReferenceStore } from "../../agents/reference-style-dna.ts";
 import {
-  analyzeReferenceThumbnailImage,
-  buildThumbnailSpecFromReference,
-  generateAiThumbnailBackgroundFromReference,
-  type ReferenceThumbnailAnalysis,
-} from "../../agents/thumbnail-reference-client.ts";
+  AI_IMAGE_STYLE_GROUPS,
+  AI_IMAGE_STYLE_PRESETS,
+  getPreferredAiImageStyle,
+  savePreferredAiImageStyle,
+  subscribePreferredAiImageStyle,
+  type AiImageStyleId,
+} from "../../agents/ai-image-client.ts";
+import { studioReferenceStore } from "../../agents/reference-style-dna.ts";
 import {
   TaskOrchestrator,
   taskOrchestrator,
 } from "../../agents/task-orchestrator.ts";
 import { TaskStore, taskStore } from "../../agents/task-store.ts";
+import {
+  deconstructReferenceThumbnailToDocument,
+  generateAiThumbnailBackgroundFromReference,
+  type ReferenceThumbnailAnalysis,
+} from "../../agents/thumbnail-reference-client.ts";
 import { buildExportSlug, deriveProjectRecords } from "./office-utils.ts";
 import { triggerUrlDownload } from "./session-video-store.ts";
 import {
   THUMBNAIL_ACCENT_PALETTE,
   THUMBNAIL_ARCHETYPE_OPTIONS,
   buildAntiAiThumbnailSpecFromTopic,
-  buildThumbnailVariations,
-  renderAntiAiThumbnail,
+  createNewImageLayer,
+  createNewShapeLayer,
+  createNewTextLayer,
+  createThumbnailDocumentFromSpec,
+  hitTestThumbnailLayer,
+  renderThumbnailDocument,
+  resolveThumbnailCanvasSize,
   type ThumbnailArchetype,
   type ThumbnailAspect,
-  type ThumbnailSpec,
+  type ThumbnailDocument,
+  type ThumbnailFontStyle,
+  type ThumbnailImageLayer,
+  type ThumbnailLayer,
+  type ThumbnailScrimMode,
+  type ThumbnailShapeLayer,
+  type ThumbnailTextLayer,
 } from "./thumbnail-engine.ts";
 
 export interface ThumbnailLabProps {
@@ -54,19 +86,46 @@ export interface ThumbnailLabProps {
   onOpenAutoPublish?: (projectId: string) => void;
 }
 
-function loadHtmlImage(url?: string): Promise<HTMLImageElement | null> {
-  if (!url) {
-    return Promise.resolve(null);
-  }
+type LabLeftTab = "clone" | "layers" | "templates";
+
+const FONT_STYLE_OPTIONS: readonly { id: ThumbnailFontStyle; label: string }[] = [
+  { id: "impact", label: "Impact (YouTube Bold)" },
+  { id: "sans", label: "Modern Sans Tebal" },
+  { id: "comic", label: "Komik / Webcomic" },
+  { id: "mono", label: "Mono / Badge" },
+];
+
+const SCRIM_OPTIONS: readonly { id: ThumbnailScrimMode; label: string }[] = [
+  { id: "left", label: "Gelap Kiri" },
+  { id: "bottom", label: "Gelap Bawah" },
+  { id: "radial", label: "Vignette Tepi" },
+  { id: "none", label: "Tanpa Gelap" },
+];
+
+function loadCorsSafeImage(url: string): Promise<HTMLImageElement | null> {
   return new Promise((resolve) => {
     const img = new Image();
     if (/^https?:\/\//i.test(url)) {
       img.crossOrigin = "anonymous";
     }
     img.onload = () => resolve(img);
-    img.onerror = () => resolve(null);
+    img.onerror = () => {
+      // Coba ulang tanpa crossOrigin untuk URL lokal/preview tertentu agar tetap tampil
+      if (/^https?:\/\//i.test(url)) {
+        const retry = new Image();
+        retry.onload = () => resolve(retry);
+        retry.onerror = () => resolve(null);
+        retry.src = url;
+      } else {
+        resolve(null);
+      }
+    };
     img.src = url;
   });
+}
+
+function clamp(n: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, n));
 }
 
 export function ThumbnailLab({
@@ -91,9 +150,18 @@ export function ThumbnailLab({
     () => studioReferenceStore.getSnapshot(),
     () => studioReferenceStore.getSnapshot(),
   );
+  const preferredStyleId = useSyncExternalStore(
+    (listener) => subscribePreferredAiImageStyle(listener),
+    () => getPreferredAiImageStyle(),
+    () => getPreferredAiImageStyle(),
+  );
 
-  const records = deriveProjectRecords(snapshot.tasks, projectsSnapshot).filter(
-    (rec) => Boolean(rec.context?.artifacts.script),
+  const records = useMemo(
+    () =>
+      deriveProjectRecords(snapshot.tasks, projectsSnapshot).filter((rec) =>
+        Boolean(rec.context?.artifacts.script),
+      ),
+    [snapshot.tasks, projectsSnapshot],
   );
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(
     initialProjectId,
@@ -101,44 +169,88 @@ export function ThumbnailLab({
   const activeRecord =
     records.find((r) => r.projectId === selectedProjectId) ?? records[0];
 
-  const [spec, setSpec] = useState<ThumbnailSpec>(() =>
-    buildAntiAiThumbnailSpecFromTopic(
-      activeRecord?.topic ?? "Rahasia Konten Viral Albet AI Studio",
-      activeRecord && activeRecord.durationSeconds >= 180 ? "16:9" : "16:9",
-    ),
+  const sceneCandidateImages = useMemo(() => {
+    const list: Array<{ label: string; url: string }> = [];
+    for (const s of activeRecord?.context?.artifacts.script?.scenes ?? []) {
+      const candidate =
+        s.media?.kind === "image" ? s.media.url : s.media?.previewImageUrl;
+      if (candidate) {
+        list.push({
+          label: `Scene ${s.sceneNumber}: ${s.label}`,
+          url: candidate,
+        });
+      }
+    }
+    return list;
+  }, [activeRecord]);
+
+  const [doc, setDoc] = useState<ThumbnailDocument>(() => {
+    const initialAspect: ThumbnailAspect =
+      studioRefState.aspectRatio === "9:16" ? "9:16" : "16:9";
+    const initialSpec = buildAntiAiThumbnailSpecFromTopic(
+      activeRecord?.topic ?? "Hidup Tanpa Sosmed 1 Tahun",
+      initialAspect,
+    );
+    return createThumbnailDocumentFromSpec(initialSpec, {
+      backgroundImageUrl: sceneCandidateImages[0]?.url,
+    });
+  });
+
+  const [undoStack, setUndoStack] = useState<ThumbnailDocument[]>([]);
+  const [selectedLayerId, setSelectedLayerId] = useState<string | null>(
+    () => doc.layers[1]?.id ?? doc.layers[0]?.id ?? null,
   );
+  const [leftTab, setLeftTab] = useState<LabLeftTab>("clone");
   const [mobilePreview, setMobilePreview] = useState(false);
-  const [variationSpecs, setVariationSpecs] = useState<ThumbnailSpec[]>([]);
-  const [subjectImageUrl, setSubjectImageUrl] = useState<string | undefined>(
-    undefined,
-  );
-  const [bgImageUrl, setBgImageUrl] = useState<string | undefined>(undefined);
-  const [exportFeedback, setExportFeedback] = useState<string | null>(null);
   const [refThumbAnalysis, setRefThumbAnalysis] =
     useState<ReferenceThumbnailAnalysis | null>(null);
-  const [refBusyLabel, setRefBusyLabel] = useState<string | null>(null);
+  const [busyLabel, setBusyLabel] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<string | null>(null);
+  const [imageCacheVersion, setImageCacheVersion] = useState(0);
 
   const mainCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const variationCanvasRefs = useRef<Array<HTMLCanvasElement | null>>([]);
-  const subjectInputRef = useRef<HTMLInputElement | null>(null);
-  const bgInputRef = useRef<HTMLInputElement | null>(null);
   const refThumbInputRef = useRef<HTMLInputElement | null>(null);
+  const bgUploadInputRef = useRef<HTMLInputElement | null>(null);
+  const layerImgUploadRef = useRef<HTMLInputElement | null>(null);
+  const replaceLayerImgRef = useRef<HTMLInputElement | null>(null);
+  const loadedImagesRef = useRef<Map<string, HTMLImageElement>>(new Map());
   const objectUrlsRef = useRef<Set<string>>(new Set());
+  const dragStateRef = useRef<{
+    layerId: string;
+    pointerId: number;
+    startCanvasX: number;
+    startCanvasY: number;
+    origX: number;
+    origY: number;
+    snapshotPushed: boolean;
+  } | null>(null);
 
-  const sceneCandidateImages: Array<{ label: string; url: string }> = [];
-  for (const s of activeRecord?.context?.artifacts.script?.scenes ?? []) {
-    const candidate =
-      s.media?.kind === "image" ? s.media.url : s.media?.previewImageUrl;
-    if (candidate) {
-      sceneCandidateImages.push({
-        label: `Scene ${s.sceneNumber}: ${s.label}`,
-        url: candidate,
+  const selectedLayer: ThumbnailLayer | null =
+    doc.layers.find((layer) => layer.id === selectedLayerId) ?? null;
+
+  const commitDocUpdate = useCallback(
+    (updater: (prev: ThumbnailDocument) => ThumbnailDocument, saveUndo = true) => {
+      setDoc((prev) => {
+        if (saveUndo) {
+          setUndoStack((hist) => [...hist.slice(-19), prev]);
+        }
+        return updater(prev);
       });
-    }
-  }
+    },
+    [],
+  );
 
-  const defaultBgCandidateUrl = sceneCandidateImages[0]?.url;
+  const handleUndo = () => {
+    setUndoStack((hist) => {
+      if (hist.length === 0) return hist;
+      const previous = hist[hist.length - 1];
+      setDoc(previous);
+      setFeedback("Perubahan terakhir dibatalkan (Undo).");
+      return hist.slice(0, -1);
+    });
+  };
 
+  // Bersihkan seluruh Object URL saat unmount
   useEffect(() => {
     const tracked = objectUrlsRef.current;
     return () => {
@@ -154,260 +266,511 @@ export function ThumbnailLab({
     };
   }, []);
 
-  // Render kanvas utama + 3 variasi A/B secara reaktif
+  // Preload seluruh URL gambar (latar + setiap image layer) secara aman & non-blocking
+  const requiredImageUrls = useMemo(() => {
+    const urls = new Set<string>();
+    if (doc.background.imageUrl) {
+      urls.add(doc.background.imageUrl);
+    }
+    for (const layer of doc.layers) {
+      if (layer.kind === "image" && layer.imageUrl) {
+        urls.add(layer.imageUrl);
+      }
+    }
+    return Array.from(urls);
+  }, [doc]);
+
   useEffect(() => {
     let cancelled = false;
-    const renderAll = async () => {
-      const [subImg, bgImg] = await Promise.all([
-        loadHtmlImage(subjectImageUrl),
-        loadHtmlImage(bgImageUrl ?? defaultBgCandidateUrl),
-      ]);
-      if (cancelled) {
-        return;
+    const missing = requiredImageUrls.filter(
+      (url) => !loadedImagesRef.current.has(url),
+    );
+    if (missing.length === 0) {
+      return undefined;
+    }
+
+    void Promise.all(
+      missing.map(async (url) => {
+        const img = await loadCorsSafeImage(url);
+        if (img && !cancelled) {
+          loadedImagesRef.current.set(url, img);
+        }
+      }),
+    ).then(() => {
+      if (!cancelled) {
+        setImageCacheVersion((v) => v + 1);
       }
+    });
 
-      const canvas = mainCanvasRef.current;
-      if (canvas) {
-        canvas.width = spec.aspect === "9:16" ? 1080 : 1280;
-        canvas.height = spec.aspect === "9:16" ? 1920 : 720;
-        const ctx = canvas.getContext("2d");
-        if (ctx) {
-          renderAntiAiThumbnail(ctx, spec, {
-            subject: subImg,
-            background: bgImg,
-          });
-        }
-      }
-
-      variationSpecs.forEach((varSpec, idx) => {
-        const vCanvas = variationCanvasRefs.current[idx];
-        if (!vCanvas) {
-          return;
-        }
-        vCanvas.width = varSpec.aspect === "9:16" ? 540 : 640;
-        vCanvas.height = varSpec.aspect === "9:16" ? 960 : 360;
-        const vCtx = vCanvas.getContext("2d");
-        if (vCtx) {
-          renderAntiAiThumbnail(vCtx, varSpec, {
-            subject: subImg,
-            background: bgImg,
-          });
-        }
-      });
-    };
-
-    void renderAll();
     return () => {
       cancelled = true;
     };
-  }, [spec, variationSpecs, subjectImageUrl, bgImageUrl, defaultBgCandidateUrl]);
+  }, [requiredImageUrls]);
 
-  const handleLoadFromProject = (projectId: string) => {
-    setSelectedProjectId(projectId);
-    const found = records.find((r) => r.projectId === projectId);
-    if (found) {
-      setSpec((prev) => ({
-        ...buildAntiAiThumbnailSpecFromTopic(found.topic, prev.aspect),
-        archetype: prev.archetype,
-        showSafeZone: prev.showSafeZone,
-      }));
+  // Render kanvas interaktif setiap kali dokumen, layer terpilih, atau cache gambar berubah
+  useEffect(() => {
+    const canvas = mainCanvasRef.current;
+    if (!canvas) return;
+    const { width, height } = resolveThumbnailCanvasSize(doc.aspect);
+    if (canvas.width !== width || canvas.height !== height) {
+      canvas.width = width;
+      canvas.height = height;
+    }
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    renderThumbnailDocument(ctx, doc, loadedImagesRef.current, {
+      selectedLayerId,
+      includeSafeZone: doc.showSafeZone,
+    });
+  }, [doc, selectedLayerId, imageCacheVersion]);
+
+  // Konversi koordinat mouse/touch ke koordinat kanvas asli (1280×720 atau 1080×1920)
+  const getCanvasPointFromPointer = (
+    event: ReactPointerEvent<HTMLCanvasElement>,
+  ): { x: number; y: number; width: number; height: number } | null => {
+    const canvas = mainCanvasRef.current;
+    if (!canvas) return null;
+    const rect = canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    const scaleX = canvas.width / rect.width;
+    const scaleY = canvas.height / rect.height;
+    return {
+      x: (event.clientX - rect.left) * scaleX,
+      y: (event.clientY - rect.top) * scaleY,
+      width: canvas.width,
+      height: canvas.height,
+    };
+  };
+
+  const handleCanvasPointerDown = (
+    event: ReactPointerEvent<HTMLCanvasElement>,
+  ) => {
+    const pt = getCanvasPointFromPointer(event);
+    const canvas = mainCanvasRef.current;
+    if (!pt || !canvas) return;
+    const ctx = canvas.getContext("2d");
+    const hit = hitTestThumbnailLayer(
+      doc,
+      pt.x,
+      pt.y,
+      pt.width,
+      pt.height,
+      ctx,
+    );
+    if (!hit) {
+      setSelectedLayerId(null);
+      return;
+    }
+
+    setSelectedLayerId(hit.id);
+    setLeftTab("layers");
+    canvas.setPointerCapture(event.pointerId);
+    dragStateRef.current = {
+      layerId: hit.id,
+      pointerId: event.pointerId,
+      startCanvasX: pt.x,
+      startCanvasY: pt.y,
+      origX: hit.x,
+      origY: hit.y,
+      snapshotPushed: false,
+    };
+  };
+
+  const handleCanvasPointerMove = (
+    event: ReactPointerEvent<HTMLCanvasElement>,
+  ) => {
+    const drag = dragStateRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    const pt = getCanvasPointFromPointer(event);
+    if (!pt) return;
+
+    const deltaX = (pt.x - drag.startCanvasX) / pt.width;
+    const deltaY = (pt.y - drag.startCanvasY) / pt.height;
+    const nextX = clamp(drag.origX + deltaX, 0.03, 0.97);
+    const nextY = clamp(drag.origY + deltaY, 0.03, 0.97);
+
+    if (!drag.snapshotPushed) {
+      drag.snapshotPushed = true;
+      setUndoStack((hist) => [...hist.slice(-19), doc]);
+    }
+
+    setDoc((prev) => ({
+      ...prev,
+      layers: prev.layers.map((l) =>
+        l.id === drag.layerId ? { ...l, x: nextX, y: nextY } : l,
+      ),
+    }));
+  };
+
+  const handleCanvasPointerUp = (
+    event: ReactPointerEvent<HTMLCanvasElement>,
+  ) => {
+    const drag = dragStateRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    dragStateRef.current = null;
+    try {
+      mainCanvasRef.current?.releasePointerCapture(event.pointerId);
+    } catch {
+      // Abaikan bila pointer sudah dilepas browser
     }
   };
 
-  const handleUploadImage = (
+  // Mutasi properti layer terpilih
+  const updateSelectedLayer = (
+    patch: (layer: ThumbnailLayer) => ThumbnailLayer,
+    saveUndo = false,
+  ) => {
+    if (!selectedLayerId) return;
+    commitDocUpdate(
+      (prev) => ({
+        ...prev,
+        layers: prev.layers.map((l) =>
+          l.id === selectedLayerId ? patch(l) : l,
+        ),
+      }),
+      saveUndo,
+    );
+  };
+
+  const handleAddTextLayer = () => {
+    const layer = createNewTextLayer({
+      name: `Teks ${doc.layers.filter((l) => l.kind === "text").length + 1}`,
+      text: "TEKS HOOK BARU",
+      x: 0.38,
+      y: 0.48,
+    });
+    commitDocUpdate((prev) => ({ ...prev, layers: [...prev.layers, layer] }));
+    setSelectedLayerId(layer.id);
+    setLeftTab("layers");
+  };
+
+  const handleAddShapeLayer = (shapeKind: ThumbnailShapeLayer["shapeKind"]) => {
+    const color =
+      shapeKind === "rect_patch"
+        ? doc.background.primaryColor
+        : refThumbAnalysis?.accentColor ?? "#facc15";
+    const layer = createNewShapeLayer(shapeKind, { color });
+    commitDocUpdate((prev) => ({ ...prev, layers: [...prev.layers, layer] }));
+    setSelectedLayerId(layer.id);
+    setLeftTab("layers");
+  };
+
+  const handleUploadNewImageLayer = (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file || !file.type.startsWith("image/")) return;
+    const url = URL.createObjectURL(file);
+    objectUrlsRef.current.add(url);
+    const layer = createNewImageLayer(url, {
+      name: file.name.replace(/\.[^.]+$/, "").slice(0, 22) || "Foto Subjek",
+    });
+    commitDocUpdate((prev) => ({ ...prev, layers: [...prev.layers, layer] }));
+    setSelectedLayerId(layer.id);
+    setLeftTab("layers");
+    setFeedback(`Layer gambar "${file.name}" ditambahkan — seret langsung di kanvas.`);
+  };
+
+  const handleReplaceSelectedImageLayer = (
     event: ChangeEvent<HTMLInputElement>,
-    target: "subject" | "bg",
   ) => {
     const file = event.target.files?.[0];
     event.target.value = "";
-    if (!file || !file.type.startsWith("image/")) {
-      return;
-    }
+    if (!file || !file.type.startsWith("image/") || !selectedLayerId) return;
     const url = URL.createObjectURL(file);
     objectUrlsRef.current.add(url);
-    if (target === "subject") {
-      setSubjectImageUrl(url);
-    } else {
-      setBgImageUrl(url);
+    updateSelectedLayer(
+      (l) => (l.kind === "image" ? { ...l, imageUrl: url } : l),
+      true,
+    );
+    setFeedback(`Gambar layer diganti ke "${file.name}".`);
+  };
+
+  const handleUploadBackgroundImage = (
+    event: ChangeEvent<HTMLInputElement>,
+  ) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file || !file.type.startsWith("image/")) return;
+    const url = URL.createObjectURL(file);
+    objectUrlsRef.current.add(url);
+    commitDocUpdate((prev) => ({
+      ...prev,
+      background: {
+        ...prev.background,
+        imageUrl: url,
+        scale: 1,
+        offsetX: 0,
+        offsetY: 0,
+      },
+    }));
+    setFeedback(`Latar belakang diganti dengan "${file.name}".`);
+  };
+
+  const handleDeleteLayer = (layerId: string) => {
+    commitDocUpdate((prev) => ({
+      ...prev,
+      layers: prev.layers.filter((l) => l.id !== layerId),
+    }));
+    if (selectedLayerId === layerId) {
+      setSelectedLayerId(null);
     }
   };
 
+  const handleDuplicateLayer = (layerId: string) => {
+    const target = doc.layers.find((l) => l.id === layerId);
+    if (!target) return;
+    const copy: ThumbnailLayer = {
+      ...target,
+      id: `${target.kind}_${Date.now().toString(36)}_dup`,
+      name: `${target.name} (Salinan)`,
+      x: clamp(target.x + 0.04, 0.06, 0.94),
+      y: clamp(target.y + 0.04, 0.06, 0.94),
+    };
+    commitDocUpdate((prev) => ({ ...prev, layers: [...prev.layers, copy] }));
+    setSelectedLayerId(copy.id);
+  };
+
+  const handleMoveLayerOrder = (layerId: string, direction: "up" | "down") => {
+    commitDocUpdate((prev) => {
+      const idx = prev.layers.findIndex((l) => l.id === layerId);
+      if (idx === -1) return prev;
+      const targetIdx = direction === "up" ? idx + 1 : idx - 1;
+      if (targetIdx < 0 || targetIdx >= prev.layers.length) return prev;
+      const next = [...prev.layers];
+      const [moved] = next.splice(idx, 1);
+      next.splice(targetIdx, 0, moved);
+      return { ...prev, layers: next };
+    });
+  };
+
+  // CLONING & BONGKAR OTOMATIS DARI GAMBAR REFERENSI
   const handleUploadReferenceThumbnail = async (
     event: ChangeEvent<HTMLInputElement>,
   ) => {
     const file = event.target.files?.[0];
     event.target.value = "";
-    if (!file || !file.type.startsWith("image/")) {
-      return;
-    }
-    setRefBusyLabel("Desainer Thumbnail AI sedang membedah palet & arketipe referensi...");
-    setExportFeedback(null);
-    try {
-      const analysis = await analyzeReferenceThumbnailImage(file);
-      if (analysis.previewUrl) {
-        objectUrlsRef.current.add(analysis.previewUrl);
-      }
-      setRefThumbAnalysis(analysis);
+    if (!file || !file.type.startsWith("image/")) return;
 
+    setBusyLabel("Membongkar gambar referensi menjadi layer teks & latar...");
+    setFeedback(null);
+    try {
       const script = activeRecord?.context?.artifacts.script;
       const hookText =
         script && script.hooks.length > 0
           ? (script.hooks.find((h) => h.id === script.selectedHookId)?.text ??
               script.hooks[0]?.text)
           : undefined;
-      const clonedSpec = buildThumbnailSpecFromReference({
-        topic: activeRecord?.topic ?? `${spec.headlineTop} ${spec.headlineAccent}`,
+      const result = await deconstructReferenceThumbnailToDocument({
+        file,
+        topic: activeRecord?.topic ?? "Video YouTube Viral",
         hookText,
-        imageRefAnalysis: analysis,
+        fallbackAspect: doc.aspect,
         videoRefDna: studioRefState.activeReferenceDna,
-        fallbackAspect: spec.aspect,
       });
-      setSpec((prev) => ({
-        ...clonedSpec,
-        showSafeZone: prev.showSafeZone,
-      }));
-      setVariationSpecs(buildThumbnailVariations(clonedSpec));
-      setExportFeedback(
-        `Gaya referensi "${file.name}" berhasil dikloning! Arketipe: ${analysis.suggestedArchetype} · Aksen ${analysis.accentColor} · 3 variasi A/B diperbarui.`,
-      );
+
+      if (result.analysis.previewUrl) {
+        objectUrlsRef.current.add(result.analysis.previewUrl);
+      }
+      setRefThumbAnalysis(result.analysis);
+      commitDocUpdate(() => result.document);
+      setSelectedLayerId(result.document.layers[0]?.id ?? null);
+      setFeedback(result.summaryNotice);
     } catch (err) {
-      setExportFeedback(
+      setFeedback(
         err instanceof Error
           ? err.message
           : "Gagal membedah gambar thumbnail referensi.",
       );
     } finally {
-      setRefBusyLabel(null);
+      setBusyLabel(null);
     }
   };
 
-  const handleSyncFromVideoReferenceDna = () => {
-    const dna = studioRefState.activeReferenceDna;
-    if (!dna) {
-      setExportFeedback(
-        "Belum ada Video Referensi aktif di sidebar Studio. Pilih preset atau unggah video referensi terlebih dahulu.",
-      );
-      return;
-    }
-    const script = activeRecord?.context?.artifacts.script;
-    const hookText =
-      script && script.hooks.length > 0
-        ? (script.hooks.find((h) => h.id === script.selectedHookId)?.text ??
-            script.hooks[0]?.text)
-        : undefined;
-    const clonedSpec = buildThumbnailSpecFromReference({
-      topic: activeRecord?.topic ?? `${spec.headlineTop} ${spec.headlineAccent}`,
-      hookText,
-      videoRefDna: dna,
-      imageRefAnalysis: refThumbAnalysis,
-      fallbackAspect: spec.aspect,
-    });
-    setSpec((prev) => ({
-      ...clonedSpec,
-      showSafeZone: prev.showSafeZone,
-    }));
-    setVariationSpecs(buildThumbnailVariations(clonedSpec));
-    setExportFeedback(
-      `Thumbnail disinkronkan dengan DNA Video Referensi "${dna.label}" (${dna.aspectRatio}).`,
+  // CLONE LATAR BERSIH VIA AI (HAPUS TEKS ASLI DI GAMBAR REFERENSI!)
+  const handleCloneCleanAiBackground = async () => {
+    setBusyLabel(
+      "Merender latar visual bersih (tanpa teks lama) sesuai gaya & referensi...",
     );
-  };
-
-  const handleGenerateAiBgFromReference = async () => {
-    setRefBusyLabel(
-      "Desainer Thumbnail AI sedang merender latar visual sesuai referensi...",
-    );
-    setExportFeedback(null);
+    setFeedback(null);
     try {
-      const result = await generateAiThumbnailBackgroundFromReference({
-        topic: activeRecord?.topic ?? `${spec.headlineTop} ${spec.headlineAccent}`,
-        spec,
+      const textLayers = doc.layers.filter(
+        (l): l is ThumbnailTextLayer => l.kind === "text" && l.visible,
+      );
+      const pseudoSpec = {
+        ...buildAntiAiThumbnailSpecFromTopic(
+          activeRecord?.topic ?? textLayers[0]?.text ?? "Konten YouTube Viral",
+          doc.aspect,
+        ),
+        headlineTop: textLayers[0]?.text ?? "STOP SALAH",
+        headlineAccent: textLayers[1]?.text ?? "INI CARANYA",
+        accentColor: refThumbAnalysis?.accentColor ?? "#facc15",
+      };
+
+      const res = await generateAiThumbnailBackgroundFromReference({
+        topic:
+          activeRecord?.topic ??
+          textLayers.map((t) => t.text).join(" ") ??
+          "Konten YouTube",
+        spec: pseudoSpec,
+        aiStyleId: preferredStyleId,
+        scenePromptOverride: doc.referencePrompt,
         imageRefAnalysis: refThumbAnalysis,
         videoRefDna: studioRefState.activeReferenceDna,
       });
-      setBgImageUrl(result.imageUrl);
-      setExportFeedback(
-        result.notice ?? `Latar visual thumbnail berhasil dibuat (${result.modelUsed}).`,
+
+      commitDocUpdate((prev) => ({
+        ...prev,
+        background: {
+          ...prev.background,
+          imageUrl: res.imageUrl,
+          scale: 1,
+          offsetX: 0,
+          offsetY: 0,
+          blur: 0,
+        },
+      }));
+      setFeedback(
+        res.notice ??
+          `Latar bersih berhasil dibuat (${res.modelUsed}). Semua teks kini bisa diedit bebas!`,
       );
     } catch (err) {
-      setExportFeedback(
+      setFeedback(
         err instanceof Error
           ? err.message
-          : "Gagal menghasilkan latar visual AI sesuai referensi.",
+          : "Gagal membuat latar thumbnail AI.",
       );
     } finally {
-      setRefBusyLabel(null);
+      setBusyLabel(null);
     }
   };
 
-  const handleClearReferenceClone = () => {
-    setRefThumbAnalysis(null);
-    setSpec((prev) => ({
-      ...prev,
-      customBgPrimary: undefined,
-      customBgSecondary: undefined,
-      headlineColor: undefined,
-      referenceLabel: undefined,
-    }));
-    setExportFeedback("Kloning warna referensi dihapus — kembali ke palet studio standar.");
+  const handleLoadFromProject = (projectId: string) => {
+    setSelectedProjectId(projectId);
+    const found = records.find((r) => r.projectId === projectId);
+    if (!found) return;
+    const firstImg = found.context?.artifacts.script?.scenes
+      .map((s) => (s.media?.kind === "image" ? s.media.url : s.media?.previewImageUrl))
+      .find(Boolean);
+    const spec = buildAntiAiThumbnailSpecFromTopic(found.topic, doc.aspect);
+    const nextDoc = createThumbnailDocumentFromSpec(spec, {
+      backgroundImageUrl: firstImg ?? doc.background.imageUrl,
+    });
+    commitDocUpdate(() => nextDoc);
+    setSelectedLayerId(nextDoc.layers[1]?.id ?? nextDoc.layers[0]?.id ?? null);
+    setFeedback(`Teks & visual proyek "${found.topic}" dimuat ke editor layer.`);
   };
 
+  const handleApplyArchetypeTemplate = (archetype: ThumbnailArchetype) => {
+    const existingTexts = doc.layers.filter(
+      (l): l is ThumbnailTextLayer => l.kind === "text",
+    );
+    const existingSubject = doc.layers.find(
+      (l): l is ThumbnailImageLayer => l.kind === "image" && Boolean(l.imageUrl),
+    );
+    const baseSpec = buildAntiAiThumbnailSpecFromTopic(
+      activeRecord?.topic ?? existingTexts[0]?.text ?? "Konten YouTube",
+      doc.aspect,
+    );
+    const nextDoc = createThumbnailDocumentFromSpec(
+      {
+        ...baseSpec,
+        archetype,
+        headlineTop: existingTexts[1]?.text ?? existingTexts[0]?.text ?? baseSpec.headlineTop,
+        headlineAccent: existingTexts[2]?.text ?? existingTexts[1]?.text ?? baseSpec.headlineAccent,
+        accentColor: refThumbAnalysis?.accentColor ?? baseSpec.accentColor,
+        customBgPrimary: doc.background.primaryColor,
+        customBgSecondary: doc.background.secondaryColor,
+        referenceLabel: doc.referenceLabel,
+      },
+      {
+        backgroundImageUrl: doc.background.imageUrl,
+        subjectImageUrl: existingSubject?.imageUrl,
+        referencePrompt: doc.referencePrompt,
+        referenceAnalysisMode: doc.referenceAnalysisMode,
+      },
+    );
+    commitDocUpdate(() => nextDoc);
+    setSelectedLayerId(nextDoc.layers[0]?.id ?? null);
+    setFeedback(`Template "${archetype}" diterapkan — semua layer tetap bisa digeser & diedit.`);
+  };
+
+  // EKSPOR ZERO-BUG (OFFSCREEN CANVAS BERSIH TANPA KOTAK SELEKSI & ANTI-CORS)
   const handleExport = (format: "png" | "jpeg") => {
-    const canvas = mainCanvasRef.current;
-    if (!canvas) {
+    const { width, height } = resolveThumbnailCanvasSize(doc.aspect);
+    const exportCanvas = document.createElement("canvas");
+    exportCanvas.width = width;
+    exportCanvas.height = height;
+    const ctx = exportCanvas.getContext("2d");
+    if (!ctx) {
+      setFeedback("Gagal menyiapkan kanvas ekspor.");
       return;
     }
+
+    renderThumbnailDocument(ctx, doc, loadedImagesRef.current, {
+      selectedLayerId: null,
+      includeSafeZone: false,
+    });
+
     const mime = format === "png" ? "image/png" : "image/jpeg";
     const quality = format === "jpeg" ? 0.92 : undefined;
-    canvas.toBlob(
-      (blob) => {
-        if (!blob) {
-          return;
-        }
-        const url = URL.createObjectURL(blob);
-        const slug = buildExportSlug(
-          activeRecord?.topic ?? spec.headlineTop,
-          activeRecord?.projectId ?? "thumb",
-        );
-        const ratioTag = spec.aspect === "9:16" ? "9x16" : "16x9";
-        const ext = format === "png" ? "png" : "jpg";
-        const fileName = `${slug}-thumbnail-${ratioTag}.${ext}`;
-        triggerUrlDownload(url, fileName);
-        setTimeout(() => URL.revokeObjectURL(url), 4_000);
-        const sizeKb = Math.round(blob.size / 1024);
-        setExportFeedback(
-          `Thumbnail ${fileName} (${sizeKb} KB · siap unggah YouTube < 2 MB) diunduh.`,
-        );
-      },
-      mime,
-      quality,
-    );
+
+    try {
+      exportCanvas.toBlob(
+        (blob) => {
+          if (!blob) {
+            setFeedback(
+              "Ekspor diblokir CORS gambar eksternal. Gunakan tombol 'Upload Foto Latar' atau 'Clone Latar Bersih AI' lalu ekspor ulang.",
+            );
+            return;
+          }
+          const url = URL.createObjectURL(blob);
+          const slug = buildExportSlug(
+            activeRecord?.topic ?? "thumbnail",
+            activeRecord?.projectId ?? "albet",
+          );
+          const ratioTag = doc.aspect === "9:16" ? "9x16-shorts" : "16x9-youtube";
+          const ext = format === "png" ? "png" : "jpg";
+          const fileName = `${slug}-${ratioTag}.${ext}`;
+          triggerUrlDownload(url, fileName);
+          setTimeout(() => URL.revokeObjectURL(url), 4_000);
+          const sizeKb = Math.round(blob.size / 1024);
+          setFeedback(
+            `Berhasil diunduh: ${fileName} (${width}×${height} · ${sizeKb} KB · siap unggah YouTube).`,
+          );
+        },
+        mime,
+        quality,
+      );
+    } catch {
+      setFeedback(
+        "Ekspor terkena batas CORS dari gambar eksternal. Klik 'Clone Latar Bersih AI' atau unggah foto lokal agar ekspor 100% mulus.",
+      );
+    }
   };
 
   return (
-    <div className="space-y-5">
-      <section className="flex flex-wrap items-end justify-between gap-3">
+    <div className="space-y-4">
+      {/* Header Ringkas */}
+      <section className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <p className="mb-1.5 text-[10px] font-semibold tracking-[0.2em] text-amber-300">
-            ANTI-AI MODULAR THUMBNAIL LAB
+          <p className="text-[10px] font-bold tracking-[0.18em] text-amber-300">
+            CLONING &amp; BONGKAR THUMBNAIL STUDIO
           </p>
-          <h1 className="text-xl font-semibold tracking-tight text-white sm:text-2xl">
-            Studio Thumbnail High-CTR (Rp0 Canvas Engine)
+          <h1 className="text-lg font-bold tracking-tight text-white sm:text-xl">
+            Cloning Referensi &amp; Edit Bebas Teks + Gambar
           </h1>
-          <p className="mt-1 text-xs text-slate-400 sm:text-sm">
-            Rakit thumbnail berlapis bergaya editor profesional (4 Archetype, 3 Variasi A/B, Safe-Zone Durasi YouTube, dan Uji Layar HP 160×90 px).
+          <p className="mt-0.5 text-xs text-slate-400">
+            Upload contoh thumbnail → bongkar jadi layer terpisah → seret &amp; ubah teks, gambar, atau latar sesuka hati.
           </p>
         </div>
 
-        {records.length > 0 && activeRecord && (
-          <div className="flex flex-wrap items-center gap-2">
-            <label htmlFor="thumb-project-select" className="sr-only">
-              Pilih proyek untuk thumbnail
-            </label>
+        <div className="flex flex-wrap items-center gap-2">
+          {records.length > 0 && activeRecord && (
             <select
-              id="thumb-project-select"
+              aria-label="Pilih proyek untuk thumbnail"
               value={activeRecord.projectId}
               onChange={(event) => handleLoadFromProject(event.target.value)}
-              className="max-w-[300px] rounded-lg border border-white/[0.1] bg-[#0c1220] px-3 py-2 text-xs text-white focus:border-amber-400/60 focus:outline-none"
+              className="max-w-[240px] rounded-lg border border-white/10 bg-[#0c1220] px-2.5 py-2 text-xs text-white focus:border-amber-400/60 focus:outline-none"
             >
               {records.map((rec) => (
                 <option key={rec.projectId} value={rec.projectId}>
@@ -415,469 +778,1130 @@ export function ThumbnailLab({
                 </option>
               ))}
             </select>
-            {onOpenEditor && (
-              <button
-                type="button"
-                onClick={() => onOpenEditor(activeRecord.projectId)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#0c1220] px-3 py-2 text-xs font-medium text-slate-200 transition hover:border-violet-400/45 hover:text-white"
-              >
-                <Film size={13} aria-hidden="true" className="text-violet-300" />
-                Kembali ke Editor
-              </button>
-            )}
-            {onOpenAutoPublish && (
-              <button
-                type="button"
-                onClick={() => onOpenAutoPublish(activeRecord.projectId)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-400/35 bg-emerald-500/15 px-3 py-2 text-xs font-semibold text-emerald-100 transition hover:bg-emerald-500/25"
-              >
-                <Send size={13} aria-hidden="true" />
-                Lanjut Auto-Publish
-              </button>
-            )}
-          </div>
-        )}
-      </section>
-
-      <div className="grid items-start gap-5 lg:grid-cols-[360px_minmax(0,1fr)]">
-        {/* Panel Kontrol Kiri */}
-        <section className="space-y-4 rounded-xl border border-white/[0.08] bg-[#0c1220] p-4">
-          {/* Kloning Gaya Thumbnail Referensi (Desainer Thumbnail AI) */}
-          <div className="space-y-2.5 rounded-xl border border-amber-400/25 bg-amber-500/[0.06] p-3">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5">
-                <Palette size={14} className="text-amber-300" aria-hidden="true" />
-                <span className="text-xs font-semibold text-amber-100">
-                  Kloning Gaya Thumbnail Referensi
-                </span>
-              </div>
-              {spec.referenceLabel && (
-                <button
-                  type="button"
-                  onClick={handleClearReferenceClone}
-                  title="Reset kloning referensi"
-                  className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] text-slate-300 hover:bg-white/10 hover:text-white"
-                >
-                  <Trash2 size={11} aria-hidden="true" />
-                  Reset
-                </button>
-              )}
-            </div>
-
-            <p className="text-[11px] leading-4 text-slate-300">
-              Unggah contoh thumbnail (PNG/JPG) atau sinkron dari Video Referensi agar palet warna, mood, arketipe &amp; latar AI meniru gaya acuan.
-            </p>
-
-            <input
-              ref={refThumbInputRef}
-              type="file"
-              accept="image/*"
-              onChange={(event) => void handleUploadReferenceThumbnail(event)}
-              className="hidden"
-            />
-
-            <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-              <button
-                type="button"
-                disabled={Boolean(refBusyLabel)}
-                onClick={() => refThumbInputRef.current?.click()}
-                className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-amber-400/40 bg-amber-500/20 px-2.5 py-2 text-[11px] font-semibold text-amber-100 hover:bg-amber-500/30 disabled:opacity-50"
-              >
-                <Upload size={12} aria-hidden="true" />
-                Upload Referensi
-              </button>
-              <button
-                type="button"
-                disabled={Boolean(refBusyLabel) || !studioRefState.activeReferenceDna}
-                onClick={handleSyncFromVideoReferenceDna}
-                title={
-                  studioRefState.activeReferenceDna
-                    ? `Sinkron DNA: ${studioRefState.activeReferenceDna.label}`
-                    : "Aktifkan Video Referensi di Sidebar Studio dulu"
-                }
-                className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-cyan-400/35 bg-cyan-500/15 px-2.5 py-2 text-[11px] font-semibold text-cyan-100 hover:bg-cyan-500/25 disabled:opacity-40"
-              >
-                <RefreshCw size={12} aria-hidden="true" />
-                Sinkron DNA Video
-              </button>
-            </div>
-
-            {refThumbAnalysis && (
-              <div className="flex items-center gap-2.5 rounded-lg border border-white/10 bg-[#080d18] p-2">
-                {refThumbAnalysis.previewUrl && (
-                  <img
-                    src={refThumbAnalysis.previewUrl}
-                    alt={`Referensi ${refThumbAnalysis.fileName}`}
-                    className="h-11 w-16 shrink-0 rounded object-cover border border-white/15"
-                  />
-                )}
-                <div className="min-w-0 flex-1 space-y-1">
-                  <p className="truncate text-[10px] font-semibold text-white">
-                    {refThumbAnalysis.fileName}
-                  </p>
-                  <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-slate-300">
-                    <span className="inline-flex items-center gap-1">
-                      <span
-                        className="size-2.5 rounded-full border border-white/30"
-                        style={{ backgroundColor: refThumbAnalysis.dominantBgColor }}
-                      />
-                      Bg
-                    </span>
-                    <span className="inline-flex items-center gap-1">
-                      <span
-                        className="size-2.5 rounded-full border border-white/30"
-                        style={{ backgroundColor: refThumbAnalysis.accentColor }}
-                      />
-                      Aksen
-                    </span>
-                    <span className="rounded bg-amber-400/15 px-1 text-[9px] text-amber-200">
-                      {refThumbAnalysis.suggestedArchetype}
-                    </span>
-                  </div>
-                </div>
-              </div>
-            )}
-
+          )}
+          {activeRecord && onOpenEditor && (
             <button
               type="button"
-              disabled={Boolean(refBusyLabel)}
-              onClick={() => void handleGenerateAiBgFromReference()}
-              className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-gradient-to-r from-violet-600 to-cyan-600 px-3 py-2 text-[11px] font-semibold text-white hover:brightness-110 disabled:opacity-50"
+              onClick={() => onOpenEditor(activeRecord.projectId)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#0c1220] px-3 py-2 text-xs font-medium text-slate-200 hover:border-violet-400/45 hover:text-white"
             >
-              {refBusyLabel ? (
-                <Loader2 size={12} className="animate-spin" aria-hidden="true" />
-              ) : (
-                <Wand2 size={12} aria-hidden="true" />
-              )}
-              {refBusyLabel ? "Memproses Latar Referensi..." : "Generate Latar AI Sesuai Referensi"}
+              <Film size={13} className="text-violet-300" />
+              Editor Video
             </button>
-          </div>
+          )}
+          {activeRecord && onOpenAutoPublish && (
+            <button
+              type="button"
+              onClick={() => onOpenAutoPublish(activeRecord.projectId)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-400/35 bg-emerald-500/15 px-3 py-2 text-xs font-semibold text-emerald-100 hover:bg-emerald-500/25"
+            >
+              <Send size={13} />
+              Publish
+            </button>
+          )}
+        </div>
+      </section>
 
-          <div className="grid grid-cols-2 gap-1.5 rounded-lg border border-white/[0.08] bg-[#080d18] p-1 text-xs">
-            {(["16:9", "9:16"] as const).map((ratio) => (
+      {/* Hidden File Inputs */}
+      <input
+        ref={refThumbInputRef}
+        type="file"
+        accept="image/*"
+        onChange={(e) => void handleUploadReferenceThumbnail(e)}
+        className="hidden"
+      />
+      <input
+        ref={bgUploadInputRef}
+        type="file"
+        accept="image/*"
+        onChange={handleUploadBackgroundImage}
+        className="hidden"
+      />
+      <input
+        ref={layerImgUploadRef}
+        type="file"
+        accept="image/*"
+        onChange={handleUploadNewImageLayer}
+        className="hidden"
+      />
+      <input
+        ref={replaceLayerImgRef}
+        type="file"
+        accept="image/*"
+        onChange={handleReplaceSelectedImageLayer}
+        className="hidden"
+      />
+
+      <div className="grid items-start gap-4 xl:grid-cols-[380px_minmax(0,1fr)]">
+        {/* PANEL KIRI: 3 TAB RAPI (CLONE REFERENSI | BONGKAR LAYER | TEMPLATE) */}
+        <section className="space-y-3.5 rounded-2xl border border-white/[0.08] bg-[#0c1220] p-4">
+          <div className="grid grid-cols-3 gap-1 rounded-xl border border-white/[0.08] bg-[#070b14] p-1 text-[11px]">
+            {(
+              [
+                { id: "clone", label: "1. Clone Ref", icon: Palette },
+                { id: "layers", label: "2. Bongkar", icon: Layers },
+                { id: "templates", label: "3. Template", icon: Sparkles },
+              ] as const
+            ).map(({ id, label, icon: Icon }) => (
               <button
-                key={ratio}
+                key={id}
                 type="button"
-                aria-pressed={spec.aspect === ratio}
-                onClick={() =>
-                  setSpec((prev) => ({ ...prev, aspect: ratio as ThumbnailAspect }))
-                }
-                className={`rounded-md py-1.5 font-semibold transition-colors ${
-                  spec.aspect === ratio
-                    ? "bg-amber-400/20 text-amber-200"
+                onClick={() => setLeftTab(id)}
+                className={`inline-flex items-center justify-center gap-1 rounded-lg py-2 font-semibold transition ${
+                  leftTab === id
+                    ? "bg-amber-400/20 text-amber-200 shadow"
                     : "text-slate-400 hover:text-slate-200"
                 }`}
               >
-                {ratio === "16:9" ? "YouTube 16:9" : "Shorts 9:16"}
+                <Icon size={12} aria-hidden="true" />
+                <span>{label}</span>
               </button>
             ))}
           </div>
 
-          <div>
-            <label
-              htmlFor="thumb-archetype-select"
-              className="mb-1 block text-xs font-medium text-slate-200"
-            >
-              4 Archetype Layout Anti-AI
-            </label>
-            <select
-              id="thumb-archetype-select"
-              value={spec.archetype}
-              onChange={(event) =>
-                setSpec((prev) => ({
-                  ...prev,
-                  archetype: event.target.value as ThumbnailArchetype,
-                }))
-              }
-              className="w-full rounded-lg border border-white/[0.1] bg-[#080d18] px-2.5 py-2 text-xs text-white focus:border-amber-400/60 focus:outline-none"
-            >
-              {THUMBNAIL_ARCHETYPE_OPTIONS.map((opt) => (
-                <option key={opt.id} value={opt.id}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="space-y-2.5">
-            <div>
-              <label
-                htmlFor="thumb-headline-top"
-                className="mb-1 block text-xs font-medium text-slate-200"
-              >
-                Baris Atas (1–2 Kata Tajam)
-              </label>
-              <input
-                id="thumb-headline-top"
-                type="text"
-                maxLength={22}
-                value={spec.headlineTop}
-                onChange={(event) =>
-                  setSpec((prev) => ({
-                    ...prev,
-                    headlineTop: event.target.value,
-                  }))
-                }
-                className="w-full rounded-lg border border-white/[0.1] bg-[#080d18] px-3 py-1.5 text-xs font-bold uppercase text-white focus:border-amber-400/60 focus:outline-none"
-              />
-            </div>
-            <div>
-              <label
-                htmlFor="thumb-headline-accent"
-                className="mb-1 block text-xs font-medium text-slate-200"
-              >
-                Baris Sorotan Stabilo (1–2 Kata)
-              </label>
-              <input
-                id="thumb-headline-accent"
-                type="text"
-                maxLength={22}
-                value={spec.headlineAccent}
-                onChange={(event) =>
-                  setSpec((prev) => ({
-                    ...prev,
-                    headlineAccent: event.target.value,
-                  }))
-                }
-                className="w-full rounded-lg border border-white/[0.1] bg-[#080d18] px-3 py-1.5 text-xs font-bold uppercase text-amber-200 focus:border-amber-400/60 focus:outline-none"
-              />
-            </div>
-            <div>
-              <label
-                htmlFor="thumb-badge-text"
-                className="mb-1 block text-xs font-medium text-slate-200"
-              >
-                Badge Atas
-              </label>
-              <input
-                id="thumb-badge-text"
-                type="text"
-                maxLength={18}
-                value={spec.badgeText}
-                onChange={(event) =>
-                  setSpec((prev) => ({
-                    ...prev,
-                    badgeText: event.target.value,
-                  }))
-                }
-                className="w-full rounded-lg border border-white/[0.1] bg-[#080d18] px-3 py-1.5 text-xs uppercase text-slate-200 focus:border-amber-400/60 focus:outline-none"
-              />
-            </div>
-          </div>
-
-          <div>
-            <p className="mb-1.5 text-xs font-medium text-slate-200">
-              Warna Aksen Kontras
-            </p>
-            <div className="flex flex-wrap gap-2">
-              {THUMBNAIL_ACCENT_PALETTE.map((swatch) => (
+          {/* TAB 1: CLONING REFERENSI & KONTROL LATAR */}
+          {leftTab === "clone" && (
+            <div className="space-y-3.5">
+              <div className="space-y-2.5 rounded-xl border border-amber-400/30 bg-amber-500/[0.06] p-3">
+                <p className="text-xs font-bold text-amber-100">
+                  Upload Thumbnail Referensi untuk Dikloning
+                </p>
+                <p className="text-[11px] leading-relaxed text-slate-300">
+                  Unggah gambar contoh thumbnail YouTube/Shorts. Sistem otomatis membaca palet warna, komposisi, &amp; teks lalu membongkarnya menjadi layer yang bisa Anda edit bebas.
+                </p>
                 <button
-                  key={swatch.hex}
                   type="button"
-                  onClick={() =>
-                    setSpec((prev) => ({ ...prev, accentColor: swatch.hex }))
-                  }
-                  className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-[10px] font-medium ${
-                    spec.accentColor === swatch.hex
-                      ? "border-white text-white"
-                      : "border-white/10 text-slate-400 hover:text-slate-200"
-                  }`}
+                  disabled={Boolean(busyLabel)}
+                  onClick={() => refThumbInputRef.current?.click()}
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-amber-400/50 bg-amber-500/25 px-3 py-2.5 text-xs font-bold text-amber-100 transition hover:bg-amber-500/35 disabled:opacity-50"
                 >
-                  <span
-                    className="size-3 rounded-full"
-                    style={{ backgroundColor: swatch.hex }}
-                  />
-                  {swatch.label}
+                  {busyLabel ? (
+                    <Loader2 size={14} className="animate-spin" />
+                  ) : (
+                    <Upload size={14} />
+                  )}
+                  <span>
+                    {refThumbAnalysis
+                      ? "Ganti Gambar Referensi Thumbnail"
+                      : "Upload Gambar Referensi Thumbnail"}
+                  </span>
+                </button>
+
+                {refThumbAnalysis && (
+                  <div className="flex items-center gap-2.5 rounded-lg border border-white/10 bg-[#070b14] p-2">
+                    {refThumbAnalysis.previewUrl && (
+                      <img
+                        src={refThumbAnalysis.previewUrl}
+                        alt={refThumbAnalysis.fileName}
+                        className="h-12 w-20 shrink-0 rounded border border-white/15 object-cover"
+                      />
+                    )}
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <p className="truncate text-[10.5px] font-bold text-white">
+                        {refThumbAnalysis.fileName}
+                      </p>
+                      <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-slate-300">
+                        <span className="inline-flex items-center gap-1">
+                          <span
+                            className="size-2.5 rounded-full border border-white/30"
+                            style={{
+                              backgroundColor: refThumbAnalysis.dominantBgColor,
+                            }}
+                          />
+                          Latar
+                        </span>
+                        <span className="inline-flex items-center gap-1">
+                          <span
+                            className="size-2.5 rounded-full border border-white/30"
+                            style={{
+                              backgroundColor: refThumbAnalysis.accentColor,
+                            }}
+                          />
+                          Aksen
+                        </span>
+                        <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-200">
+                          {doc.referenceAnalysisMode === "gemini_vision"
+                            ? "AI Vision"
+                            : "Lokal Rp0"}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Clone Latar Bersih via AI (Hapus Teks Lama di Gambar) */}
+              <div className="space-y-2 rounded-xl border border-violet-400/25 bg-violet-500/[0.06] p-3">
+                <label className="block space-y-1 text-[11px] font-semibold text-violet-100">
+                  <span>Gaya Gambar saat Clone Latar AI (Tanpa Teks Lama)</span>
+                  <select
+                    value={preferredStyleId}
+                    onChange={(e) =>
+                      savePreferredAiImageStyle(e.target.value as AiImageStyleId)
+                    }
+                    className="w-full rounded-lg border border-violet-400/35 bg-[#070b14] px-2.5 py-2 text-xs text-white focus:border-violet-400 focus:outline-none"
+                  >
+                    {AI_IMAGE_STYLE_GROUPS.map((group) => (
+                      <optgroup key={group.id} label={group.label}>
+                        {AI_IMAGE_STYLE_PRESETS.filter(
+                          (st) => st.groupId === group.id,
+                        ).map((st) => (
+                          <option key={st.id} value={st.id}>
+                            {st.isReferenceCore ? "★ " : ""}
+                            {st.label}
+                          </option>
+                        ))}
+                      </optgroup>
+                    ))}
+                  </select>
+                </label>
+
+                <button
+                  type="button"
+                  disabled={Boolean(busyLabel)}
+                  onClick={() => void handleCloneCleanAiBackground()}
+                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-violet-600 to-fuchsia-600 px-3 py-2.5 text-xs font-bold text-white shadow transition hover:brightness-110 disabled:opacity-50"
+                >
+                  {busyLabel ? (
+                    <Loader2 size={13} className="animate-spin" />
+                  ) : (
+                    <Wand2 size={13} />
+                  )}
+                  <span>Clone Latar Bersih AI (Hapus Teks Lama)</span>
+                </button>
+
+                <div className="grid grid-cols-2 gap-1.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => bgUploadInputRef.current?.click()}
+                    className="inline-flex items-center justify-center gap-1 rounded-lg border border-cyan-400/35 bg-cyan-500/15 px-2 py-1.5 text-[11px] font-semibold text-cyan-100 hover:bg-cyan-500/25"
+                  >
+                    <ImageIcon size={12} />
+                    Upload Latar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      commitDocUpdate((prev) => ({
+                        ...prev,
+                        background: { ...prev.background, imageUrl: undefined },
+                      }))
+                    }
+                    className="inline-flex items-center justify-center gap-1 rounded-lg border border-white/10 bg-[#070b14] px-2 py-1.5 text-[11px] font-medium text-slate-300 hover:text-white"
+                  >
+                    <Trash2 size={12} />
+                    Pakai Gradien
+                  </button>
+                </div>
+
+                {sceneCandidateImages.length > 0 && (
+                  <label className="block space-y-1 pt-1 text-[10.5px] text-slate-300">
+                    <span>Atau Ambil Gambar dari Scene Video:</span>
+                    <select
+                      value=""
+                      onChange={(e) => {
+                        if (!e.target.value) return;
+                        commitDocUpdate((prev) => ({
+                          ...prev,
+                          background: {
+                            ...prev.background,
+                            imageUrl: e.target.value,
+                            scale: 1,
+                            offsetX: 0,
+                            offsetY: 0,
+                          },
+                        }));
+                      }}
+                      className="w-full rounded-lg border border-white/10 bg-[#070b14] px-2 py-1.5 text-[11px] text-slate-200"
+                    >
+                      <option value="">-- Pilih gambar scene proyek --</option>
+                      {sceneCandidateImages.map((item, idx) => (
+                        <option key={`${item.url}-${idx}`} value={item.url}>
+                          {item.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+              </div>
+
+              {/* Pengaturan Latar (Zoom, Kecerahan, Blur, Scrim) */}
+              <div className="space-y-2.5 rounded-xl border border-white/[0.08] bg-[#070b14] p-3">
+                <p className="text-[11px] font-bold text-white">
+                  Atur Latar Belakang
+                </p>
+                <div className="grid grid-cols-2 gap-2.5 text-[10.5px] text-slate-300">
+                  <label className="space-y-1">
+                    <span>Zoom ({Math.round(doc.background.scale * 100)}%)</span>
+                    <input
+                      type="range"
+                      min={1}
+                      max={2.2}
+                      step={0.05}
+                      value={doc.background.scale}
+                      onChange={(e) =>
+                        setDoc((prev) => ({
+                          ...prev,
+                          background: {
+                            ...prev.background,
+                            scale: Number(e.target.value),
+                          },
+                        }))
+                      }
+                      className="w-full accent-violet-400"
+                    />
+                  </label>
+                  <label className="space-y-1">
+                    <span>
+                      Terang ({Math.round(doc.background.brightness * 100)}%)
+                    </span>
+                    <input
+                      type="range"
+                      min={0.4}
+                      max={1.45}
+                      step={0.05}
+                      value={doc.background.brightness}
+                      onChange={(e) =>
+                        setDoc((prev) => ({
+                          ...prev,
+                          background: {
+                            ...prev.background,
+                            brightness: Number(e.target.value),
+                          },
+                        }))
+                      }
+                      className="w-full accent-violet-400"
+                    />
+                  </label>
+                  <label className="space-y-1">
+                    <span>Blur ({doc.background.blur}px)</span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={14}
+                      step={1}
+                      value={doc.background.blur}
+                      onChange={(e) =>
+                        setDoc((prev) => ({
+                          ...prev,
+                          background: {
+                            ...prev.background,
+                            blur: Number(e.target.value),
+                          },
+                        }))
+                      }
+                      className="w-full accent-violet-400"
+                    />
+                  </label>
+                  <label className="space-y-1">
+                    <span>
+                      Gelap Teks ({Math.round(doc.background.scrimOpacity * 100)}%)
+                    </span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={0.9}
+                      step={0.05}
+                      value={doc.background.scrimOpacity}
+                      onChange={(e) =>
+                        setDoc((prev) => ({
+                          ...prev,
+                          background: {
+                            ...prev.background,
+                            scrimOpacity: Number(e.target.value),
+                          },
+                        }))
+                      }
+                      className="w-full accent-violet-400"
+                    />
+                  </label>
+                </div>
+
+                <div className="grid grid-cols-4 gap-1">
+                  {SCRIM_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() =>
+                        commitDocUpdate((prev) => ({
+                          ...prev,
+                          background: { ...prev.background, scrimMode: opt.id },
+                        }))
+                      }
+                      className={`rounded-md border py-1 text-[10px] font-semibold ${
+                        doc.background.scrimMode === opt.id
+                          ? "border-cyan-400/60 bg-cyan-500/20 text-cyan-100"
+                          : "border-white/10 bg-[#0c1220] text-slate-400 hover:text-white"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 2: BONGKAR & EDIT LAYER (TEKS, GAMBAR, PANAH, PENUTUP TEKS) */}
+          {leftTab === "layers" && (
+            <div className="space-y-3">
+              {/* Tombol Tambah Elemen Cepat */}
+              <div className="space-y-1.5">
+                <p className="text-[11px] font-bold text-white">
+                  Tambah Elemen ke Kanvas
+                </p>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={handleAddTextLayer}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-amber-400/40 bg-amber-500/15 px-2.5 py-2 text-[11px] font-bold text-amber-100 hover:bg-amber-500/25"
+                  >
+                    <Type size={13} />+ Teks Baru
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => layerImgUploadRef.current?.click()}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-cyan-400/40 bg-cyan-500/15 px-2.5 py-2 text-[11px] font-bold text-cyan-100 hover:bg-cyan-500/25"
+                  >
+                    <ImageIcon size={13} />+ Foto / Karakter
+                  </button>
+                </div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => handleAddShapeLayer("arrow")}
+                    className="inline-flex items-center justify-center gap-1 rounded-lg border border-white/10 bg-[#070b14] py-1.5 text-[10.5px] font-medium text-slate-200 hover:border-amber-400/40"
+                  >
+                    <MoveRight size={12} className="text-amber-300" />
+                    Panah
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleAddShapeLayer("circle_focus")}
+                    className="inline-flex items-center justify-center gap-1 rounded-lg border border-white/10 bg-[#070b14] py-1.5 text-[10.5px] font-medium text-slate-200 hover:border-rose-400/40"
+                  >
+                    <Circle size={12} className="text-rose-300" />
+                    Lingkaran
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleAddShapeLayer("rect_patch")}
+                    title="Kotak solid untuk menutup teks asli di foto referensi"
+                    className="inline-flex items-center justify-center gap-1 rounded-lg border border-white/10 bg-[#070b14] py-1.5 text-[10.5px] font-medium text-slate-200 hover:border-violet-400/40"
+                  >
+                    <Square size={12} className="text-violet-300" />
+                    Tutup Teks
+                  </button>
+                </div>
+              </div>
+
+              {/* Daftar Layer (Urutan Atas -> Bawah) */}
+              <div className="space-y-1.5">
+                <p className="text-[11px] font-bold text-white">
+                  Daftar Layer ({doc.layers.length}) — klik untuk edit
+                </p>
+                <div className="max-h-[190px] space-y-1 overflow-y-auto pr-0.5">
+                  {[...doc.layers].reverse().map((layer) => {
+                    const isSelected = layer.id === selectedLayerId;
+                    const displayLabel =
+                      layer.kind === "text"
+                        ? layer.text.replace(/\n/g, " ") || layer.name
+                        : layer.name;
+                    return (
+                      <div
+                        key={layer.id}
+                        className={`flex items-center justify-between gap-1.5 rounded-lg border px-2 py-1.5 text-[11px] transition ${
+                          isSelected
+                            ? "border-cyan-400 bg-cyan-500/15 text-white"
+                            : "border-white/[0.07] bg-[#070b14] text-slate-300 hover:border-white/20"
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => setSelectedLayerId(layer.id)}
+                          className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+                        >
+                          <span className="shrink-0 rounded bg-white/10 px-1 py-0.5 font-mono text-[9px] uppercase text-slate-300">
+                            {layer.kind === "text"
+                              ? "TXT"
+                              : layer.kind === "image"
+                                ? "IMG"
+                                : "SHP"}
+                          </span>
+                          <span className="truncate font-semibold">
+                            {displayLabel}
+                          </span>
+                        </button>
+                        <div className="flex shrink-0 items-center gap-0.5">
+                          <button
+                            type="button"
+                            title={layer.visible ? "Sembunyikan" : "Tampilkan"}
+                            onClick={() =>
+                              commitDocUpdate((prev) => ({
+                                ...prev,
+                                layers: prev.layers.map((l) =>
+                                  l.id === layer.id
+                                    ? { ...l, visible: !l.visible }
+                                    : l,
+                                ),
+                              }))
+                            }
+                            className="rounded p-1 text-slate-400 hover:bg-white/10 hover:text-white"
+                          >
+                            {layer.visible ? <Eye size={11} /> : <EyeOff size={11} />}
+                          </button>
+                          <button
+                            type="button"
+                            title="Naikkan layer"
+                            onClick={() => handleMoveLayerOrder(layer.id, "up")}
+                            className="rounded p-1 text-slate-400 hover:bg-white/10 hover:text-white"
+                          >
+                            <ArrowUp size={11} />
+                          </button>
+                          <button
+                            type="button"
+                            title="Turunkan layer"
+                            onClick={() => handleMoveLayerOrder(layer.id, "down")}
+                            className="rounded p-1 text-slate-400 hover:bg-white/10 hover:text-white"
+                          >
+                            <ArrowDown size={11} />
+                          </button>
+                          <button
+                            type="button"
+                            title="Duplikat"
+                            onClick={() => handleDuplicateLayer(layer.id)}
+                            className="rounded p-1 text-slate-400 hover:bg-white/10 hover:text-white"
+                          >
+                            <Copy size={11} />
+                          </button>
+                          <button
+                            type="button"
+                            title="Hapus layer"
+                            onClick={() => handleDeleteLayer(layer.id)}
+                            className="rounded p-1 text-rose-300 hover:bg-rose-500/20"
+                          >
+                            <Trash2 size={11} />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Editor Properti Layer Terpilih */}
+              {selectedLayer ? (
+                <div className="space-y-2.5 rounded-xl border border-cyan-400/30 bg-[#070b14] p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="truncate text-xs font-bold text-cyan-200">
+                      Edit: {selectedLayer.name}
+                    </p>
+                    <span className="font-mono text-[9.5px] text-slate-400">
+                      X:{Math.round(selectedLayer.x * 100)}% Y:
+                      {Math.round(selectedLayer.y * 100)}%
+                    </span>
+                  </div>
+
+                  {/* PROPERTI TEXT LAYER */}
+                  {selectedLayer.kind === "text" && (
+                    <div className="space-y-2.5 text-[11px]">
+                      <label className="block space-y-1">
+                        <span className="text-slate-300">
+                          Isi Teks (Enter untuk baris baru)
+                        </span>
+                        <textarea
+                          rows={2}
+                          value={selectedLayer.text}
+                          onChange={(e) =>
+                            updateSelectedLayer((l) =>
+                              l.kind === "text" ? { ...l, text: e.target.value } : l,
+                            )
+                          }
+                          className="w-full rounded-lg border border-white/15 bg-[#0c1220] px-2.5 py-1.5 text-xs font-bold text-white focus:border-cyan-400 focus:outline-none"
+                        />
+                      </label>
+
+                      <div className="grid grid-cols-2 gap-2">
+                        <label className="space-y-1">
+                          <span className="text-slate-300">Jenis Font</span>
+                          <select
+                            value={selectedLayer.fontStyle}
+                            onChange={(e) =>
+                              updateSelectedLayer(
+                                (l) =>
+                                  l.kind === "text"
+                                    ? {
+                                        ...l,
+                                        fontStyle: e.target
+                                          .value as ThumbnailFontStyle,
+                                      }
+                                    : l,
+                                true,
+                              )
+                            }
+                            className="w-full rounded-lg border border-white/15 bg-[#0c1220] px-2 py-1.5 text-[11px] text-white"
+                          >
+                            {FONT_STYLE_OPTIONS.map((f) => (
+                              <option key={f.id} value={f.id}>
+                                {f.label}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <label className="space-y-1">
+                          <span className="text-slate-300">
+                            Ukuran ({selectedLayer.fontSize}px)
+                          </span>
+                          <input
+                            type="range"
+                            min={22}
+                            max={160}
+                            step={2}
+                            value={selectedLayer.fontSize}
+                            onChange={(e) =>
+                              updateSelectedLayer((l) =>
+                                l.kind === "text"
+                                  ? { ...l, fontSize: Number(e.target.value) }
+                                  : l,
+                              )
+                            }
+                            className="mt-1.5 w-full accent-cyan-400"
+                          />
+                        </label>
+                      </div>
+
+                      <div className="grid grid-cols-3 gap-2">
+                        <label className="space-y-1">
+                          <span className="text-[10px] text-slate-300">
+                            Warna Teks
+                          </span>
+                          <input
+                            type="color"
+                            value={selectedLayer.color}
+                            onChange={(e) =>
+                              updateSelectedLayer((l) =>
+                                l.kind === "text"
+                                  ? { ...l, color: e.target.value }
+                                  : l,
+                              )
+                            }
+                            className="h-8 w-full cursor-pointer rounded border border-white/15 bg-transparent"
+                          />
+                        </label>
+                        <label className="space-y-1">
+                          <span className="text-[10px] text-slate-300">
+                            Garis Tepi
+                          </span>
+                          <input
+                            type="color"
+                            value={selectedLayer.strokeColor}
+                            onChange={(e) =>
+                              updateSelectedLayer((l) =>
+                                l.kind === "text"
+                                  ? { ...l, strokeColor: e.target.value }
+                                  : l,
+                              )
+                            }
+                            className="h-8 w-full cursor-pointer rounded border border-white/15 bg-transparent"
+                          />
+                        </label>
+                        <label className="space-y-1">
+                          <span className="text-[10px] text-slate-300">
+                            Tebal ({selectedLayer.strokeWidth})
+                          </span>
+                          <input
+                            type="range"
+                            min={0}
+                            max={24}
+                            step={1}
+                            value={selectedLayer.strokeWidth}
+                            onChange={(e) =>
+                              updateSelectedLayer((l) =>
+                                l.kind === "text"
+                                  ? { ...l, strokeWidth: Number(e.target.value) }
+                                  : l,
+                              )
+                            }
+                            className="mt-2 w-full accent-cyan-400"
+                          />
+                        </label>
+                      </div>
+
+                      {/* Kotak Stabilo / Sorotan */}
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/10 bg-[#0c1220] px-2.5 py-2">
+                        <label className="inline-flex cursor-pointer items-center gap-1.5 text-[10.5px] font-semibold text-slate-200">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(selectedLayer.bgColor)}
+                            onChange={(e) =>
+                              updateSelectedLayer(
+                                (l) =>
+                                  l.kind === "text"
+                                    ? {
+                                        ...l,
+                                        bgColor: e.target.checked
+                                          ? "#facc15"
+                                          : undefined,
+                                        color: e.target.checked
+                                          ? "#090c12"
+                                          : "#ffffff",
+                                        strokeWidth: e.target.checked ? 0 : 10,
+                                      }
+                                    : l,
+                                true,
+                              )
+                            }
+                            className="accent-amber-400"
+                          />
+                          <span>Kotak Stabilo</span>
+                        </label>
+                        {selectedLayer.bgColor && (
+                          <div className="flex items-center gap-1">
+                            {THUMBNAIL_ACCENT_PALETTE.map((sw) => (
+                              <button
+                                key={sw.hex}
+                                type="button"
+                                title={sw.label}
+                                onClick={() =>
+                                  updateSelectedLayer(
+                                    (l) =>
+                                      l.kind === "text"
+                                        ? { ...l, bgColor: sw.hex }
+                                        : l,
+                                    true,
+                                  )
+                                }
+                                className="size-4 rounded-full border border-white/30"
+                                style={{ backgroundColor: sw.hex }}
+                              />
+                            ))}
+                            <input
+                              type="color"
+                              value={selectedLayer.bgColor}
+                              onChange={(e) =>
+                                updateSelectedLayer((l) =>
+                                  l.kind === "text"
+                                    ? { ...l, bgColor: e.target.value }
+                                    : l,
+                                )
+                              }
+                              className="h-5 w-6 cursor-pointer rounded border border-white/20 bg-transparent"
+                            />
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2">
+                        <label className="flex-1 space-y-1 text-[10.5px] text-slate-300">
+                          <span>Miring / Rotasi ({selectedLayer.rotation}°)</span>
+                          <input
+                            type="range"
+                            min={-25}
+                            max={25}
+                            step={1}
+                            value={selectedLayer.rotation}
+                            onChange={(e) =>
+                              updateSelectedLayer((l) =>
+                                l.kind === "text"
+                                  ? { ...l, rotation: Number(e.target.value) }
+                                  : l,
+                              )
+                            }
+                            className="w-full accent-cyan-400"
+                          />
+                        </label>
+                        <label className="inline-flex cursor-pointer items-center gap-1.5 text-[10.5px] text-slate-200">
+                          <input
+                            type="checkbox"
+                            checked={selectedLayer.uppercase}
+                            onChange={(e) =>
+                              updateSelectedLayer((l) =>
+                                l.kind === "text"
+                                  ? { ...l, uppercase: e.target.checked }
+                                  : l,
+                              )
+                            }
+                            className="accent-cyan-400"
+                          />
+                          <span>KAPITAL</span>
+                        </label>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* PROPERTI IMAGE LAYER */}
+                  {selectedLayer.kind === "image" && (
+                    <div className="space-y-2.5 text-[11px]">
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => replaceLayerImgRef.current?.click()}
+                          className="inline-flex items-center justify-center gap-1 rounded-lg border border-cyan-400/40 bg-cyan-500/15 py-1.5 text-[11px] font-semibold text-cyan-100 hover:bg-cyan-500/25"
+                        >
+                          <Upload size={12} />
+                          Ganti Foto
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateSelectedLayer(
+                              (l) =>
+                                l.kind === "image"
+                                  ? { ...l, flipX: !l.flipX }
+                                  : l,
+                              true,
+                            )
+                          }
+                          className="inline-flex items-center justify-center gap-1 rounded-lg border border-white/15 bg-[#0c1220] py-1.5 text-[11px] font-medium text-slate-200 hover:text-white"
+                        >
+                          <FlipHorizontal2 size={12} />
+                          Balik Kiri/Kanan
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2">
+                        <label className="space-y-1 text-slate-300">
+                          <span>Lebar ({Math.round(selectedLayer.width * 100)}%)</span>
+                          <input
+                            type="range"
+                            min={0.1}
+                            max={0.95}
+                            step={0.02}
+                            value={selectedLayer.width}
+                            onChange={(e) =>
+                              updateSelectedLayer((l) =>
+                                l.kind === "image"
+                                  ? { ...l, width: Number(e.target.value) }
+                                  : l,
+                              )
+                            }
+                            className="w-full accent-cyan-400"
+                          />
+                        </label>
+                        <label className="space-y-1 text-slate-300">
+                          <span>Tinggi ({Math.round(selectedLayer.height * 100)}%)</span>
+                          <input
+                            type="range"
+                            min={0.1}
+                            max={0.95}
+                            step={0.02}
+                            value={selectedLayer.height}
+                            onChange={(e) =>
+                              updateSelectedLayer((l) =>
+                                l.kind === "image"
+                                  ? { ...l, height: Number(e.target.value) }
+                                  : l,
+                              )
+                            }
+                            className="w-full accent-cyan-400"
+                          />
+                        </label>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <label className="inline-flex cursor-pointer items-center gap-1.5 text-slate-200">
+                          <input
+                            type="checkbox"
+                            checked={selectedLayer.tornPaperFrame}
+                            onChange={(e) =>
+                              updateSelectedLayer(
+                                (l) =>
+                                  l.kind === "image"
+                                    ? { ...l, tornPaperFrame: e.target.checked }
+                                    : l,
+                                true,
+                              )
+                            }
+                            className="accent-amber-400"
+                          />
+                          <span>Bingkai Sobekan Kertas</span>
+                        </label>
+                        <label className="inline-flex items-center gap-1.5 text-slate-300">
+                          <span>Outline</span>
+                          <input
+                            type="color"
+                            value={selectedLayer.outlineColor ?? "#ffffff"}
+                            onChange={(e) =>
+                              updateSelectedLayer((l) =>
+                                l.kind === "image"
+                                  ? { ...l, outlineColor: e.target.value }
+                                  : l,
+                              )
+                            }
+                            className="h-6 w-8 cursor-pointer rounded border border-white/15 bg-transparent"
+                          />
+                        </label>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* PROPERTI SHAPE LAYER */}
+                  {selectedLayer.kind === "shape" && (
+                    <div className="space-y-2.5 text-[11px]">
+                      <div className="grid grid-cols-2 gap-2">
+                        <label className="space-y-1 text-slate-300">
+                          <span>Warna Elemen</span>
+                          <input
+                            type="color"
+                            value={selectedLayer.color}
+                            onChange={(e) =>
+                              updateSelectedLayer((l) =>
+                                l.kind === "shape"
+                                  ? { ...l, color: e.target.value }
+                                  : l,
+                              )
+                            }
+                            className="h-8 w-full cursor-pointer rounded border border-white/15 bg-transparent"
+                          />
+                        </label>
+                        <label className="space-y-1 text-slate-300">
+                          <span>Rotasi ({selectedLayer.rotation}°)</span>
+                          <input
+                            type="range"
+                            min={-45}
+                            max={45}
+                            step={1}
+                            value={selectedLayer.rotation}
+                            onChange={(e) =>
+                              updateSelectedLayer((l) =>
+                                l.kind === "shape"
+                                  ? { ...l, rotation: Number(e.target.value) }
+                                  : l,
+                              )
+                            }
+                            className="mt-2 w-full accent-cyan-400"
+                          />
+                        </label>
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <label className="space-y-1 text-slate-300">
+                          <span>Lebar ({Math.round(selectedLayer.width * 100)}%)</span>
+                          <input
+                            type="range"
+                            min={0.05}
+                            max={0.85}
+                            step={0.02}
+                            value={selectedLayer.width}
+                            onChange={(e) =>
+                              updateSelectedLayer((l) =>
+                                l.kind === "shape"
+                                  ? { ...l, width: Number(e.target.value) }
+                                  : l,
+                              )
+                            }
+                            className="w-full accent-cyan-400"
+                          />
+                        </label>
+                        <label className="space-y-1 text-slate-300">
+                          <span>Tinggi ({Math.round(selectedLayer.height * 100)}%)</span>
+                          <input
+                            type="range"
+                            min={0.04}
+                            max={0.85}
+                            step={0.02}
+                            value={selectedLayer.height}
+                            onChange={(e) =>
+                              updateSelectedLayer((l) =>
+                                l.kind === "shape"
+                                  ? { ...l, height: Number(e.target.value) }
+                                  : l,
+                              )
+                            }
+                            className="w-full accent-cyan-400"
+                          />
+                        </label>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <p className="rounded-xl border border-white/[0.06] bg-[#070b14] px-3 py-2.5 text-[11px] text-slate-400">
+                  Klik salah satu teks atau gambar di kanvas (atau dari daftar layer di atas) untuk mengedit warna, ukuran, font, dan posisi.
+                </p>
+              )}
+            </div>
+          )}
+
+          {/* TAB 3: TEMPLATE CEPAT */}
+          {leftTab === "templates" && (
+            <div className="space-y-2">
+              <p className="text-[11px] text-slate-300">
+                Pilih susunan awal siap pakai — seluruh elemennya tetap terpisah dan bisa Anda bongkar &amp; geser bebas.
+              </p>
+              {THUMBNAIL_ARCHETYPE_OPTIONS.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => handleApplyArchetypeTemplate(opt.id)}
+                  className="w-full rounded-xl border border-white/10 bg-[#070b14] p-3 text-left transition hover:border-amber-400/50 hover:bg-amber-500/[0.06]"
+                >
+                  <p className="text-xs font-bold text-white">{opt.label}</p>
+                  <p className="mt-0.5 text-[10.5px] text-slate-400">
+                    {opt.description}
+                  </p>
                 </button>
               ))}
             </div>
-          </div>
-
-          {/* Unggah Foto Ekspresi & Latar */}
-          <div className="space-y-2 border-t border-white/[0.06] pt-3">
-            <input
-              ref={subjectInputRef}
-              type="file"
-              accept="image/*"
-              onChange={(event) => handleUploadImage(event, "subject")}
-              className="hidden"
-            />
-            <input
-              ref={bgInputRef}
-              type="file"
-              accept="image/*"
-              onChange={(event) => handleUploadImage(event, "bg")}
-              className="hidden"
-            />
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => subjectInputRef.current?.click()}
-                className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-amber-400/35 bg-amber-500/15 px-2.5 py-2 text-[11px] font-semibold text-amber-100 hover:bg-amber-500/25"
-              >
-                <Upload size={12} aria-hidden="true" />
-                Foto Subjek
-              </button>
-              <button
-                type="button"
-                onClick={() => bgInputRef.current?.click()}
-                className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-cyan-400/35 bg-cyan-500/15 px-2.5 py-2 text-[11px] font-semibold text-cyan-100 hover:bg-cyan-500/25"
-              >
-                <ImageIcon size={12} aria-hidden="true" />
-                Foto Latar
-              </button>
-            </div>
-            {sceneCandidateImages.length > 0 && (
-              <button
-                type="button"
-                onClick={() => setBgImageUrl(sceneCandidateImages[0].url)}
-                className="w-full rounded-md border border-white/10 bg-[#080d18] px-2.5 py-1.5 text-[10px] text-slate-300 hover:text-white"
-              >
-                Pakai Visual B-Roll Proyek ({sceneCandidateImages[0].label})
-              </button>
-            )}
-          </div>
-
-          <div className="flex flex-wrap gap-2 border-t border-white/[0.06] pt-3">
-            <button
-              type="button"
-              aria-pressed={spec.showSafeZone}
-              onClick={() =>
-                setSpec((prev) => ({
-                  ...prev,
-                  showSafeZone: !prev.showSafeZone,
-                }))
-              }
-              className={`inline-flex flex-1 items-center justify-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium ${
-                spec.showSafeZone
-                  ? "border-rose-400/45 bg-rose-500/15 text-rose-100"
-                  : "border-white/10 bg-[#080d18] text-slate-300"
-              }`}
-            >
-              <ShieldAlert size={12} aria-hidden="true" />
-              Safe-Zone YT
-            </button>
-            <button
-              type="button"
-              aria-pressed={mobilePreview}
-              onClick={() => setMobilePreview((prev) => !prev)}
-              className={`inline-flex flex-1 items-center justify-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium ${
-                mobilePreview
-                  ? "border-cyan-400/45 bg-cyan-500/15 text-cyan-100"
-                  : "border-white/10 bg-[#080d18] text-slate-300"
-              }`}
-            >
-              <Smartphone size={12} aria-hidden="true" />
-              Skala HP
-            </button>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => setVariationSpecs(buildThumbnailVariations(spec))}
-            className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-amber-400 to-orange-400 px-3.5 py-2 text-xs font-bold text-slate-950 transition-opacity hover:opacity-95"
-          >
-            <Sparkles size={13} aria-hidden="true" />
-            Generate 3 Variasi A/B Sekali Klik
-          </button>
+          )}
         </section>
 
-        {/* Pratinjau Kanvas Utama & Galeri A/B */}
-        <section className="space-y-4 rounded-xl border border-white/[0.08] bg-[#0c1220] p-4 sm:p-5">
+        {/* PANEL KANAN: KANVAS INTERAKTIF DRAG-AND-DROP + EKSPOR */}
+        <section className="space-y-3.5 rounded-2xl border border-white/[0.08] bg-[#0c1220] p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-white">
-                <Eye size={14} className="text-amber-300" aria-hidden="true" />
-                Pratinjau Kanvas ({spec.aspect === "9:16" ? "1080×1920" : "1280×720"})
-              </span>
-              {spec.referenceLabel && (
-                <span className="rounded-full border border-amber-400/35 bg-amber-500/15 px-2.5 py-0.5 text-[10px] font-medium text-amber-200">
-                  {spec.referenceLabel}
-                </span>
-              )}
+            {/* Format Switcher + Alat Kanvas */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              <div className="inline-flex rounded-lg border border-white/10 bg-[#070b14] p-0.5 text-[11px]">
+                {(["16:9", "9:16"] as const).map((ratio) => (
+                  <button
+                    key={ratio}
+                    type="button"
+                    onClick={() =>
+                      commitDocUpdate((prev) => ({ ...prev, aspect: ratio }))
+                    }
+                    className={`rounded-md px-2.5 py-1 font-bold transition ${
+                      doc.aspect === ratio
+                        ? "bg-amber-400/20 text-amber-200"
+                        : "text-slate-400 hover:text-white"
+                    }`}
+                  >
+                    {ratio === "16:9" ? "YouTube 16:9" : "Shorts 9:16"}
+                  </button>
+                ))}
+              </div>
+
+              <button
+                type="button"
+                disabled={undoStack.length === 0}
+                onClick={handleUndo}
+                className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-[#070b14] px-2.5 py-1.5 text-[11px] font-medium text-slate-200 hover:border-white/25 disabled:opacity-40"
+              >
+                <Undo2 size={12} />
+                Undo
+              </button>
+
+              <button
+                type="button"
+                aria-pressed={doc.showSafeZone}
+                onClick={() =>
+                  setDoc((prev) => ({
+                    ...prev,
+                    showSafeZone: !prev.showSafeZone,
+                  }))
+                }
+                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium ${
+                  doc.showSafeZone
+                    ? "border-rose-400/50 bg-rose-500/15 text-rose-100"
+                    : "border-white/10 bg-[#070b14] text-slate-300"
+                }`}
+              >
+                <ShieldAlert size={12} />
+                Safe-Zone
+              </button>
+
+              <button
+                type="button"
+                aria-pressed={mobilePreview}
+                onClick={() => setMobilePreview((prev) => !prev)}
+                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium ${
+                  mobilePreview
+                    ? "border-cyan-400/50 bg-cyan-500/15 text-cyan-100"
+                    : "border-white/10 bg-[#070b14] text-slate-300"
+                }`}
+              >
+                <Smartphone size={12} />
+                Skala HP
+              </button>
             </div>
-            <div className="flex flex-wrap gap-2">
+
+            {/* Tombol Ekspor */}
+            <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
                 onClick={() => handleExport("jpeg")}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-emerald-400"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-bold text-slate-950 hover:bg-emerald-400"
               >
-                <Download size={13} aria-hidden="true" />
+                <Download size={13} />
                 Unduh .JPG (&lt; 2 MB)
               </button>
               <button
                 type="button"
                 onClick={() => handleExport("png")}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-[#080d18] px-3 py-1.5 text-xs font-semibold text-white hover:bg-white/[0.06]"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-[#070b14] px-3 py-1.5 text-xs font-semibold text-white hover:bg-white/[0.06]"
               >
-                <Download size={13} aria-hidden="true" />
+                <Download size={13} />
                 Unduh .PNG
               </button>
             </div>
           </div>
 
-          <div className="flex flex-col items-center justify-center rounded-xl border border-white/[0.06] bg-[#070b14] p-4">
+          {/* Area Kanvas Interaktif */}
+          <div className="flex flex-col items-center justify-center rounded-xl border border-white/[0.08] bg-[#070b14] p-3 sm:p-4">
             <canvas
               ref={mainCanvasRef}
-              className={`rounded-lg border border-white/15 shadow-2xl ${
+              onPointerDown={handleCanvasPointerDown}
+              onPointerMove={handleCanvasPointerMove}
+              onPointerUp={handleCanvasPointerUp}
+              onPointerCancel={handleCanvasPointerUp}
+              className={`cursor-grab touch-none rounded-lg border border-white/15 shadow-2xl active:cursor-grabbing ${
                 mobilePreview
-                  ? spec.aspect === "9:16"
+                  ? doc.aspect === "9:16"
                     ? "h-[180px] w-[101px]"
                     : "h-[90px] w-[160px]"
-                  : spec.aspect === "9:16"
-                    ? "max-h-[480px] w-auto"
-                    : "w-full max-w-[740px]"
+                  : doc.aspect === "9:16"
+                    ? "max-h-[540px] w-auto"
+                    : "w-full max-w-[820px]"
               }`}
             />
-            {mobilePreview && (
-              <p className="mt-2 text-[11px] text-cyan-200">
-                Mode Uji Layar HP (160×90 px): pastikan teks 2–4 kata tetap terbaca jelas seketika.
-              </p>
-            )}
+            <div className="mt-2.5 flex flex-wrap items-center justify-center gap-3 text-[11px] text-slate-400">
+              <span>
+                Klik &amp; seret teks atau gambar langsung di kanvas untuk memindahkan posisi.
+              </span>
+              {doc.referenceLabel && (
+                <span className="rounded-full border border-amber-400/35 bg-amber-500/15 px-2.5 py-0.5 text-[10px] font-semibold text-amber-200">
+                  {doc.referenceLabel}
+                </span>
+              )}
+            </div>
           </div>
 
-          {exportFeedback && (
+          {/* Shortcut Tambah Cepat di Bawah Kanvas */}
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/[0.06] bg-[#070b14] px-3 py-2 text-[11px]">
+            <span className="text-slate-400">Aksi cepat bongkar:</span>
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                onClick={handleAddTextLayer}
+                className="inline-flex items-center gap-1 rounded-md border border-white/10 bg-[#0c1220] px-2.5 py-1 font-semibold text-amber-200 hover:border-amber-400/40"
+              >
+                <Plus size={11} />
+                Teks
+              </button>
+              <button
+                type="button"
+                onClick={() => layerImgUploadRef.current?.click()}
+                className="inline-flex items-center gap-1 rounded-md border border-white/10 bg-[#0c1220] px-2.5 py-1 font-semibold text-cyan-200 hover:border-cyan-400/40"
+              >
+                <Plus size={11} />
+                Gambar / Karakter
+              </button>
+              <button
+                type="button"
+                onClick={() => handleAddShapeLayer("rect_patch")}
+                className="inline-flex items-center gap-1 rounded-md border border-white/10 bg-[#0c1220] px-2.5 py-1 font-semibold text-violet-200 hover:border-violet-400/40"
+              >
+                <Plus size={11} />
+                Kotak Penutup Teks Lama
+              </button>
+            </div>
+          </div>
+
+          {feedback && (
             <p
               role="status"
-              className="rounded-lg border border-emerald-400/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-200"
+              className="rounded-xl border border-emerald-400/30 bg-emerald-500/10 px-3.5 py-2.5 text-xs leading-relaxed text-emerald-100"
             >
-              {exportFeedback}
+              {feedback}
             </p>
-          )}
-
-          {variationSpecs.length > 0 && (
-            <div className="space-y-2 border-t border-white/[0.06] pt-4">
-              <p className="text-xs font-semibold text-amber-200">
-                3 Variasi A/B Siap Pakai (klik kartu untuk menerapkan)
-              </p>
-              <div className="grid gap-3 sm:grid-cols-3">
-                {variationSpecs.map((vSpec, idx) => (
-                  <button
-                    key={`${vSpec.archetype}-${idx}`}
-                    type="button"
-                    onClick={() => setSpec(vSpec)}
-                    className={`overflow-hidden rounded-lg border bg-[#080d18] p-2 text-left transition-all ${
-                      spec.archetype === vSpec.archetype
-                        ? "border-amber-400 ring-2 ring-amber-400/30"
-                        : "border-white/10 hover:border-white/30"
-                    }`}
-                  >
-                    <canvas
-                      ref={(el) => {
-                        variationCanvasRefs.current[idx] = el;
-                      }}
-                      className="w-full rounded"
-                    />
-                    <p className="mt-1.5 truncate text-[10px] font-semibold text-slate-200">
-                      Variasi {String.fromCharCode(65 + idx)} ·{" "}
-                      {THUMBNAIL_ARCHETYPE_OPTIONS.find(
-                        (o) => o.id === vSpec.archetype,
-                      )?.label.split(" ")[0] ?? vSpec.archetype}
-                    </p>
-                  </button>
-                ))}
-              </div>
-            </div>
           )}
         </section>
       </div>

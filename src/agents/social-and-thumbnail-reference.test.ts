@@ -12,6 +12,7 @@ import { TaskStore } from "./task-store.ts";
 import {
   analyzeReferenceThumbnailPixels,
   buildThumbnailSpecFromReference,
+  deconstructReferenceThumbnailToDocument,
   generateAiThumbnailBackgroundFromReference,
 } from "./thumbnail-reference-client.ts";
 import {
@@ -19,7 +20,13 @@ import {
   createInitialOfficeSimulation,
   findOfficePath,
 } from "../features/office/office-simulation.ts";
-import { buildThumbnailVariations } from "../features/office/thumbnail-engine.ts";
+import {
+  buildThumbnailVariations,
+  createNewShapeLayer,
+  createNewTextLayer,
+  createThumbnailDocumentFromSpec,
+  hitTestThumbnailLayer,
+} from "../features/office/thumbnail-engine.ts";
 
 let passed = 0;
 let failed = 0;
@@ -354,6 +361,81 @@ await runCase(
       fallbackRes.imageUrl.startsWith("data:image/svg+xml") ||
         fallbackRes.imageUrl.startsWith("blob:"),
       "Fallback lokal harus menghasilkan URL ilustrasi vektor valid (blob:/data:)",
+    );
+  },
+);
+
+await runCase(
+  "ThumbnailDocument berlapis: bongkar referensi, hit-test layer teks & shape, serta tambah/edit layer tanpa bug",
+  async () => {
+    const fakeFile = new File(["dummy"], "thumb-ref-frugal.png", {
+      type: "image/png",
+    });
+
+    const deconstructed = await deconstructReferenceThumbnailToDocument({
+      file: fakeFile,
+      topic: "Cara Diam-Diam Jadi Kaya Lewat Frugal Living",
+      fallbackAspect: "16:9",
+      storage: null,
+    });
+
+    assertEqual(
+      deconstructed.analysisMode,
+      "local_analyzer",
+      "Tanpa API key harus memakai local_analyzer deterministik Rp 0",
+    );
+    assert(
+      deconstructed.document.layers.length >= 3,
+      "Dokumen bongkaran harus memiliki minimal 3 layer (badge, judul, sorotan/panah)",
+    );
+
+    const textLayer = deconstructed.document.layers.find(
+      (l) => l.kind === "text",
+    );
+    assert(Boolean(textLayer), "Wajib ada minimal 1 text layer editable");
+
+    const hit = hitTestThumbnailLayer(
+      deconstructed.document,
+      textLayer!.x * 1280,
+      textLayer!.y * 720,
+      1280,
+      720,
+      null,
+    );
+    assert(
+      hit !== null && hit.id === textLayer!.id,
+      "Hit-test pada koordinat pusat layer teks harus mengenai layer tersebut secara akurat",
+    );
+
+    const extraText = createNewTextLayer({
+      text: "BARU DIEDIT",
+      x: 0.72,
+      y: 0.25,
+    });
+    const coverPatch = createNewShapeLayer("rect_patch", {
+      x: 0.25,
+      y: 0.8,
+      color: "#111827",
+    });
+    const doc2 = createThumbnailDocumentFromSpec(
+      buildThumbnailSpecFromReference({
+        topic: "30 Hari Pakai Linux",
+        fallbackAspect: "16:9",
+      }),
+    );
+    doc2.layers.push(extraText, coverPatch);
+    const hitNew = hitTestThumbnailLayer(
+      doc2,
+      extraText.x * 1280,
+      extraText.y * 720,
+      1280,
+      720,
+      null,
+    );
+    assertEqual(
+      hitNew?.id,
+      extraText.id,
+      "Layer teks tambahan harus langsung bisa diklik & diseret via hit-test",
     );
   },
 );

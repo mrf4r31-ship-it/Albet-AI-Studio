@@ -76,6 +76,7 @@ import { getContentPresetById } from "../../agents/content-presets.ts";
 import { getVideoStyleCategoryById } from "../../agents/reference-style-dna.ts";
 import {
   AI_IMAGE_DENSITY_OPTIONS,
+  AI_IMAGE_STYLE_GROUPS,
   AI_IMAGE_STYLE_PRESETS,
   DEFAULT_AI_IMAGE_DENSITY,
   aiImageAssetToSceneVisual,
@@ -85,7 +86,9 @@ import {
   generateBatchSceneAiImages,
   generateSceneAiImage,
   getAiImageStylePreset,
+  getPreferredAiImageStyle,
   resolveDefaultAiImageStyleForPreset,
+  savePreferredAiImageStyle,
   resolveTargetBeatsForScene,
   splitNarrationIntoVisualBeats,
   toAiImageTaskError,
@@ -777,16 +780,21 @@ function StoryboardEditorWorkspace({
     DEFAULT_AI_IMAGE_DENSITY,
   );
   const [panelLoadingKey, setPanelLoadingKey] = useState<string | null>(null);
-  const [aiImageStyle, setAiImageStyle] = useState<AiImageStyleId>(() => {
+  const [aiImageStyle, setAiImageStyleState] = useState<AiImageStyleId>(() => {
+    const savedPreferred = getPreferredAiImageStyle();
+    if (savedPreferred) {
+      return savedPreferred;
+    }
     const briefStyleCat = record.context?.brief.videoStyleCategory;
     if (briefStyleCat) {
       return getVideoStyleCategoryById(briefStyleCat).aiImageStyle;
     }
-    return resolveDefaultAiImageStyleForPreset(
-      activeContentPreset?.id,
-      record.topic,
-    );
+    return "comic_opinion_2d";
   });
+  const setAiImageStyle = (nextStyle: AiImageStyleId) => {
+    setAiImageStyleState(nextStyle);
+    savePreferredAiImageStyle(nextStyle);
+  };
   const autoRunTriggeredRef = useRef<boolean>(false);
   const autoHydrateTriggeredRef = useRef<boolean>(false);
   const autoHydratePromiseRef = useRef<Promise<{
@@ -5307,10 +5315,17 @@ function StoryboardEditorWorkspace({
                         }
                         className="rounded-lg border border-fuchsia-400/35 bg-[#0c1220] px-2.5 py-1.5 text-xs text-fuchsia-100 outline-none focus:border-fuchsia-400"
                       >
-                        {AI_IMAGE_STYLE_PRESETS.map((styleOpt) => (
-                          <option key={styleOpt.id} value={styleOpt.id}>
-                            {styleOpt.label}
-                          </option>
+                        {AI_IMAGE_STYLE_GROUPS.map((group) => (
+                          <optgroup key={group.id} label={group.label}>
+                            {AI_IMAGE_STYLE_PRESETS.filter(
+                              (styleOpt) => styleOpt.groupId === group.id,
+                            ).map((styleOpt) => (
+                              <option key={styleOpt.id} value={styleOpt.id}>
+                                {styleOpt.isReferenceCore ? "★ " : ""}
+                                {styleOpt.label}
+                              </option>
+                            ))}
+                          </optgroup>
                         ))}
                       </select>
                     </label>

@@ -581,24 +581,750 @@ export function renderAntiAiThumbnail(
 
   // Safe-Zone Durasi YouTube (pojok kanan bawah 22% × 18%)
   if (spec.showSafeZone) {
-    const safeW = width * 0.22;
-    const safeH = height * 0.18;
-    const safeX = width - safeW;
-    const safeY = height - safeH;
+    drawYouTubeSafeZoneOverlay(ctx, width, height);
+  }
+
+  ctx.restore();
+}
+
+function drawYouTubeSafeZoneOverlay(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+): void {
+  const safeW = width * 0.22;
+  const safeH = height * 0.18;
+  const safeX = width - safeW;
+  const safeY = height - safeH;
+  ctx.save();
+  ctx.fillStyle = "rgba(244, 63, 94, 0.28)";
+  ctx.fillRect(safeX, safeY, safeW, safeH);
+  ctx.strokeStyle = "#fb7185";
+  ctx.lineWidth = 3;
+  ctx.setLineDash([10, 6]);
+  ctx.strokeRect(safeX, safeY, safeW, safeH);
+  ctx.setLineDash([]);
+  ctx.fillStyle = "#ffe4e6";
+  ctx.font = "800 20px ui-monospace, SFMono-Regular, monospace";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText("ZONA DURASI YT", safeX + safeW / 2, safeY + safeH / 2);
+  ctx.restore();
+}
+
+// ============================================================================
+// LAYERED DECONSTRUCTABLE THUMBNAIL ENGINE (CLONING + BONGKAR TEKS & GAMBAR)
+// ============================================================================
+
+export type ThumbnailFontStyle = "impact" | "sans" | "comic" | "mono";
+export type ThumbnailScrimMode = "none" | "left" | "bottom" | "radial";
+
+export interface ThumbnailBackgroundLayer {
+  imageUrl?: string;
+  primaryColor: string;
+  secondaryColor: string;
+  scale: number;
+  offsetX: number;
+  offsetY: number;
+  brightness: number;
+  contrast: number;
+  blur: number;
+  scrimMode: ThumbnailScrimMode;
+  scrimOpacity: number;
+}
+
+export interface ThumbnailBaseLayer {
+  id: string;
+  name: string;
+  visible: boolean;
+  locked: boolean;
+  /** Posisi pusat X ter-normalisasi (0..1) */
+  x: number;
+  /** Posisi pusat Y ter-normalisasi (0..1) */
+  y: number;
+  /** Rotasi dalam derajat (-45..45) */
+  rotation: number;
+}
+
+export interface ThumbnailTextLayer extends ThumbnailBaseLayer {
+  kind: "text";
+  text: string;
+  /** Ukuran font referensi pada kanvas 1280px */
+  fontSize: number;
+  fontStyle: ThumbnailFontStyle;
+  color: string;
+  strokeColor: string;
+  strokeWidth: number;
+  bgColor?: string;
+  bgRadius: number;
+  bgPaddingX: number;
+  bgPaddingY: number;
+  uppercase: boolean;
+  align: "left" | "center" | "right";
+  shadow: boolean;
+}
+
+export interface ThumbnailImageLayer extends ThumbnailBaseLayer {
+  kind: "image";
+  imageUrl?: string;
+  placeholderLabel?: string;
+  /** Lebar ter-normalisasi terhadap lebar kanvas (0.08..1.0) */
+  width: number;
+  /** Tinggi ter-normalisasi terhadap tinggi kanvas (0.08..1.0) */
+  height: number;
+  fit: "contain" | "cover";
+  flipX: boolean;
+  borderRadius: number;
+  outlineColor?: string;
+  outlineWidth: number;
+  tornPaperFrame: boolean;
+}
+
+export interface ThumbnailShapeLayer extends ThumbnailBaseLayer {
+  kind: "shape";
+  shapeKind: "arrow" | "circle_focus" | "rect_patch";
+  width: number;
+  height: number;
+  color: string;
+  strokeWidth: number;
+  opacity: number;
+}
+
+export type ThumbnailLayer =
+  | ThumbnailTextLayer
+  | ThumbnailImageLayer
+  | ThumbnailShapeLayer;
+
+export interface ThumbnailDocument {
+  aspect: ThumbnailAspect;
+  background: ThumbnailBackgroundLayer;
+  layers: ThumbnailLayer[];
+  showSafeZone: boolean;
+  referenceLabel?: string;
+  referencePrompt?: string;
+  referenceAnalysisMode?: "gemini_vision" | "local_analyzer";
+}
+
+export interface ThumbnailLayerBounds {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+let layerUidCounter = 1;
+
+function nextLayerId(prefix: string): string {
+  layerUidCounter += 1;
+  return `${prefix}_${Date.now().toString(36)}_${layerUidCounter}`;
+}
+
+export function resolveThumbnailCanvasSize(aspect: ThumbnailAspect): {
+  width: number;
+  height: number;
+} {
+  return aspect === "9:16"
+    ? { width: 1080, height: 1920 }
+    : { width: 1280, height: 720 };
+}
+
+export function resolveThumbnailFontStack(style: ThumbnailFontStyle): string {
+  switch (style) {
+    case "impact":
+      return "Impact, 'Arial Black', 'Inter', system-ui, sans-serif";
+    case "comic":
+      return "'Comic Sans MS', 'Trebuchet MS', 'Inter', system-ui, sans-serif";
+    case "mono":
+      return "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
+    default:
+      return "'Inter', 'Segoe UI', system-ui, sans-serif";
+  }
+}
+
+export function createNewTextLayer(
+  partial: Partial<ThumbnailTextLayer> = {},
+): ThumbnailTextLayer {
+  return {
+    id: partial.id ?? nextLayerId("txt"),
+    kind: "text",
+    name: partial.name ?? "Teks Baru",
+    visible: partial.visible ?? true,
+    locked: partial.locked ?? false,
+    x: partial.x ?? 0.34,
+    y: partial.y ?? 0.5,
+    rotation: partial.rotation ?? 0,
+    text: partial.text ?? "TEKS BARU",
+    fontSize: partial.fontSize ?? 82,
+    fontStyle: partial.fontStyle ?? "impact",
+    color: partial.color ?? "#ffffff",
+    strokeColor: partial.strokeColor ?? "#090c12",
+    strokeWidth: partial.strokeWidth ?? 10,
+    bgColor: partial.bgColor,
+    bgRadius: partial.bgRadius ?? 12,
+    bgPaddingX: partial.bgPaddingX ?? 20,
+    bgPaddingY: partial.bgPaddingY ?? 10,
+    uppercase: partial.uppercase ?? true,
+    align: partial.align ?? "center",
+    shadow: partial.shadow ?? true,
+  };
+}
+
+export function createNewImageLayer(
+  imageUrl?: string,
+  partial: Partial<ThumbnailImageLayer> = {},
+): ThumbnailImageLayer {
+  return {
+    id: partial.id ?? nextLayerId("img"),
+    kind: "image",
+    name: partial.name ?? "Gambar / Karakter",
+    visible: partial.visible ?? true,
+    locked: partial.locked ?? false,
+    x: partial.x ?? 0.74,
+    y: partial.y ?? 0.52,
+    rotation: partial.rotation ?? 0,
+    imageUrl,
+    placeholderLabel: partial.placeholderLabel ?? "UPLOAD GAMBAR / KARAKTER",
+    width: partial.width ?? 0.36,
+    height: partial.height ?? 0.68,
+    fit: partial.fit ?? "cover",
+    flipX: partial.flipX ?? false,
+    borderRadius: partial.borderRadius ?? 18,
+    outlineColor: partial.outlineColor ?? "#ffffff",
+    outlineWidth: partial.outlineWidth ?? 8,
+    tornPaperFrame: partial.tornPaperFrame ?? false,
+  };
+}
+
+export function createNewShapeLayer(
+  shapeKind: ThumbnailShapeLayer["shapeKind"],
+  partial: Partial<ThumbnailShapeLayer> = {},
+): ThumbnailShapeLayer {
+  const defaultNames: Record<ThumbnailShapeLayer["shapeKind"], string> = {
+    arrow: "Panah Aksen",
+    circle_focus: "Lingkaran Fokus",
+    rect_patch: "Penutup Teks Lama",
+  };
+  return {
+    id: partial.id ?? nextLayerId("shp"),
+    kind: "shape",
+    shapeKind,
+    name: partial.name ?? defaultNames[shapeKind],
+    visible: partial.visible ?? true,
+    locked: partial.locked ?? false,
+    x: partial.x ?? (shapeKind === "rect_patch" ? 0.32 : 0.52),
+    y: partial.y ?? (shapeKind === "rect_patch" ? 0.35 : 0.62),
+    rotation: partial.rotation ?? 0,
+    width:
+      partial.width ??
+      (shapeKind === "rect_patch" ? 0.42 : shapeKind === "circle_focus" ? 0.22 : 0.2),
+    height:
+      partial.height ??
+      (shapeKind === "rect_patch" ? 0.16 : shapeKind === "circle_focus" ? 0.32 : 0.14),
+    color:
+      partial.color ??
+      (shapeKind === "rect_patch" ? "#0f172a" : "#facc15"),
+    strokeWidth: partial.strokeWidth ?? (shapeKind === "rect_patch" ? 0 : 10),
+    opacity: partial.opacity ?? (shapeKind === "rect_patch" ? 0.96 : 1),
+  };
+}
+
+/**
+ * Mengonversi ThumbnailSpec menjadi ThumbnailDocument berlapis yang bisa dibongkar & diedit
+ * bebas (setiap teks, badge, subjek gambar, dan panah adalah layer mandiri).
+ */
+export function createThumbnailDocumentFromSpec(
+  spec: ThumbnailSpec,
+  options: {
+    backgroundImageUrl?: string;
+    subjectImageUrl?: string;
+    referencePrompt?: string;
+    referenceAnalysisMode?: "gemini_vision" | "local_analyzer";
+  } = {},
+): ThumbnailDocument {
+  const isPortrait = spec.aspect === "9:16";
+  const accent = spec.accentColor || "#facc15";
+  const layers: ThumbnailLayer[] = [];
+
+  if (options.subjectImageUrl || spec.subjectImageUrl) {
+    layers.push(
+      createNewImageLayer(options.subjectImageUrl ?? spec.subjectImageUrl, {
+        name: "Subjek / Karakter",
+        x: isPortrait ? 0.5 : 0.76,
+        y: isPortrait ? 0.66 : 0.52,
+        width: isPortrait ? 0.58 : 0.34,
+        height: isPortrait ? 0.36 : 0.68,
+        tornPaperFrame: spec.archetype === "editorial_cutout",
+        outlineColor: accent,
+        outlineWidth: spec.archetype === "editorial_cutout" ? 0 : 6,
+      }),
+    );
+  }
+
+  if (spec.badgeText.trim().length > 0) {
+    layers.push(
+      createNewTextLayer({
+        name: "Badge / Tag",
+        text: spec.badgeText,
+        x: isPortrait ? 0.5 : 0.24,
+        y: isPortrait ? 0.13 : 0.17,
+        fontSize: isPortrait ? 34 : 28,
+        fontStyle: "mono",
+        color: "#090c12",
+        strokeColor: "#090c12",
+        strokeWidth: 0,
+        bgColor: accent,
+        bgRadius: 10,
+        bgPaddingX: 22,
+        bgPaddingY: 10,
+        shadow: false,
+      }),
+    );
+  }
+
+  layers.push(
+    createNewTextLayer({
+      name: "Judul Utama (Baris 1)",
+      text: spec.headlineTop || "STOP SALAH!",
+      x: isPortrait ? 0.5 : spec.archetype === "split_vs" ? 0.25 : 0.33,
+      y: isPortrait ? 0.26 : 0.38,
+      fontSize: isPortrait ? 92 : 96,
+      fontStyle: "impact",
+      color: spec.headlineColor || "#ffffff",
+      strokeColor: "#090c12",
+      strokeWidth: 12,
+      shadow: true,
+    }),
+  );
+
+  layers.push(
+    createNewTextLayer({
+      name: "Sorotan Stabilo (Baris 2)",
+      text: spec.headlineAccent || "INI CARANYA",
+      x: isPortrait ? 0.5 : spec.archetype === "split_vs" ? 0.74 : 0.33,
+      y: isPortrait ? 0.38 : 0.58,
+      fontSize: isPortrait ? 86 : 90,
+      fontStyle: "impact",
+      color: "#090c12",
+      strokeColor: "#090c12",
+      strokeWidth: 0,
+      bgColor: accent,
+      bgRadius: 12,
+      bgPaddingX: 24,
+      bgPaddingY: 12,
+      rotation: -1.5,
+      shadow: true,
+    }),
+  );
+
+  layers.push(
+    createNewShapeLayer("arrow", {
+      name: "Panah Penunjuk",
+      x: isPortrait ? 0.5 : 0.54,
+      y: isPortrait ? 0.48 : 0.74,
+      width: 0.16,
+      height: 0.12,
+      color: accent,
+      rotation: isPortrait ? 42 : -14,
+    }),
+  );
+
+  return {
+    aspect: spec.aspect,
+    background: {
+      imageUrl: options.backgroundImageUrl ?? spec.backgroundImageUrl,
+      primaryColor: spec.customBgPrimary || "#0b1120",
+      secondaryColor: spec.customBgSecondary || "#1e293b",
+      scale: 1,
+      offsetX: 0,
+      offsetY: 0,
+      brightness: 0.92,
+      contrast: 1.06,
+      blur: 0,
+      scrimMode: isPortrait ? "bottom" : "left",
+      scrimOpacity: 0.58,
+    },
+    layers,
+    showSafeZone: spec.showSafeZone,
+    referenceLabel: spec.referenceLabel,
+    referencePrompt: options.referencePrompt,
+    referenceAnalysisMode: options.referenceAnalysisMode,
+  };
+}
+
+export function measureThumbnailLayerBounds(
+  layer: ThumbnailLayer,
+  canvasW: number,
+  canvasH: number,
+  ctx?: CanvasRenderingContext2D | null,
+): ThumbnailLayerBounds {
+  const cx = layer.x * canvasW;
+  const cy = layer.y * canvasH;
+
+  if (layer.kind === "text") {
+    const scaleFactor = canvasW / 1280;
+    const fontPx = Math.max(16, Math.round(layer.fontSize * scaleFactor));
+    const displayText = layer.uppercase ? layer.text.toUpperCase() : layer.text;
+    const lines = (displayText || " ").split("\n");
+    const padX = layer.bgColor ? layer.bgPaddingX * scaleFactor : 10 * scaleFactor;
+    const padY = layer.bgColor ? layer.bgPaddingY * scaleFactor : 8 * scaleFactor;
+    let maxLineW = fontPx * 2.5;
+    if (ctx) {
+      ctx.save();
+      ctx.font = `900 ${fontPx}px ${resolveThumbnailFontStack(layer.fontStyle)}`;
+      maxLineW = Math.max(
+        40,
+        ...lines.map((line) => ctx.measureText(line || " ").width),
+      );
+      ctx.restore();
+    } else {
+      const longest = Math.max(1, ...lines.map((l) => l.length));
+      maxLineW = longest * fontPx * 0.58;
+    }
+    const lineH = fontPx * 1.15;
+    const totalW = maxLineW + padX * 2;
+    const totalH = lines.length * lineH + padY * 2;
+    return {
+      x: cx - totalW / 2,
+      y: cy - totalH / 2,
+      w: totalW,
+      h: totalH,
+    };
+  }
+
+  const w = Math.max(36, layer.width * canvasW);
+  const h = Math.max(36, layer.height * canvasH);
+  return {
+    x: cx - w / 2,
+    y: cy - h / 2,
+    w,
+    h,
+  };
+}
+
+export function hitTestThumbnailLayer(
+  doc: ThumbnailDocument,
+  canvasX: number,
+  canvasY: number,
+  canvasW: number,
+  canvasH: number,
+  ctx?: CanvasRenderingContext2D | null,
+): ThumbnailLayer | null {
+  for (let i = doc.layers.length - 1; i >= 0; i -= 1) {
+    const layer = doc.layers[i];
+    if (!layer.visible || layer.locked) {
+      continue;
+    }
+    const cx = layer.x * canvasW;
+    const cy = layer.y * canvasH;
+    const rad = (-layer.rotation * Math.PI) / 180;
+    const dx = canvasX - cx;
+    const dy = canvasY - cy;
+    const localX = cx + dx * Math.cos(rad) - dy * Math.sin(rad);
+    const localY = cy + dx * Math.sin(rad) + dy * Math.cos(rad);
+    const bounds = measureThumbnailLayerBounds(layer, canvasW, canvasH, ctx);
+    const pad = 10;
+    if (
+      localX >= bounds.x - pad &&
+      localX <= bounds.x + bounds.w + pad &&
+      localY >= bounds.y - pad &&
+      localY <= bounds.y + bounds.h + pad
+    ) {
+      return layer;
+    }
+  }
+  return null;
+}
+
+/**
+ * Merender ThumbnailDocument berlapis ke HTML5 Canvas (`1280×720` atau `1080×1920`).
+ * Dipakai identik untuk pratinjau interaktif maupun ekspor PNG/JPG (WYSIWYG zero-bug).
+ */
+export function renderThumbnailDocument(
+  ctx: CanvasRenderingContext2D,
+  doc: ThumbnailDocument,
+  loadedImages: ReadonlyMap<string, HTMLImageElement>,
+  options: {
+    selectedLayerId?: string | null;
+    includeSafeZone?: boolean;
+  } = {},
+): void {
+  const { width, height } = ctx.canvas;
+  const bg = doc.background;
+  const scaleFactor = width / 1280;
+
+  ctx.save();
+  ctx.clearRect(0, 0, width, height);
+
+  // 1. Base Gradient Background
+  const bgGrad = ctx.createLinearGradient(0, 0, width, height);
+  bgGrad.addColorStop(0, bg.primaryColor || "#0b1120");
+  bgGrad.addColorStop(0.58, bg.secondaryColor || "#1e293b");
+  bgGrad.addColorStop(1, "#090c12");
+  ctx.fillStyle = bgGrad;
+  ctx.fillRect(0, 0, width, height);
+
+  // 2. Background Image Layer (zoom, offset, brightness, contrast, blur)
+  const bgImg = bg.imageUrl ? loadedImages.get(bg.imageUrl) : undefined;
+  if (bgImg && bgImg.naturalWidth > 0 && bgImg.naturalHeight > 0) {
     ctx.save();
-    ctx.fillStyle = "rgba(244, 63, 94, 0.28)";
-    ctx.fillRect(safeX, safeY, safeW, safeH);
-    ctx.strokeStyle = "#fb7185";
-    ctx.lineWidth = 3;
-    ctx.setLineDash([10, 6]);
-    ctx.strokeRect(safeX, safeY, safeW, safeH);
-    ctx.setLineDash([]);
-    ctx.fillStyle = "#ffe4e6";
-    ctx.font = "800 20px ui-monospace, SFMono-Regular, monospace";
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText("ZONA DURASI YT", safeX + safeW / 2, safeY + safeH / 2);
+    const filters: string[] = [
+      `brightness(${Math.max(0.25, Math.min(2, bg.brightness)).toFixed(2)})`,
+      `contrast(${Math.max(0.4, Math.min(2, bg.contrast)).toFixed(2)})`,
+    ];
+    if (bg.blur > 0.2) {
+      filters.push(`blur(${(bg.blur * scaleFactor).toFixed(1)}px)`);
+    }
+    ctx.filter = filters.join(" ");
+    const zoom = Math.max(0.8, Math.min(2.6, bg.scale));
+    const drawW = width * zoom;
+    const drawH = height * zoom;
+    const dx = (width - drawW) / 2 + bg.offsetX * width;
+    const dy = (height - drawH) / 2 + bg.offsetY * height;
+    drawCoverImage(ctx, bgImg, dx, dy, drawW, drawH);
     ctx.restore();
+  }
+
+  // 3. Directional / Radial Scrim untuk keterbacaan teks
+  if (bg.scrimMode !== "none" && bg.scrimOpacity > 0.01) {
+    const op = Math.max(0, Math.min(0.95, bg.scrimOpacity));
+    ctx.save();
+    if (bg.scrimMode === "left") {
+      const scrim = ctx.createLinearGradient(0, 0, width * 0.78, 0);
+      scrim.addColorStop(0, `rgba(6, 10, 18, ${op.toFixed(2)})`);
+      scrim.addColorStop(0.58, `rgba(6, 10, 18, ${(op * 0.55).toFixed(2)})`);
+      scrim.addColorStop(1, "rgba(6, 10, 18, 0)");
+      ctx.fillStyle = scrim;
+      ctx.fillRect(0, 0, width, height);
+    } else if (bg.scrimMode === "bottom") {
+      const scrim = ctx.createLinearGradient(0, height * 0.25, 0, height);
+      scrim.addColorStop(0, "rgba(6, 10, 18, 0)");
+      scrim.addColorStop(0.55, `rgba(6, 10, 18, ${(op * 0.45).toFixed(2)})`);
+      scrim.addColorStop(1, `rgba(6, 10, 18, ${op.toFixed(2)})`);
+      ctx.fillStyle = scrim;
+      ctx.fillRect(0, 0, width, height);
+    } else if (bg.scrimMode === "radial") {
+      const scrim = ctx.createRadialGradient(
+        width * 0.5,
+        height * 0.5,
+        Math.min(width, height) * 0.16,
+        width * 0.5,
+        height * 0.5,
+        Math.max(width, height) * 0.7,
+      );
+      scrim.addColorStop(0, "rgba(6, 10, 18, 0)");
+      scrim.addColorStop(1, `rgba(6, 10, 18, ${op.toFixed(2)})`);
+      ctx.fillStyle = scrim;
+      ctx.fillRect(0, 0, width, height);
+    }
+    ctx.restore();
+  }
+
+  // 4. Render semua layer secara berurutan (bawah ke atas)
+  for (const layer of doc.layers) {
+    if (!layer.visible) continue;
+
+    const cx = layer.x * width;
+    const cy = layer.y * height;
+
+    ctx.save();
+    ctx.translate(cx, cy);
+    if (layer.rotation !== 0) {
+      ctx.rotate((layer.rotation * Math.PI) / 180);
+    }
+
+    if (layer.kind === "image") {
+      const w = Math.max(36, layer.width * width);
+      const h = Math.max(36, layer.height * height);
+      const halfW = w / 2;
+      const halfH = h / 2;
+
+      if (layer.tornPaperFrame) {
+        drawTornPaperFrame(ctx, -halfW - 10, -halfH - 10, w + 20, h + 20);
+      } else if (layer.outlineColor && layer.outlineWidth > 0) {
+        ctx.save();
+        ctx.shadowColor = "rgba(0,0,0,0.48)";
+        ctx.shadowBlur = 22 * scaleFactor;
+        ctx.shadowOffsetY = 8 * scaleFactor;
+        ctx.beginPath();
+        ctx.roundRect(-halfW, -halfH, w, h, layer.borderRadius * scaleFactor);
+        ctx.strokeStyle = layer.outlineColor;
+        ctx.lineWidth = layer.outlineWidth * scaleFactor * 2;
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.roundRect(-halfW, -halfH, w, h, layer.borderRadius * scaleFactor);
+      ctx.clip();
+
+      const img = layer.imageUrl ? loadedImages.get(layer.imageUrl) : undefined;
+      if (img && img.naturalWidth > 0 && img.naturalHeight > 0) {
+        if (layer.flipX) {
+          ctx.scale(-1, 1);
+        }
+        if (layer.fit === "contain") {
+          const ir = img.naturalWidth / Math.max(1, img.naturalHeight);
+          const br = w / Math.max(1, h);
+          let dw = w;
+          let dh = h;
+          if (ir > br) {
+            dh = w / ir;
+          } else {
+            dw = h * ir;
+          }
+          ctx.drawImage(img, -dw / 2, -dh / 2, dw, dh);
+        } else {
+          drawCoverImage(ctx, img, -halfW, -halfH, w, h);
+        }
+      } else {
+        ctx.fillStyle = "rgba(15, 23, 42, 0.88)";
+        ctx.fillRect(-halfW, -halfH, w, h);
+        ctx.fillStyle = "#94a3b8";
+        ctx.font = `700 ${Math.round(22 * scaleFactor)}px Inter, system-ui, sans-serif`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(layer.placeholderLabel ?? "GAMBAR", 0, 0, w * 0.85);
+      }
+      ctx.restore();
+    } else if (layer.kind === "shape") {
+      const w = Math.max(24, layer.width * width);
+      const h = Math.max(24, layer.height * height);
+      ctx.globalAlpha = Math.max(0.05, Math.min(1, layer.opacity));
+
+      if (layer.shapeKind === "rect_patch") {
+        ctx.fillStyle = layer.color;
+        ctx.beginPath();
+        ctx.roundRect(-w / 2, -h / 2, w, h, 14 * scaleFactor);
+        ctx.fill();
+      } else if (layer.shapeKind === "circle_focus") {
+        ctx.strokeStyle = layer.color;
+        ctx.lineWidth = Math.max(3, layer.strokeWidth * scaleFactor);
+        ctx.shadowColor = "rgba(0,0,0,0.55)";
+        ctx.shadowBlur = 14 * scaleFactor;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, w / 2, h / 2, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      } else {
+        // arrow
+        drawImperfectArrow(
+          ctx,
+          -w * 0.45,
+          h * 0.35,
+          0,
+          -h * 0.35,
+          w * 0.45,
+          0,
+          layer.color,
+          Math.max(4, layer.strokeWidth * scaleFactor),
+        );
+      }
+    } else if (layer.kind === "text") {
+      const fontPx = Math.max(16, Math.round(layer.fontSize * scaleFactor));
+      const displayText = layer.uppercase ? layer.text.toUpperCase() : layer.text;
+      const lines = (displayText || " ").split("\n");
+      const lineH = fontPx * 1.15;
+
+      ctx.font = `900 ${fontPx}px ${resolveThumbnailFontStack(layer.fontStyle)}`;
+      ctx.textAlign = layer.align;
+      ctx.textBaseline = "middle";
+
+      const maxLineW = Math.max(
+        40,
+        ...lines.map((line) => ctx.measureText(line || " ").width),
+      );
+      const padX = layer.bgColor ? layer.bgPaddingX * scaleFactor : 0;
+      const padY = layer.bgColor ? layer.bgPaddingY * scaleFactor : 0;
+      const boxW = maxLineW + padX * 2;
+      const boxH = lines.length * lineH + padY * 2;
+
+      if (layer.bgColor) {
+        ctx.save();
+        if (layer.shadow) {
+          ctx.shadowColor = "rgba(0,0,0,0.48)";
+          ctx.shadowBlur = 18 * scaleFactor;
+          ctx.shadowOffsetY = 6 * scaleFactor;
+        }
+        ctx.fillStyle = layer.bgColor;
+        ctx.beginPath();
+        ctx.roundRect(
+          -boxW / 2,
+          -boxH / 2,
+          boxW,
+          boxH,
+          layer.bgRadius * scaleFactor,
+        );
+        ctx.fill();
+        ctx.restore();
+      }
+
+      const textX =
+        layer.align === "left"
+          ? -maxLineW / 2
+          : layer.align === "right"
+            ? maxLineW / 2
+            : 0;
+      const startY = -((lines.length - 1) * lineH) / 2;
+
+      for (let idx = 0; idx < lines.length; idx += 1) {
+        const line = lines[idx];
+        const yPos = startY + idx * lineH;
+
+        if (layer.strokeWidth > 0) {
+          ctx.save();
+          ctx.lineJoin = "round";
+          ctx.lineWidth = layer.strokeWidth * scaleFactor;
+          ctx.strokeStyle = layer.strokeColor;
+          ctx.strokeText(line, textX, yPos);
+          ctx.restore();
+        }
+
+        ctx.save();
+        if (layer.shadow && !layer.bgColor) {
+          ctx.shadowColor = "rgba(0,0,0,0.72)";
+          ctx.shadowBlur = 16 * scaleFactor;
+          ctx.shadowOffsetY = 5 * scaleFactor;
+        }
+        ctx.fillStyle = layer.color;
+        ctx.fillText(line, textX, yPos);
+        ctx.restore();
+      }
+    }
+
+    // Kotak seleksi interaktif (hanya saat editing, tidak ikut terekspor)
+    if (options.selectedLayerId && options.selectedLayerId === layer.id) {
+      const bounds = measureThumbnailLayerBounds(layer, width, height, ctx);
+      const bw = bounds.w + 16 * scaleFactor;
+      const bh = bounds.h + 16 * scaleFactor;
+      ctx.save();
+      ctx.strokeStyle = "#38bdf8";
+      ctx.lineWidth = Math.max(2, 3 * scaleFactor);
+      ctx.setLineDash([10 * scaleFactor, 6 * scaleFactor]);
+      ctx.strokeRect(-bw / 2, -bh / 2, bw, bh);
+      ctx.setLineDash([]);
+      const handleSize = 10 * scaleFactor;
+      ctx.fillStyle = "#38bdf8";
+      for (const [hx, hy] of [
+        [-bw / 2, -bh / 2],
+        [bw / 2, -bh / 2],
+        [-bw / 2, bh / 2],
+        [bw / 2, bh / 2],
+      ]) {
+        ctx.fillRect(
+          hx - handleSize / 2,
+          hy - handleSize / 2,
+          handleSize,
+          handleSize,
+        );
+      }
+      ctx.restore();
+    }
+
+    ctx.restore();
+  }
+
+  if (options.includeSafeZone ?? doc.showSafeZone) {
+    drawYouTubeSafeZoneOverlay(ctx, width, height);
   }
 
   ctx.restore();
