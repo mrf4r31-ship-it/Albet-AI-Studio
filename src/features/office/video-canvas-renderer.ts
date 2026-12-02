@@ -28,6 +28,7 @@ import {
   type TransitionOutPreset,
 } from "../../agents/workers/animator.worker.ts";
 import type {
+  SceneVisualMedia,
   ScriptScene,
   VideoAspectRatio,
   WorkerBriefTone,
@@ -1043,6 +1044,8 @@ function drawSceneFrame(
     sceneIndex: number;
     totalScenes: number;
     media: LoadedSceneMedia;
+    mediaNext?: LoadedSceneMedia;
+    mediaBlendAlpha?: number;
     sceneElapsedSec: number;
     sceneDurationSec: number;
     totalElapsedSec: number;
@@ -1064,6 +1067,8 @@ function drawSceneFrame(
     sceneIndex,
     totalScenes,
     media,
+    mediaNext,
+    mediaBlendAlpha = 0,
     sceneElapsedSec,
     sceneDurationSec,
     totalElapsedSec,
@@ -1159,6 +1164,35 @@ function drawSceneFrame(
       }
     } catch {
       // Tetap gunakan fallback gradien bila gagal menggambar gambar.
+    }
+  }
+
+  // Transisi crossfade halus antar-panel multi-shot di dalam scene yang sama
+  if (
+    mediaBlendAlpha > 0.01 &&
+    mediaNext &&
+    mediaNext.kind === "image" &&
+    mediaNext.element.naturalWidth > 0 &&
+    mediaNext.element.naturalHeight > 0
+  ) {
+    try {
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, Math.min(1, mediaBlendAlpha));
+      drawMediaCover(
+        ctx,
+        mediaNext.element,
+        mediaNext.element.naturalWidth,
+        mediaNext.element.naturalHeight,
+        width,
+        height,
+        combinedScale * (1.015 - mediaBlendAlpha * 0.015),
+        combinedPanX * 0.85,
+        combinedPanY * 0.85,
+      );
+      ctx.restore();
+      drewOpaqueMedia = true;
+    } catch {
+      // Abaikan bila panel berikut gagal digambar.
     }
   }
 
@@ -1966,32 +2000,87 @@ export async function renderStoryboardToWebm(
     label: "Memuat aset visual & audio AI setiap scene...",
   });
 
-  // Preload media per scene (fallback aman ke gradient jika CORS/load gagal)
+  // Preload media (termasuk seluruh urutan multi-panel `mediaSequence`) per scene
+  const loadSingleMediaVisual = async (
+    visual?: SceneVisualMedia,
+  ): Promise<LoadedSceneMedia> => {
+    if (visual?.url && visual.kind === "image") {
+      const img = await loadImageWithCors(visual.url);
+      return img ? { kind: "image", element: img } : { kind: "gradient" };
+    }
+    if (visual?.url && visual.kind === "video") {
+      const vid = await loadVideoWithCors(visual.url);
+      if (vid) {
+        return { kind: "video", element: vid };
+      }
+      if (visual.previewImageUrl) {
+        const previewImg = await loadImageWithCors(visual.previewImageUrl);
+        return previewImg
+          ? { kind: "image", element: previewImg }
+          : { kind: "gradient" };
+      }
+    }
+    return { kind: "gradient" };
+  };
+
   const loadedMedia: LoadedSceneMedia[] = [];
+  const loadedMediaBeats: LoadedSceneMedia[][] = [];
   for (let i = 0; i < scenes.length; i += 1) {
     if (signal?.aborted) {
       throw new Error("Render video dibatalkan oleh pengguna.");
     }
     const scene = scenes[i];
-    if (scene.media?.url && scene.media.kind === "image") {
-      const img = await loadImageWithCors(scene.media.url);
-      loadedMedia.push(img ? { kind: "image", element: img } : { kind: "gradient" });
-    } else if (scene.media?.url && scene.media.kind === "video") {
-      const vid = await loadVideoWithCors(scene.media.url);
-      if (vid) {
-        loadedMedia.push({ kind: "video", element: vid });
-      } else if (scene.media.previewImageUrl) {
-        const previewImg = await loadImageWithCors(scene.media.previewImageUrl);
-        loadedMedia.push(
-          previewImg ? { kind: "image", element: previewImg } : { kind: "gradient" },
-        );
-      } else {
-        loadedMedia.push({ kind: "gradient" });
+    const sequence =
+      scene.mediaSequence && scene.mediaSequence.length > 0
+        ? scene.mediaSequence
+        : scene.media
+          ? [scene.media]
+          : [];
+    const beats: LoadedSceneMedia[] = [];
+    for (const item of sequence) {
+      if (signal?.aborted) {
+        throw new Error("Render video dibatalkan oleh pengguna.");
       }
-    } else {
-      loadedMedia.push({ kind: "gradient" });
+      beats.push(await loadSingleMediaVisual(item));
     }
+    if (beats.length === 0) {
+      beats.push({ kind: "gradient" });
+    }
+    loadedMediaBeats.push(beats);
+    loadedMedia.push(beats[0]);
   }
+
+  const resolveLoadedBeatMedia = (
+    sceneIdx: number,
+    progress: number,
+  ): {
+    media: LoadedSceneMedia;
+    mediaNext?: LoadedSceneMedia;
+    mediaBlendAlpha: number;
+  } => {
+    const beats = loadedMediaBeats[sceneIdx];
+    if (!beats || beats.length <= 1) {
+      return {
+        media: loadedMedia[sceneIdx] ?? { kind: "gradient" },
+        mediaBlendAlpha: 0,
+      };
+    }
+    const clamped = Math.max(0, Math.min(0.9999, progress));
+    const scaled = clamped * beats.length;
+    const beatIdx = Math.min(beats.length - 1, Math.floor(scaled));
+    const beatProgress = Math.max(0, Math.min(1, scaled - beatIdx));
+    const hasNextBeat = beatIdx + 1 < beats.length;
+    const fadeWindowStart = 0.86;
+    const mediaBlendAlpha =
+      hasNextBeat && beatProgress > fadeWindowStart
+        ? smootherstep((beatProgress - fadeWindowStart) / (1 - fadeWindowStart))
+        : 0;
+    return {
+      media: beats[beatIdx],
+      ...(hasNextBeat ? { mediaNext: beats[beatIdx + 1] } : {}),
+      mediaBlendAlpha,
+    };
+  };
 
   // Decode audio AI per scene + siapkan mixer Studio Voice EQ, Foley SFX, BGM Ducking & Room Tone
   let audioCtx: AudioContext | null = null;
@@ -2337,11 +2426,13 @@ export async function renderStoryboardToWebm(
       });
       audioCtx = null;
     }
-    for (const item of loadedMedia) {
-      if (item.kind === "video") {
-        item.element.pause();
-        item.element.removeAttribute("src");
-        item.element.load();
+    for (const beats of loadedMediaBeats) {
+      for (const item of beats) {
+        if (item.kind === "video") {
+          item.element.pause();
+          item.element.removeAttribute("src");
+          item.element.load();
+        }
       }
     }
     for (const track of canvasStream.getTracks()) {
@@ -2595,12 +2686,15 @@ export async function renderStoryboardToWebm(
 
       if (elapsedSec >= totalDurationSeconds) {
         const lastIdx = scenes.length - 1;
+        const lastBeats = loadedMediaBeats[lastIdx];
+        const lastMedia =
+          (lastBeats && lastBeats[lastBeats.length - 1]) ?? loadedMedia[lastIdx];
         drawSceneFrame(activeStageCtx, {
           scene: scenes[lastIdx],
           animation: resolvedAnimations[lastIdx],
           sceneIndex: lastIdx,
           totalScenes: scenes.length,
-          media: loadedMedia[lastIdx],
+          media: lastMedia,
           sceneElapsedSec: boundaries[lastIdx].duration,
           sceneDurationSec: boundaries[lastIdx].duration,
           totalElapsedSec: totalDurationSeconds,
@@ -2659,12 +2753,27 @@ export async function renderStoryboardToWebm(
       ) {
         const transitionProgress = 1 - remainingInScene / transitionWindow;
         const nextIdx = sceneIdx + 1;
+        const currVoiceProg = resolveVoiceProgressForScene(
+          sceneIdx,
+          sceneElapsed,
+          bound.duration,
+        );
+        const currBeat = resolveLoadedBeatMedia(sceneIdx, currVoiceProg);
+        const nextElapsed = Math.max(0, transitionWindow - remainingInScene) * 0.4;
+        const nextVoiceProg = resolveVoiceProgressForScene(
+          nextIdx,
+          nextElapsed,
+          boundaries[nextIdx].duration,
+        );
+        const nextBeat = resolveLoadedBeatMedia(nextIdx, nextVoiceProg);
         drawSceneFrame(fromCtx, {
           scene: scenes[sceneIdx],
           animation: resolvedAnimations[sceneIdx],
           sceneIndex: sceneIdx,
           totalScenes: scenes.length,
-          media: loadedMedia[sceneIdx],
+          media: currBeat.media,
+          mediaNext: currBeat.mediaNext,
+          mediaBlendAlpha: currBeat.mediaBlendAlpha,
           sceneElapsedSec: sceneElapsed,
           sceneDurationSec: bound.duration,
           totalElapsedSec: elapsedSec,
@@ -2675,7 +2784,7 @@ export async function renderStoryboardToWebm(
           frameIndex: frameCounter,
           tone,
           mouthLevel: resolveMouthLevelForScene(sceneIdx, sceneElapsed, bound.duration),
-          voiceProgress: resolveVoiceProgressForScene(sceneIdx, sceneElapsed, bound.duration),
+          voiceProgress: currVoiceProg,
           staticOverlayCanvas,
         });
         drawSceneFrame(toCtx, {
@@ -2683,8 +2792,10 @@ export async function renderStoryboardToWebm(
           animation: resolvedAnimations[nextIdx],
           sceneIndex: nextIdx,
           totalScenes: scenes.length,
-          media: loadedMedia[nextIdx],
-          sceneElapsedSec: Math.max(0, transitionWindow - remainingInScene) * 0.4,
+          media: nextBeat.media,
+          mediaNext: nextBeat.mediaNext,
+          mediaBlendAlpha: nextBeat.mediaBlendAlpha,
+          sceneElapsedSec: nextElapsed,
           sceneDurationSec: boundaries[nextIdx].duration,
           totalElapsedSec: elapsedSec,
           totalDurationSec: totalDurationSeconds,
@@ -2695,14 +2806,10 @@ export async function renderStoryboardToWebm(
           tone,
           mouthLevel: resolveMouthLevelForScene(
             nextIdx,
-            Math.max(0, transitionWindow - remainingInScene) * 0.4,
+            nextElapsed,
             boundaries[nextIdx].duration,
           ),
-          voiceProgress: resolveVoiceProgressForScene(
-            nextIdx,
-            Math.max(0, transitionWindow - remainingInScene) * 0.4,
-            boundaries[nextIdx].duration,
-          ),
+          voiceProgress: nextVoiceProg,
           staticOverlayCanvas,
         });
         compositeSceneTransition(
@@ -2713,12 +2820,20 @@ export async function renderStoryboardToWebm(
           transitionProgress,
         );
       } else {
+        const currVoiceProg = resolveVoiceProgressForScene(
+          sceneIdx,
+          sceneElapsed,
+          bound.duration,
+        );
+        const currBeat = resolveLoadedBeatMedia(sceneIdx, currVoiceProg);
         drawSceneFrame(activeStageCtx, {
           scene: scenes[sceneIdx],
           animation: resolvedAnimations[sceneIdx],
           sceneIndex: sceneIdx,
           totalScenes: scenes.length,
-          media: loadedMedia[sceneIdx],
+          media: currBeat.media,
+          mediaNext: currBeat.mediaNext,
+          mediaBlendAlpha: currBeat.mediaBlendAlpha,
           sceneElapsedSec: sceneElapsed,
           sceneDurationSec: bound.duration,
           totalElapsedSec: elapsedSec,
@@ -2729,7 +2844,7 @@ export async function renderStoryboardToWebm(
           frameIndex: frameCounter,
           tone,
           mouthLevel: resolveMouthLevelForScene(sceneIdx, sceneElapsed, bound.duration),
-          voiceProgress: resolveVoiceProgressForScene(sceneIdx, sceneElapsed, bound.duration),
+          voiceProgress: currVoiceProg,
           staticOverlayCanvas,
         });
       }

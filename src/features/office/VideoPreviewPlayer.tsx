@@ -104,10 +104,18 @@ import {
   type MotionOverlayPreset,
   type TextAnimationPreset,
 } from "../../agents/workers/animator.worker.ts";
-import type {
-  ScriptScene,
-  WorkerBriefTone,
-  WorkspaceMediaConfig,
+import {
+  AI_IMAGE_DENSITY_OPTIONS,
+  AI_IMAGE_STYLE_PRESETS,
+  countPlannedAiPanels,
+  type AiImageDensityMode,
+  type AiImageStyleId,
+} from "../../agents/ai-image-client.ts";
+import {
+  resolveActiveSceneMedia,
+  type ScriptScene,
+  type WorkerBriefTone,
+  type WorkspaceMediaConfig,
 } from "../../agents/workers/scriptwriter.worker.ts";
 import {
   CinematicLiveAudioController,
@@ -203,6 +211,21 @@ export interface VideoPreviewPlayerProps {
   aiVisualStatusLabel?: string | null;
   aiVisualNotice?: string | null;
   onGenerateComicAiVisuals?: (useLetterbox16x9: boolean) => void;
+  illustrationCategory?: "pixabay" | "ai_image";
+  onIllustrationCategoryChange?: (category: "pixabay" | "ai_image") => void;
+  aiImageStyle?: AiImageStyleId;
+  onAiImageStyleChange?: (styleId: AiImageStyleId) => void;
+  aiImageDensity?: AiImageDensityMode;
+  onAiImageDensityChange?: (density: AiImageDensityMode) => void;
+  isGeneratingPixabayVisuals?: boolean;
+  pixabayVisualStatusLabel?: string | null;
+  pixabayConfigured?: boolean;
+  onGeneratePixabayIllustrations?: (density: AiImageDensityMode) => void;
+  onGenerateAiIllustrations?: (options: {
+    useLetterbox16x9: boolean;
+    density: AiImageDensityMode;
+    styleId?: AiImageStyleId;
+  }) => void;
   onVideoExported: (asset: SessionVideoAsset) => void;
   onOpenAssets: () => void;
   onOpenAutoPublish?: () => void;
@@ -400,6 +423,17 @@ export function VideoPreviewPlayer({
   aiVisualStatusLabel = null,
   aiVisualNotice = null,
   onGenerateComicAiVisuals,
+  illustrationCategory = "ai_image",
+  onIllustrationCategoryChange,
+  aiImageStyle = "comic_opinion_2d",
+  onAiImageStyleChange,
+  aiImageDensity = "dynamic",
+  onAiImageDensityChange,
+  isGeneratingPixabayVisuals = false,
+  pixabayVisualStatusLabel = null,
+  pixabayConfigured = false,
+  onGeneratePixabayIllustrations,
+  onGenerateAiIllustrations,
   onVideoExported,
   onOpenAssets,
   onOpenAutoPublish,
@@ -1387,8 +1421,34 @@ export function VideoPreviewPlayer({
   );
   const isPaperCutoutMode = cinematic.visualStyle === "paper_cutout";
   const isStickmanLowPolyMode = cinematic.visualStyle === "stickman_3d_lowpoly";
+  const activeBeatMediaInfo = resolveActiveSceneMedia(
+    currentScene,
+    isPlaying ? voiceSyncedProgress : sceneProgress,
+  );
+  const activeDisplayMedia = activeBeatMediaInfo.media ?? currentScene?.media;
+  const activeBeatBlendAlpha =
+    !reducedMotion &&
+    activeBeatMediaInfo.beatCount > 1 &&
+    activeBeatMediaInfo.nextMedia?.kind === "image" &&
+    activeBeatMediaInfo.beatProgress > 0.86
+      ? Math.max(0, Math.min(1, (activeBeatMediaInfo.beatProgress - 0.86) / 0.14))
+      : 0;
+  const plannedPanelCount = useMemo(
+    () => countPlannedAiPanels(scenes, aiImageDensity),
+    [scenes, aiImageDensity],
+  );
+  const totalAssignedPanelCount = useMemo(
+    () =>
+      scenes.reduce((sum, s) => {
+        if (s.mediaSequence && s.mediaSequence.length > 0) {
+          return sum + s.mediaSequence.length;
+        }
+        return sum + (s.media && s.media.source !== "gradient" ? 1 : 0);
+      }, 0),
+    [scenes],
+  );
   const hasRealVisualMedia = Boolean(
-    currentScene?.media?.url && currentScene.media.source !== "gradient",
+    activeDisplayMedia?.url && activeDisplayMedia.source !== "gradient",
   );
   const showPreviewIllustration = Boolean(
     currentScene &&
@@ -1960,18 +2020,23 @@ export function VideoPreviewPlayer({
                 </span>
               )}
               <span className="rounded-md border border-white/10 bg-white/[0.04] px-1.5 py-0.5 text-slate-300">
-                {currentScene.media?.source === "google_flow"
+                {activeDisplayMedia?.source === "google_flow"
                   ? "Google Flow"
-                  : currentScene.media?.source === "ai_generated"
-                    ? currentScene.media.photographer ?? "Ilustrasi AI"
-                    : currentScene.media?.source === "pexels"
-                      ? `Pexels · ${currentScene.media.photographer ?? "HD"}`
-                      : currentScene.media?.source === "pixabay"
-                        ? `Pixabay · ${currentScene.media.photographer ?? "HD"}`
-                        : currentScene.media?.source === "upload"
+                  : activeDisplayMedia?.source === "ai_generated"
+                    ? activeDisplayMedia.photographer ?? "Ilustrasi AI"
+                    : activeDisplayMedia?.source === "pexels"
+                      ? `Pexels · ${activeDisplayMedia.photographer ?? "HD"}`
+                      : activeDisplayMedia?.source === "pixabay"
+                        ? `${activeDisplayMedia.mediaSubType === "illustration" ? "Ilustrasi Pixabay" : "Pixabay"} · ${activeDisplayMedia.photographer ?? "HD"}`
+                        : activeDisplayMedia?.source === "upload"
                           ? "Media Lokal"
                           : `Gradien (${gradientPreset.label})`}
               </span>
+              {activeBeatMediaInfo.beatCount > 1 && (
+                <span className="rounded-md border border-fuchsia-400/35 bg-fuchsia-500/15 px-1.5 py-0.5 font-mono text-[9px] font-bold text-fuchsia-200">
+                  Panel {activeBeatMediaInfo.beatIndex + 1}/{activeBeatMediaInfo.beatCount}
+                </span>
+              )}
             </div>
             <span className="font-mono text-cyan-200">
               {formatTimecode(displayTimeSec)} /{" "}
@@ -2043,12 +2108,12 @@ export function VideoPreviewPlayer({
                 ...stageTransitionStyle,
               }}
             >
-              {currentScene.media?.url && currentScene.media.kind === "video" ? (
+              {activeDisplayMedia?.url && activeDisplayMedia.kind === "video" ? (
                 <video
                   ref={videoRef}
-                  key={currentScene.media.url}
-                  src={currentScene.media.url}
-                  poster={currentScene.media.previewImageUrl}
+                  key={activeDisplayMedia.url}
+                  src={activeDisplayMedia.url}
+                  poster={activeDisplayMedia.previewImageUrl}
                   muted
                   loop
                   playsInline
@@ -2056,21 +2121,43 @@ export function VideoPreviewPlayer({
                   style={visualTransformStyle}
                   className="absolute inset-0 size-full object-cover will-change-transform"
                 />
-              ) : currentScene.media?.url &&
-                currentScene.media.kind === "image" ? (
-                <img
-                  key={currentScene.media.url}
-                  src={currentScene.media.url}
-                  alt={currentScene.visualCue}
-                  crossOrigin={
-                    currentScene.media.url.startsWith("blob:") ||
-                    currentScene.media.url.startsWith("data:")
-                      ? undefined
-                      : "anonymous"
-                  }
-                  style={visualTransformStyle}
-                  className="absolute inset-0 size-full object-cover will-change-transform"
-                />
+              ) : activeDisplayMedia?.url &&
+                activeDisplayMedia.kind === "image" ? (
+                <>
+                  <img
+                    key={activeDisplayMedia.url}
+                    src={activeDisplayMedia.url}
+                    alt={activeDisplayMedia.beatCaption || currentScene.visualCue}
+                    crossOrigin={
+                      activeDisplayMedia.url.startsWith("blob:") ||
+                      activeDisplayMedia.url.startsWith("data:")
+                        ? undefined
+                        : "anonymous"
+                    }
+                    style={visualTransformStyle}
+                    className="absolute inset-0 size-full object-cover will-change-transform"
+                  />
+                  {activeBeatBlendAlpha > 0.01 &&
+                    activeBeatMediaInfo.nextMedia?.url &&
+                    activeBeatMediaInfo.nextMedia.kind === "image" && (
+                      <img
+                        src={activeBeatMediaInfo.nextMedia.url}
+                        alt=""
+                        aria-hidden="true"
+                        crossOrigin={
+                          activeBeatMediaInfo.nextMedia.url.startsWith("blob:") ||
+                          activeBeatMediaInfo.nextMedia.url.startsWith("data:")
+                            ? undefined
+                            : "anonymous"
+                        }
+                        style={{
+                          ...visualTransformStyle,
+                          opacity: activeBeatBlendAlpha,
+                        }}
+                        className="pointer-events-none absolute inset-0 size-full object-cover will-change-transform"
+                      />
+                    )}
+                </>
               ) : (
                 <div
                   aria-hidden="true"
@@ -3187,7 +3274,211 @@ export function VideoPreviewPlayer({
               aria-label="Pengaturan Visual dan Gaya"
               className="space-y-3 rounded-xl border border-cyan-400/20 bg-[#080d18] p-3.5"
             >
-              {/* 0. 1-Klik Mode Komik 1 Karakter Ciri Khas (Gaya Ilmu Lidi) */}
+              {/* 0A. Kategori Sumber Ilustrasi (2 Kategori Utama: Pixabay vs Gambar AI) + Kepadatan Scene */}
+              <div className="space-y-2.5 rounded-lg border border-fuchsia-400/30 bg-gradient-to-br from-fuchsia-500/10 via-[#0c1220] to-emerald-500/10 p-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-bold text-white">
+                      Kategori Ilustrasi (2 Sumber Utama)
+                    </p>
+                    <p className="text-[10px] text-slate-400">
+                      Pilih sumber ilustrasi &amp; perbanyak cut gambar relevan topik ({totalAssignedPanelCount} panel terpasang)
+                    </p>
+                  </div>
+                </div>
+
+                {/* Toggle 2 Kategori: Ilustrasi Pixabay vs Gambar AI */}
+                <div
+                  role="group"
+                  aria-label="Pilih kategori sumber ilustrasi"
+                  className="grid grid-cols-2 gap-1.5"
+                >
+                  <button
+                    type="button"
+                    aria-pressed={illustrationCategory === "pixabay"}
+                    onClick={() => onIllustrationCategoryChange?.("pixabay")}
+                    className={`rounded-lg border px-2 py-1.5 text-left transition ${
+                      illustrationCategory === "pixabay"
+                        ? "border-emerald-400/70 bg-emerald-500/20 text-emerald-50"
+                        : "border-white/10 bg-[#070b14] text-slate-300 hover:border-white/25 hover:text-white"
+                    }`}
+                  >
+                    <p className="text-[10px] font-bold">1. Ilustrasi Pixabay</p>
+                    <p className="text-[9px] text-slate-400">
+                      Vektor &amp; ilustrasi gratis · cepat
+                    </p>
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={illustrationCategory === "ai_image"}
+                    onClick={() => onIllustrationCategoryChange?.("ai_image")}
+                    className={`rounded-lg border px-2 py-1.5 text-left transition ${
+                      illustrationCategory === "ai_image"
+                        ? "border-fuchsia-400/70 bg-fuchsia-500/20 text-fuchsia-50"
+                        : "border-white/10 bg-[#070b14] text-slate-300 hover:border-white/25 hover:text-white"
+                    }`}
+                  >
+                    <p className="text-[10px] font-bold">2. Gambar AI</p>
+                    <p className="text-[9px] text-slate-400">
+                      Style terkunci &amp; nyambung narasi
+                    </p>
+                  </button>
+                </div>
+
+                {/* Pemilih Kepadatan Panel / Jumlah Scene Gambar */}
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-[10px]">
+                    <span className="font-semibold text-slate-300">
+                      Jumlah Cut Gambar Relevan Topik
+                    </span>
+                    <span className="font-mono text-[9px] text-cyan-200">
+                      {scenes.length} scene → {plannedPanelCount} panel
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-1">
+                    {AI_IMAGE_DENSITY_OPTIONS.map((opt) => {
+                      const active = aiImageDensity === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          title={opt.description}
+                          aria-pressed={active}
+                          onClick={() => onAiImageDensityChange?.(opt.id)}
+                          className={`rounded-md border px-1.5 py-1 text-center text-[9px] font-bold transition ${
+                            active
+                              ? "border-cyan-400/70 bg-cyan-500/20 text-cyan-100"
+                              : "border-white/10 bg-[#070b14] text-slate-400 hover:border-white/25 hover:text-slate-200"
+                          }`}
+                        >
+                          {opt.shortLabel}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {illustrationCategory === "pixabay" ? (
+                  <div className="space-y-1.5">
+                    {onGeneratePixabayIllustrations && (
+                      <button
+                        type="button"
+                        disabled={isGeneratingPixabayVisuals || isGeneratingAiVisuals}
+                        onClick={() =>
+                          onGeneratePixabayIllustrations(aiImageDensity)
+                        }
+                        className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-emerald-400/50 bg-gradient-to-r from-emerald-600/80 to-teal-600/80 px-3 py-1.5 text-[11px] font-bold text-white shadow transition hover:brightness-110 disabled:opacity-60"
+                      >
+                        {isGeneratingPixabayVisuals ? (
+                          <>
+                            <Loader2 size={12} className="animate-spin" aria-hidden="true" />
+                            <span>
+                              {pixabayVisualStatusLabel || "Mencari Ilustrasi Pixabay..."}
+                            </span>
+                          </>
+                        ) : (
+                          <>
+                            <Sparkles size={12} aria-hidden="true" />
+                            <span>
+                              Isi Ilustrasi Pixabay ({plannedPanelCount} Panel · {scenes.length} Scene)
+                            </span>
+                          </>
+                        )}
+                      </button>
+                    )}
+                    {!pixabayConfigured && onOpenSettings && (
+                      <div className="rounded-md border border-amber-400/30 bg-amber-500/10 px-2 py-1.5 text-[9.5px] text-amber-100">
+                        <p>
+                          Pixabay API Key gratis belum diisi. Tambahkan key di Pengaturan untuk memakai kategori Ilustrasi Pixabay.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={onOpenSettings}
+                          className="mt-1 inline-flex items-center gap-1 rounded border border-amber-300/40 bg-amber-400/15 px-2 py-0.5 text-[9.5px] font-bold text-amber-100 hover:bg-amber-400/25"
+                        >
+                          Buka Pengaturan Pixabay Key ↗
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="space-y-1.5">
+                    {onAiImageStyleChange && (
+                      <label className="block space-y-0.5 text-[10px] text-slate-300">
+                        <span>Gaya Gambar AI (Terkunci Seragam Semua Scene)</span>
+                        <select
+                          aria-label="Pilih gaya gambar AI"
+                          value={aiImageStyle}
+                          onChange={(e) =>
+                            onAiImageStyleChange(e.target.value as AiImageStyleId)
+                          }
+                          disabled={isGeneratingAiVisuals}
+                          className="w-full rounded-md border border-fuchsia-400/35 bg-[#070b14] px-2 py-1 text-[10.5px] text-fuchsia-100 focus:border-fuchsia-400 focus:outline-none"
+                        >
+                          {AI_IMAGE_STYLE_PRESETS.map((st) => (
+                            <option key={st.id} value={st.id}>
+                              {st.label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
+                    {(onGenerateAiIllustrations || onGenerateComicAiVisuals) && (
+                      <button
+                        type="button"
+                        disabled={isGeneratingAiVisuals || isGeneratingPixabayVisuals}
+                        onClick={() => {
+                          if (onGenerateAiIllustrations) {
+                            onGenerateAiIllustrations({
+                              useLetterbox16x9:
+                                isPortrait && brandMascot.viralLetterboxFrame,
+                              density: aiImageDensity,
+                              styleId: aiImageStyle,
+                            });
+                          } else {
+                            onGenerateComicAiVisuals?.(
+                              isPortrait && brandMascot.viralLetterboxFrame,
+                            );
+                          }
+                        }}
+                        className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-fuchsia-400/50 bg-gradient-to-r from-violet-600/85 to-fuchsia-600/85 px-3 py-1.5 text-[11px] font-bold text-white shadow transition hover:brightness-110 disabled:opacity-60"
+                      >
+                        {isGeneratingAiVisuals ? (
+                          <>
+                            <Loader2 size={12} className="animate-spin" aria-hidden="true" />
+                            <span>
+                              {aiVisualStatusLabel || "Membuat Panel Gambar AI..."}
+                            </span>
+                          </>
+                        ) : (
+                          <>
+                            <Sparkles size={12} aria-hidden="true" />
+                            <span>
+                              Generate Gambar AI ({plannedPanelCount} Panel Relevan Topik)
+                            </span>
+                          </>
+                        )}
+                      </button>
+                    )}
+                    {aiVisualNotice && (
+                      <div className="rounded-lg border border-amber-400/30 bg-amber-500/10 px-2.5 py-2 text-[10px] leading-relaxed text-amber-100">
+                        <p>{aiVisualNotice}</p>
+                        {onOpenSettings && (
+                          <button
+                            type="button"
+                            onClick={onOpenSettings}
+                            className="mt-1.5 inline-flex items-center gap-1 rounded border border-amber-300/40 bg-amber-400/15 px-2 py-0.5 text-[10px] font-bold text-amber-100 hover:bg-amber-400/25"
+                          >
+                            Buka Pengaturan API Key Gambar AI ↗
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* 0B. 1-Klik Mode Komik 1 Karakter Ciri Khas (Gaya Ilmu Lidi) */}
               <div className="rounded-lg border border-amber-400/30 bg-gradient-to-br from-amber-500/10 via-[#0c1220] to-rose-500/10 p-2.5 space-y-2">
                 <div className="flex items-center justify-between gap-2">
                   <div className="min-w-0">
@@ -3327,29 +3618,40 @@ export function VideoPreviewPlayer({
                         />
                       </label>
                     )}
-                    {onGenerateComicAiVisuals && (
+                    {(onGenerateAiIllustrations || onGenerateComicAiVisuals) && (
                       <button
                         type="button"
-                        disabled={isGeneratingAiVisuals}
-                        onClick={() =>
-                          onGenerateComicAiVisuals(
-                            isPortrait && brandMascot.viralLetterboxFrame,
-                          )
-                        }
+                        disabled={isGeneratingAiVisuals || isGeneratingPixabayVisuals}
+                        onClick={() => {
+                          onIllustrationCategoryChange?.("ai_image");
+                          onAiImageStyleChange?.("comic_opinion_2d");
+                          if (onGenerateAiIllustrations) {
+                            onGenerateAiIllustrations({
+                              useLetterbox16x9:
+                                isPortrait && brandMascot.viralLetterboxFrame,
+                              density: aiImageDensity,
+                              styleId: "comic_opinion_2d",
+                            });
+                          } else {
+                            onGenerateComicAiVisuals?.(
+                              isPortrait && brandMascot.viralLetterboxFrame,
+                            );
+                          }
+                        }}
                         className="col-span-2 inline-flex items-center justify-center gap-1.5 rounded-lg border border-fuchsia-400/45 bg-gradient-to-r from-violet-600/80 to-fuchsia-600/80 px-3 py-1.5 text-[11px] font-bold text-white shadow transition hover:brightness-110 disabled:opacity-60"
                       >
                         {isGeneratingAiVisuals ? (
                           <>
                             <Loader2 size={12} className="animate-spin" aria-hidden="true" />
                             <span>
-                              {aiVisualStatusLabel || "Membuat Ilustrasi AI Komik..."}
+                              {aiVisualStatusLabel || "Membuat Panel AI Komik..."}
                             </span>
                           </>
                         ) : (
                           <>
                             <Sparkles size={12} aria-hidden="true" />
                             <span>
-                              Generate Ilustrasi AI Komik 2D (Semua {scenes.length} Scene)
+                              Generate Komik 2D ({plannedPanelCount} Panel · {scenes.length} Scene)
                             </span>
                           </>
                         )}

@@ -22,6 +22,7 @@ import {
   Loader2,
   Mic,
   Palette,
+  Plus,
   RotateCcw,
   Save,
   Search,
@@ -74,14 +75,21 @@ import {
 import { getContentPresetById } from "../../agents/content-presets.ts";
 import { getVideoStyleCategoryById } from "../../agents/reference-style-dna.ts";
 import {
+  AI_IMAGE_DENSITY_OPTIONS,
   AI_IMAGE_STYLE_PRESETS,
+  DEFAULT_AI_IMAGE_DENSITY,
   aiImageAssetToSceneVisual,
   buildProjectVisualBible,
+  buildSceneVisualBeats,
+  countPlannedAiPanels,
   generateBatchSceneAiImages,
   generateSceneAiImage,
   getAiImageStylePreset,
   resolveDefaultAiImageStyleForPreset,
+  resolveTargetBeatsForScene,
+  splitNarrationIntoVisualBeats,
   toAiImageTaskError,
+  type AiImageDensityMode,
   type AiImageStyleId,
 } from "../../agents/ai-image-client.ts";
 import {
@@ -236,6 +244,9 @@ function cloneScenes(scenes: readonly ScriptScene[]): ScriptScene[] {
   return scenes.map((scene) => ({
     ...scene,
     ...(scene.media ? { media: { ...scene.media } } : {}),
+    ...(scene.mediaSequence
+      ? { mediaSequence: scene.mediaSequence.map((item) => ({ ...item })) }
+      : {}),
     ...(scene.animation ? { animation: { ...scene.animation } } : {}),
   }));
 }
@@ -307,7 +318,12 @@ function describeSceneMediaBadge(media?: SceneVisualMedia): {
   }
   if (media.source === "pixabay") {
     return {
-      label: media.kind === "video" ? "Pixabay Video" : "Pixabay Foto",
+      label:
+        media.mediaSubType === "illustration"
+          ? "Ilustrasi Pixabay"
+          : media.kind === "video"
+            ? "Pixabay Video"
+            : "Pixabay Foto",
       className: "border-emerald-400/30 bg-emerald-500/15 text-emerald-200",
     };
   }
@@ -748,6 +764,19 @@ function StoryboardEditorWorkspace({
     );
   };
 
+  const [illustrationCategory, setIllustrationCategory] = useState<
+    "pixabay" | "ai_image"
+  >(() => {
+    const firstSource = script.scenes.find((s) => s.media)?.media?.source;
+    if (firstSource === "pixabay") {
+      return "pixabay";
+    }
+    return "ai_image";
+  });
+  const [aiImageDensity, setAiImageDensity] = useState<AiImageDensityMode>(
+    DEFAULT_AI_IMAGE_DENSITY,
+  );
+  const [panelLoadingKey, setPanelLoadingKey] = useState<string | null>(null);
   const [aiImageStyle, setAiImageStyle] = useState<AiImageStyleId>(() => {
     const briefStyleCat = record.context?.brief.videoStyleCategory;
     if (briefStyleCat) {
@@ -794,36 +823,79 @@ function StoryboardEditorWorkspace({
         scenes: draftScenes,
       });
       const prevScene = sceneIndex > 0 ? draftScenes[sceneIndex - 1] : undefined;
-      const result = await generateSceneAiImage(targetScene, {
-        projectId: record.projectId,
+      const beats = buildSceneVisualBeats(targetScene, {
         topic: record.topic,
-        styleId: aiImageStyle,
-        aspectRatio: mediaConfig.aspectRatio,
-        visualBible: sharedBible,
-        previousVisualCue: prevScene?.visualCue || prevScene?.onScreenText,
-        totalScenes: draftScenes.length,
-        providerPreference: geminiConfigured ? "gemini_first" : "pollinations_first",
-        forceRegenerate,
-        allowLocalFallback: true,
+        density: aiImageDensity,
       });
-      updateSceneAt(sceneIndex, { media: result.visual }, true);
-      const styleLabel = getAiImageStylePreset(result.asset.styleId).shortLabel;
-      const providerLabel =
-        result.asset.provider === "gemini"
-          ? "Gemini Image"
-          : result.asset.provider === "huggingface"
-            ? "Hugging Face FLUX"
-            : result.asset.provider === "local_studio"
-              ? "Studio Vektor Lokal (Rp 0)"
-              : "Pollinations.ai";
+      const generatedSequence: SceneVisualMedia[] = [];
+      let lastProviderLabel = "Pollinations.ai";
+      let lastFallbackReason: string | undefined;
+      let prevCueChain = prevScene?.visualCue || prevScene?.onScreenText;
+      const targetAspect: VideoAspectRatio =
+        mediaConfig.aspectRatio === "9:16" &&
+        mediaConfig.cinematic?.brandMascot?.viralLetterboxFrame
+          ? "16:9"
+          : mediaConfig.aspectRatio;
+
+      for (let b = 0; b < beats.length; b += 1) {
+        const beat = beats[b];
+        const beatSceneInput =
+          beats.length > 1
+            ? {
+                ...targetScene,
+                narration: beat.beatNarration,
+                visualCue: beat.beatVisualCue,
+              }
+            : targetScene;
+        const result = await generateSceneAiImage(beatSceneInput, {
+          projectId: record.projectId,
+          topic: record.topic,
+          styleId: aiImageStyle,
+          aspectRatio: targetAspect,
+          visualBible: sharedBible,
+          previousVisualCue: prevCueChain,
+          totalScenes: draftScenes.length,
+          beatIndex: beat.beatIndex,
+          beatCount: beat.beatCount,
+          shotDirectiveOverride: beats.length > 1 ? beat.shotDirective : undefined,
+          beatCaption: beats.length > 1 ? beat.beatNarration.slice(0, 85) : undefined,
+          providerPreference: geminiConfigured ? "gemini_first" : "pollinations_first",
+          forceRegenerate,
+          allowLocalFallback: true,
+        });
+        generatedSequence.push(result.visual);
+        prevCueChain = beat.beatVisualCue;
+        lastProviderLabel =
+          result.asset.provider === "gemini"
+            ? "Gemini Image"
+            : result.asset.provider === "huggingface"
+              ? "Hugging Face FLUX"
+              : result.asset.provider === "local_studio"
+                ? "Studio Vektor Lokal (Rp 0)"
+                : "Pollinations.ai";
+        if (result.asset.provider === "local_studio" && result.fallbackReason) {
+          lastFallbackReason = result.fallbackReason;
+        }
+      }
+
+      if (generatedSequence.length > 0) {
+        updateSceneAt(
+          sceneIndex,
+          {
+            media: generatedSequence[0],
+            mediaSequence:
+              generatedSequence.length > 1 ? generatedSequence : undefined,
+          },
+          true,
+        );
+      }
+      const styleLabel = getAiImageStylePreset(aiImageStyle).shortLabel;
       setBrollFeedback(
-        result.cached
-          ? `Ilustrasi (${styleLabel}) Scene #${targetScene.sceneNumber} dimuat dari cache sesi.`
-          : `Ilustrasi (${styleLabel} · ${providerLabel}) Scene #${targetScene.sceneNumber} siap (${result.asset.width}x${result.asset.height}).`,
+        `${generatedSequence.length} panel Gambar AI (${styleLabel} · ${lastProviderLabel}) untuk Scene #${targetScene.sceneNumber} siap.`,
       );
-      if (result.asset.provider === "local_studio" && result.fallbackReason) {
+      if (lastFallbackReason) {
         setAiImageFallbackNotice(
-          `Provider AI eksternal sedang terbatas (${result.fallbackReason}) — Scene #${targetScene.sceneNumber} otomatis dilengkapi dengan Ilustrasi Studio Lokal (gratis, tanpa kuota).`,
+          `Provider AI eksternal sedang terbatas (${lastFallbackReason}) — Scene #${targetScene.sceneNumber} otomatis dilengkapi dengan Ilustrasi Studio Lokal (gratis, tanpa kuota).`,
         );
       }
     } catch (error) {
@@ -834,19 +906,223 @@ function StoryboardEditorWorkspace({
     }
   };
 
+  const handleAddAiPanelToScene = async (sceneIndex: number) => {
+    const targetScene = draftScenes[sceneIndex];
+    if (!targetScene) {
+      return;
+    }
+    const existingSeq: SceneVisualMedia[] =
+      targetScene.mediaSequence && targetScene.mediaSequence.length > 0
+        ? [...targetScene.mediaSequence]
+        : targetScene.media && targetScene.media.source !== "gradient"
+          ? [targetScene.media]
+          : [];
+    if (existingSeq.length >= 4) {
+      setBrollFeedback(
+        `Scene #${targetScene.sceneNumber} sudah memiliki maksimal 4 panel visual agar ritme cut tetap nyaman ditonton.`,
+      );
+      return;
+    }
+    const nextBeatIndex = existingSeq.length;
+    const nextTotalBeats = nextBeatIndex + 1;
+    const loadingId = `${targetScene.sceneNumber}:${nextBeatIndex}`;
+    setPanelLoadingKey(loadingId);
+    setBrollError(null);
+    setBrollFeedback(null);
+    try {
+      const sharedBible = buildProjectVisualBible({
+        topic: record.topic,
+        styleId: aiImageStyle,
+        scenes: draftScenes,
+      });
+      const beats = buildSceneVisualBeats(targetScene, {
+        topic: record.topic,
+        targetCount: nextTotalBeats,
+      });
+      const newBeat = beats[nextBeatIndex] ?? beats[beats.length - 1];
+      const prevCue =
+        existingSeq[existingSeq.length - 1]?.beatCaption ||
+        existingSeq[existingSeq.length - 1]?.query ||
+        targetScene.visualCue;
+      const targetAspect: VideoAspectRatio =
+        mediaConfig.aspectRatio === "9:16" &&
+        mediaConfig.cinematic?.brandMascot?.viralLetterboxFrame
+          ? "16:9"
+          : mediaConfig.aspectRatio;
+      const result = await generateSceneAiImage(
+        {
+          ...targetScene,
+          narration: newBeat.beatNarration,
+          visualCue: newBeat.beatVisualCue,
+        },
+        {
+          projectId: record.projectId,
+          topic: record.topic,
+          styleId: aiImageStyle,
+          aspectRatio: targetAspect,
+          visualBible: sharedBible,
+          previousVisualCue: prevCue,
+          totalScenes: draftScenes.length,
+          beatIndex: nextBeatIndex,
+          beatCount: nextTotalBeats,
+          shotDirectiveOverride: newBeat.shotDirective,
+          beatCaption: newBeat.beatNarration.slice(0, 85),
+          providerPreference: geminiConfigured ? "gemini_first" : "pollinations_first",
+          forceRegenerate: true,
+          allowLocalFallback: true,
+        },
+      );
+      const updatedSeq = [...existingSeq, result.visual];
+      updateSceneAt(
+        sceneIndex,
+        {
+          media: updatedSeq[0],
+          mediaSequence: updatedSeq,
+        },
+        true,
+      );
+      setBrollFeedback(
+        `Panel #${updatedSeq.length} Gambar AI relevan topik ditambahkan ke Scene #${targetScene.sceneNumber} (total ${updatedSeq.length} panel).`,
+      );
+    } catch (error) {
+      setBrollError(toAiImageTaskError(error).message);
+    } finally {
+      setPanelLoadingKey(null);
+    }
+  };
+
+  const handleRegenerateAiPanelAt = async (
+    sceneIndex: number,
+    panelIndex: number,
+  ) => {
+    const targetScene = draftScenes[sceneIndex];
+    if (!targetScene) {
+      return;
+    }
+    const existingSeq: SceneVisualMedia[] =
+      targetScene.mediaSequence && targetScene.mediaSequence.length > 0
+        ? [...targetScene.mediaSequence]
+        : targetScene.media
+          ? [targetScene.media]
+          : [];
+    const totalBeats = Math.max(1, existingSeq.length);
+    const loadingId = `${targetScene.sceneNumber}:${panelIndex}`;
+    setPanelLoadingKey(loadingId);
+    setBrollError(null);
+    setBrollFeedback(null);
+    try {
+      const sharedBible = buildProjectVisualBible({
+        topic: record.topic,
+        styleId: aiImageStyle,
+        scenes: draftScenes,
+      });
+      const beats = buildSceneVisualBeats(targetScene, {
+        topic: record.topic,
+        targetCount: totalBeats,
+      });
+      const beat = beats[panelIndex] ?? beats[0];
+      const prevCue =
+        panelIndex > 0
+          ? existingSeq[panelIndex - 1]?.beatCaption || targetScene.visualCue
+          : sceneIndex > 0
+            ? draftScenes[sceneIndex - 1]?.visualCue
+            : undefined;
+      const targetAspect: VideoAspectRatio =
+        mediaConfig.aspectRatio === "9:16" &&
+        mediaConfig.cinematic?.brandMascot?.viralLetterboxFrame
+          ? "16:9"
+          : mediaConfig.aspectRatio;
+      const result = await generateSceneAiImage(
+        {
+          ...targetScene,
+          narration: beat.beatNarration,
+          visualCue: beat.beatVisualCue,
+        },
+        {
+          projectId: record.projectId,
+          topic: record.topic,
+          styleId: aiImageStyle,
+          aspectRatio: targetAspect,
+          visualBible: sharedBible,
+          previousVisualCue: prevCue,
+          totalScenes: draftScenes.length,
+          beatIndex: panelIndex,
+          beatCount: totalBeats,
+          shotDirectiveOverride: totalBeats > 1 ? beat.shotDirective : undefined,
+          beatCaption: totalBeats > 1 ? beat.beatNarration.slice(0, 85) : undefined,
+          providerPreference: geminiConfigured ? "gemini_first" : "pollinations_first",
+          forceRegenerate: true,
+          allowLocalFallback: true,
+        },
+      );
+      const nextSeq = existingSeq.map((item, idx) =>
+        idx === panelIndex ? result.visual : item,
+      );
+      if (nextSeq.length === 0) {
+        nextSeq.push(result.visual);
+      }
+      updateSceneAt(
+        sceneIndex,
+        {
+          media: nextSeq[0],
+          mediaSequence: nextSeq.length > 1 ? nextSeq : undefined,
+        },
+        true,
+      );
+      setBrollFeedback(
+        `Panel #${panelIndex + 1} pada Scene #${targetScene.sceneNumber} berhasil di-regenerate dengan style terkunci.`,
+      );
+    } catch (error) {
+      setBrollError(toAiImageTaskError(error).message);
+    } finally {
+      setPanelLoadingKey(null);
+    }
+  };
+
+  const handleRemovePanelAt = (sceneIndex: number, panelIndex: number) => {
+    const targetScene = draftScenes[sceneIndex];
+    if (!targetScene?.mediaSequence || targetScene.mediaSequence.length <= 1) {
+      return;
+    }
+    const nextSeq = targetScene.mediaSequence.filter((_, idx) => idx !== panelIndex);
+    updateSceneAt(
+      sceneIndex,
+      {
+        media: nextSeq[0],
+        mediaSequence: nextSeq.length > 1 ? nextSeq : undefined,
+      },
+      true,
+    );
+    setBrollFeedback(
+      `Panel #${panelIndex + 1} dihapus dari Scene #${targetScene.sceneNumber} (tersisa ${nextSeq.length} panel).`,
+    );
+  };
+
   const handleGenerateAllAiIllustrations = async (
     forceRegenerate = false,
     overrideStyleId?: AiImageStyleId,
     overrideAspectRatio?: VideoAspectRatio,
+    overrideDensity?: AiImageDensityMode,
   ) => {
     const resolvedStyle = overrideStyleId ?? aiImageStyle;
-    const resolvedAspect = overrideAspectRatio ?? mediaConfig.aspectRatio;
+    const resolvedDensity = overrideDensity ?? aiImageDensity;
+    const resolvedAspect =
+      overrideAspectRatio ??
+      (mediaConfig.aspectRatio === "9:16" &&
+      mediaConfig.cinematic?.brandMascot?.viralLetterboxFrame
+        ? "16:9"
+        : mediaConfig.aspectRatio);
     if (overrideStyleId && overrideStyleId !== aiImageStyle) {
       setAiImageStyle(overrideStyleId);
     }
+    if (overrideDensity && overrideDensity !== aiImageDensity) {
+      setAiImageDensity(overrideDensity);
+    }
+    setIllustrationCategory("ai_image");
     const styleLabel = getAiImageStylePreset(resolvedStyle).shortLabel;
+    const plannedTotal = countPlannedAiPanels(draftScenes, resolvedDensity);
     setBatchAiImageStatus(
-      `Menyiapkan pembuatan ilustrasi AI ${styleLabel} untuk ${draftScenes.length} scene...`,
+      `Menyiapkan ${plannedTotal} panel Gambar AI (${styleLabel}) untuk ${draftScenes.length} scene...`,
     );
     setBrollError(null);
     setBrollFeedback(null);
@@ -858,22 +1134,41 @@ function StoryboardEditorWorkspace({
         topic: record.topic,
         styleId: resolvedStyle,
         aspectRatio: resolvedAspect,
+        density: resolvedDensity,
         providerPreference: geminiConfigured ? "gemini_first" : "pollinations_first",
         forceRegenerate,
         allowLocalFallback: true,
         onProgress: (ev) => {
+          const panelTag =
+            ev.totalPanels && ev.totalPanels > ev.totalScenes
+              ? `Panel ${(ev.panelIndex ?? ev.sceneIndex) + 1}/${ev.totalPanels} (Scene ${ev.sceneNumber} · Shot ${(ev.beatIndex ?? 0) + 1}/${ev.beatCount ?? 1})`
+              : `Scene ${ev.sceneIndex + 1}/${ev.totalScenes}`;
           setBatchAiImageStatus(
             ev.stage === "throttle_wait"
-              ? `Menunggu jeda aman sebelum Scene ${ev.sceneIndex + 1}/${ev.totalScenes}...`
+              ? `Menunggu jeda aman sebelum ${panelTag}...`
               : ev.stage === "local_fallback"
-                ? `Menyusun ilustrasi Studio Lokal (${styleLabel}) Scene ${ev.sceneIndex + 1}/${ev.totalScenes}...`
-                : `Membuat ilustrasi AI (${styleLabel}) Scene ${ev.sceneIndex + 1}/${ev.totalScenes}...`,
+                ? `Menyusun ilustrasi Studio Lokal (${styleLabel}) ${panelTag}...`
+                : `Membuat Gambar AI (${styleLabel}) ${panelTag}...`,
           );
         },
       });
       const updated = draftScenes.map((scene) => {
+        const seq = batchRes.mediaSequenceByScene[scene.sceneNumber];
+        if (seq && seq.length > 0) {
+          return {
+            ...scene,
+            media: seq[0],
+            mediaSequence: seq.length > 1 ? seq : undefined,
+          };
+        }
         const asset = batchRes.assetsByScene[scene.sceneNumber];
-        return asset ? { ...scene, media: aiImageAssetToSceneVisual(asset) } : scene;
+        return asset
+          ? {
+              ...scene,
+              media: aiImageAssetToSceneVisual(asset),
+              mediaSequence: undefined,
+            }
+          : scene;
       });
       setDraftScenes(updated);
       const readyTotal = batchRes.generatedCount + batchRes.cachedCount;
@@ -897,19 +1192,19 @@ function StoryboardEditorWorkspace({
           ? ` (${batchRes.externalFallbackReason})`
           : "";
         setAiImageFallbackNotice(
-          `Kuota provider ilustrasi AI eksternal sedang penuh/terbatas${reasonPart}. ${batchRes.localFallbackCount}/${batchRes.totalScenes} scene otomatis dilengkapi dengan Ilustrasi Studio Lokal (${styleLabel}, Rp 0) agar seluruh video tetap siap diputar & dirender ke .webm.`,
+          `Kuota provider gambar AI eksternal sedang penuh/terbatas${reasonPart}. ${batchRes.localFallbackCount}/${batchRes.totalPanels} panel otomatis dilengkapi dengan Ilustrasi Studio Lokal (${styleLabel}, Rp 0) agar seluruh video tetap siap diputar & dirender ke .webm.`,
         );
         setBrollFeedback(
-          `Ilustrasi (${styleLabel}) siap untuk ${readyTotal}/${batchRes.totalScenes} scene (${externalCount} AI eksternal, ${batchRes.localFallbackCount} Studio Lokal).`,
+          `${readyTotal}/${batchRes.totalPanels} panel Gambar AI (${styleLabel}) siap untuk ${batchRes.totalScenes} scene (${externalCount} AI eksternal, ${batchRes.localFallbackCount} Studio Lokal).`,
         );
       } else if (batchRes.failedCount > 0) {
         const firstErr = batchRes.failedScenes[0]?.error.message ?? "";
         setBrollError(
-          `Sebagian ilustrasi AI gagal (${batchRes.failedCount}/${batchRes.totalScenes}): ${firstErr}`,
+          `Sebagian gambar AI gagal (${batchRes.failedCount}/${batchRes.totalPanels}): ${firstErr}`,
         );
       } else {
         setBrollFeedback(
-          `Ilustrasi AI (${styleLabel}) siap untuk ${readyTotal}/${batchRes.totalScenes} scene (${batchRes.generatedCount} baru, ${batchRes.cachedCount} cache).`,
+          `${readyTotal} panel Gambar AI (${styleLabel}) relevan topik siap untuk ${batchRes.totalScenes} scene (${batchRes.generatedCount} baru, ${batchRes.cachedCount} cache).`,
         );
       }
     } catch (error) {
@@ -1673,6 +1968,231 @@ function StoryboardEditorWorkspace({
     }
   };
 
+  const handleSearchPixabayIllustrationsForScene = async (
+    targetIndex: number,
+    densityOverride?: AiImageDensityMode,
+  ) => {
+    const scene = draftScenes[targetIndex];
+    if (!scene) {
+      return;
+    }
+    setBrollError(null);
+    setBrollFeedback(null);
+    setIllustrationCategory("pixabay");
+
+    if (!pixabayConfigured) {
+      setBrollError(
+        "Pixabay API Key belum diisi. Tambahkan Pixabay API Key gratis di menu Pengaturan untuk menggunakan kategori Ilustrasi Pixabay.",
+      );
+      return;
+    }
+
+    setBrollLoadingScene(scene.sceneNumber);
+    try {
+      const orientation = resolveActiveOrientation();
+      const activeContentPresetId =
+        script.contentPresetId ?? record.context?.brief.contentPresetId;
+      const pixabayItems = await searchPixabayForScene(
+        scene,
+        script.durationSeconds,
+        {
+          orientation,
+          prefer: "illustration",
+          perPage: 8,
+          fallbackTopic: script.topic,
+          contentPresetId: activeContentPresetId,
+        },
+      );
+
+      if (pixabayItems.length === 0) {
+        setBrollError(
+          `Tidak ditemukan Ilustrasi Pixabay untuk Scene ${scene.sceneNumber}. Coba ubah Arahan Visual atau beralih ke kategori Gambar AI.`,
+        );
+        return;
+      }
+
+      const candidateItems: BrollCandidateItem[] = pixabayItems.map((item) => ({
+        key: `pixabay-illus-${item.id}`,
+        source: "pixabay",
+        kind: item.kind,
+        url: item.url,
+        previewImageUrl: item.previewImageUrl,
+        photographer: item.photographer,
+        visual: pixabayMediaToSceneVisual(item),
+      }));
+      setBrollCandidatesByScene((prev) => ({
+        ...prev,
+        [scene.sceneNumber]: candidateItems,
+      }));
+
+      const targetCount = resolveTargetBeatsForScene(
+        scene,
+        densityOverride ?? aiImageDensity,
+      );
+      const beatCaptions = splitNarrationIntoVisualBeats(
+        scene.narration,
+        targetCount,
+      );
+      const pickedSequence: SceneVisualMedia[] = candidateItems
+        .slice(0, Math.min(targetCount, candidateItems.length))
+        .map((cand, idx) => ({
+          ...cand.visual,
+          ...(targetCount > 1 && beatCaptions[idx]
+            ? { beatCaption: beatCaptions[idx].slice(0, 85) }
+            : {}),
+        }));
+
+      updateSceneAt(
+        targetIndex,
+        {
+          media: pickedSequence[0],
+          mediaSequence: pickedSequence.length > 1 ? pickedSequence : undefined,
+        },
+        true,
+      );
+      setBrollFeedback(
+        `${pickedSequence.length} panel Ilustrasi Pixabay diterapkan ke Scene ${scene.sceneNumber} (${candidateItems.length} kandidat ditemukan).`,
+      );
+    } catch (error) {
+      setBrollError(
+        error instanceof Error
+          ? error.message
+          : "Gagal mencari Ilustrasi dari Pixabay API.",
+      );
+    } finally {
+      setBrollLoadingScene(null);
+    }
+  };
+
+  const handleSearchPixabayIllustrationsAllScenes = async (
+    densityOverride?: AiImageDensityMode,
+  ) => {
+    setBrollError(null);
+    setBrollFeedback(null);
+    setIllustrationCategory("pixabay");
+
+    const resolvedDensity = densityOverride ?? aiImageDensity;
+    if (densityOverride && densityOverride !== aiImageDensity) {
+      setAiImageDensity(densityOverride);
+    }
+
+    if (!pixabayConfigured) {
+      setBrollError(
+        "Pixabay API Key belum diisi. Tambahkan Pixabay API Key gratis di menu Pengaturan untuk mengisi Ilustrasi Pixabay semua scene.",
+      );
+      return;
+    }
+
+    const orientation = resolveActiveOrientation();
+    const activeContentPresetId =
+      script.contentPresetId ?? record.context?.brief.contentPresetId;
+    const baseScenes = cloneScenes(draftScenes);
+    const updatedScenes: ScriptScene[] = [];
+    const nextCandidates: Record<number, readonly BrollCandidateItem[]> = {
+      ...brollCandidatesByScene,
+    };
+    const usedMediaUrls = new Set<string>();
+    let filledScenesCount = 0;
+    let totalPanelsFilled = 0;
+
+    try {
+      for (let i = 0; i < baseScenes.length; i += 1) {
+        const scene = baseScenes[i];
+        setBatchBrollStatus(
+          `Mencari Ilustrasi Pixabay Scene ${i + 1}/${baseScenes.length}...`,
+        );
+        const pixabayItems = await searchPixabayForScene(
+          scene,
+          script.durationSeconds,
+          {
+            orientation,
+            prefer: "illustration",
+            perPage: 10,
+            fallbackTopic: script.topic,
+            contentPresetId: activeContentPresetId,
+          },
+        );
+        if (pixabayItems.length > 0) {
+          const candidateItems: BrollCandidateItem[] = pixabayItems.map(
+            (item) => ({
+              key: `pixabay-illus-${item.id}`,
+              source: "pixabay",
+              kind: item.kind,
+              url: item.url,
+              previewImageUrl: item.previewImageUrl,
+              photographer: item.photographer,
+              visual: pixabayMediaToSceneVisual(item),
+            }),
+          );
+          nextCandidates[scene.sceneNumber] = candidateItems;
+
+          const targetCount = resolveTargetBeatsForScene(scene, resolvedDensity);
+          const beatCaptions = splitNarrationIntoVisualBeats(
+            scene.narration,
+            targetCount,
+          );
+          const freshPool = candidateItems.filter(
+            (cand) => !usedMediaUrls.has(cand.url),
+          );
+          const sourcePool =
+            freshPool.length >= targetCount ? freshPool : candidateItems;
+          const sceneSeq: SceneVisualMedia[] = [];
+          for (let b = 0; b < Math.min(targetCount, sourcePool.length); b += 1) {
+            const pick = sourcePool[b];
+            usedMediaUrls.add(pick.url);
+            sceneSeq.push({
+              ...pick.visual,
+              ...(targetCount > 1 && beatCaptions[b]
+                ? { beatCaption: beatCaptions[b].slice(0, 85) }
+                : {}),
+            });
+          }
+          if (sceneSeq.length > 0) {
+            updatedScenes.push({
+              ...scene,
+              media: sceneSeq[0],
+              mediaSequence: sceneSeq.length > 1 ? sceneSeq : undefined,
+            });
+            filledScenesCount += 1;
+            totalPanelsFilled += sceneSeq.length;
+            continue;
+          }
+        }
+        updatedScenes.push(scene);
+      }
+
+      setBrollCandidatesByScene(nextCandidates);
+      setDraftScenes(updatedScenes);
+      try {
+        orchestrator.updateProjectScriptScenes(record.projectId, updatedScenes, {
+          selectedHookId,
+          mediaConfig,
+        });
+        setIsDirty(false);
+      } catch {
+        setIsDirty(true);
+      }
+
+      if (filledScenesCount > 0) {
+        setBrollFeedback(
+          `${totalPanelsFilled} panel Ilustrasi Pixabay berhasil diterapkan ke ${filledScenesCount}/${updatedScenes.length} scene.`,
+        );
+      } else {
+        setBrollError(
+          "Tidak ada Ilustrasi Pixabay yang cocok untuk scene proyek ini. Coba beralih ke kategori Gambar AI.",
+        );
+      }
+    } catch (error) {
+      setBrollError(
+        error instanceof Error
+          ? error.message
+          : "Terjadi kesalahan saat mencari Ilustrasi Pixabay.",
+      );
+    } finally {
+      setBatchBrollStatus(null);
+    }
+  };
+
   const handleLocalFileUpload = (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = "";
@@ -1724,7 +2244,7 @@ function StoryboardEditorWorkspace({
 
   const handleClearSceneMedia = () => {
     setBrollError(null);
-    updateSceneAt(safeIndex, { media: undefined }, true);
+    updateSceneAt(safeIndex, { media: undefined, mediaSequence: undefined }, true);
     setBrollFeedback(
       `Scene ${currentScene?.sceneNumber ?? ""} dikembalikan ke latar gradien animasi.`,
     );
@@ -2739,17 +3259,30 @@ function StoryboardEditorWorkspace({
             topic: record.topic,
             styleId: targetStyle,
             aspectRatio: targetImageAspect,
+            density: aiImageDensity,
             providerPreference: geminiConfigured ? "gemini_first" : "pollinations_first",
             allowLocalFallback: true,
             onProgress: (ev) => {
+              const panelInfo =
+                ev.totalPanels && ev.totalPanels > ev.totalScenes
+                  ? `Panel ${(ev.panelIndex ?? ev.sceneIndex) + 1}/${ev.totalPanels}`
+                  : `Scene ${ev.sceneIndex + 1}/${ev.totalScenes}`;
               setAutoProduceStatus(
                 ev.stage === "local_fallback"
-                  ? `2/4 Menyusun ilustrasi Studio Lokal Scene ${ev.sceneIndex + 1}/${ev.totalScenes}...`
-                  : `2/4 Membuat ilustrasi AI Scene ${ev.sceneIndex + 1}/${ev.totalScenes}...`,
+                  ? `2/4 Menyusun ilustrasi Studio Lokal ${panelInfo}...`
+                  : `2/4 Membuat Gambar AI ${panelInfo}...`,
               );
             },
           });
           workingScenes = workingScenes.map((scene) => {
+            const seq = batchArt.mediaSequenceByScene[scene.sceneNumber];
+            if (seq && seq.length > 0) {
+              return {
+                ...scene,
+                media: seq[0],
+                mediaSequence: seq.length > 1 ? seq : undefined,
+              };
+            }
             const asset = batchArt.assetsByScene[scene.sceneNumber];
             return asset
               ? { ...scene, media: aiImageAssetToSceneVisual(asset) }
@@ -3023,7 +3556,11 @@ function StoryboardEditorWorkspace({
             ? "16:9"
             : latestConfig.aspectRatio;
         const styleLabel = getAiImageStylePreset(targetArtStyle).shortLabel;
-        const statusMsg = `Membuat ilustrasi AI (${styleLabel}) otomatis untuk ${scenesMissingMedia.length} scene...`;
+        const plannedPanels = countPlannedAiPanels(
+          scenesMissingMedia,
+          aiImageDensity,
+        );
+        const statusMsg = `Membuat ${plannedPanels} panel Gambar AI (${styleLabel}) otomatis untuk ${scenesMissingMedia.length} scene...`;
         setBatchAiImageStatus(statusMsg);
         onStatus?.(statusMsg);
         try {
@@ -3032,19 +3569,32 @@ function StoryboardEditorWorkspace({
             topic: record.topic,
             styleId: targetArtStyle,
             aspectRatio: targetArtAspect,
+            density: aiImageDensity,
             providerPreference: geminiConfigured ? "gemini_first" : "pollinations_first",
             allowLocalFallback: true,
             signal,
             onProgress: (ev) => {
+              const panelInfo =
+                ev.totalPanels && ev.totalPanels > ev.totalScenes
+                  ? `Panel ${(ev.panelIndex ?? ev.sceneIndex) + 1}/${ev.totalPanels}`
+                  : `Scene ${ev.sceneIndex + 1}/${ev.totalScenes}`;
               const msg =
                 ev.stage === "local_fallback"
-                  ? `Menyusun panel lokal (${styleLabel}) Scene ${ev.sceneIndex + 1}/${ev.totalScenes}...`
-                  : `Membuat ilustrasi AI (${styleLabel}) Scene ${ev.sceneIndex + 1}/${ev.totalScenes}...`;
+                  ? `Menyusun panel lokal (${styleLabel}) ${panelInfo}...`
+                  : `Membuat Gambar AI (${styleLabel}) ${panelInfo}...`;
               setBatchAiImageStatus(msg);
               onStatus?.(msg);
             },
           });
           workingScenes = workingScenes.map((scene) => {
+            const seq = batchArt.mediaSequenceByScene[scene.sceneNumber];
+            if (seq && seq.length > 0) {
+              return {
+                ...scene,
+                media: seq[0],
+                mediaSequence: seq.length > 1 ? seq : undefined,
+              };
+            }
             const asset = batchArt.assetsByScene[scene.sceneNumber];
             return asset
               ? { ...scene, media: aiImageAssetToSceneVisual(asset) }
@@ -3053,7 +3603,7 @@ function StoryboardEditorWorkspace({
           visualsUpdated = true;
           setDraftScenes(workingScenes);
           setBrollFeedback(
-            `Ilustrasi AI (${styleLabel}) otomatis dibuat untuk ${batchArt.generatedCount + batchArt.cachedCount}/${scenesMissingMedia.length} scene.`,
+            `${batchArt.generatedCount + batchArt.cachedCount} panel Gambar AI (${styleLabel}) otomatis dibuat untuk ${scenesMissingMedia.length} scene.`,
           );
           try {
             orchestrator.updateProjectScriptScenes(record.projectId, workingScenes, {
@@ -3526,18 +4076,18 @@ function StoryboardEditorWorkspace({
                 <div className="flex flex-wrap gap-1.5">
                   <button
                     type="button"
-                    onClick={() => void handleSearchBrollAllScenes()}
+                    onClick={() => void handleSearchPixabayIllustrationsAllScenes()}
                     disabled={
                       Boolean(batchBrollStatus) ||
                       brollLoadingScene !== null ||
                       Boolean(batchAiImageStatus)
                     }
                     title={
-                      brollConfigured
-                        ? `Cari B-Roll HD ${activeBrollProviderLabel} otomatis untuk seluruh scene`
-                        : "Isi Pixabay atau Pexels API Key di Pengaturan/header untuk pencarian otomatis"
+                      pixabayConfigured
+                        ? "Isi seluruh scene dengan kategori Ilustrasi Pixabay (vektor & ilustrasi bebas hak cipta)"
+                        : "Isi Pixabay API Key gratis di Pengaturan untuk kategori Ilustrasi Pixabay"
                     }
-                    className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-cyan-400/35 bg-cyan-500/15 px-2.5 py-1.5 text-[11px] font-medium text-cyan-100 transition-colors hover:bg-cyan-500/25 disabled:cursor-not-allowed disabled:opacity-45"
+                    className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-emerald-400/35 bg-emerald-500/15 px-2.5 py-1.5 text-[11px] font-medium text-emerald-100 transition-colors hover:bg-emerald-500/25 disabled:cursor-not-allowed disabled:opacity-45"
                   >
                     {batchBrollStatus ? (
                       <Loader2
@@ -3548,7 +4098,7 @@ function StoryboardEditorWorkspace({
                     ) : (
                       <Wand2 size={12} aria-hidden="true" />
                     )}
-                    B-Roll Semua
+                    Ilustrasi Pixabay
                   </button>
                   <button
                     type="button"
@@ -3558,7 +4108,7 @@ function StoryboardEditorWorkspace({
                       aiImageLoadingScene !== null ||
                       Boolean(batchBrollStatus)
                     }
-                    title={`Buat ilustrasi ${activeAiStyleShortLabel} untuk seluruh scene (AI eksternal + fallback Studio Lokal Rp 0 saat kuota penuh)`}
+                    title={`Buat ${countPlannedAiPanels(draftScenes, aiImageDensity)} panel Gambar AI (${activeAiStyleShortLabel}) relevan topik`}
                     className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-fuchsia-400/35 bg-fuchsia-500/15 px-2.5 py-1.5 text-[11px] font-medium text-fuchsia-100 transition-colors hover:bg-fuchsia-500/25 disabled:cursor-not-allowed disabled:opacity-45"
                   >
                     {batchAiImageStatus ? (
@@ -3570,7 +4120,7 @@ function StoryboardEditorWorkspace({
                     ) : (
                       <Sparkles size={12} aria-hidden="true" />
                     )}
-                    Ilustrasi · {activeAiStyleShortLabel}
+                    Gambar AI · {countPlannedAiPanels(draftScenes, aiImageDensity)} Panel
                   </button>
                 </div>
               </div>
@@ -4139,6 +4689,27 @@ function StoryboardEditorWorkspace({
             true,
             "comic_opinion_2d",
             useLetterbox16x9 ? "16:9" : mediaConfig.aspectRatio,
+            aiImageDensity,
+          )
+        }
+        illustrationCategory={illustrationCategory}
+        onIllustrationCategoryChange={setIllustrationCategory}
+        aiImageStyle={aiImageStyle}
+        onAiImageStyleChange={setAiImageStyle}
+        aiImageDensity={aiImageDensity}
+        onAiImageDensityChange={setAiImageDensity}
+        isGeneratingPixabayVisuals={Boolean(batchBrollStatus)}
+        pixabayVisualStatusLabel={batchBrollStatus}
+        pixabayConfigured={pixabayConfigured}
+        onGeneratePixabayIllustrations={(density) =>
+          void handleSearchPixabayIllustrationsAllScenes(density)
+        }
+        onGenerateAiIllustrations={({ useLetterbox16x9, density, styleId }) =>
+          void handleGenerateAllAiIllustrations(
+            true,
+            styleId ?? aiImageStyle,
+            useLetterbox16x9 ? "16:9" : mediaConfig.aspectRatio,
+            density,
           )
         }
         onVideoExported={handleVideoExported}
@@ -4546,147 +5117,361 @@ function StoryboardEditorWorkspace({
                 </div>
               </div>
 
-              <div className="mt-3.5 flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => void handleSearchBrollForScene(safeIndex, "auto")}
-                  disabled={
-                    brollLoadingScene === currentScene.sceneNumber ||
-                    Boolean(batchBrollStatus) ||
-                    Boolean(batchAiImageStatus)
-                  }
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-500/20 border border-cyan-400/40 px-3 py-1.5 text-xs font-semibold text-cyan-100 transition-colors hover:bg-cyan-500/30 disabled:opacity-45"
-                >
-                  {brollLoadingScene === currentScene.sceneNumber ? (
-                    <Loader2
-                      size={13}
-                      aria-hidden="true"
-                      className={reducedMotion ? "" : "animate-spin"}
-                    />
-                  ) : (
-                    <Search size={13} aria-hidden="true" />
-                  )}
-                  {activeBrollProvider === "pixabay"
-                    ? "Cari B-Roll Otomatis (Pixabay)"
-                    : activeBrollProvider === "pexels"
-                      ? "Cari B-Roll Otomatis (Pexels)"
-                      : "Cari B-Roll Otomatis"}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => void handleGenerateAllAiIllustrations(false)}
-                  disabled={
-                    aiImageLoadingScene !== null ||
-                    Boolean(batchAiImageStatus) ||
-                    Boolean(batchBrollStatus)
-                  }
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-fuchsia-400/40 bg-fuchsia-500/20 px-3 py-1.5 text-xs font-semibold text-fuchsia-100 transition-colors hover:bg-fuchsia-500/30 disabled:opacity-45"
-                >
-                  {batchAiImageStatus ? (
-                    <Loader2
-                      size={13}
-                      aria-hidden="true"
-                      className={reducedMotion ? "" : "animate-spin"}
-                    />
-                  ) : (
-                    <Sparkles size={13} aria-hidden="true" />
-                  )}
-                  Buat Ilustrasi AI (Semua Scene)
-                </button>
-
-                <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-fuchsia-200">
-                  <span>Gaya Ilustrasi:</span>
-                  <select
-                    aria-label="Pilih Gaya Ilustrasi AI"
-                    value={aiImageStyle}
-                    onChange={(event) =>
-                      setAiImageStyle(event.target.value as AiImageStyleId)
-                    }
-                    disabled={
-                      aiImageLoadingScene !== null || Boolean(batchAiImageStatus)
-                    }
-                    className="rounded-lg border border-fuchsia-400/35 bg-[#080d18] px-2.5 py-1.5 text-xs text-fuchsia-100 outline-none focus:border-fuchsia-400"
+              {/* Kategori Ilustrasi 2 Sumber Utama (Pixabay vs Gambar AI) + Kepadatan Panel */}
+              <div className="mt-3.5 space-y-3 rounded-lg border border-white/[0.08] bg-[#080d18] p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div
+                    role="group"
+                    aria-label="Kategori sumber ilustrasi"
+                    className="inline-flex rounded-lg border border-white/10 bg-[#0c1220] p-0.5"
                   >
-                    {AI_IMAGE_STYLE_PRESETS.map((styleOpt) => (
-                      <option key={styleOpt.id} value={styleOpt.id}>
-                        {styleOpt.label}
-                      </option>
+                    <button
+                      type="button"
+                      aria-pressed={illustrationCategory === "pixabay"}
+                      onClick={() => setIllustrationCategory("pixabay")}
+                      className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
+                        illustrationCategory === "pixabay"
+                          ? "bg-emerald-500/25 text-emerald-100 border border-emerald-400/45"
+                          : "text-slate-400 hover:text-white"
+                      }`}
+                    >
+                      1. Ilustrasi Pixabay
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={illustrationCategory === "ai_image"}
+                      onClick={() => setIllustrationCategory("ai_image")}
+                      className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
+                        illustrationCategory === "ai_image"
+                          ? "bg-fuchsia-500/25 text-fuchsia-100 border border-fuchsia-400/45"
+                          : "text-slate-400 hover:text-white"
+                      }`}
+                    >
+                      2. Gambar AI (Konsisten)
+                    </button>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] font-medium text-slate-400">
+                      Kepadatan Panel:
+                    </span>
+                    {AI_IMAGE_DENSITY_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        title={opt.description}
+                        aria-pressed={aiImageDensity === opt.id}
+                        onClick={() => setAiImageDensity(opt.id)}
+                        className={`rounded-md border px-2 py-1 text-[10.5px] font-semibold transition-colors ${
+                          aiImageDensity === opt.id
+                            ? "border-cyan-400/55 bg-cyan-500/20 text-cyan-100"
+                            : "border-white/10 bg-[#0c1220] text-slate-400 hover:text-white"
+                        }`}
+                      >
+                        {opt.shortLabel}
+                      </button>
                     ))}
-                  </select>
-                </label>
+                    <span className="rounded bg-white/[0.05] px-1.5 py-0.5 font-mono text-[10px] text-cyan-200">
+                      {countPlannedAiPanels(draftScenes, aiImageDensity)} panel
+                    </span>
+                  </div>
+                </div>
 
-                <button
-                  type="button"
-                  onClick={() =>
-                    void handleGenerateAiIllustrationForScene(
-                      safeIndex,
-                      currentScene.media?.source === "ai_generated",
-                    )
-                  }
-                  disabled={
-                    aiImageLoadingScene === currentScene.sceneNumber ||
-                    Boolean(batchAiImageStatus)
-                  }
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-violet-400/40 bg-violet-500/20 px-3 py-1.5 text-xs font-semibold text-violet-100 transition-colors hover:bg-violet-500/30 disabled:opacity-45"
-                >
-                  {aiImageLoadingScene === currentScene.sceneNumber ? (
-                    <Loader2
-                      size={13}
-                      aria-hidden="true"
-                      className={reducedMotion ? "" : "animate-spin"}
-                    />
-                  ) : (
-                    <RotateCcw size={13} aria-hidden="true" />
-                  )}
-                  {currentScene.media?.source === "ai_generated"
-                    ? "Regenerate Gambar Scene Ini"
-                    : "Buat Ilustrasi AI (Scene Ini)"}
-                </button>
+                {illustrationCategory === "pixabay" ? (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void handleSearchPixabayIllustrationsAllScenes()}
+                      disabled={
+                        brollLoadingScene !== null ||
+                        Boolean(batchBrollStatus) ||
+                        Boolean(batchAiImageStatus)
+                      }
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-400/45 bg-emerald-500/20 px-3 py-1.5 text-xs font-semibold text-emerald-100 transition-colors hover:bg-emerald-500/30 disabled:opacity-45"
+                    >
+                      {batchBrollStatus ? (
+                        <Loader2
+                          size={13}
+                          aria-hidden="true"
+                          className={reducedMotion ? "" : "animate-spin"}
+                        />
+                      ) : (
+                        <Sparkles size={13} aria-hidden="true" />
+                      )}
+                      Isi Ilustrasi Pixabay ({countPlannedAiPanels(draftScenes, aiImageDensity)} Panel · Semua Scene)
+                    </button>
 
-                <button
-                  type="button"
-                  onClick={() =>
-                    void handleSearchBrollForScene(safeIndex, "image")
-                  }
-                  disabled={
-                    brollLoadingScene === currentScene.sceneNumber ||
-                    Boolean(batchBrollStatus)
-                  }
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#080d18] px-3 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:border-cyan-400/35 hover:text-white disabled:opacity-45"
-                >
-                  <ImageIcon size={13} aria-hidden="true" />
-                  Cari Foto HD
-                </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void handleSearchPixabayIllustrationsForScene(safeIndex)
+                      }
+                      disabled={
+                        brollLoadingScene === currentScene.sceneNumber ||
+                        Boolean(batchBrollStatus) ||
+                        Boolean(batchAiImageStatus)
+                      }
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-teal-400/40 bg-teal-500/15 px-3 py-1.5 text-xs font-semibold text-teal-100 transition-colors hover:bg-teal-500/25 disabled:opacity-45"
+                    >
+                      {brollLoadingScene === currentScene.sceneNumber ? (
+                        <Loader2
+                          size={13}
+                          aria-hidden="true"
+                          className={reducedMotion ? "" : "animate-spin"}
+                        />
+                      ) : (
+                        <Search size={13} aria-hidden="true" />
+                      )}
+                      Cari Ilustrasi Pixabay (Scene Ini)
+                    </button>
 
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept="image/*,video/*"
-                  onChange={handleLocalFileUpload}
-                  className="hidden"
-                  aria-label="Unggah gambar atau video lokal untuk scene"
-                />
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-400/35 bg-emerald-500/15 px-3 py-1.5 text-xs font-medium text-emerald-100 transition-colors hover:bg-emerald-500/25"
-                >
-                  <Upload size={13} aria-hidden="true" />
-                  Upload Gambar/Video Lokal
-                </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleSearchBrollAllScenes()}
+                      disabled={
+                        brollLoadingScene !== null ||
+                        Boolean(batchBrollStatus) ||
+                        Boolean(batchAiImageStatus)
+                      }
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-400/35 bg-cyan-500/15 px-3 py-1.5 text-xs font-medium text-cyan-100 transition-colors hover:bg-cyan-500/25 disabled:opacity-45"
+                    >
+                      <Video size={13} aria-hidden="true" />
+                      B-Roll Video/Foto (Semua)
+                    </button>
 
-                {currentScene.media && currentScene.media.source !== "gradient" && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void handleSearchBrollForScene(safeIndex, "auto")
+                      }
+                      disabled={
+                        brollLoadingScene === currentScene.sceneNumber ||
+                        Boolean(batchBrollStatus) ||
+                        Boolean(batchAiImageStatus)
+                      }
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#0c1220] px-3 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:border-cyan-400/35 hover:text-white disabled:opacity-45"
+                    >
+                      <Search size={13} aria-hidden="true" />
+                      B-Roll (Scene Ini)
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void handleSearchBrollForScene(safeIndex, "image")
+                      }
+                      disabled={
+                        brollLoadingScene === currentScene.sceneNumber ||
+                        Boolean(batchBrollStatus)
+                      }
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#0c1220] px-3 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:border-cyan-400/35 hover:text-white disabled:opacity-45"
+                    >
+                      <ImageIcon size={13} aria-hidden="true" />
+                      Cari Foto HD
+                    </button>
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void handleGenerateAllAiIllustrations(false)}
+                      disabled={
+                        aiImageLoadingScene !== null ||
+                        Boolean(batchAiImageStatus) ||
+                        Boolean(batchBrollStatus)
+                      }
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-fuchsia-400/45 bg-fuchsia-500/20 px-3 py-1.5 text-xs font-semibold text-fuchsia-100 transition-colors hover:bg-fuchsia-500/30 disabled:opacity-45"
+                    >
+                      {batchAiImageStatus ? (
+                        <Loader2
+                          size={13}
+                          aria-hidden="true"
+                          className={reducedMotion ? "" : "animate-spin"}
+                        />
+                      ) : (
+                        <Sparkles size={13} aria-hidden="true" />
+                      )}
+                      Buat Gambar AI ({countPlannedAiPanels(draftScenes, aiImageDensity)} Panel Relevan Topik)
+                    </button>
+
+                    <label className="inline-flex items-center gap-1.5 text-[11px] font-medium text-fuchsia-200">
+                      <span>Gaya:</span>
+                      <select
+                        aria-label="Pilih Gaya Ilustrasi AI"
+                        value={aiImageStyle}
+                        onChange={(event) =>
+                          setAiImageStyle(event.target.value as AiImageStyleId)
+                        }
+                        disabled={
+                          aiImageLoadingScene !== null || Boolean(batchAiImageStatus)
+                        }
+                        className="rounded-lg border border-fuchsia-400/35 bg-[#0c1220] px-2.5 py-1.5 text-xs text-fuchsia-100 outline-none focus:border-fuchsia-400"
+                      >
+                        {AI_IMAGE_STYLE_PRESETS.map((styleOpt) => (
+                          <option key={styleOpt.id} value={styleOpt.id}>
+                            {styleOpt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void handleGenerateAiIllustrationForScene(
+                          safeIndex,
+                          currentScene.media?.source === "ai_generated",
+                        )
+                      }
+                      disabled={
+                        aiImageLoadingScene === currentScene.sceneNumber ||
+                        Boolean(batchAiImageStatus)
+                      }
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-violet-400/40 bg-violet-500/20 px-3 py-1.5 text-xs font-semibold text-violet-100 transition-colors hover:bg-violet-500/30 disabled:opacity-45"
+                    >
+                      {aiImageLoadingScene === currentScene.sceneNumber ? (
+                        <Loader2
+                          size={13}
+                          aria-hidden="true"
+                          className={reducedMotion ? "" : "animate-spin"}
+                        />
+                      ) : (
+                        <RotateCcw size={13} aria-hidden="true" />
+                      )}
+                      {currentScene.media?.source === "ai_generated"
+                        ? "Regenerate Scene Ini"
+                        : "Buat Gambar AI (Scene Ini)"}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => void handleAddAiPanelToScene(safeIndex)}
+                      disabled={
+                        panelLoadingKey !== null ||
+                        aiImageLoadingScene !== null ||
+                        Boolean(batchAiImageStatus) ||
+                        (currentScene.mediaSequence?.length ?? 0) >= 4
+                      }
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-400/40 bg-cyan-500/15 px-3 py-1.5 text-xs font-semibold text-cyan-100 transition-colors hover:bg-cyan-500/25 disabled:opacity-45"
+                    >
+                      {panelLoadingKey?.startsWith(`${currentScene.sceneNumber}:`) ? (
+                        <Loader2
+                          size={13}
+                          aria-hidden="true"
+                          className={reducedMotion ? "" : "animate-spin"}
+                        />
+                      ) : (
+                        <Plus size={13} aria-hidden="true" />
+                      )}
+                      + Tambah 1 Panel AI (Scene Ini)
+                    </button>
+                  </div>
+                )}
+
+                {/* Upload Lokal & Reset Gradien */}
+                <div className="flex flex-wrap items-center gap-2 border-t border-white/[0.06] pt-2">
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="image/*,video/*"
+                    onChange={handleLocalFileUpload}
+                    className="hidden"
+                    aria-label="Unggah gambar atau video lokal untuk scene"
+                  />
                   <button
                     type="button"
-                    onClick={handleClearSceneMedia}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-rose-400/30 bg-rose-500/10 px-2.5 py-1.5 text-xs font-medium text-rose-200 transition-colors hover:bg-rose-500/20"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-400/35 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-medium text-emerald-100 transition-colors hover:bg-emerald-500/20"
                   >
-                    <Trash2 size={12} aria-hidden="true" />
-                    Pakai Gradien
+                    <Upload size={12} aria-hidden="true" />
+                    Upload Gambar/Video Lokal
                   </button>
-                )}
+
+                  {currentScene.media && currentScene.media.source !== "gradient" && (
+                    <button
+                      type="button"
+                      onClick={handleClearSceneMedia}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-rose-400/30 bg-rose-500/10 px-2.5 py-1 text-[11px] font-medium text-rose-200 transition-colors hover:bg-rose-500/20"
+                    >
+                      <Trash2 size={11} aria-hidden="true" />
+                      Pakai Gradien
+                    </button>
+                  )}
+                </div>
               </div>
+
+              {/* Strip Multi-Panel Visual Scene Ini (tampil jika scene punya >= 2 panel AI / Pixabay) */}
+              {currentScene.mediaSequence && currentScene.mediaSequence.length > 1 && (
+                <div className="mt-3 rounded-lg border border-fuchsia-400/25 bg-fuchsia-500/[0.06] p-3">
+                  <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-[11px] font-semibold text-fuchsia-100">
+                      Urutan {currentScene.mediaSequence.length} Panel Visual Scene #{currentScene.sceneNumber} (Otomatis Berganti Mengikuti Narasi)
+                    </p>
+                    <span className="font-mono text-[10px] text-slate-400">
+                      ~{(currentScene.durationSeconds / currentScene.mediaSequence.length).toFixed(1)}d / panel
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                    {currentScene.mediaSequence.map((panel, pIdx) => {
+                      const isPanelBusy =
+                        panelLoadingKey === `${currentScene.sceneNumber}:${pIdx}`;
+                      return (
+                        <div
+                          key={`${currentScene.sceneNumber}-panel-${pIdx}-${panel.url ?? pIdx}`}
+                          className="overflow-hidden rounded-lg border border-white/10 bg-[#080d18]"
+                        >
+                          <div className="relative h-20 w-full bg-[#070b14]">
+                            {panel.url && (
+                              <img
+                                src={panel.previewImageUrl || panel.url}
+                                alt={panel.beatCaption || `Panel ${pIdx + 1}`}
+                                className="h-full w-full object-cover"
+                              />
+                            )}
+                            <span className="absolute left-1.5 top-1.5 rounded bg-black/75 px-1.5 py-0.5 font-mono text-[9px] font-bold text-white">
+                              Panel {pIdx + 1}
+                            </span>
+                          </div>
+                          <div className="space-y-1.5 p-2">
+                            <p className="line-clamp-2 min-h-[26px] text-[10px] leading-tight text-slate-300">
+                              {panel.beatCaption || panel.photographer || `Shot ${pIdx + 1}`}
+                            </p>
+                            <div className="flex items-center gap-1">
+                              {panel.source === "ai_generated" && (
+                                <button
+                                  type="button"
+                                  disabled={isPanelBusy || Boolean(batchAiImageStatus)}
+                                  onClick={() =>
+                                    void handleRegenerateAiPanelAt(safeIndex, pIdx)
+                                  }
+                                  className="inline-flex flex-1 items-center justify-center gap-1 rounded border border-violet-400/35 bg-violet-500/15 px-1.5 py-0.5 text-[9.5px] font-semibold text-violet-100 hover:bg-violet-500/25 disabled:opacity-45"
+                                >
+                                  {isPanelBusy ? (
+                                    <Loader2 size={9} className="animate-spin" aria-hidden="true" />
+                                  ) : (
+                                    <RotateCcw size={9} aria-hidden="true" />
+                                  )}
+                                  Ulang
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleRemovePanelAt(safeIndex, pIdx)
+                                }
+                                aria-label={`Hapus Panel ${pIdx + 1}`}
+                                className="inline-flex items-center justify-center rounded border border-rose-400/30 bg-rose-500/10 px-1.5 py-0.5 text-[9.5px] text-rose-200 hover:bg-rose-500/20"
+                              >
+                                <Trash2 size={9} aria-hidden="true" />
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
               {/* Panel Google Flow Studio Bridge — Aset Visual Stickman */}
               <div className="mt-3 space-y-2.5 rounded-lg border border-sky-400/30 bg-sky-500/[0.07] px-3 py-2.5">

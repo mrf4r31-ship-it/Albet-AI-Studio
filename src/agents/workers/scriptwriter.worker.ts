@@ -82,6 +82,8 @@ export type VideoAspectRatio = "9:16" | "16:9";
 export interface SceneVisualMedia {
   kind: SceneMediaKind;
   source: SceneMediaSource;
+  /** Sub-kategori visual untuk membedakan Ilustrasi Pixabay vs Foto/Video B-Roll */
+  mediaSubType?: "video" | "photo" | "illustration";
   url?: string;
   previewImageUrl?: string;
   orientation?: "portrait" | "landscape";
@@ -89,6 +91,8 @@ export interface SceneVisualMedia {
   pexelsUrl?: string;
   pixabayUrl?: string;
   query?: string;
+  /** Potongan narasi/arahan singkat yang digambarkan panel ini (multi-panel AI/Pixabay) */
+  beatCaption?: string;
   fileName?: string;
   gradientPresetId?: string;
   aiStyle?: string;
@@ -117,12 +121,64 @@ export interface ScriptScene {
   onScreenText: string;
   visualCue: string;
   media?: SceneVisualMedia;
+  /** Urutan panel visual (multi-shot gambar AI / ilustrasi Pixabay) yang berganti otomatis mengikuti progres narasi scene */
+  mediaSequence?: readonly SceneVisualMedia[];
   voiceEmotion?: VoiceEmotion;
   voiceDirection?: string;
   animation?: SceneAnimationOverride;
   layoutType?: SceneLayoutType;
   slidePoints?: readonly string[];
   sfxTrigger?: FoleySfxType;
+}
+
+export interface ActiveSceneMediaResolution {
+  media: SceneVisualMedia | undefined;
+  beatIndex: number;
+  beatCount: number;
+  beatProgress: number;
+  nextMedia?: SceneVisualMedia;
+}
+
+/**
+ * Menentukan panel visual aktif di dalam sebuah scene berdasarkan progres narasi (0..1).
+ * Jika scene memiliki `mediaSequence` (mis. 2-4 panel gambar AI / ilustrasi Pixabay),
+ * visual otomatis berganti secara proporsional agar video jauh lebih dinamis & tidak statis.
+ */
+export function resolveActiveSceneMedia(
+  scene: Pick<ScriptScene, "media" | "mediaSequence"> | undefined,
+  sceneProgress: number,
+): ActiveSceneMediaResolution {
+  if (!scene) {
+    return { media: undefined, beatIndex: 0, beatCount: 0, beatProgress: 0 };
+  }
+  const list =
+    scene.mediaSequence && scene.mediaSequence.length > 0
+      ? scene.mediaSequence
+      : scene.media
+        ? [scene.media]
+        : [];
+  if (list.length === 0) {
+    return { media: undefined, beatIndex: 0, beatCount: 0, beatProgress: 0 };
+  }
+  if (list.length === 1) {
+    return {
+      media: list[0],
+      beatIndex: 0,
+      beatCount: 1,
+      beatProgress: Math.max(0, Math.min(1, sceneProgress)),
+    };
+  }
+  const clamped = Math.max(0, Math.min(0.9999, sceneProgress));
+  const scaled = clamped * list.length;
+  const beatIndex = Math.min(list.length - 1, Math.floor(scaled));
+  const beatProgress = Math.max(0, Math.min(1, scaled - beatIndex));
+  return {
+    media: list[beatIndex],
+    beatIndex,
+    beatCount: list.length,
+    beatProgress,
+    ...(beatIndex + 1 < list.length ? { nextMedia: list[beatIndex + 1] } : {}),
+  };
 }
 
 export type ScriptArtifactMode = "AI" | "DEMO";

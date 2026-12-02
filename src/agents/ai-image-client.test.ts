@@ -1,19 +1,24 @@
 import {
+  AI_IMAGE_DENSITY_OPTIONS,
   AI_IMAGE_STYLE_PRESETS,
   AiImageClientError,
   POLLINATIONS_IMAGE_BASE_URL,
   SceneAiImageCacheStore,
   buildAiImagePrompt,
   buildPollinationsImageUrl,
+  buildSceneVisualBeats,
   computeStableSceneSeed,
+  countPlannedAiPanels,
   generateBatchSceneAiImages,
   generateSceneAiImage,
   parseGeminiImageHttpError,
   renderLocalStudioIllustrationSvg,
   resolveAiImageDimensions,
   resolveDefaultAiImageStyleForPreset,
+  splitNarrationIntoVisualBeats,
   toAiImageTaskError,
 } from "./ai-image-client.ts";
+import { resolveActiveSceneMedia } from "./workers/scriptwriter.worker.ts";
 import { TaskEventLog } from "./task-event-log.ts";
 import { TaskOrchestrator } from "./task-orchestrator.ts";
 import { TaskStore } from "./task-store.ts";
@@ -544,6 +549,84 @@ await runCase(
       batchRes.assetsByScene[1]?.provider === "local_studio" &&
         batchRes.assetsByScene[4]?.provider === "local_studio",
       "Aset fallback wajib ditandai jujur sebagai provider local_studio",
+    );
+
+    cache.clearAll();
+  },
+);
+
+await runCase(
+  "Multi-panel gambar AI (density dynamic/dense) memperbanyak panel relevan topik & resolveActiveSceneMedia memutar urutan panel",
+  async () => {
+    assert(
+      AI_IMAGE_DENSITY_OPTIONS.length === 3,
+      "Harus tersedia 3 preset kepadatan panel (standard, dynamic, dense)",
+    );
+
+    const longScene = {
+      sceneNumber: 1,
+      label: "Bab 1 · Realita Guru Honorer",
+      durationSeconds: 18,
+      narration:
+        "Gelar sarjana pendidikan terpampang megah di dinding rumah, tapi slip gaji guru honorer sering kalah dari biaya makan harian, sehingga banyak lulusan terbaik mundur pelan-pelan.",
+      onScreenText: "Gelar Pahit Guru Honorer",
+      visualCue: "tired Indonesian teacher holding thin paycheck envelope in classroom",
+    };
+
+    const parts = splitNarrationIntoVisualBeats(longScene.narration, 3);
+    assert(
+      parts.length === 3 && parts.every((p) => p.trim().length > 5),
+      "splitNarrationIntoVisualBeats wajib memecah narasi menjadi 3 potongan bermakna",
+    );
+
+    const beats = buildSceneVisualBeats(longScene, {
+      topic: "3 fakta pahit gelar sarjana pendidikan",
+      density: "dynamic",
+    });
+    assert(
+      beats.length === 3 && beats[0].beatIndex === 0 && beats[2].beatIndex === 2,
+      `Scene 18 detik pada mode dynamic wajib menghasilkan 3 panel visual (aktual: ${beats.length})`,
+    );
+    assert(
+      countPlannedAiPanels([longScene], "dense") === 4,
+      "Scene 18 detik pada mode dense wajib merencanakan 4 panel",
+    );
+
+    const cache = new SceneAiImageCacheStore();
+    const pngBytes = createTinyPngBytes();
+    const batchMulti = await generateBatchSceneAiImages([longScene], {
+      projectId: "proj_multi_beat",
+      topic: "3 fakta pahit gelar sarjana pendidikan",
+      styleId: "comic_opinion_2d",
+      aspectRatio: "16:9",
+      density: "dynamic",
+      batchDelayMs: 0,
+      fetchImpl: async () =>
+        new Response(new Blob([new Uint8Array(pngBytes)], { type: "image/png" }), {
+          status: 200,
+          headers: { "Content-Type": "image/png" },
+        }),
+      cache,
+    });
+
+    const seq = batchMulti.mediaSequenceByScene[1] ?? [];
+    assert(
+      batchMulti.totalPanels === 3 &&
+        seq.length === 3 &&
+        Boolean(seq[0].beatCaption) &&
+        seq[0].url !== seq[1].url,
+      `Batch mode dynamic wajib menghasilkan 3 panel unik untuk Scene 1 (aktual: ${seq.length})`,
+    );
+
+    const beatStart = resolveActiveSceneMedia({ media: seq[0], mediaSequence: seq }, 0.1);
+    const beatMid = resolveActiveSceneMedia({ media: seq[0], mediaSequence: seq }, 0.5);
+    const beatEnd = resolveActiveSceneMedia({ media: seq[0], mediaSequence: seq }, 0.9);
+    assert(
+      beatStart.beatIndex === 0 &&
+        beatMid.beatIndex === 1 &&
+        beatEnd.beatIndex === 2 &&
+        beatStart.beatCount === 3,
+      "resolveActiveSceneMedia wajib berganti antar panel 0 -> 1 -> 2 sesuai progres narasi",
     );
 
     cache.clearAll();

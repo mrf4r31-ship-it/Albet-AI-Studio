@@ -386,10 +386,239 @@ const VISUAL_NARRATIVE_PATTERNS: readonly [RegExp, string][] = [
     "busy Indonesian marketplace or rising financial chart board with expressive onlookers",
   ],
   [
+    /(sejarah|kerajaan|nusantara|kolonial|penjajah|perang|kemerdekaan|zaman dulu|abad)/i,
+    "atmospheric historical Indonesian archipelago scene with traditional wooden ships, ancient stone temples, and warm sepia sunlight",
+  ],
+  [
+    /(sains|planet|bintang|bumi|angkasa|atom|energi|fisika|kimia|eksperimen|lab)/i,
+    "dramatic science illustration with glowing planets, laboratory glassware, and bright visual energy diagrams",
+  ],
+  [
+    /(sehat|tidur|olahraga|lari|tubuh|jantung|dokter|rumah sakit|obat|gizi|makan)/i,
+    "relatable health and lifestyle scene showing daily body energy, balanced meal, or peaceful bedroom morning light",
+  ],
+  [
+    /(utang|pinjol|cicilan|tagihan|hemat|tabung|menabung|kaya|miskin|finansial)/i,
+    "character sorting bills and glowing savings jar beside a neat budget notebook under a focused desk lamp",
+  ],
+  [
+    /(horor|seram|hantu|malam|gelap|lorong|pintu|bayangan|misteri|kamar kos)/i,
+    "eerie dimly lit Indonesian corridor at night with dramatic flashlight beam and long mysterious shadows",
+  ],
+  [
+    /(alam|hutan|gunung|laut|pantai|hujan|banjir|sampah|lingkungan|iklim)/i,
+    "expressive Indonesian nature landscape with lush green mountains, tropical rain clouds, and symbolic environmental storytelling",
+  ],
+  [
+    /(teman|keluarga|orang tua|ibu|ayah|pasangan|hubungan|ngobrol|komunikasi|konflik)/i,
+    "two expressive characters having an emotional conversation across a warm wooden table in a cozy Indonesian living room",
+  ],
+  [
     /(simpan|praktik|langkah|solusi|mulai|ubah|putus|gunting|bangkit|masa depan)/i,
     "determined protagonist breaking free with confident posture stepping toward a bright open doorway of light",
   ],
 ];
+
+export type AiImageDensityMode = "standard" | "dynamic" | "dense";
+
+export interface AiImageDensityOption {
+  id: AiImageDensityMode;
+  label: string;
+  shortLabel: string;
+  description: string;
+}
+
+export const AI_IMAGE_DENSITY_OPTIONS: readonly AiImageDensityOption[] = [
+  {
+    id: "standard",
+    label: "Standar (1 Panel / Scene)",
+    shortLabel: "1x Standar",
+    description: "1 gambar per scene — proses generate paling cepat.",
+  },
+  {
+    id: "dynamic",
+    label: "Dinamis · 2x Lebih Banyak (Rekomendasi)",
+    shortLabel: "2x Dinamis",
+    description:
+      "Otomatis memecah narasi menjadi 2–3 panel relevan topik per scene (ganti gambar tiap ~5–7 detik).",
+  },
+  {
+    id: "dense",
+    label: "Super Padat · 3x Lebih Banyak (Cut Cepat)",
+    shortLabel: "3x Padat",
+    description:
+      "Menghasilkan 2–4 panel relevan topik per scene dengan pergantian cepat tiap ~3–5 detik agar visual sangat hidup.",
+  },
+] as const;
+
+export const DEFAULT_AI_IMAGE_DENSITY: AiImageDensityMode = "dynamic";
+
+const BEAT_SHOT_PROGRESSION: readonly string[] = [
+  "wide establishing storytelling frame introducing the scene and environment",
+  "expressive medium action shot zooming in on the character reacting to this exact narrative point",
+  "dramatic symbolic close-up highlighting the concrete object, data contrast, or metaphor in the narration",
+  "dynamic emotional payoff / angle-shift reveal panel pushing the story forward",
+] as const;
+
+export function resolveTargetBeatsForScene(
+  scene: Pick<ScriptScene, "durationSeconds" | "narration">,
+  density: AiImageDensityMode = "dynamic",
+): number {
+  if (density === "standard") {
+    return 1;
+  }
+  const duration = Math.max(1, Math.round(scene.durationSeconds || 5));
+  const wordCount = scene.narration.trim().split(/\s+/).filter(Boolean).length;
+
+  if (density === "dense") {
+    if (duration <= 5 && wordCount <= 12) return 2;
+    if (duration <= 12) return 3;
+    return 4;
+  }
+
+  // density === "dynamic"
+  if (duration <= 5 && wordCount <= 11) return 1;
+  if (duration <= 14) return 2;
+  return 3;
+}
+
+export function countPlannedAiPanels(
+  scenes: readonly Pick<ScriptScene, "durationSeconds" | "narration">[],
+  density: AiImageDensityMode = "dynamic",
+): number {
+  return scenes.reduce(
+    (sum, scene) => sum + resolveTargetBeatsForScene(scene, density),
+    0,
+  );
+}
+
+/**
+ * Memecah narasi Bahasa Indonesia menjadi N potongan bermakna (mengikuti batas kalimat,
+ * koma, atau kata hubung kontras) agar setiap panel gambar AI menggambarkan kalimat spesifiknya.
+ */
+export function splitNarrationIntoVisualBeats(
+  narration: string,
+  targetCount: number,
+): string[] {
+  const clean = narration.replace(/\s+/g, " ").trim();
+  const count = Math.max(1, Math.min(4, Math.round(targetCount)));
+  if (!clean || count === 1) {
+    return [clean];
+  }
+
+  // 1) Coba pecah berdasarkan akhir kalimat (. ! ? ;)
+  const sentenceParts = clean
+    .split(/(?<=[.!?;])\s+/)
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0);
+
+  if (sentenceParts.length >= count) {
+    const grouped: string[] = [];
+    for (let i = 0; i < count; i += 1) {
+      const start = Math.floor((i * sentenceParts.length) / count);
+      const end = Math.floor(((i + 1) * sentenceParts.length) / count);
+      grouped.push(sentenceParts.slice(start, Math.max(start + 1, end)).join(" "));
+    }
+    return grouped;
+  }
+
+  // 2) Coba pecah berdasarkan koma / kata hubung kontras Indonesia
+  const clauseParts = clean
+    .split(/(?:,\s+|\s+(?=(?:tapi|namun|padahal|karena|sehingga|akibatnya|lalu|kemudian|bahkan|sedangkan|sementara|makanya)\b))/i)
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0);
+
+  if (clauseParts.length >= count) {
+    const grouped: string[] = [];
+    for (let i = 0; i < count; i += 1) {
+      const start = Math.floor((i * clauseParts.length) / count);
+      const end = Math.floor(((i + 1) * clauseParts.length) / count);
+      grouped.push(clauseParts.slice(start, Math.max(start + 1, end)).join(", "));
+    }
+    return grouped;
+  }
+
+  // 3) Fallback proporsional berbasis jumlah kata
+  const words = clean.split(" ");
+  if (words.length < count * 2) {
+    return Array.from({ length: count }, () => clean);
+  }
+  const chunks: string[] = [];
+  for (let i = 0; i < count; i += 1) {
+    const start = Math.floor((i * words.length) / count);
+    const end = Math.floor(((i + 1) * words.length) / count);
+    chunks.push(words.slice(start, Math.max(start + 1, end)).join(" "));
+  }
+  return chunks;
+}
+
+export interface SceneVisualBeatSpec {
+  sceneNumber: number;
+  beatIndex: number;
+  beatCount: number;
+  beatNarration: string;
+  beatVisualCue: string;
+  shotDirective: string;
+}
+
+export function buildSceneVisualBeats(
+  scene: Pick<
+    ScriptScene,
+    "sceneNumber" | "label" | "durationSeconds" | "narration" | "onScreenText" | "visualCue" | "voiceEmotion"
+  >,
+  options: {
+    topic?: string;
+    density?: AiImageDensityMode;
+    targetCount?: number;
+  } = {},
+): SceneVisualBeatSpec[] {
+  const targetCount = Math.max(
+    1,
+    Math.min(
+      4,
+      options.targetCount ??
+        resolveTargetBeatsForScene(scene, options.density ?? "dynamic"),
+    ),
+  );
+  const beatNarrations = splitNarrationIntoVisualBeats(
+    scene.narration,
+    targetCount,
+  );
+  const baseCue = compactPromptSegment(scene.visualCue, 130);
+
+  return beatNarrations.map((beatNarration, beatIndex) => {
+    const matchedForBeat: string[] = [];
+    const lowerBeat = beatNarration.toLowerCase();
+    for (const [pattern, visualDesc] of VISUAL_NARRATIVE_PATTERNS) {
+      if (pattern.test(lowerBeat)) {
+        matchedForBeat.push(visualDesc);
+        if (matchedForBeat.length >= 2) break;
+      }
+    }
+    const shotDirective =
+      BEAT_SHOT_PROGRESSION[
+        (beatIndex + Math.max(0, scene.sceneNumber - 1)) %
+          BEAT_SHOT_PROGRESSION.length
+      ];
+    const beatVisualCue =
+      beatIndex === 0
+        ? baseCue || matchedForBeat.join(", ") || scene.label
+        : matchedForBeat.length > 0
+          ? matchedForBeat.join(", combined with ")
+          : baseCue
+            ? `${baseCue} — visual beat ${beatIndex + 1} focusing on "${compactPromptSegment(beatNarration, 75)}"`
+            : compactPromptSegment(beatNarration, 90);
+
+    return {
+      sceneNumber: scene.sceneNumber,
+      beatIndex,
+      beatCount: beatNarrations.length,
+      beatNarration,
+      beatVisualCue,
+      shotDirective,
+    };
+  });
+}
 
 const EMOTION_VISUAL_MOOD_MAP: Record<string, string> = {
   curious: "inquisitive wide-eyed expression, dramatic spotlight on central clue, intriguing atmosphere",
@@ -526,6 +755,9 @@ export function buildAiImagePrompt(input: {
   visualBible?: ProjectVisualBible;
   previousVisualCue?: string;
   totalScenes?: number;
+  beatIndex?: number;
+  beatCount?: number;
+  shotDirectiveOverride?: string;
 }): string {
   const style = getAiImageStylePreset(input.styleId);
   const aspectRatio: VideoAspectRatio =
@@ -547,10 +779,16 @@ export function buildAiImagePrompt(input: {
   const narration = compactPromptSegment(input.scene.narration, 170);
   const topic = compactPromptSegment(input.topic, 80);
   const prevCue = compactPromptSegment(input.previousVisualCue, 90);
+  const beatSuffix =
+    input.beatCount && input.beatCount > 1
+      ? ` (Shot ${(input.beatIndex ?? 0) + 1}/${input.beatCount})`
+      : "";
   const panelProgress =
     input.totalScenes && input.totalScenes > 1
-      ? `Panel ${input.scene.sceneNumber} of ${input.totalScenes}`
-      : `Panel ${input.scene.sceneNumber}`;
+      ? `Panel ${input.scene.sceneNumber} of ${input.totalScenes}${beatSuffix}`
+      : `Panel ${input.scene.sceneNumber}${beatSuffix}`;
+  const effectiveShot =
+    input.shotDirectiveOverride?.trim() || narrativeVisual.shotType;
 
   const comicStandingRoom =
     style.id === "comic_opinion_2d"
@@ -561,7 +799,7 @@ export function buildAiImagePrompt(input: {
     `${bible.styleLock}.`,
     `Color & Lighting Lock: ${bible.colorPaletteLock}.`,
     `Series Character/World Lock (${panelProgress} for "${topic || "story"}"): ${bible.protagonistAnchor}.`,
-    `Camera & Composition: ${framing}, ${narrativeVisual.shotType}, main focal action in upper-middle safe zone with clean bottom 25% for subtitles. ${comicStandingRoom}`.trim(),
+    `Camera & Composition: ${framing}, ${effectiveShot}, main focal action in upper-middle safe zone with clean bottom 25% for subtitles. ${comicStandingRoom}`.trim(),
     `Exact Scene Action Matching Narration: ${narrativeVisual.concreteScene}.`,
     prevCue ? `Continuity from previous panel: smoothly continues the same episode after "${prevCue}".` : "",
     narration ? `Narration meaning to depict visually: "${narration}".` : "",
@@ -1858,6 +2096,10 @@ export interface GenerateSceneAiImageOptions {
   visualBible?: ProjectVisualBible;
   previousVisualCue?: string;
   totalScenes?: number;
+  beatIndex?: number;
+  beatCount?: number;
+  shotDirectiveOverride?: string;
+  beatCaption?: string;
   variantOffset?: number;
   forceRegenerate?: boolean;
   fetchImpl?: typeof fetch;
@@ -1896,15 +2138,18 @@ export async function generateSceneAiImage(
     options.aspectRatio === "16:9" ? "16:9" : "9:16";
   const dimensions = resolveAiImageDimensions(aspectRatio);
   const cache = options.cache ?? sceneAiImageCacheStore;
+  const beatIndex = Math.max(0, Math.round(options.beatIndex ?? 0));
+  const cacheSlotNumber =
+    beatIndex > 0 ? scene.sceneNumber * 100 + beatIndex : scene.sceneNumber;
   const variantOffset =
     options.variantOffset !== undefined
       ? options.variantOffset
       : options.forceRegenerate
-        ? cache.getNextVariantOffset(options.projectId, scene.sceneNumber)
-        : cache.getCurrentVariantOffset(options.projectId, scene.sceneNumber);
+        ? cache.getNextVariantOffset(options.projectId, cacheSlotNumber)
+        : cache.getCurrentVariantOffset(options.projectId, cacheSlotNumber);
 
   const cacheKey = buildSceneAiImageCacheKey({
-    sceneNumber: scene.sceneNumber,
+    sceneNumber: cacheSlotNumber,
     visualCue: scene.visualCue,
     narration: scene.narration,
     styleId,
@@ -1915,13 +2160,16 @@ export async function generateSceneAiImage(
   if (!options.forceRegenerate) {
     const cachedAsset = cache.getMatchingForScene(
       options.projectId,
-      scene.sceneNumber,
+      cacheSlotNumber,
       cacheKey,
     );
     if (cachedAsset) {
+      const cachedVisual = aiImageAssetToSceneVisual(cachedAsset);
       return {
         asset: cachedAsset,
-        visual: aiImageAssetToSceneVisual(cachedAsset),
+        visual: options.beatCaption
+          ? { ...cachedVisual, beatCaption: options.beatCaption }
+          : cachedVisual,
         cached: true,
       };
     }
@@ -1929,7 +2177,7 @@ export async function generateSceneAiImage(
 
   const seed = computeStableSceneSeed({
     projectId: options.projectId,
-    sceneNumber: scene.sceneNumber,
+    sceneNumber: cacheSlotNumber,
     styleId,
     aspectRatio,
     variantOffset,
@@ -1942,6 +2190,9 @@ export async function generateSceneAiImage(
     visualBible: options.visualBible,
     previousVisualCue: options.previousVisualCue,
     totalScenes: options.totalScenes,
+    beatIndex,
+    beatCount: options.beatCount,
+    shotDirectiveOverride: options.shotDirectiveOverride,
   });
   const timeoutMs = options.timeoutMs ?? DEFAULT_IMAGE_TIMEOUT_MS;
   const pollinationsModel =
@@ -2178,7 +2429,7 @@ export async function generateSceneAiImage(
   const asset: GeneratedSceneAiImageAsset = cache.setForScene({
     cacheKey,
     projectId: options.projectId,
-    sceneNumber: scene.sceneNumber,
+    sceneNumber: cacheSlotNumber,
     styleId,
     aspectRatio,
     width: dimensions.width,
@@ -2196,9 +2447,14 @@ export async function generateSceneAiImage(
     createdAt: new Date().toISOString(),
   });
 
+  const baseVisual = aiImageAssetToSceneVisual(asset);
+  const visual: SceneVisualMedia = options.beatCaption
+    ? { ...baseVisual, beatCaption: options.beatCaption }
+    : baseVisual;
+
   return {
     asset,
-    visual: aiImageAssetToSceneVisual(asset),
+    visual,
     cached: false,
     ...(fallbackReason ? { fallbackReason } : {}),
     ...(externalError ? { externalError } : {}),
@@ -2209,17 +2465,24 @@ export interface BatchSceneAiImageProgressEvent {
   sceneIndex: number;
   totalScenes: number;
   sceneNumber: number;
+  panelIndex?: number;
+  totalPanels?: number;
+  beatIndex?: number;
+  beatCount?: number;
   stage: "generating" | "cached" | "throttle_wait" | "local_fallback";
 }
 
 export interface GenerateBatchSceneAiImagesResult {
   totalScenes: number;
+  totalPanels: number;
   generatedCount: number;
   cachedCount: number;
   localFallbackCount: number;
   failedCount: number;
   externalFallbackReason?: string;
   assetsByScene: Record<number, GeneratedSceneAiImageAsset>;
+  /** Urutan panel visual multi-shot per scene (diisi untuk setiap scene yang berhasil) */
+  mediaSequenceByScene: Record<number, SceneVisualMedia[]>;
   failedScenes: Array<{ sceneNumber: number; error: TaskError }>;
 }
 
@@ -2243,17 +2506,20 @@ function delayMs(ms: number, signal?: AbortSignal): Promise<void> {
 export async function generateBatchSceneAiImages(
   scenes: readonly ScriptScene[],
   options: GenerateSceneAiImageOptions & {
+    density?: AiImageDensityMode;
     batchDelayMs?: number;
     sleepImpl?: (ms: number, signal?: AbortSignal) => Promise<void>;
     onProgress?: (event: BatchSceneAiImageProgressEvent) => void;
   },
 ): Promise<GenerateBatchSceneAiImagesResult> {
   const sleep = options.sleepImpl ?? delayMs;
+  const density: AiImageDensityMode = options.density ?? "standard";
   const batchDelay = Math.max(
     0,
     options.batchDelayMs ?? AI_IMAGE_BATCH_DELAY_MS,
   );
   const assetsByScene: Record<number, GeneratedSceneAiImageAsset> = {};
+  const mediaSequenceByScene: Record<number, SceneVisualMedia[]> = {};
   const failedScenes: Array<{ sceneNumber: number; error: TaskError }> = [];
   let generatedCount = 0;
   let cachedCount = 0;
@@ -2270,19 +2536,38 @@ export async function generateBatchSceneAiImages(
       scenes,
     });
 
+  interface PlannedBatchPanel {
+    sceneIndex: number;
+    scene: ScriptScene;
+    beat: SceneVisualBeatSpec;
+  }
+
+  const plannedPanels: PlannedBatchPanel[] = [];
+  for (let i = 0; i < scenes.length; i += 1) {
+    const scene = scenes[i];
+    const beats = buildSceneVisualBeats(scene, {
+      topic: options.topic,
+      density,
+    });
+    for (const beat of beats) {
+      plannedPanels.push({ sceneIndex: i, scene, beat });
+    }
+  }
+  const totalPanels = plannedPanels.length;
+
   // Circuit breaker per batch HANYA memblokir provider yang auth/kuota-nya benar-benar mati (bukan error sementara).
   let pollinationsBlocked = Boolean(options.skipPollinations);
   let hfBlocked = Boolean(options.skipHuggingFace);
   let geminiBlocked = Boolean(options.skipGemini);
   let lastProviderUsed: AiImageProviderUsed | null = null;
   let consecutiveFallbackCount = 0;
+  let previousCueChain: string | undefined;
 
-  for (let i = 0; i < scenes.length; i += 1) {
+  for (let p = 0; p < plannedPanels.length; p += 1) {
     if (options.signal?.aborted) {
       break;
     }
-    const scene = scenes[i];
-    const previousScene = i > 0 ? scenes[i - 1] : undefined;
+    const { sceneIndex, scene, beat } = plannedPanels[p];
     const shouldThrottle =
       liveRequestsSent > 0 &&
       batchDelay > 0 &&
@@ -2297,35 +2582,59 @@ export async function generateBatchSceneAiImages(
             : batchDelay
           : Math.max(batchDelay, 1_600);
       options.onProgress?.({
-        sceneIndex: i,
+        sceneIndex,
         totalScenes: scenes.length,
         sceneNumber: scene.sceneNumber,
+        panelIndex: p,
+        totalPanels,
+        beatIndex: beat.beatIndex,
+        beatCount: beat.beatCount,
         stage: "throttle_wait",
       });
       await sleep(effectiveDelay, options.signal);
     }
 
     options.onProgress?.({
-      sceneIndex: i,
+      sceneIndex,
       totalScenes: scenes.length,
       sceneNumber: scene.sceneNumber,
+      panelIndex: p,
+      totalPanels,
+      beatIndex: beat.beatIndex,
+      beatCount: beat.beatCount,
       stage:
         pollinationsBlocked && hfBlocked && geminiBlocked && options.allowLocalFallback
           ? "local_fallback"
           : "generating",
     });
 
+    const beatSceneInput =
+      beat.beatCount > 1
+        ? {
+            ...scene,
+            narration: beat.beatNarration,
+            visualCue: beat.beatVisualCue,
+          }
+        : scene;
+
     try {
       const callOptions: GenerateSceneAiImageOptions = {
         ...options,
         visualBible: sharedVisualBible,
-        previousVisualCue: previousScene?.visualCue || previousScene?.onScreenText,
+        previousVisualCue: previousCueChain,
         totalScenes: scenes.length,
+        beatIndex: beat.beatIndex,
+        beatCount: beat.beatCount,
+        shotDirectiveOverride: beat.beatCount > 1 ? beat.shotDirective : undefined,
+        beatCaption:
+          beat.beatCount > 1
+            ? compactPromptSegment(beat.beatNarration, 85)
+            : undefined,
         skipPollinations: pollinationsBlocked,
         skipHuggingFace: hfBlocked,
         skipGemini: geminiBlocked,
       };
-      let res = await generateSceneAiImage(scene, callOptions);
+      let res = await generateSceneAiImage(beatSceneInput, callOptions);
 
       // Auto-retry 1x jika kena gangguan sementara (HTTP 429/5xx) dan bukan error auth/kuota mati
       const isFatalExternalErr =
@@ -2342,28 +2651,39 @@ export async function generateBatchSceneAiImages(
         !options.signal?.aborted
       ) {
         options.onProgress?.({
-          sceneIndex: i,
+          sceneIndex,
           totalScenes: scenes.length,
           sceneNumber: scene.sceneNumber,
+          panelIndex: p,
+          totalPanels,
+          beatIndex: beat.beatIndex,
+          beatCount: beat.beatCount,
           stage: "throttle_wait",
         });
         await sleep(Math.max(batchDelay, 2_200), options.signal);
         if (!options.signal?.aborted) {
-          res = await generateSceneAiImage(scene, {
+          res = await generateSceneAiImage(beatSceneInput, {
             ...callOptions,
             forceRegenerate: true,
           });
         }
       }
 
-      assetsByScene[scene.sceneNumber] = res.asset;
+      if (!assetsByScene[scene.sceneNumber]) {
+        assetsByScene[scene.sceneNumber] = res.asset;
+      }
+      if (!mediaSequenceByScene[scene.sceneNumber]) {
+        mediaSequenceByScene[scene.sceneNumber] = [];
+      }
+      mediaSequenceByScene[scene.sceneNumber].push(res.visual);
+      previousCueChain = beat.beatVisualCue || scene.visualCue || scene.onScreenText;
       lastProviderUsed = res.asset.provider;
 
       if (
         res.asset.provider === "gemini" &&
         (options.providerPreference ?? "pollinations_first") === "pollinations_first"
       ) {
-        // Pollinations gagal pada scene ini sehingga jatuh ke Gemini — hentikan percobaan ulang Pollinations di sisa batch.
+        // Pollinations gagal pada panel ini sehingga jatuh ke Gemini — hentikan percobaan ulang Pollinations di sisa batch.
         pollinationsBlocked = true;
       }
 
@@ -2384,7 +2704,7 @@ export async function generateBatchSceneAiImages(
         ) {
           geminiBlocked = true;
         }
-        // Jika 2 scene berturut-turut gagal ke lokal (semua provider benar-benar tidak tersedia), aktifkan circuit breaker
+        // Jika 2 panel berturut-turut gagal ke lokal (semua provider benar-benar tidak tersedia), aktifkan circuit breaker
         if (consecutiveFallbackCount >= 2 || isFatalExternalErr) {
           pollinationsBlocked = true;
           hfBlocked = true;
@@ -2399,9 +2719,13 @@ export async function generateBatchSceneAiImages(
       if (res.cached) {
         cachedCount += 1;
         options.onProgress?.({
-          sceneIndex: i,
+          sceneIndex,
           totalScenes: scenes.length,
           sceneNumber: scene.sceneNumber,
+          panelIndex: p,
+          totalPanels,
+          beatIndex: beat.beatIndex,
+          beatCount: beat.beatCount,
           stage: "cached",
         });
       } else {
@@ -2421,9 +2745,9 @@ export async function generateBatchSceneAiImages(
         geminiBlocked = true;
         pollinationsBlocked = true;
         // Jika allowLocalFallback tidak aktif & kuota/key benar-benar mati, catat error singkat tanpa menembak API lagi.
-        for (let j = i + 1; j < scenes.length; j += 1) {
+        for (let j = p + 1; j < plannedPanels.length; j += 1) {
           failedScenes.push({
-            sceneNumber: scenes[j].sceneNumber,
+            sceneNumber: plannedPanels[j].scene.sceneNumber,
             error: taskError,
           });
         }
@@ -2434,12 +2758,14 @@ export async function generateBatchSceneAiImages(
 
   return {
     totalScenes: scenes.length,
+    totalPanels,
     generatedCount,
     cachedCount,
     localFallbackCount,
     failedCount: failedScenes.length,
     ...(externalFallbackReason ? { externalFallbackReason } : {}),
     assetsByScene,
+    mediaSequenceByScene,
     failedScenes,
   };
 }

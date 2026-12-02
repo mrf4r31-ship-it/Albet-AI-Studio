@@ -35,6 +35,7 @@ export type PixabayKeyListener = () => void;
 export interface PixabayMediaItem {
   id: number;
   kind: PixabayMediaKind;
+  mediaSubType?: "video" | "photo" | "illustration";
   url: string;
   previewImageUrl: string;
   width: number;
@@ -49,7 +50,7 @@ export interface PixabayMediaItem {
 export interface PixabaySearchOptions {
   apiKey?: string;
   orientation?: PixabayOrientation;
-  prefer?: "video" | "image" | "auto";
+  prefer?: "video" | "image" | "illustration" | "auto";
   perPage?: number;
   fetchImpl?: typeof fetch;
   signal?: AbortSignal;
@@ -594,14 +595,16 @@ export async function searchPixabayVideos(
 
 export async function searchPixabayPhotos(
   query: string,
-  options: PixabaySearchOptions = {},
+  options: PixabaySearchOptions & {
+    imageType?: "photo" | "illustration" | "vector";
+  } = {},
 ): Promise<PixabayMediaItem[]> {
   const apiKey = options.apiKey?.trim() || getPixabayApiKey(options.storage);
   if (!apiKey) {
     throw new PixabayClientError({
       code: "PIXABAY_MISSING_API_KEY",
       message:
-        "Pixabay API Key belum diatur. Tambahkan key di menu Pengaturan untuk mencari B-Roll otomatis.",
+        "Pixabay API Key belum diatur. Tambahkan key di menu Pengaturan untuk mencari B-Roll & Ilustrasi Pixabay.",
       retryable: false,
     });
   }
@@ -610,6 +613,7 @@ export async function searchPixabayPhotos(
   const pixabayOrientation =
     orientation === "portrait" ? "vertical" : "horizontal";
   const perPage = clampPerPage(options.perPage);
+  const imageType = options.imageType ?? "photo";
   const cleanQuery = (query.trim() || "cinematic technology workspace").slice(
     0,
     PIXABAY_MAX_QUERY_LENGTH,
@@ -618,7 +622,7 @@ export async function searchPixabayPhotos(
   const params = new URLSearchParams({
     key: apiKey,
     q: cleanQuery,
-    image_type: "photo",
+    image_type: imageType,
     orientation: pixabayOrientation,
     per_page: String(perPage),
     safesearch: "true",
@@ -629,6 +633,11 @@ export async function searchPixabayPhotos(
   if (!isPlainRecord(parsed) || !Array.isArray(parsed.hits)) {
     return [];
   }
+
+  const mediaSubType: "photo" | "illustration" =
+    imageType === "illustration" || imageType === "vector"
+      ? "illustration"
+      : "photo";
 
   const results: PixabayMediaItem[] = [];
   for (const rawHit of parsed.hits) {
@@ -668,7 +677,9 @@ export async function searchPixabayPhotos(
     const photographer =
       typeof rawHit.user === "string" && rawHit.user.trim()
         ? rawHit.user.trim()
-        : "Pixabay Photographer";
+        : mediaSubType === "illustration"
+          ? "Pixabay Illustrator"
+          : "Pixabay Photographer";
     const pixabayUrl =
       typeof rawHit.pageURL === "string" && rawHit.pageURL.trim()
         ? rawHit.pageURL.trim()
@@ -677,6 +688,7 @@ export async function searchPixabayPhotos(
     results.push({
       id,
       kind: "image",
+      mediaSubType,
       url: mediaUrl,
       previewImageUrl,
       width,
@@ -691,11 +703,53 @@ export async function searchPixabayPhotos(
   return results;
 }
 
+/**
+ * Mencari aset kategori Ilustrasi Pixabay (prioritas `image_type=illustration`,
+ * fallback otomatis ke `image_type=vector`, lalu `photo` bila kosong).
+ */
+export async function searchPixabayIllustrations(
+  query: string,
+  options: PixabaySearchOptions = {},
+): Promise<PixabayMediaItem[]> {
+  const illustrations = await searchPixabayPhotos(query, {
+    ...options,
+    imageType: "illustration",
+  });
+  if (illustrations.length >= 2) {
+    return illustrations;
+  }
+
+  const vectors = await searchPixabayPhotos(query, {
+    ...options,
+    imageType: "vector",
+  });
+  if (illustrations.length > 0 || vectors.length > 0) {
+    const seen = new Set<string>(illustrations.map((item) => item.url));
+    const merged = [...illustrations];
+    for (const vec of vectors) {
+      if (!seen.has(vec.url)) {
+        seen.add(vec.url);
+        merged.push(vec);
+      }
+    }
+    return merged;
+  }
+
+  return searchPixabayPhotos(query, {
+    ...options,
+    imageType: "photo",
+  });
+}
+
 export async function searchPixabayBroll(
   query: string,
   options: PixabaySearchOptions = {},
 ): Promise<PixabayMediaItem[]> {
   const prefer = options.prefer ?? "auto";
+
+  if (prefer === "illustration") {
+    return searchPixabayIllustrations(query, options);
+  }
 
   if (prefer === "image") {
     return searchPixabayPhotos(query, options);
@@ -716,6 +770,8 @@ export function pixabayMediaToSceneVisual(
   return {
     kind: item.kind,
     source: "pixabay",
+    mediaSubType:
+      item.mediaSubType ?? (item.kind === "video" ? "video" : "photo"),
     url: item.url,
     previewImageUrl: item.previewImageUrl,
     orientation: item.orientation,

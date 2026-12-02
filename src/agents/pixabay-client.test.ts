@@ -11,6 +11,7 @@ import {
   resolvePixabayOrientationForDuration,
   searchPixabayBroll,
   searchPixabayForScene,
+  searchPixabayIllustrations,
   searchPixabayVideos,
   setPixabayApiKey,
   subscribePixabayApiKey,
@@ -472,6 +473,56 @@ test("Persistensi SceneVisualMedia Pixabay tersimpan dan dipulihkan utuh lewat s
 
   orchestrator1.dispose();
   orchestrator2.dispose();
+});
+
+test("searchPixabayIllustrations memanggil image_type=illustration dan menandai mediaSubType=illustration", async () => {
+  const calledUrls: string[] = [];
+  const items = await searchPixabayIllustrations("teacher classroom desk", {
+    apiKey: "px-illus-key",
+    orientation: "landscape",
+    perPage: 6,
+    fetchImpl: async (input) => {
+      calledUrls.push(String(input));
+      return new Response(
+        JSON.stringify({
+          hits: [
+            {
+              id: 701,
+              largeImageURL: "https://cdn.pixabay.com/illus/701.png",
+              webformatURL: "https://cdn.pixabay.com/illus/701_web.png",
+              imageWidth: 1280,
+              imageHeight: 720,
+              user: "VectorArtist",
+              pageURL: "https://pixabay.com/illustrations/id-701/",
+            },
+            {
+              id: 702,
+              largeImageURL: "https://cdn.pixabay.com/illus/702.png",
+              webformatURL: "https://cdn.pixabay.com/illus/702_web.png",
+              imageWidth: 1280,
+              imageHeight: 720,
+              user: "ComicArtist",
+              pageURL: "https://pixabay.com/illustrations/id-702/",
+            },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    },
+  });
+
+  assert(
+    calledUrls.length === 1 &&
+      calledUrls[0].includes("image_type=illustration") &&
+      calledUrls[0].includes("orientation=horizontal"),
+    `URL harus memakai image_type=illustration & orientation=horizontal: ${calledUrls[0]}`,
+  );
+  assert(
+    items.length === 2 &&
+      items[0].mediaSubType === "illustration" &&
+      pixabayMediaToSceneVisual(items[0]).mediaSubType === "illustration",
+    "Hasil Ilustrasi Pixabay wajib ditandai mediaSubType=illustration",
+  );
 });
 
 async function runAll(): Promise<void> {

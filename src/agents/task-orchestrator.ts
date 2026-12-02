@@ -699,6 +699,11 @@ export class TaskOrchestrator {
       return {
         kind: media.kind,
         source: media.source,
+        ...(media.mediaSubType === "video" ||
+        media.mediaSubType === "photo" ||
+        media.mediaSubType === "illustration"
+          ? { mediaSubType: media.mediaSubType }
+          : {}),
         ...(typeof media.url === "string" && media.url.trim()
           ? { url: media.url.trim() }
           : {}),
@@ -720,6 +725,9 @@ export class TaskOrchestrator {
           : {}),
         ...(typeof media.query === "string" && media.query.trim()
           ? { query: media.query.trim() }
+          : {}),
+        ...(typeof media.beatCaption === "string" && media.beatCaption.trim()
+          ? { beatCaption: media.beatCaption.trim() }
           : {}),
         ...(typeof media.fileName === "string" && media.fileName.trim()
           ? { fileName: media.fileName.trim() }
@@ -760,6 +768,11 @@ export class TaskOrchestrator {
       }
 
       const normalizedMedia = normalizeSceneMedia(scene.media);
+      const normalizedMediaSequence = Array.isArray(scene.mediaSequence)
+        ? scene.mediaSequence
+            .map((item) => normalizeSceneMedia(item))
+            .filter((item): item is SceneVisualMedia => Boolean(item))
+        : undefined;
       const validEmotion = isValidVoiceEmotion(scene.voiceEmotion)
         ? scene.voiceEmotion
         : undefined;
@@ -786,6 +799,9 @@ export class TaskOrchestrator {
         onScreenText,
         visualCue,
         ...(normalizedMedia ? { media: normalizedMedia } : {}),
+        ...(normalizedMediaSequence && normalizedMediaSequence.length > 0
+          ? { mediaSequence: normalizedMediaSequence }
+          : {}),
         ...(validEmotion ? { voiceEmotion: validEmotion } : {}),
         ...(normalizedDirection ? { voiceDirection: normalizedDirection } : {}),
         ...(normalizedAnimation ? { animation: normalizedAnimation } : {}),
