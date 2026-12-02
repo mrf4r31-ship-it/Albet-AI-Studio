@@ -8,16 +8,20 @@ Albet AI Studio v1.1 API Server.
 from __future__ import annotations
 
 import json
+import mimetypes
 import os
 from email.parser import BytesParser
 from email.policy import default as email_default_policy
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 from backend.pipeline import (
     INPUT_DIR,
+    OUTPUT_DIR,
+    ROOT_DIR,
+    WORKSPACE_DIR,
     StudioPipeline,
     check_system_capabilities,
     now_wib_iso,
@@ -70,9 +74,58 @@ def _extract_uploaded_bytes(raw_body: bytes, content_type: str | None) -> bytes:
     return raw_body
 
 
+def _extract_multipart_rendered(
+    raw_body: bytes,
+    content_type: str | None,
+) -> tuple[str, bytes, dict[str, Any]]:
+    """Ekstrak file video hasil render + metadata opsional dari multipart/form-data."""
+    ct = (content_type or "").strip()
+    if not ct.lower().startswith("multipart/form-data"):
+        return "studio_render.webm", raw_body, {}
+    header_block = f"Content-Type: {ct}\r\nMIME-Version: 1.0\r\n\r\n".encode("utf-8")
+    msg = BytesParser(policy=email_default_policy).parsebytes(header_block + raw_body)
+    filename = "studio_render.webm"
+    file_bytes = b""
+    meta: dict[str, Any] = {}
+    if msg.is_multipart():
+        for part in msg.iter_parts():
+            field_name = part.get_param("name", header="content-disposition")
+            part_filename = part.get_filename()
+            payload = part.get_payload(decode=True) or b""
+            if part_filename or field_name == "file":
+                filename = part_filename or filename
+                file_bytes = payload
+            elif field_name == "metadata":
+                try:
+                    parsed = json.loads(payload.decode("utf-8"))
+                    if isinstance(parsed, dict):
+                        meta = parsed
+                except Exception:
+                    pass
+    return filename, file_bytes, meta
+
+
+def _resolve_safe_media_path(rel_path: str) -> Path | None:
+    """Batasi akses file media hanya ke folder output/ dan workspace/."""
+    clean = unquote(rel_path).lstrip("/").replace("\\", "/")
+    if not clean or ".." in clean.split("/"):
+        return None
+    candidate = (ROOT_DIR / clean).resolve()
+    allowed_roots = (OUTPUT_DIR.resolve(), WORKSPACE_DIR.resolve())
+    for root in allowed_roots:
+        try:
+            candidate.relative_to(root)
+            if candidate.is_file():
+                return candidate
+        except ValueError:
+            continue
+    return None
+
+
 try:
-    from fastapi import FastAPI, File, HTTPException, UploadFile
+    from fastapi import FastAPI, File, Form, HTTPException, UploadFile
     from fastapi.middleware.cors import CORSMiddleware
+    from fastapi.responses import FileResponse
     from pydantic import BaseModel
 
     app = FastAPI(title="Albet AI Studio v1.1 API", version="1.1.0")
@@ -92,6 +145,8 @@ try:
         production_mode: str = "full_ai"
         voice_id: str = "id-ID-ArdiNeural"
         auto_pilot: bool = False
+        hold_for_review: bool = True
+        raw_asset_source: str = "broll"
 
     class ApproveScriptRequest(BaseModel):
         scenes: list[dict[str, Any]] | None = None
@@ -103,6 +158,30 @@ try:
     @app.get("/api/status")
     def api_status() -> dict[str, Any]:
         return get_status_payload()
+
+    @app.get("/api/media/{rel_path:path}")
+    def api_get_media(rel_path: str):
+        resolved = _resolve_safe_media_path(rel_path)
+        if not resolved:
+            raise HTTPException(status_code=404, detail="Berkas media tidak ditemukan.")
+        media_type, _ = mimetypes.guess_type(str(resolved))
+        return FileResponse(path=resolved, media_type=media_type or "application/octet-stream")
+
+    @app.post("/api/media/save-rendered")
+    async def api_save_rendered(
+        file: UploadFile = File(...),
+        metadata: str = Form(default="{}"),
+    ) -> dict[str, Any]:
+        data = await file.read()
+        try:
+            meta_dict = json.loads(metadata) if metadata else {}
+        except Exception:
+            meta_dict = {}
+        try:
+            saved = pipeline.save_rendered_media(file.filename or "studio_render.webm", data, meta_dict)
+            return {**saved, "status": get_status_payload()}
+        except ValueError as err:
+            raise HTTPException(status_code=400, detail=str(err)) from err
 
     @app.post("/api/upload/reference")
     async def api_upload_reference(file: UploadFile = File(...)) -> dict[str, Any]:
@@ -125,8 +204,9 @@ try:
                 production_mode=req.production_mode,
                 voice_id=req.voice_id,
                 auto_pilot=req.auto_pilot,
+                raw_asset_source=req.raw_asset_source,
             )
-            if req.auto_pilot:
+            if req.auto_pilot and not req.hold_for_review:
                 scheduler.enqueue_from_blueprint(bp)
             return get_status_payload()
         except ValueError as err:
@@ -193,14 +273,52 @@ class _FallbackStudioHandler(BaseHTTPRequestHandler):
         if path == "/api/status":
             self._send_json(200, get_status_payload())
             return
+        if path.startswith("/api/media/"):
+            rel = path[len("/api/media/") :]
+            resolved = _resolve_safe_media_path(rel)
+            if not resolved:
+                self._send_json(404, {"error": f"Berkas media tidak ditemukan: {rel}"})
+                return
+            data = resolved.read_bytes()
+            media_type, _ = mimetypes.guess_type(str(resolved))
+            if not media_type:
+                if resolved.suffix.lower() == ".webm":
+                    media_type = "video/webm"
+                elif resolved.suffix.lower() == ".mp4":
+                    media_type = "video/mp4"
+                elif resolved.suffix.lower() == ".mp3":
+                    media_type = "audio/mpeg"
+                elif resolved.suffix.lower() == ".wav":
+                    media_type = "audio/wav"
+                else:
+                    media_type = "application/octet-stream"
+            self.send_response(200)
+            self.send_header("Content-Type", media_type)
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
         self._send_json(404, {"error": f"Endpoint tidak ditemukan: {path}"})
 
     def do_POST(self) -> None:  # noqa: N802
-        path = urlparse(self.path).path
+        parsed_url = urlparse(self.path)
+        path = parsed_url.path
         length = int(self.headers.get("Content-Length", "0"))
         raw = self.rfile.read(length) if length > 0 else b"{}"
         try:
             content_type = self.headers.get("Content-Type", "")
+            if path == "/api/media/save-rendered":
+                fname, fbytes, meta = _extract_multipart_rendered(raw, content_type)
+                qs = parse_qs(parsed_url.query)
+                if "filename" in qs and qs["filename"]:
+                    fname = qs["filename"][0]
+                if "theme" in qs and qs["theme"] and "theme" not in meta:
+                    meta["theme"] = qs["theme"][0]
+                saved = pipeline.save_rendered_media(fname, fbytes, meta)
+                self._send_json(200, {**saved, "status": get_status_payload()})
+                return
             if path == "/api/upload/reference":
                 file_bytes = _extract_uploaded_bytes(raw, content_type)
                 self._send_json(200, _save_upload("reference.mp4", file_bytes))
@@ -212,6 +330,7 @@ class _FallbackStudioHandler(BaseHTTPRequestHandler):
 
             body = json.loads(raw.decode("utf-8") or "{}")
             if path == "/api/project/start":
+                hold_for_review = bool(body.get("hold_for_review", True))
                 bp = pipeline.start_project(
                     theme=str(body.get("theme", "")),
                     fmt=str(body.get("format", "reels")),
@@ -220,8 +339,9 @@ class _FallbackStudioHandler(BaseHTTPRequestHandler):
                     production_mode=str(body.get("production_mode", "full_ai")),
                     voice_id=str(body.get("voice_id", "id-ID-ArdiNeural")),
                     auto_pilot=bool(body.get("auto_pilot", False)),
+                    raw_asset_source=str(body.get("raw_asset_source", "broll")),
                 )
-                if body.get("auto_pilot"):
+                if body.get("auto_pilot") and not hold_for_review:
                     scheduler.enqueue_from_blueprint(bp)
                 self._send_json(200, get_status_payload())
                 return

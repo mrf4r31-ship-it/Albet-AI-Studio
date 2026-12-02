@@ -144,6 +144,7 @@ export interface StudioBlueprint {
     video_style: BlueprintVideoStyle;
     render_engine: RenderEngineId;
     production_mode: ProductionMode;
+    raw_asset_source?: "broll" | "ai_illustration" | "personal";
     auto_pilot?: boolean;
     reference_video_path?: string | null;
     personal_video_path?: string | null;
@@ -260,6 +261,10 @@ export interface StartProjectPayload {
   production_mode: ProductionMode;
   voice_id?: string;
   auto_pilot?: boolean;
+  /** Default true saat auto_pilot: simpan hasil & tahan di Pos Review CEO (Gate 2) sebelum Up Otomatis */
+  hold_for_review?: boolean;
+  /** Default "broll": aset mentahan konten diambil dari B-Roll HD */
+  raw_asset_source?: "broll" | "ai_illustration" | "personal";
 }
 
 const REVISION_ROLE_MAP: Record<RevisionTarget, string[]> = {
@@ -451,11 +456,16 @@ export function buildLocalFallbackBlueprint(
     },
   ];
 
+  const holdForReview = payload.hold_for_review !== false;
   const blueprint: StudioBlueprint = {
     studio_name: "Albet AI Studio",
     project_id: `proj-local-${Date.now().toString().slice(-6)}`,
     version: "v1.0",
-    status: payload.auto_pilot ? "scheduled_publish" : "waiting_script_approval",
+    status: payload.auto_pilot
+      ? holdForReview
+        ? "waiting_video_approval"
+        : "scheduled_publish"
+      : "waiting_script_approval",
     created_at: now,
     updated_at: now,
     research_notes: {
@@ -477,6 +487,7 @@ export function buildLocalFallbackBlueprint(
       video_style: payload.video_style,
       render_engine: engine,
       production_mode: payload.production_mode,
+      raw_asset_source: payload.raw_asset_source ?? "broll",
       auto_pilot: Boolean(payload.auto_pilot),
       reference_video_path: uploadedRef,
       personal_video_path: uploadedPersonal,
@@ -662,9 +673,55 @@ export class LocalFallbackStudioController {
   startProject(payload: StartProjectPayload): StudioBackendStatus {
     this.blueprint = buildLocalFallbackBlueprint(payload, this.uploadedRef, this.uploadedPersonal);
     this.addLog("viral-researcher", `Menyusun riset & draf v1.0 untuk '${this.blueprint.config.theme}'.`);
-    if (payload.auto_pilot) {
+    if (payload.auto_pilot && payload.hold_for_review === false) {
       this.enqueuePublish();
+    } else if (payload.auto_pilot) {
+      this.addLog(
+        "creative-director",
+        "Auto-produksi selesai & tersimpan — menunggu cek CEO sebelum Up Otomatis.",
+        "approval",
+      );
     }
+    return this.getStatus();
+  }
+
+  saveRenderedMedia(params: {
+    fileName: string;
+    theme: string;
+    format: BlueprintFormat;
+    voiceId?: string;
+    projectId?: string;
+  }): StudioBackendStatus {
+    if (!this.blueprint || (params.projectId && this.blueprint.project_id !== params.projectId)) {
+      this.blueprint = buildLocalFallbackBlueprint(
+        {
+          theme: params.theme,
+          format: params.format,
+          video_style: "cinematic_storytelling",
+          production_mode: "full_ai",
+          voice_id: params.voiceId ?? "id-ID-ArdiNeural",
+          auto_pilot: true,
+          hold_for_review: true,
+          raw_asset_source: "broll",
+        },
+        this.uploadedRef,
+        this.uploadedPersonal,
+      );
+      if (params.projectId) {
+        this.blueprint.project_id = params.projectId;
+      }
+    }
+    this.blueprint = {
+      ...this.blueprint,
+      status: "waiting_video_approval",
+      master_video_path: `output/${params.fileName}`,
+      updated_at: formatWibIso(),
+    };
+    this.addLog(
+      "video-assembler",
+      `Video "${params.fileName}" tersimpan lokal — menunggu cek CEO sebelum Up Otomatis.`,
+      "approval",
+    );
     return this.getStatus();
   }
 
@@ -927,5 +984,75 @@ export async function runDueStudioPublishJobs(): Promise<StudioBackendStatus> {
     return { ...data, mode: "backend" };
   } catch {
     return localFallbackController.getStatus();
+  }
+}
+
+export function buildBackendMediaUrl(relPath?: string | null): string | null {
+  if (!relPath) return null;
+  const clean = relPath.trim().replace(/^\/+/, "");
+  if (!clean || clean.includes("(simulasi") || clean.includes("(DEMO")) {
+    return null;
+  }
+  return `${STUDIO_BACKEND_BASE_URL}/api/media/${encodeURI(clean)}`;
+}
+
+export async function saveRenderedVideoToBackend(params: {
+  blob: Blob;
+  fileName: string;
+  projectId: string;
+  theme: string;
+  format: BlueprintFormat;
+  voiceId?: string;
+  rawAssetSource?: "broll" | "ai_illustration" | "personal";
+  scenes?: BlueprintSceneItem[];
+}): Promise<{
+  ok: boolean;
+  mode: "backend" | "local_demo";
+  path: string;
+  status: StudioBackendStatus;
+}> {
+  try {
+    const form = new FormData();
+    form.append("file", params.blob, params.fileName);
+    form.append(
+      "metadata",
+      JSON.stringify({
+        project_id: params.projectId,
+        theme: params.theme,
+        format: params.format,
+        voice_id: params.voiceId ?? "id-ID-ArdiNeural",
+        raw_asset_source: params.rawAssetSource ?? "broll",
+        ...(params.scenes ? { scenes: params.scenes } : {}),
+      }),
+    );
+    const data = await requestBackendJson<{
+      ok: boolean;
+      path: string;
+      status: Omit<StudioBackendStatus, "mode">;
+    }>(
+      `/api/media/save-rendered?filename=${encodeURIComponent(params.fileName)}`,
+      { method: "POST", body: form },
+      30_000,
+    );
+    return {
+      ok: data.ok,
+      mode: "backend",
+      path: data.path,
+      status: { ...data.status, mode: "backend" },
+    };
+  } catch {
+    const fallbackStatus = localFallbackController.saveRenderedMedia({
+      fileName: params.fileName,
+      theme: params.theme,
+      format: params.format,
+      voiceId: params.voiceId,
+      projectId: params.projectId,
+    });
+    return {
+      ok: true,
+      mode: "local_demo",
+      path: `output/${params.fileName}`,
+      status: fallbackStatus,
+    };
   }
 }

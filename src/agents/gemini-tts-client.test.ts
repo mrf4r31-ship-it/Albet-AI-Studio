@@ -677,15 +677,15 @@ test("Preferensi Voice Engine, Gemini Voice, HumanVoiceAudioStore, & persistensi
     "Preferensi karakter suara Gemini harus tersimpan",
   );
 
-  // Tanpa Gemini key, default engine = edge_neural; dengan Gemini key = gemini_tts
+  // Default engine selalu edge_neural (Ardi Edge TTS) agar stabil & konsisten
   assert(
     getVoiceEnginePreference(storage) === "edge_neural",
-    "Tanpa Gemini Key, default engine harus edge_neural",
+    "Tanpa preferensi tersimpan, default engine harus edge_neural",
   );
   setGeminiApiKey("AIzaSyEngineDefaultTest12345", storage);
   assert(
-    getVoiceEnginePreference(storage) === "gemini_tts",
-    "Dengan Gemini Key aktif, default engine harus gemini_tts",
+    getVoiceEnginePreference(storage) === "edge_neural",
+    "Meski Gemini Key aktif, default engine tetap edge_neural hingga user memilih mesin lain",
   );
 
   setVoiceEnginePreference("elevenlabs", storage);

@@ -13,6 +13,7 @@ export interface SessionVideoAsset {
   hasAudioTrack: boolean;
   createdAt: string;
   objectUrl: string;
+  blob?: Blob;
 }
 
 export type SessionVideoListener = () => void;
@@ -84,6 +85,7 @@ export class SessionVideoStore {
       hasAudioTrack: Boolean(input.hasAudioTrack),
       createdAt: new Date().toISOString(),
       objectUrl,
+      blob: input.blob,
     };
 
     this.videos = [asset, ...this.videos];

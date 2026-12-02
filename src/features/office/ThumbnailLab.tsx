@@ -8,10 +8,12 @@ import {
 import {
   Download,
   Eye,
+  Film,
   Image as ImageIcon,
   Loader2,
   Palette,
   RefreshCw,
+  Send,
   ShieldAlert,
   Smartphone,
   Sparkles,
@@ -48,6 +50,8 @@ export interface ThumbnailLabProps {
   initialProjectId?: string | null;
   store?: TaskStore;
   orchestrator?: TaskOrchestrator;
+  onOpenEditor?: (projectId: string) => void;
+  onOpenAutoPublish?: (projectId: string) => void;
 }
 
 function loadHtmlImage(url?: string): Promise<HTMLImageElement | null> {
@@ -69,6 +73,8 @@ export function ThumbnailLab({
   initialProjectId = null,
   store = taskStore,
   orchestrator = taskOrchestrator,
+  onOpenEditor,
+  onOpenAutoPublish,
 }: ThumbnailLabProps) {
   const snapshot = useSyncExternalStore(
     (listener) => store.subscribe(listener),
@@ -409,6 +415,26 @@ export function ThumbnailLab({
                 </option>
               ))}
             </select>
+            {onOpenEditor && (
+              <button
+                type="button"
+                onClick={() => onOpenEditor(activeRecord.projectId)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#0c1220] px-3 py-2 text-xs font-medium text-slate-200 transition hover:border-violet-400/45 hover:text-white"
+              >
+                <Film size={13} aria-hidden="true" className="text-violet-300" />
+                Kembali ke Editor
+              </button>
+            )}
+            {onOpenAutoPublish && (
+              <button
+                type="button"
+                onClick={() => onOpenAutoPublish(activeRecord.projectId)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-400/35 bg-emerald-500/15 px-3 py-2 text-xs font-semibold text-emerald-100 transition hover:bg-emerald-500/25"
+              >
+                <Send size={13} aria-hidden="true" />
+                Lanjut Auto-Publish
+              </button>
+            )}
           </div>
         )}
       </section>

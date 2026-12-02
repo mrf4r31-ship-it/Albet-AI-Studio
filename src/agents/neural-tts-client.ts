@@ -32,6 +32,14 @@ export interface NeuralVoicePreset {
 
 export const NEURAL_VOICE_PRESETS: readonly NeuralVoicePreset[] = [
   {
+    voiceId: "id-ID-ArdiNeural",
+    name: "Ardi",
+    gender: "pria",
+    locale: "id-ID",
+    label: "Ardi (Pria · Default Edge TTS id-ID-ArdiNeural)",
+    shortLabel: "Ardi · Pria Natural",
+  },
+  {
     voiceId: "id-ID-GadisNeural",
     name: "Gadis",
     gender: "wanita",
@@ -39,17 +47,9 @@ export const NEURAL_VOICE_PRESETS: readonly NeuralVoicePreset[] = [
     label: "Gadis (Wanita · Natural id-ID-GadisNeural)",
     shortLabel: "Gadis · Wanita Natural",
   },
-  {
-    voiceId: "id-ID-ArdiNeural",
-    name: "Ardi",
-    gender: "pria",
-    locale: "id-ID",
-    label: "Ardi (Pria · Natural id-ID-ArdiNeural)",
-    shortLabel: "Ardi · Pria Natural",
-  },
 ] as const;
 
-export const DEFAULT_NEURAL_VOICE_ID: NeuralVoiceId = "id-ID-GadisNeural";
+export const DEFAULT_NEURAL_VOICE_ID: NeuralVoiceId = "id-ID-ArdiNeural";
 
 export interface NeuralTtsStorageLike {
   getItem(key: string): string | null;
@@ -117,7 +117,7 @@ export function clampNeuralTtsRate(rate: number): number {
 
 export function getNeuralVoiceLabel(voiceId?: string): string {
   const found = NEURAL_VOICE_PRESETS.find((item) => item.voiceId === voiceId);
-  return found ? found.shortLabel : "Gadis · Wanita Natural";
+  return found ? found.shortLabel : "Ardi · Pria Natural";
 }
 
 export function getNeuralTtsVoicePreference(

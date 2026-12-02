@@ -12,6 +12,7 @@ import {
   Loader2,
   Scissors,
   Send,
+  Settings,
   Sparkles,
   XCircle,
   Zap,
@@ -21,6 +22,12 @@ import type {
   TaskStatus,
   WorkTask,
 } from "../../agents/agent-types.ts";
+import {
+  getAutoPilotDefaultsSnapshot,
+  getRawAssetSourceLabel,
+  saveAutoPilotDefaults,
+  subscribeAutoPilotDefaults,
+} from "../../agents/autopilot-defaults.ts";
 import {
   CONTENT_PRESETS,
   CONTENT_PRESET_CATEGORIES,
@@ -42,7 +49,6 @@ import {
 import {
   BRIEF_DURATIONS,
   BRIEF_FORMATS,
-  BRIEF_TONES,
   TaskOrchestrator,
   formatDurationShort,
   taskOrchestrator,
@@ -65,6 +71,7 @@ export interface CeoCommandCenterProps {
   ) => void;
   onOpenEditor?: (projectId: string, autoProduce?: boolean) => void;
   onOpenSettings?: () => void;
+  onOpenAutoPilotSettings?: () => void;
 }
 
 const ROLE_LABELS: Record<EmployeeRole, string> = {
@@ -217,7 +224,13 @@ export function CeoCommandCenter({
   onProjectStarted,
   onOpenEditor,
   onOpenSettings,
+  onOpenAutoPilotSettings,
 }: CeoCommandCenterProps) {
+  const savedDefaults = useSyncExternalStore(
+    (listener) => subscribeAutoPilotDefaults(listener),
+    () => getAutoPilotDefaultsSnapshot(),
+    () => getAutoPilotDefaultsSnapshot(),
+  );
   const [topic, setTopic] = useState("");
   const [selectedCategory, setSelectedCategory] = useState<
     ContentPresetCategoryId | "all"
@@ -226,12 +239,17 @@ export function CeoCommandCenter({
     "",
   );
   const [showPresets, setShowPresets] = useState(false);
-  const [durationSeconds, setDurationSeconds] =
-    useState<BriefDurationSeconds>(30);
-  const [tone, setTone] = useState<BriefTone>(BRIEF_TONES[0]);
+  const [durationSeconds, setDurationSeconds] = useState<BriefDurationSeconds>(
+    () => savedDefaults.durationSeconds,
+  );
+  const [tone, setTone] = useState<BriefTone>(() => savedDefaults.tone);
   const [format, setFormat] = useState<BriefFormat>(BRIEF_FORMATS[0]);
-  const [autoPilotEnabled, setAutoPilotEnabled] = useState<boolean>(true);
-  const [autoRenderWebm, setAutoRenderWebm] = useState<boolean>(true);
+  const [autoPilotEnabled, setAutoPilotEnabled] = useState<boolean>(
+    () => savedDefaults.autoPilotEnabled,
+  );
+  const [autoRenderWebm, setAutoRenderWebm] = useState<boolean>(
+    () => savedDefaults.autoRenderWebm,
+  );
   const [formError, setFormError] = useState<string | null>(null);
   const [localProjectId, setLocalProjectId] = useState<string | null>(null);
 
@@ -577,18 +595,36 @@ export function CeoCommandCenter({
           <div className="flex flex-col justify-between gap-2">
             <div className="flex items-center justify-between gap-2">
               <div>
-                <p className="text-[11px] font-semibold text-white">
-                  Auto-Pilot Penuh (Sesuai Video Referensi)
-                </p>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <p className="text-[11px] font-semibold text-white">
+                    Auto-Pilot Penuh ({getRawAssetSourceLabel(savedDefaults.rawAssetSource)})
+                  </p>
+                  {onOpenAutoPilotSettings && (
+                    <button
+                      type="button"
+                      onClick={onOpenAutoPilotSettings}
+                      className="inline-flex items-center gap-1 text-[10px] font-semibold text-cyan-300 underline hover:text-cyan-200"
+                    >
+                      <Settings size={10} aria-hidden="true" />
+                      Setel Default
+                    </button>
+                  )}
+                </div>
                 <p className="text-[10px] text-slate-400">
-                  Otomatis ACC naskah Gate 1, sinkron DNA referensi, Animator AI &amp; QC.
+                  {savedDefaults.holdForReviewBeforePublish
+                    ? "Otomatis ACC naskah, rakit video, lalu simpan & tunggu cek Anda (Gate 2)."
+                    : "Otomatis ACC naskah, sinkron DNA referensi, Animator AI & QC."}
                 </p>
               </div>
               <button
                 type="button"
                 role="switch"
                 aria-checked={autoPilotEnabled}
-                onClick={() => setAutoPilotEnabled((prev) => !prev)}
+                onClick={() => {
+                  const next = !autoPilotEnabled;
+                  setAutoPilotEnabled(next);
+                  saveAutoPilotDefaults({ autoPilotEnabled: next });
+                }}
                 className={`flex h-6 w-11 shrink-0 items-center rounded-full p-0.5 transition-colors ${
                   autoPilotEnabled
                     ? "justify-end bg-emerald-500"
@@ -605,11 +641,15 @@ export function CeoCommandCenter({
                 <input
                   type="checkbox"
                   checked={autoRenderWebm}
-                  onChange={(event) => setAutoRenderWebm(event.target.checked)}
+                  onChange={(event) => {
+                    const next = event.target.checked;
+                    setAutoRenderWebm(next);
+                    saveAutoPilotDefaults({ autoRenderWebm: next });
+                  }}
                   className="rounded border-violet-400 bg-[#0B0E1A] text-violet-500"
                 />
                 <span>
-                  Lanjut otomatis ke Editor → Ilustrasi/B-Roll → TTS → Render .webm
+                  Lanjut otomatis ke Editor → {getRawAssetSourceLabel(savedDefaults.rawAssetSource)} → Suara → Render .webm &amp; Simpan
                 </span>
               </label>
             )}

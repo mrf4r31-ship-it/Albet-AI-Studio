@@ -92,6 +92,48 @@ test("Alur 2-Gate Approval, Targeted Revision (v1.0 -> v1.1), & Auto-Publish lok
   }
 });
 
+test("Auto-Produksi dengan hold_for_review menyimpan hasil & menunggu cek CEO (B-Roll + Ardi Edge TTS)", () => {
+  const ctrl = new LocalFallbackStudioController();
+  const s1 = ctrl.startProject({
+    theme: "Tips Fokus Harian",
+    format: "reels",
+    video_style: "cinematic_storytelling",
+    production_mode: "full_ai",
+    voice_id: "id-ID-ArdiNeural",
+    auto_pilot: true,
+    hold_for_review: true,
+    raw_asset_source: "broll",
+  });
+  assert(
+    s1.blueprint?.status === "waiting_video_approval",
+    `Auto-produksi dengan hold_for_review harus berhenti di waiting_video_approval, got ${s1.blueprint?.status}`,
+  );
+  assert(
+    s1.blueprint?.config.raw_asset_source === "broll",
+    "Default aset mentahan wajib broll",
+  );
+  assert(
+    s1.blueprint?.audio.voice_id === "id-ID-ArdiNeural",
+    "Default voiceover wajib id-ID-ArdiNeural",
+  );
+  assert(s1.publish_queue.length === 0, "Belum boleh masuk antrean publish sebelum ACC CEO");
+
+  const s2 = ctrl.saveRenderedMedia({
+    fileName: "tips-fokus-9x16.webm",
+    theme: "Tips Fokus Harian",
+    format: "reels",
+    voiceId: "id-ID-ArdiNeural",
+  });
+  assert(
+    s2.blueprint?.master_video_path === "output/tips-fokus-9x16.webm",
+    "Path hasil render wajib tersimpan ke blueprint",
+  );
+  assert(
+    s2.blueprint?.status === "waiting_video_approval",
+    "Setelah simpan hasil render tetap menunggu cek CEO",
+  );
+});
+
 console.log(`\nRingkasan verifikasi Studio API Client v1.1: ${passed} lulus, ${failed} gagal.`);
 if (failed > 0) {
   throw new Error(`${failed} kasus uji studio-api-client gagal.`);

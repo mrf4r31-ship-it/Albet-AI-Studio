@@ -56,18 +56,18 @@ export interface VoiceEngineOption {
 
 export const VOICE_ENGINE_OPTIONS: readonly VoiceEngineOption[] = [
   {
+    id: "edge_neural",
+    label: "Edge Neural TTS — Ardi (Default · Gratis)",
+    shortLabel: "Edge Neural TTS",
+    description:
+      "Suara neural Microsoft Edge Bahasa Indonesia (Ardi / Gadis) gratis tanpa API Key lewat /api/tts.",
+  },
+  {
     id: "gemini_tts",
     label: "Gemini AI Voice (Ekspresif · Pakai Gemini Key)",
     shortLabel: "Gemini AI Voice",
     description:
       "Narasi Bahasa Indonesia ekspresif berbasis Gemini Native TTS (WAV 24kHz) yang mengikuti gaya bahasa proyek.",
-  },
-  {
-    id: "edge_neural",
-    label: "Edge Neural TTS (Gratis)",
-    shortLabel: "Edge Neural TTS",
-    description:
-      "Suara neural Microsoft Edge Bahasa Indonesia (Gadis / Ardi) gratis tanpa API Key lewat /api/tts.",
   },
   {
     id: "elevenlabs",
@@ -243,7 +243,8 @@ export function getVoiceEnginePreference(
     }
   }
 
-  return hasGeminiApiKey(storage) ? "gemini_tts" : "edge_neural";
+  // Default voiceover konten: Ardi Edge Neural TTS (gratis, stabil, tanpa kuota limit)
+  return "edge_neural";
 }
 
 export function setVoiceEnginePreference(

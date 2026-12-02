@@ -16,10 +16,12 @@ import {
   CheckCircle2,
   Clapperboard,
   Clock3,
+  Command,
   Cpu,
   FileCode2,
   Film,
   FolderOpen,
+  HelpCircle,
   History,
   Image as ImageIcon,
   KeyRound,
@@ -31,6 +33,7 @@ import {
   Play,
   RotateCcw,
   Scissors,
+  Search,
   Send,
   Settings,
   Share2,
@@ -120,9 +123,27 @@ import { EMPLOYEE_SKILL_PROFILES } from "../../agents/employee-skills.ts";
 import { TaskEventLog, taskEventLog } from "../../agents/task-event-log.ts";
 import { resetStudioState } from "../../agents/studio-persistence.ts";
 import {
+  PRIME_TIME_SLOT_OPTIONS,
+  RAW_ASSET_SOURCE_OPTIONS,
+  getAutoPilotDefaultsSnapshot,
+  getRawAssetSourceLabel,
+  resetAutoPilotDefaults,
+  saveAutoPilotDefaults,
+  subscribeAutoPilotDefaults,
+  type AutoPilotPrimeTimeSlot,
+  type AutoPilotRawAssetSource,
+} from "../../agents/autopilot-defaults.ts";
+import {
+  BRIEF_DURATIONS,
+  BRIEF_TONES,
   TaskOrchestrator,
+  formatDurationShort,
   taskOrchestrator,
+  validateProductionBrief,
+  type BriefDurationSeconds,
+  type BriefTone,
 } from "../../agents/task-orchestrator.ts";
+import type { DeliveryChannel } from "../../agents/studio-api-client.ts";
 import { TaskStore, taskStore } from "../../agents/task-store.ts";
 import ActivityFeed from "./ActivityFeed.tsx";
 import AssetLibrary from "./AssetLibrary.tsx";
@@ -135,6 +156,16 @@ import { ScriptGenerationErrorBanner } from "./ScriptGenerationErrorBanner.tsx";
 import ProductionOverview from "./ProductionOverview.tsx";
 import { sessionVideoStore } from "./session-video-store.ts";
 import StoryboardEditor from "./StoryboardEditor.tsx";
+import {
+  StudioCommandPaletteModal,
+  StudioQuickGuideModal,
+  StudioWorkflowBar,
+  type CommandPaletteAction,
+} from "./StudioQuickHub.tsx";
+import {
+  deriveStudioWorkflowSteps,
+  type StudioStepId,
+} from "./studio-workflow.ts";
 import ThumbnailLab from "./ThumbnailLab.tsx";
 import {
   TTS_RATE_PRESETS,
@@ -184,8 +215,11 @@ const MOBILE_SECTION_TABS: readonly {
   { id: "activity", label: "Aktivitas", icon: Activity },
 ];
 
+type SettingsTabId = "autopilot" | "ai" | "voice" | "broll" | "system";
+
 const WORKSPACE_NAVIGATION: readonly {
   id: WorkspaceView;
+  group: "PRODUKSI" | "DISTRIBUSI & ASET" | "SISTEM";
   label: string;
   breadcrumb: string;
   subtitle: string;
@@ -193,6 +227,7 @@ const WORKSPACE_NAVIGATION: readonly {
 }[] = [
   {
     id: "studio",
+    group: "PRODUKSI",
     label: "Beranda / Studio",
     breadcrumb: "Beranda / Studio",
     subtitle: "Kantor virtual & CEO Command Center",
@@ -200,34 +235,39 @@ const WORKSPACE_NAVIGATION: readonly {
   },
   {
     id: "production",
-    label: "Produksi",
+    group: "PRODUKSI",
+    label: "Daftar Proyek",
     breadcrumb: "Produksi",
     subtitle: "Daftar & status seluruh proyek",
     icon: Clapperboard,
   },
   {
     id: "editor",
-    label: "Editor",
+    group: "PRODUKSI",
+    label: "Editor Video",
     breadcrumb: "Editor",
     subtitle: "Video preview, B-Roll Pixabay/Pexels, TTS & ekspor .webm",
     icon: Film,
   },
   {
-    id: "autopublish",
-    label: "Auto-Publish Sosmed",
-    breadcrumb: "Auto-Publish & Pipeline v1.1",
-    subtitle: "6 Style Video, Dual Engine, 2-Gate Approval & Jadwal Sosmed WIB",
-    icon: Send,
-  },
-  {
     id: "thumbnail",
+    group: "PRODUKSI",
     label: "Thumbnail Lab",
     breadcrumb: "Thumbnail Lab",
     subtitle: "Anti-AI Thumbnail High-CTR (4 Archetype, 3x A/B, Safe-Zone)",
     icon: ImageIcon,
   },
   {
+    id: "autopublish",
+    group: "DISTRIBUSI & ASET",
+    label: "Auto-Publish Sosmed",
+    breadcrumb: "Auto-Publish & Pipeline v1.1",
+    subtitle: "6 Style Video, Dual Engine, 2-Gate Approval & Jadwal Sosmed WIB",
+    icon: Send,
+  },
+  {
     id: "assets",
+    group: "DISTRIBUSI & ASET",
     label: "Aset Saya",
     breadcrumb: "Aset Saya",
     subtitle: "Video .webm sesi & ekspor .json, .md, .txt",
@@ -235,18 +275,26 @@ const WORKSPACE_NAVIGATION: readonly {
   },
   {
     id: "history",
-    label: "Riwayat",
+    group: "SISTEM",
+    label: "Riwayat & Audit",
     breadcrumb: "Riwayat",
     subtitle: "Log audit & statistik produksi",
     icon: History,
   },
   {
     id: "settings",
+    group: "SISTEM",
     label: "Pengaturan",
     breadcrumb: "Pengaturan",
-    subtitle: "API Key, aksesibilitas & persistensi",
+    subtitle: "API Key, suara, B-Roll, aksesibilitas & persistensi",
     icon: Settings,
   },
+];
+
+const NAV_GROUPS: readonly ("PRODUKSI" | "DISTRIBUSI & ASET" | "SISTEM")[] = [
+  "PRODUKSI",
+  "DISTRIBUSI & ASET",
+  "SISTEM",
 ];
 
 const ROLE_LABELS: Record<EmployeeRole, string> = {
@@ -418,7 +466,16 @@ function OfficeDashboard({
   const [focusedAssetProjectId, setFocusedAssetProjectId] = useState<
     string | null
   >(null);
+  const [focusedAutoPublishProjectId, setFocusedAutoPublishProjectId] =
+    useState<string | null>(null);
   const [latestProjectId, setLatestProjectId] = useState<string | null>(null);
+  const [settingsTab, setSettingsTab] = useState<SettingsTabId>("autopilot");
+  const [autoPilotSettingsFeedback, setAutoPilotSettingsFeedback] = useState<
+    string | null
+  >(null);
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState<boolean>(false);
+  const [quickGuideOpen, setQuickGuideOpen] = useState<boolean>(false);
+  const [showInspectorJson, setShowInspectorJson] = useState<boolean>(false);
   const [workforceFilter, setWorkforceFilter] =
     useState<WorkforceFilter>("all");
   const [selectedRole, setSelectedRole] = useState<EmployeeRole | null>(null);
@@ -628,6 +685,12 @@ function OfficeDashboard({
     (listener) => subscribeLastUsedVoicePreferences(listener),
     () => getLastUsedVoicePreferencesSnapshot(),
     () => getLastUsedVoicePreferencesSnapshot(),
+  );
+
+  const autoPilotDefaults = useSyncExternalStore(
+    (listener) => subscribeAutoPilotDefaults(listener),
+    () => getAutoPilotDefaultsSnapshot(),
+    () => getAutoPilotDefaultsSnapshot(),
   );
 
   const defaultVoiceEngine = lastVoicePrefs.voiceEngine;
@@ -883,6 +946,28 @@ function OfficeDashboard({
     () => eventLog.getSnapshot(),
   );
 
+  const sessionVideos = useSyncExternalStore(
+    (listener) => sessionVideoStore.subscribe(listener),
+    () => sessionVideoStore.getSnapshot(),
+    () => sessionVideoStore.getSnapshot(),
+  );
+
+  useEffect(() => {
+    if (typeof window === "undefined") {
+      return;
+    }
+    const handleGlobalShortcuts = (event: globalThis.KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setCommandPaletteOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener("keydown", handleGlobalShortcuts);
+    return () => {
+      window.removeEventListener("keydown", handleGlobalShortcuts);
+    };
+  }, []);
+
   const roleSummaries = store.getRoleSummaries();
   const activeProjectRecord =
     projectsSnapshot.find((p) => p.projectId === latestProjectId) ??
@@ -998,10 +1083,242 @@ function OfficeDashboard({
     setActiveView("assets");
   };
 
+  const openThumbnailForProject = (projectId: string) => {
+    setFocusedEditorProjectId(projectId);
+    setActiveView("thumbnail");
+  };
+
+  const openAutoPublishForProject = (projectId?: string) => {
+    if (projectId) {
+      setFocusedAutoPublishProjectId(projectId);
+    }
+    setActiveView("autopublish");
+  };
+
+  const openSettingsTab = (tab: SettingsTabId = "ai") => {
+    setSettingsTab(tab);
+    setActiveView("settings");
+  };
+
+  const handleLaunchAutoProduceFromHub = (params: {
+    topic: string;
+    aspectRatio: "9:16" | "16:9";
+  }) => {
+    const defaults = getAutoPilotDefaultsSnapshot();
+    const chosenRatio = params.aspectRatio ?? defaults.aspectRatio;
+    studioReferenceStore.setAspectRatio(chosenRatio);
+    studioReferenceStore.setStyleCategory(defaults.videoStyleCategory);
+    const liveRefState = studioReferenceStore.getSnapshot();
+    const validation = validateProductionBrief({
+      topic: params.topic,
+      durationSeconds:
+        chosenRatio === "16:9" && defaults.durationSeconds < 60
+          ? 60
+          : defaults.durationSeconds,
+      tone: defaults.tone,
+      format: "voice",
+      videoStyleCategory: defaults.videoStyleCategory,
+      productionMode:
+        defaults.rawAssetSource === "personal" ? "hybrid" : "full_ai",
+      aspectRatio: chosenRatio,
+      referenceStyleDna: liveRefState.activeReferenceDna,
+      autoPilot: true,
+      llmProvider: llmStatus.activeProvider,
+    });
+    if (!validation.valid) {
+      openNewProductionInStudio();
+      return;
+    }
+    const plan = orchestrator.startProduction(validation.normalized, {
+      stepDelayMs,
+    });
+    setLatestProjectId(plan.projectId);
+    if (defaults.autoRenderWebm) {
+      setPendingAutoProduceProjectId(plan.projectId);
+    }
+    setActiveView("studio");
+  };
+
   const openNewProductionInStudio = () => {
     setActiveView("studio");
     setActiveMobileTab("production");
+    if (typeof document !== "undefined") {
+      window.setTimeout(() => {
+        document.getElementById("ceo-brief-topic")?.focus();
+      }, 60);
+    }
   };
+
+  const activeProjectTasks = activeProjectRecord
+    ? (tasksByProject.get(activeProjectRecord.projectId) ?? [])
+    : [];
+
+  const workflowSteps = deriveStudioWorkflowSteps({
+    activeProject: activeProjectRecord,
+    projectTasks: activeProjectTasks,
+    sessionVideos,
+    hasAiConfigured: isAiActive,
+  });
+
+  const handleSelectWorkflowStep = (stepId: StudioStepId) => {
+    if (stepId === "brief") {
+      openNewProductionInStudio();
+      return;
+    }
+    if (stepId === "storyboard") {
+      if (waitingApprovalTaskGlobal) {
+        openRoleDrawer(
+          waitingApprovalTaskGlobal.role,
+          waitingApprovalTaskGlobal.id,
+        );
+        return;
+      }
+      if (activeProjectRecord?.artifacts.script) {
+        openEditorForProject(activeProjectRecord.projectId, false);
+        return;
+      }
+      setActiveView("editor");
+      return;
+    }
+    if (stepId === "render_thumbnail") {
+      if (activeProjectRecord) {
+        const hasRendered = sessionVideos.some(
+          (v) => v.projectId === activeProjectRecord.projectId,
+        );
+        if (hasRendered) {
+          openThumbnailForProject(activeProjectRecord.projectId);
+        } else if (activeProjectRecord.artifacts.script) {
+          openEditorForProject(activeProjectRecord.projectId, false);
+        } else {
+          setActiveView("thumbnail");
+        }
+        return;
+      }
+      setActiveView("thumbnail");
+      return;
+    }
+    openAutoPublishForProject(activeProjectRecord?.projectId);
+  };
+
+  const commandPaletteActions: CommandPaletteAction[] = [
+    ...WORKSPACE_NAVIGATION.map((nav) => ({
+      id: `nav-${nav.id}`,
+      group: "Navigasi" as const,
+      label: nav.label,
+      description: nav.subtitle,
+      keywords: `${nav.label} ${nav.breadcrumb} ${nav.subtitle}`,
+      badge: nav.group,
+      icon: nav.id as CommandPaletteAction["icon"],
+      onRun: () => setActiveView(nav.id),
+    })),
+    ...(activeProjectRecord
+      ? [
+          {
+            id: "active-auto-render",
+            group: "Proyek Aktif" as const,
+            label: "Auto-Render .webm Proyek Aktif",
+            description: activeProjectRecord.brief.topic,
+            keywords: "render export video webm otomatis",
+            badge: "1-Klik",
+            icon: "render" as const,
+            onRun: () =>
+              openEditorForProject(activeProjectRecord.projectId, true),
+          },
+          {
+            id: "active-thumbnail",
+            group: "Proyek Aktif" as const,
+            label: "Buat Thumbnail High-CTR Proyek Aktif",
+            description: `Rakit 3 variasi cover A/B untuk ${activeProjectRecord.brief.topic}`,
+            keywords: "thumbnail cover ctr a/b",
+            icon: "thumbnail" as const,
+            onRun: () => openThumbnailForProject(activeProjectRecord.projectId),
+          },
+          {
+            id: "active-autopublish",
+            group: "Proyek Aktif" as const,
+            label: "Siapkan Caption AI & Jadwal Auto-Publish",
+            description: `Sinkronkan ${activeProjectRecord.brief.topic} ke YouTube, TikTok & Reels`,
+            keywords: "publish caption hashtag jadwal wib",
+            badge: "WIB",
+            icon: "autopublish" as const,
+            onRun: () =>
+              openAutoPublishForProject(activeProjectRecord.projectId),
+          },
+        ]
+      : []),
+    {
+      id: "quick-new-brief",
+      group: "Aksi Cepat",
+      label: "Tulis Brief Produksi Baru",
+      description: "Fokus langsung ke kolom topik CEO Command Center",
+      keywords: "baru brief topik ide video",
+      icon: "studio",
+      onRun: openNewProductionInStudio,
+    },
+    {
+      id: "quick-toggle-ratio",
+      group: "Aksi Cepat",
+      label: `Ubah Rasio ke ${refState.aspectRatio === "9:16" ? "YouTube 16:9" : "Reels / TikTok 9:16"}`,
+      description: `Rasio aktif saat ini: ${refState.aspectRatio}`,
+      keywords: "rasio aspect ratio 9:16 16:9 reels youtube shorts",
+      badge: refState.aspectRatio,
+      icon: "ratio",
+      onRun: () =>
+        studioReferenceStore.setAspectRatio(
+          refState.aspectRatio === "9:16" ? "16:9" : "9:16",
+        ),
+    },
+    {
+      id: "quick-toggle-mode",
+      group: "Aksi Cepat",
+      label: `Ubah Mode ke ${refState.productionMode === "hybrid" ? "Full AI Motion" : "Hybrid Talking-Head + AI"}`,
+      description: `Mode aktif: ${refState.productionMode === "hybrid" ? "Hybrid" : "Full AI"}`,
+      keywords: "mode hybrid full ai talking head",
+      icon: "mode",
+      onRun: () =>
+        studioReferenceStore.setProductionMode(
+          refState.productionMode === "hybrid" ? "full_ai" : "hybrid",
+        ),
+    },
+    {
+      id: "quick-settings-autopilot",
+      group: "Aksi Cepat",
+      label: "Atur Setelan Default Produksi Auto-Pilot",
+      description: `${getRawAssetSourceLabel(autoPilotDefaults.rawAssetSource)} · ${autoPilotDefaults.aspectRatio} · ${autoPilotDefaults.holdForReviewBeforePublish ? "Tunggu Cek CEO" : "Langsung Publish"}`,
+      keywords: "default auto pilot autopilot broll ardi tts jadwal pengaturan",
+      badge: "Default",
+      icon: "render",
+      onRun: () => openSettingsTab("autopilot"),
+    },
+    {
+      id: "quick-settings-ai",
+      group: "Aksi Cepat",
+      label: "Atur API Key AI (Gemini / Claude / OpenRouter)",
+      description: `Aktif: ${isAiActive ? llmStatus.resolvedLabel : "Mode DEMO"}`,
+      keywords: "api key gemini claude openai openrouter llm",
+      icon: "settings",
+      onRun: () => openSettingsTab("ai"),
+    },
+    {
+      id: "quick-guide",
+      group: "Aksi Cepat",
+      label: "Buka Panduan Singkat & Shortcut Keyboard",
+      description: "Lihat alur 4 langkah dan status kesiapan studio",
+      keywords: "bantuan panduan help tutorial shortcut",
+      icon: "guide",
+      onRun: () => setQuickGuideOpen(true),
+    },
+    ...roleSummaries.map((summary) => ({
+      id: `team-${summary.role}`,
+      group: "Tim AI" as const,
+      label: `Inspeksi ${ROLE_LABELS[summary.role]}`,
+      description: EMPLOYEE_SKILL_PROFILES[summary.role].specialtyTitle,
+      keywords: `${ROLE_LABELS[summary.role]} ${summary.role} karyawan tim ai sop`,
+      badge: AGGREGATE_STATUS_META[summary.status].label,
+      icon: "team" as const,
+      onRun: () => openRoleDrawer(summary.role, summary.activeTaskId),
+    })),
+  ];
 
   const handleConfirmResetStudio = () => {
     resetStudioState({ store, eventLog, orchestrator });
@@ -1017,6 +1334,7 @@ function OfficeDashboard({
     setSelectedTaskId(null);
     setFocusedEditorProjectId(null);
     setFocusedAssetProjectId(null);
+    setFocusedAutoPublishProjectId(null);
     setLatestProjectId(null);
     setPendingAutoProduceProjectId(null);
     setEditorAutoRunFlag(false);
@@ -1064,55 +1382,88 @@ function OfficeDashboard({
             </div>
           </div>
 
-          <nav aria-label="Navigasi utama" className="space-y-1">
-            {WORKSPACE_NAVIGATION.map(({ id, label, icon: Icon }) => {
-              const isActive = activeView === id;
-              const navBadge =
-                id === "production"
-                  ? activeProjectCount > 0
-                    ? String(activeProjectCount)
-                    : undefined
-                  : id === "assets"
-                    ? exportableAssetCount > 0
-                      ? String(exportableAssetCount)
-                      : undefined
-                    : id === "autopublish"
-                      ? "WIB"
-                      : undefined;
+          {/* Quick Search Trigger (Ctrl+K) */}
+          <button
+            type="button"
+            onClick={() => setCommandPaletteOpen(true)}
+            className="flex w-full items-center justify-between gap-2 rounded-xl border border-[#252D54] bg-[#0B0E1A] px-3 py-2 text-left text-[11px] text-slate-400 transition hover:border-cyan-400/45 hover:text-slate-200"
+          >
+            <span className="flex items-center gap-2">
+              <Search size={13} className="text-cyan-400" aria-hidden="true" />
+              <span>Cari fitur cepat...</span>
+            </span>
+            <kbd className="rounded border border-white/10 bg-white/[0.04] px-1.5 py-0.5 font-mono text-[9px] text-slate-400">
+              Ctrl K
+            </kbd>
+          </button>
 
+          <nav aria-label="Navigasi utama" className="space-y-3">
+            {NAV_GROUPS.map((groupName) => {
+              const items = WORKSPACE_NAVIGATION.filter(
+                (item) => item.group === groupName,
+              );
               return (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => setActiveView(id)}
-                  aria-current={isActive ? "page" : undefined}
-                  className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/70 ${
-                    isActive
-                      ? "border border-violet-400/40 bg-gradient-to-r from-violet-600 to-indigo-600 text-white shadow-[0_0_18px_rgba(124,58,237,0.45)]"
-                      : "border border-transparent text-slate-400 hover:bg-[#1A213B] hover:text-slate-100"
-                  }`}
-                >
-                  <span className="flex min-w-0 items-center gap-2.5">
-                    <Icon
-                      size={15}
-                      strokeWidth={1.9}
-                      aria-hidden="true"
-                      className={`shrink-0 ${isActive ? "text-white" : "text-slate-400"}`}
-                    />
-                    <span className="truncate">{label}</span>
-                  </span>
-                  {navBadge !== undefined && (
-                    <span
-                      className={`shrink-0 rounded-full border px-1.5 py-0.5 font-mono text-[9px] leading-none ${
-                        isActive
-                          ? "border-white/25 bg-white/15 text-white"
-                          : "border-cyan-400/40 bg-cyan-500/15 text-cyan-200"
-                      }`}
-                    >
-                      {navBadge}
-                    </span>
-                  )}
-                </button>
+                <div key={groupName} className="space-y-1">
+                  <p className="px-2.5 text-[9.5px] font-bold tracking-[0.14em] text-slate-500">
+                    {groupName}
+                  </p>
+                  {items.map(({ id, label, icon: Icon }) => {
+                    const isActive = activeView === id;
+                    const navBadge =
+                      id === "production"
+                        ? waitingReviewCount > 0
+                          ? `${waitingReviewCount} ACC`
+                          : activeProjectCount > 0
+                            ? String(activeProjectCount)
+                            : undefined
+                        : id === "assets"
+                          ? sessionVideos.length > 0
+                            ? `${sessionVideos.length} vid`
+                            : exportableAssetCount > 0
+                              ? String(exportableAssetCount)
+                              : undefined
+                          : id === "autopublish"
+                            ? "WIB"
+                            : undefined;
+
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => setActiveView(id)}
+                        aria-current={isActive ? "page" : undefined}
+                        className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/70 ${
+                          isActive
+                            ? "border border-violet-400/40 bg-gradient-to-r from-violet-600 to-indigo-600 text-white shadow-[0_0_18px_rgba(124,58,237,0.45)]"
+                            : "border border-transparent text-slate-400 hover:bg-[#1A213B] hover:text-slate-100"
+                        }`}
+                      >
+                        <span className="flex min-w-0 items-center gap-2.5">
+                          <Icon
+                            size={15}
+                            strokeWidth={1.9}
+                            aria-hidden="true"
+                            className={`shrink-0 ${isActive ? "text-white" : "text-slate-400"}`}
+                          />
+                          <span className="truncate">{label}</span>
+                        </span>
+                        {navBadge !== undefined && (
+                          <span
+                            className={`shrink-0 rounded-full border px-1.5 py-0.5 font-mono text-[9px] leading-none ${
+                              isActive
+                                ? "border-white/25 bg-white/15 text-white"
+                                : id === "production" && waitingReviewCount > 0
+                                  ? "border-amber-400/45 bg-amber-500/20 text-amber-200"
+                                  : "border-cyan-400/40 bg-cyan-500/15 text-cyan-200"
+                            }`}
+                          >
+                            {navBadge}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
               );
             })}
           </nav>
@@ -1256,6 +1607,27 @@ function OfficeDashboard({
             </div>
 
             <div className="flex shrink-0 items-center gap-2">
+              {/* Quick Search & Guide */}
+              <button
+                type="button"
+                onClick={() => setCommandPaletteOpen(true)}
+                title="Cari fitur & aksi cepat (Ctrl+K)"
+                className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-[#252D54] bg-[#0B0E1A] px-2.5 text-[11px] font-medium text-slate-300 transition hover:border-cyan-400/45 hover:text-white lg:hidden"
+              >
+                <Command size={12} className="text-cyan-300" aria-hidden="true" />
+                <span className="hidden sm:inline">Cari</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setQuickGuideOpen(true)}
+                title="Buka panduan singkat & shortcut keyboard"
+                className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-[#252D54] bg-[#0B0E1A] px-2.5 text-[11px] font-medium text-slate-300 transition hover:border-cyan-400/45 hover:text-cyan-100"
+              >
+                <HelpCircle size={13} className="text-cyan-300" aria-hidden="true" />
+                <span className="hidden xl:inline">Panduan</span>
+              </button>
+
               {/* Format Quick Toggle: Reels 9:16 vs YouTube 16:9 */}
               <button
                 type="button"
@@ -1350,7 +1722,7 @@ function OfficeDashboard({
                     <div className="mb-3 flex items-start justify-between gap-2">
                       <div>
                         <p className="text-xs font-semibold text-white">
-                          Gemini API Key
+                          Otak AI &amp; API Key
                         </p>
                         <div className="mt-1 inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10px] font-medium border-white/10 bg-white/[0.04]">
                           {isAiActive ? (
@@ -1360,7 +1732,9 @@ function OfficeDashboard({
                                 aria-hidden="true"
                                 className="text-emerald-300"
                               />
-                              <span className="text-emerald-200">AI Aktif</span>
+                              <span className="text-emerald-200">
+                                Aktif: {llmStatus.resolvedLabel}
+                              </span>
                             </>
                           ) : (
                             <>
@@ -1441,6 +1815,20 @@ function OfficeDashboard({
                         {apiKeyFeedback}
                       </p>
                     )}
+
+                    <div className="mt-3 border-t border-white/[0.08] pt-2.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setApiKeyPopoverOpen(false);
+                          openSettingsTab("ai");
+                        }}
+                        className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-cyan-400/35 bg-cyan-500/10 px-3 py-1.5 text-[11px] font-semibold text-cyan-200 transition hover:bg-cyan-500/20"
+                      >
+                        <Cpu size={12} aria-hidden="true" />
+                        Atur Claude / OpenRouter / Semua Model AI
+                      </button>
+                    </div>
                   </div>
                 )}
               </div>
@@ -1770,6 +2158,8 @@ function OfficeDashboard({
               stepDelayMs={stepDelayMs}
               onOpenRoleDrawer={(role, taskId) => openRoleDrawer(role, taskId)}
               onOpenEditor={(projectId) => openEditorForProject(projectId, false)}
+              onOpenThumbnailLab={openThumbnailForProject}
+              onOpenAutoPublish={(projectId) => openAutoPublishForProject(projectId)}
               onOpenAssets={openAssetsForProject}
               onCreateNewProduction={openNewProductionInStudio}
             />
@@ -1787,16 +2177,30 @@ function OfficeDashboard({
               reducedMotion={reducedMotion}
               onOpenRoleDrawer={(role, taskId) => openRoleDrawer(role, taskId)}
               onOpenAssets={openAssetsForProject}
-              onOpenThumbnailLab={(projectId) => {
-                setFocusedEditorProjectId(projectId);
-                setActiveView("thumbnail");
-              }}
+              onOpenThumbnailLab={openThumbnailForProject}
+              onOpenAutoPublish={(projectId) => openAutoPublishForProject(projectId)}
               onCreateNewProduction={openNewProductionInStudio}
-              onOpenSettings={() => setActiveView("settings")}
+              onOpenSettings={() => openSettingsTab("ai")}
             />
           )}
 
-          {activeView === "autopublish" && <AutoPublishHub />}
+          {activeView === "autopublish" && (
+            <AutoPublishHub
+              key={
+                focusedAutoPublishProjectId ??
+                activeProjectRecord?.projectId ??
+                "autopublish-default"
+              }
+              initialProjectId={
+                focusedAutoPublishProjectId ?? activeProjectRecord?.projectId ?? null
+              }
+              onOpenEditor={(projectId) => openEditorForProject(projectId, false)}
+              onOpenThumbnailLab={openThumbnailForProject}
+              onOpenSettings={() => openSettingsTab("ai")}
+              onOpenAutoPilotSettings={() => openSettingsTab("autopilot")}
+              onLaunchAutoProduceInStudio={handleLaunchAutoProduceFromHub}
+            />
+          )}
 
           {activeView === "thumbnail" && (
             <ThumbnailLab
@@ -1804,6 +2208,8 @@ function OfficeDashboard({
               initialProjectId={focusedEditorProjectId}
               store={store}
               orchestrator={orchestrator}
+              onOpenEditor={(projectId) => openEditorForProject(projectId, false)}
+              onOpenAutoPublish={(projectId) => openAutoPublishForProject(projectId)}
             />
           )}
 
@@ -1814,6 +2220,8 @@ function OfficeDashboard({
               store={store}
               orchestrator={orchestrator}
               onOpenEditor={openEditorForProject}
+              onOpenThumbnailLab={openThumbnailForProject}
+              onOpenAutoPublish={(projectId) => openAutoPublishForProject(projectId)}
               onCreateNewProduction={openNewProductionInStudio}
             />
           )}
@@ -1837,11 +2245,609 @@ function OfficeDashboard({
                   Pengaturan Albet AI Studio
                 </h1>
                 <p className="mt-1 text-xs text-slate-400 sm:text-sm">
-                  Kelola kunci Gemini, Pixabay, Pexels &amp; ElevenLabs lokal, pemilih mesin suara utama (Gemini AI Voice, Edge Neural TTS, ElevenLabs, Web Speech), animasi aksesibilitas, dan penyimpanan snapshot studio.
+                  Semua pengaturan dikelompokkan ke 4 tab ringkas agar mudah ditemukan. Klik kartu status di bawah untuk langsung membuka pengaturannya.
                 </p>
               </section>
 
+              {/* Ringkasan Kesiapan Sistem (5 Kartu Interaktif) */}
+              <section
+                aria-label="Ringkasan kesiapan studio"
+                className="grid gap-2.5 sm:grid-cols-2 xl:grid-cols-5"
+              >
+                {(
+                  [
+                    {
+                      id: "autopilot" as const,
+                      title: "Default Auto-Pilot",
+                      value: `${getRawAssetSourceLabel(autoPilotDefaults.rawAssetSource)} · ${autoPilotDefaults.aspectRatio}`,
+                      ready: true,
+                      hint: autoPilotDefaults.holdForReviewBeforePublish
+                        ? "Simpan & Tunggu Cek CEO"
+                        : "Auto-Pilot Langsung Publish",
+                    },
+                    {
+                      id: "ai" as const,
+                      title: "Otak AI & Naskah",
+                      value: isAiActive ? llmStatus.resolvedLabel : "Mode DEMO",
+                      ready: isAiActive,
+                      hint: "Gemini · Claude · OpenRouter",
+                    },
+                    {
+                      id: "voice" as const,
+                      title: "Suara & Voiceover",
+                      value:
+                        VOICE_ENGINE_OPTIONS.find((v) => v.id === defaultVoiceEngine)
+                          ?.label.split("(")[0]
+                          .trim() ?? defaultVoiceEngine,
+                      ready: true,
+                      hint: `${defaultNeuralVoiceId === "id-ID-ArdiNeural" ? "Ardi" : "Gadis"} · ${defaultTtsRate.toFixed(1)}x`,
+                    },
+                    {
+                      id: "broll" as const,
+                      title: "Media B-Roll HD",
+                      value: isPixabayActive
+                        ? "Pixabay Aktif"
+                        : isPexelsActive
+                          ? "Pexels Aktif"
+                          : "Gradien / Upload",
+                      ready: isBrollApiActive,
+                      hint: "Pixabay (utama) · Pexels (opsional)",
+                    },
+                    {
+                      id: "system" as const,
+                      title: "Tampilan & Data",
+                      value: `${projectsSnapshot.length} proyek lokal`,
+                      ready: true,
+                      hint: reducedMotion ? "Animasi dikurangi" : "Animasi aktif",
+                    },
+                  ] as const
+                ).map((card) => {
+                  const selected = settingsTab === card.id;
+                  return (
+                    <button
+                      key={card.id}
+                      type="button"
+                      onClick={() => setSettingsTab(card.id)}
+                      className={`rounded-xl border p-3.5 text-left transition ${
+                        selected
+                          ? "border-violet-400/70 bg-violet-500/15 shadow-[0_0_20px_rgba(139,92,246,0.2)]"
+                          : "border-[#252D54] bg-[#13182B] hover:border-slate-500"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-bold text-slate-200">
+                          {card.title}
+                        </span>
+                        <span
+                          className={`rounded-full px-1.5 py-0.5 font-mono text-[9px] font-bold ${
+                            card.ready
+                              ? "bg-emerald-500/20 text-emerald-300"
+                              : "bg-amber-500/20 text-amber-200"
+                          }`}
+                        >
+                          {card.ready ? "SIAP" : "OPSIONAL"}
+                        </span>
+                      </div>
+                      <p className="mt-1.5 truncate text-xs font-bold text-white">
+                        {card.value}
+                      </p>
+                      <p className="mt-0.5 truncate text-[10.5px] text-slate-400">
+                        {card.hint}
+                      </p>
+                    </button>
+                  );
+                })}
+              </section>
+
+              {/* Tab Switcher Pengaturan */}
+              <div
+                role="tablist"
+                aria-label="Kategori pengaturan studio"
+                className="flex flex-wrap gap-1.5 rounded-xl border border-[#252D54] bg-[#13182B] p-1.5"
+              >
+                {(
+                  [
+                    { id: "autopilot", label: "Default Auto-Pilot" },
+                    { id: "ai", label: "Otak AI & LLM" },
+                    { id: "voice", label: "Suara & Voiceover" },
+                    { id: "broll", label: "Media B-Roll HD" },
+                    { id: "system", label: "Tampilan & Data Lokal" },
+                  ] as const
+                ).map((tab) => {
+                  const active = settingsTab === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => setSettingsTab(tab.id)}
+                      className={`rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
+                        active
+                          ? "bg-violet-600 text-white shadow"
+                          : "text-slate-400 hover:bg-white/[0.05] hover:text-white"
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  );
+                })}
+              </div>
+
               <div className="grid gap-5 lg:grid-cols-2">
+                {settingsTab === "autopilot" && (
+                  <section className="space-y-5 rounded-2xl border border-emerald-400/35 bg-[#13182B] p-5 lg:col-span-2">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <Zap size={16} className="text-emerald-300" aria-hidden="true" />
+                          <h2 className="text-sm font-bold text-white">
+                            Setelan Default Produksi Konten Auto-Pilot
+                          </h2>
+                        </div>
+                        <p className="mt-1 text-xs text-slate-400">
+                          Semua pengaturan di sini otomatis tersimpan lokal dan langsung dipakai saat Anda membuat proyek baru di <strong>CEO Command Center</strong>, <strong>Editor</strong>, maupun <strong>Auto-Publish Sosmed</strong>.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          resetAutoPilotDefaults();
+                          saveLastUsedVoicePreferences({
+                            voiceEngine: "edge_neural",
+                            edgeVoice: "id-ID-ArdiNeural",
+                          });
+                          studioReferenceStore.setAspectRatio("9:16");
+                          studioReferenceStore.setStyleCategory("cinematic_story");
+                          setAutoPilotSettingsFeedback(
+                            "Setelan dikembalikan ke default rekomendasi: Aset B-Roll HD + Suara Ardi (Edge-TTS) + Simpan & Tunggu Cek CEO.",
+                          );
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-400/35 bg-cyan-500/10 px-3 py-1.5 text-xs font-semibold text-cyan-200 transition hover:bg-cyan-500/20"
+                      >
+                        <RotateCcw size={12} aria-hidden="true" />
+                        Reset Default Rekomendasi
+                      </button>
+                    </div>
+
+                    {autoPilotSettingsFeedback && (
+                      <p
+                        role="status"
+                        className="flex items-center gap-1.5 rounded-xl border border-emerald-400/30 bg-emerald-500/10 px-3.5 py-2 text-xs text-emerald-200"
+                      >
+                        <CheckCircle2 size={14} aria-hidden="true" />
+                        {autoPilotSettingsFeedback}
+                      </p>
+                    )}
+
+                    {/* 1. Sumber Aset Mentahan Default */}
+                    <div className="space-y-2">
+                      <p className="text-xs font-bold text-white">
+                        1. Sumber Aset Mentahan Video Default
+                      </p>
+                      <div className="grid gap-2.5 md:grid-cols-3">
+                        {RAW_ASSET_SOURCE_OPTIONS.map((opt) => {
+                          const selected =
+                            autoPilotDefaults.rawAssetSource === opt.id;
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              aria-pressed={selected}
+                              onClick={() => {
+                                saveAutoPilotDefaults({
+                                  rawAssetSource: opt.id as AutoPilotRawAssetSource,
+                                });
+                                if (opt.id === "personal") {
+                                  studioReferenceStore.setProductionMode("hybrid");
+                                } else {
+                                  studioReferenceStore.setProductionMode("full_ai");
+                                }
+                                setAutoPilotSettingsFeedback(
+                                  `Aset mentahan default diubah ke: ${opt.label}.`,
+                                );
+                              }}
+                              className={`rounded-xl border p-3.5 text-left transition ${
+                                selected
+                                  ? "border-emerald-400/70 bg-emerald-500/15 text-white shadow-[0_0_16px_rgba(16,185,129,0.2)]"
+                                  : "border-[#252D54] bg-[#0B0E1A] text-slate-300 hover:border-slate-500"
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-xs font-bold">{opt.shortLabel}</span>
+                                {selected && (
+                                  <span className="rounded-full bg-emerald-500/25 px-2 py-0.5 font-mono text-[9px] font-bold text-emerald-200">
+                                    DEFAULT
+                                  </span>
+                                )}
+                              </div>
+                              <p className="mt-1 text-[11px] leading-4 text-slate-400">
+                                {opt.description}
+                              </p>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* 2. Voiceover Default & Format/Durasi/Gaya Bahasa */}
+                    <div className="grid gap-4 md:grid-cols-2">
+                      <div className="space-y-3 rounded-xl border border-[#252D54] bg-[#0B0E1A] p-4">
+                        <p className="flex items-center gap-1.5 text-xs font-bold text-white">
+                          <Mic size={14} className="text-emerald-300" aria-hidden="true" />
+                          2. Voiceover Default Auto-Pilot
+                        </p>
+                        <div>
+                          <label
+                            htmlFor="autopilot-voice-engine"
+                            className="mb-1 block text-[11px] font-medium text-slate-300"
+                          >
+                            Mesin Suara Utama
+                          </label>
+                          <select
+                            id="autopilot-voice-engine"
+                            value={defaultVoiceEngine}
+                            onChange={(e) => {
+                              saveLastUsedVoicePreferences({
+                                voiceEngine: e.target.value as VoiceEngineId,
+                              });
+                              setAutoPilotSettingsFeedback(
+                                "Mesin suara default Auto-Pilot diperbarui.",
+                              );
+                            }}
+                            className="w-full rounded-lg border border-white/12 bg-[#13182B] px-3 py-2 text-xs text-white focus:border-emerald-400 focus:outline-none"
+                          >
+                            {VOICE_ENGINE_OPTIONS.map((opt) => (
+                              <option key={opt.id} value={opt.id}>
+                                {opt.label}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div>
+                          <label
+                            htmlFor="autopilot-edge-voice"
+                            className="mb-1 block text-[11px] font-medium text-slate-300"
+                          >
+                            Karakter Suara Edge Neural TTS
+                          </label>
+                          <select
+                            id="autopilot-edge-voice"
+                            value={defaultNeuralVoiceId}
+                            onChange={(e) => {
+                              saveLastUsedVoicePreferences({
+                                edgeVoice: e.target.value as NeuralVoiceId,
+                              });
+                              setAutoPilotSettingsFeedback(
+                                "Karakter suara Edge Neural TTS default diperbarui.",
+                              );
+                            }}
+                            className="w-full rounded-lg border border-white/12 bg-[#13182B] px-3 py-2 text-xs text-white focus:border-emerald-400 focus:outline-none"
+                          >
+                            {NEURAL_VOICE_PRESETS.map((preset) => (
+                              <option key={preset.voiceId} value={preset.voiceId}>
+                                {preset.label}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
+
+                      <div className="space-y-3 rounded-xl border border-[#252D54] bg-[#0B0E1A] p-4">
+                        <p className="text-xs font-bold text-white">
+                          3. Format, Durasi &amp; Gaya Bahasa Default
+                        </p>
+                        <div className="grid grid-cols-2 gap-2">
+                          <div>
+                            <span className="mb-1 block text-[11px] font-medium text-slate-300">
+                              Rasio Aspek
+                            </span>
+                            <div className="grid grid-cols-2 gap-1.5">
+                              {(["9:16", "16:9"] as const).map((ratio) => {
+                                const active = autoPilotDefaults.aspectRatio === ratio;
+                                return (
+                                  <button
+                                    key={ratio}
+                                    type="button"
+                                    aria-pressed={active}
+                                    onClick={() => {
+                                      saveAutoPilotDefaults({ aspectRatio: ratio });
+                                      studioReferenceStore.setAspectRatio(ratio);
+                                      setAutoPilotSettingsFeedback(
+                                        `Rasio default diubah ke ${ratio}.`,
+                                      );
+                                    }}
+                                    className={`rounded-lg border py-1.5 text-xs font-semibold transition ${
+                                      active
+                                        ? "border-cyan-400/60 bg-cyan-500/20 text-cyan-100"
+                                        : "border-white/10 bg-[#13182B] text-slate-400 hover:text-white"
+                                    }`}
+                                  >
+                                    {ratio}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+
+                          <div>
+                            <label
+                              htmlFor="autopilot-default-tone"
+                              className="mb-1 block text-[11px] font-medium text-slate-300"
+                            >
+                              Gaya Bahasa
+                            </label>
+                            <select
+                              id="autopilot-default-tone"
+                              value={autoPilotDefaults.tone}
+                              onChange={(e) => {
+                                saveAutoPilotDefaults({
+                                  tone: e.target.value as BriefTone,
+                                });
+                                setAutoPilotSettingsFeedback(
+                                  `Gaya bahasa default diubah ke ${e.target.value}.`,
+                                );
+                              }}
+                              className="w-full rounded-lg border border-white/12 bg-[#13182B] px-2.5 py-1.5 text-xs capitalize text-white focus:border-violet-400 focus:outline-none"
+                            >
+                              {BRIEF_TONES.map((t) => (
+                                <option key={t} value={t}>
+                                  {t}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        </div>
+
+                        <div>
+                          <span className="mb-1 block text-[11px] font-medium text-slate-300">
+                            Durasi Video Default
+                          </span>
+                          <div className="grid grid-cols-6 gap-1">
+                            {BRIEF_DURATIONS.map((sec) => {
+                              const active = autoPilotDefaults.durationSeconds === sec;
+                              return (
+                                <button
+                                  key={sec}
+                                  type="button"
+                                  aria-pressed={active}
+                                  onClick={() => {
+                                    saveAutoPilotDefaults({
+                                      durationSeconds: sec as BriefDurationSeconds,
+                                    });
+                                    setAutoPilotSettingsFeedback(
+                                      `Durasi default Auto-Pilot diubah ke ${formatDurationShort(sec)}.`,
+                                    );
+                                  }}
+                                  className={`rounded-md border py-1.5 font-mono text-[11px] font-semibold transition ${
+                                    active
+                                      ? "border-violet-400/60 bg-violet-500/25 text-violet-100"
+                                      : "border-white/10 bg-[#13182B] text-slate-400 hover:text-white"
+                                  }`}
+                                >
+                                  {formatDurationShort(sec)}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        <div>
+                          <label
+                            htmlFor="autopilot-default-style"
+                            className="mb-1 block text-[11px] font-medium text-slate-300"
+                          >
+                            Gaya Video Default (6 Kategori)
+                          </label>
+                          <select
+                            id="autopilot-default-style"
+                            value={autoPilotDefaults.videoStyleCategory}
+                            onChange={(e) => {
+                              const nextStyle = e.target
+                                .value as typeof autoPilotDefaults.videoStyleCategory;
+                              saveAutoPilotDefaults({
+                                videoStyleCategory: nextStyle,
+                              });
+                              studioReferenceStore.setStyleCategory(nextStyle);
+                              setAutoPilotSettingsFeedback(
+                                "Gaya video default Auto-Pilot diperbarui.",
+                              );
+                            }}
+                            className="w-full rounded-lg border border-white/12 bg-[#13182B] px-3 py-2 text-xs text-white focus:border-violet-400 focus:outline-none"
+                          >
+                            {VIDEO_STYLE_CATEGORIES.map((cat) => (
+                              <option key={cat.id} value={cat.id}>
+                                {cat.label}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* 4. Alur Otomatis, Pos Cek CEO & Jadwal Auto-Publish */}
+                    <div className="grid gap-4 md:grid-cols-2">
+                      <div className="space-y-2.5 rounded-xl border border-[#252D54] bg-[#0B0E1A] p-4">
+                        <p className="text-xs font-bold text-white">
+                          4. Kontrol Otomatisasi &amp; Pos Cek CEO
+                        </p>
+                        {(
+                          [
+                            {
+                              key: "autoPilotEnabled" as const,
+                              title: "Aktifkan Auto-Pilot Secara Default",
+                              desc: "Otomatis menyalakan sakelar Auto-Pilot saat membuka Studio atau Auto-Publish.",
+                            },
+                            {
+                              key: "autoRenderWebm" as const,
+                              title: "Auto-Render Video .webm & Simpan ke output/",
+                              desc: "Setelah naskah siap, langsung cari aset mentahan, buat suara, dan render video .webm.",
+                            },
+                            {
+                              key: "holdForReviewBeforePublish" as const,
+                              title: "Simpan & Tunggu Cek Saya (Gate 2) sebelum Up Otomatis",
+                              desc: "Hasil video disimpan dulu agar Anda bisa menonton & ACC sebelum diunggah otomatis.",
+                            },
+                          ] as const
+                        ).map((toggle) => {
+                          const checked = autoPilotDefaults[toggle.key];
+                          return (
+                            <div
+                              key={toggle.key}
+                              className={`flex items-center justify-between gap-3 rounded-lg border p-2.5 ${
+                                toggle.key === "holdForReviewBeforePublish" && checked
+                                  ? "border-emerald-400/40 bg-emerald-500/10"
+                                  : "border-white/[0.07] bg-[#13182B]"
+                              }`}
+                            >
+                              <div className="min-w-0">
+                                <p className="text-xs font-semibold text-white">
+                                  {toggle.title}
+                                </p>
+                                <p className="mt-0.5 text-[10.5px] leading-4 text-slate-400">
+                                  {toggle.desc}
+                                </p>
+                              </div>
+                              <button
+                                type="button"
+                                role="switch"
+                                aria-checked={checked}
+                                onClick={() => {
+                                  saveAutoPilotDefaults({
+                                    [toggle.key]: !checked,
+                                  });
+                                  setAutoPilotSettingsFeedback(
+                                    `Pengaturan "${toggle.title}" ${!checked ? "diaktifkan" : "dinonaktifkan"}.`,
+                                  );
+                                }}
+                                className={`flex h-6 w-11 shrink-0 items-center rounded-full p-0.5 transition-colors ${
+                                  checked
+                                    ? "justify-end bg-emerald-500"
+                                    : "justify-start bg-slate-700"
+                                }`}
+                              >
+                                <span className="block size-5 rounded-full bg-white shadow" />
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      <div className="space-y-3 rounded-xl border border-[#252D54] bg-[#0B0E1A] p-4">
+                        <p className="text-xs font-bold text-white">
+                          5. Jadwal &amp; Jalur Auto-Publish Default (WIB)
+                        </p>
+                        <div>
+                          <span className="mb-1 block text-[11px] font-medium text-slate-300">
+                            Waktu Tayang Setelah ACC CEO
+                          </span>
+                          <div className="grid grid-cols-2 gap-2">
+                            {(
+                              [
+                                { id: "scheduled", label: "Terjadwal (WIB)" },
+                                { id: "immediate", label: "Langsung Up" },
+                              ] as const
+                            ).map((m) => {
+                              const active = autoPilotDefaults.publishMode === m.id;
+                              return (
+                                <button
+                                  key={m.id}
+                                  type="button"
+                                  aria-pressed={active}
+                                  onClick={() => {
+                                    saveAutoPilotDefaults({ publishMode: m.id });
+                                    setAutoPilotSettingsFeedback(
+                                      `Mode tayang default diubah ke ${m.label}.`,
+                                    );
+                                  }}
+                                  className={`rounded-lg border py-2 text-xs font-semibold transition ${
+                                    active
+                                      ? "border-cyan-400/60 bg-cyan-500/20 text-cyan-100"
+                                      : "border-white/10 bg-[#13182B] text-slate-400 hover:text-white"
+                                  }`}
+                                >
+                                  {m.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        {autoPilotDefaults.publishMode === "scheduled" && (
+                          <div>
+                            <span className="mb-1 block text-[11px] font-medium text-slate-300">
+                              Slot Prime-Time WIB Default
+                            </span>
+                            <div className="grid grid-cols-3 gap-1.5">
+                              {PRIME_TIME_SLOT_OPTIONS.map((slot) => {
+                                const active =
+                                  autoPilotDefaults.primeTimeSlot === slot.id;
+                                return (
+                                  <button
+                                    key={slot.id}
+                                    type="button"
+                                    aria-pressed={active}
+                                    onClick={() => {
+                                      saveAutoPilotDefaults({
+                                        primeTimeSlot:
+                                          slot.id as AutoPilotPrimeTimeSlot,
+                                      });
+                                      setAutoPilotSettingsFeedback(
+                                        `Slot prime-time default diubah ke ${slot.label}.`,
+                                      );
+                                    }}
+                                    className={`rounded-lg border px-2 py-1.5 text-[11px] font-semibold transition ${
+                                      active
+                                        ? "border-violet-400/60 bg-violet-500/25 text-violet-100"
+                                        : "border-white/10 bg-[#13182B] text-slate-400 hover:text-white"
+                                    }`}
+                                  >
+                                    {slot.id} WIB
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
+
+                        <div>
+                          <label
+                            htmlFor="autopilot-delivery-channel"
+                            className="mb-1 block text-[11px] font-medium text-slate-300"
+                          >
+                            Jalur Pengiriman Auto-Publish
+                          </label>
+                          <select
+                            id="autopilot-delivery-channel"
+                            value={autoPilotDefaults.deliveryChannel}
+                            onChange={(e) => {
+                              saveAutoPilotDefaults({
+                                deliveryChannel: e.target.value as DeliveryChannel,
+                              });
+                              setAutoPilotSettingsFeedback(
+                                "Jalur pengiriman default Auto-Publish diperbarui.",
+                              );
+                            }}
+                            className="w-full rounded-lg border border-white/12 bg-[#13182B] px-3 py-2 text-xs text-white focus:border-cyan-400 focus:outline-none"
+                          >
+                            <option value="local_queue">
+                              Antrean Lokal (workspace/publish_queue.json)
+                            </option>
+                            <option value="webhook_aggregator">
+                              Webhook / n8n / Blotato / Ayrshare
+                            </option>
+                            <option value="official_api">
+                              API Resmi (YouTube / IG / TikTok)
+                            </option>
+                          </select>
+                        </div>
+                      </div>
+                    </div>
+                  </section>
+                )}
+
+                {settingsTab === "ai" && (
+                  <>
                 {/* Multi-AI Provider Switcher + Honest Antigravity Note */}
                 <section className="space-y-4 rounded-2xl border border-violet-500/35 bg-[#13182B] p-5 lg:col-span-2">
                   <div className="flex flex-wrap items-start justify-between gap-3">
@@ -2177,7 +3183,11 @@ function OfficeDashboard({
                     </p>
                   )}
                 </section>
+                  </>
+                )}
 
+                {settingsTab === "broll" && (
+                  <>
                 <section className="rounded-xl border border-white/[0.07] bg-[#0c1220] p-5">
                   <div className="flex items-start justify-between gap-3">
                     <div>
@@ -2327,8 +3337,11 @@ function OfficeDashboard({
                     </p>
                   )}
                 </section>
+                  </>
+                )}
 
-                <section className="rounded-xl border border-white/[0.07] bg-[#0c1220] p-5">
+                {settingsTab === "voice" && (
+                <section className="rounded-xl border border-white/[0.07] bg-[#0c1220] p-5 lg:col-span-2">
                   <div className="flex items-start justify-between gap-3">
                     <div>
                       <div className="flex items-center gap-2">
@@ -2649,8 +3662,10 @@ function OfficeDashboard({
                     </p>
                   </div>
                 </section>
+                )}
 
-                <section className="space-y-4 rounded-xl border border-white/[0.07] bg-[#0c1220] p-5">
+                {settingsTab === "system" && (
+                <section className="space-y-4 rounded-xl border border-white/[0.07] bg-[#0c1220] p-5 lg:col-span-2">
                   <div>
                     <h2 className="text-sm font-semibold text-white">
                       Aksesibilitas &amp; Penyimpanan Lokal
@@ -2705,12 +3720,74 @@ function OfficeDashboard({
                     </div>
                   </div>
                 </section>
+                )}
               </div>
             </div>
           )}
 
           {activeView === "studio" && (
             <>
+              {/* Alur Produksi 4 Langkah Interaktif (Mudah Dipahami) */}
+              <StudioWorkflowBar
+                steps={workflowSteps}
+                activeProjectTopic={activeProjectRecord?.brief.topic}
+                onSelectStep={handleSelectWorkflowStep}
+                onOpenGuide={() => setQuickGuideOpen(true)}
+              />
+
+              {/* Banner Aksi Cepat ACC CEO saat ada tugas menunggu persetujuan */}
+              {waitingApprovalTaskGlobal && (
+                <section
+                  role="region"
+                  aria-label="Tugas menunggu persetujuan CEO"
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-400/50 bg-gradient-to-r from-amber-500/15 via-violet-500/10 to-[#13182B] px-4 py-3 shadow-lg"
+                >
+                  <div className="flex min-w-0 items-center gap-3">
+                    <div className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-amber-400/45 bg-amber-500/20 text-amber-200">
+                      <AlertTriangle size={16} aria-hidden="true" />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-amber-100">
+                        {waitingReviewCount} Tugas Menunggu Persetujuan CEO (Gate 1)
+                      </p>
+                      <p className="truncate text-[11px] text-slate-300">
+                        {ROLE_LABELS[waitingApprovalTaskGlobal.role]}:{" "}
+                        {waitingApprovalTaskGlobal.currentStep ??
+                          waitingApprovalTaskGlobal.title}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        openRoleDrawer(
+                          waitingApprovalTaskGlobal.role,
+                          waitingApprovalTaskGlobal.id,
+                        )
+                      }
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-amber-400 px-3.5 py-2 text-xs font-bold text-slate-950 transition hover:bg-amber-300"
+                    >
+                      <CheckCircle2 size={14} aria-hidden="true" />
+                      Tinjau &amp; Setujui Sekarang
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        openEditorForProject(
+                          waitingApprovalTaskGlobal.projectId,
+                          false,
+                        )
+                      }
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-[#0B0E1A] px-3 py-2 text-xs font-semibold text-slate-200 transition hover:border-cyan-400/45 hover:text-white"
+                    >
+                      <Film size={13} aria-hidden="true" />
+                      Sunting di Editor
+                    </button>
+                  </div>
+                </section>
+              )}
+
               {/* Mobile Tab Switcher */}
               <div
                 role="tablist"
@@ -2959,33 +4036,66 @@ function OfficeDashboard({
                       </div>
                     </div>
 
-                    <div className="w-full shrink-0 rounded-xl border border-[#252D54] bg-[#0B0E1A] p-2.5 lg:max-w-[280px]">
-                      <div className="mb-1 flex items-center justify-between font-mono text-[10px] text-cyan-400">
-                        <span className="flex items-center gap-1">
-                          <FileCode2 size={12} />
-                          <span>Live TaskState JSON</span>
+                    <div className="w-full shrink-0 rounded-xl border border-[#252D54] bg-[#0B0E1A] p-2.5 lg:max-w-[290px]">
+                      <div className="flex items-center justify-between gap-2 text-[10.5px]">
+                        <span className="flex items-center gap-1.5 font-semibold text-cyan-300">
+                          <FileCode2 size={12} aria-hidden="true" />
+                          <span>Status Workstation</span>
                         </span>
-                        <span className="text-violet-300">
-                          {activeStyleMeta.shortLabel}
-                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setShowInspectorJson((prev) => !prev)}
+                          className="rounded border border-white/10 bg-white/[0.04] px-2 py-0.5 font-mono text-[9.5px] text-slate-300 transition hover:border-cyan-400/40 hover:text-white"
+                        >
+                          {showInspectorJson ? "Ringkas" : "Lihat JSON"}
+                        </button>
                       </div>
-                      <pre className="overflow-x-auto font-mono text-[10px] leading-tight text-emerald-300">
-                        {JSON.stringify(
-                          {
-                            role: inspectedRole,
-                            status: inspectedRoleSummary?.status ?? "idle",
-                            task:
-                              inspectedActiveTask?.currentStep ??
-                              inspectedActiveTask?.title ??
-                              "Siaga",
-                            llm_engine: llmStatus.resolvedLabel,
-                            ref_cut_sec:
-                              refState.activeReferenceDna.avgCutDurationSec,
-                          },
-                          null,
-                          2,
-                        )}
-                      </pre>
+                      {showInspectorJson ? (
+                        <pre className="mt-1.5 overflow-x-auto font-mono text-[10px] leading-tight text-emerald-300">
+                          {JSON.stringify(
+                            {
+                              role: inspectedRole,
+                              status: inspectedRoleSummary?.status ?? "idle",
+                              task:
+                                inspectedActiveTask?.currentStep ??
+                                inspectedActiveTask?.title ??
+                                "Siaga",
+                              llm_engine: llmStatus.resolvedLabel,
+                              ref_cut_sec:
+                                refState.activeReferenceDna.avgCutDurationSec,
+                            },
+                            null,
+                            2,
+                          )}
+                        </pre>
+                      ) : (
+                        <dl className="mt-2 grid grid-cols-2 gap-x-2 gap-y-1.5 text-[10.5px]">
+                          <div>
+                            <dt className="text-slate-500">Status</dt>
+                            <dd className="font-semibold text-emerald-300">
+                              {
+                                AGGREGATE_STATUS_META[
+                                  inspectedRoleSummary?.status ?? "idle"
+                                ].label
+                              }
+                            </dd>
+                          </div>
+                          <div>
+                            <dt className="text-slate-500">Gaya Aktif</dt>
+                            <dd className="truncate font-semibold text-violet-200">
+                              {activeStyleMeta.shortLabel}
+                            </dd>
+                          </div>
+                          <div className="col-span-2">
+                            <dt className="text-slate-500">Aktivitas Terkini</dt>
+                            <dd className="truncate text-slate-200">
+                              {inspectedActiveTask?.currentStep ??
+                                inspectedActiveTask?.title ??
+                                "Siaga — siap menerima brief"}
+                            </dd>
+                          </div>
+                        </dl>
+                      )}
                     </div>
                   </section>
 
@@ -3086,7 +4196,8 @@ function OfficeDashboard({
                         }
                       }}
                       onOpenEditor={openEditorForProject}
-                      onOpenSettings={() => setActiveView("settings")}
+                      onOpenSettings={() => openSettingsTab("ai")}
+                      onOpenAutoPilotSettings={() => openSettingsTab("autopilot")}
                     />
                   </div>
                 </div>
@@ -3374,11 +4485,43 @@ function OfficeDashboard({
                             <Film size={13} />
                             Buka Editor &amp; Preview
                           </button>
+
+                          <button
+                            type="button"
+                            disabled={!activeProjectRecord.artifacts.script}
+                            onClick={() =>
+                              openThumbnailForProject(
+                                activeProjectRecord.projectId,
+                              )
+                            }
+                            className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-fuchsia-400/40 bg-fuchsia-500/10 px-3 py-2 text-[11px] font-semibold text-fuchsia-100 transition hover:bg-fuchsia-500/20 disabled:opacity-40"
+                          >
+                            <ImageIcon size={13} />
+                            Thumbnail Lab
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={!activeProjectRecord.artifacts.script}
+                            onClick={() =>
+                              openAssetsForProject(
+                                activeProjectRecord.projectId,
+                              )
+                            }
+                            className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-[#0B0E1A] px-3 py-2 text-[11px] font-semibold text-slate-200 transition hover:bg-white/[0.08] disabled:opacity-40"
+                          >
+                            <FolderOpen size={13} />
+                            Aset &amp; Ekspor
+                          </button>
                         </div>
 
                         <button
                           type="button"
-                          onClick={() => setActiveView("autopublish")}
+                          onClick={() =>
+                            openAutoPublishForProject(
+                              activeProjectRecord.projectId,
+                            )
+                          }
                           className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-cyan-400/40 bg-[#0B0E1A] px-3 py-2 text-[11px] font-semibold text-cyan-200 transition hover:bg-cyan-500/15"
                         >
                           <Share2 size={13} />
@@ -3417,6 +4560,24 @@ function OfficeDashboard({
         orchestrator={orchestrator}
         eventLog={eventLog}
         stepDelayMs={stepDelayMs}
+      />
+
+      <StudioCommandPaletteModal
+        open={commandPaletteOpen}
+        onClose={() => setCommandPaletteOpen(false)}
+        actions={commandPaletteActions}
+      />
+
+      <StudioQuickGuideModal
+        open={quickGuideOpen}
+        onClose={() => setQuickGuideOpen(false)}
+        aiLabel={llmStatus.resolvedLabel}
+        isAiActive={isAiActive}
+        isBrollActive={isBrollApiActive}
+        aspectRatio={refState.aspectRatio}
+        productionMode={refState.productionMode}
+        onOpenSettings={() => openSettingsTab("ai")}
+        onInspectRole={(role) => openRoleDrawer(role)}
       />
     </div>
   );

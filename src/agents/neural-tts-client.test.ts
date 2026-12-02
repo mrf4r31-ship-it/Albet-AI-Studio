@@ -321,14 +321,15 @@ test("Preferensi suara neural, clampNeuralTtsRate, dan persistensi neuralVoiceId
   });
 
   assert(
-    getNeuralTtsVoicePreference(storage) === DEFAULT_NEURAL_VOICE_ID,
-    "Default suara neural harus id-ID-GadisNeural",
+    getNeuralTtsVoicePreference(storage) === DEFAULT_NEURAL_VOICE_ID &&
+      DEFAULT_NEURAL_VOICE_ID === "id-ID-ArdiNeural",
+    "Default suara neural harus id-ID-ArdiNeural",
   );
-  setNeuralTtsVoicePreference("id-ID-ArdiNeural", storage);
+  setNeuralTtsVoicePreference("id-ID-GadisNeural", storage);
   unsub();
   assert(
-    getNeuralTtsVoicePreference(storage) === "id-ID-ArdiNeural" &&
-      storage.getItem(NEURAL_TTS_PREFS_STORAGE_KEY)?.includes("id-ID-ArdiNeural") &&
+    getNeuralTtsVoicePreference(storage) === "id-ID-GadisNeural" &&
+      storage.getItem(NEURAL_TTS_PREFS_STORAGE_KEY)?.includes("id-ID-GadisNeural") &&
       prefEvents === 1,
     "Preferensi suara neural harus tersimpan dan memicu subscriber",
   );

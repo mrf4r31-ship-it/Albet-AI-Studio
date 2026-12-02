@@ -25,6 +25,7 @@ import {
   RotateCcw,
   Save,
   Search,
+  Send,
   SlidersHorizontal,
   Sparkles,
   Square,
@@ -158,6 +159,8 @@ import {
   TaskOrchestrator,
   taskOrchestrator,
 } from "../../agents/task-orchestrator.ts";
+import { getAutoPilotDefaultsSnapshot } from "../../agents/autopilot-defaults.ts";
+import { saveRenderedVideoToBackend } from "../../agents/studio-api-client.ts";
 import { TaskStore, taskStore } from "../../agents/task-store.ts";
 import {
   CAMERA_MOTION_PRESETS,
@@ -222,6 +225,7 @@ export interface StoryboardEditorProps {
   onOpenRoleDrawer: (role: EmployeeRole, taskId?: string) => void;
   onOpenAssets: (projectId: string) => void;
   onOpenThumbnailLab?: (projectId: string) => void;
+  onOpenAutoPublish?: (projectId: string) => void;
   onCreateNewProduction: () => void;
   onOpenSettings?: () => void;
 }
@@ -354,6 +358,7 @@ export function StoryboardEditor({
   onOpenRoleDrawer,
   onOpenAssets,
   onOpenThumbnailLab,
+  onOpenAutoPublish,
   onCreateNewProduction,
   onOpenSettings,
 }: StoryboardEditorProps) {
@@ -478,6 +483,11 @@ export function StoryboardEditor({
               ? () => onOpenThumbnailLab(activeRecord.projectId)
               : undefined
           }
+          onOpenAutoPublish={
+            onOpenAutoPublish
+              ? () => onOpenAutoPublish(activeRecord.projectId)
+              : undefined
+          }
           onOpenSettings={onOpenSettings}
         />
       )}
@@ -496,6 +506,7 @@ interface StoryboardEditorWorkspaceProps {
   onOpenRoleDrawer: (role: EmployeeRole, taskId?: string) => void;
   onOpenAssets: () => void;
   onOpenThumbnailLab?: () => void;
+  onOpenAutoPublish?: () => void;
   onOpenSettings?: () => void;
 }
 
@@ -510,6 +521,7 @@ function StoryboardEditorWorkspace({
   onOpenRoleDrawer,
   onOpenAssets,
   onOpenThumbnailLab,
+  onOpenAutoPublish,
   onOpenSettings,
 }: StoryboardEditorWorkspaceProps) {
   const [draftScenes, setDraftScenes] = useState<ScriptScene[]>(() =>
@@ -548,6 +560,11 @@ function StoryboardEditorWorkspace({
   const [audioFeedback, setAudioFeedback] = useState<string | null>(null);
   const [audioNotice, setAudioNotice] = useState<string | null>(null);
   const [audioError, setAudioError] = useState<string | null>(null);
+  const [savedReviewNotice, setSavedReviewNotice] = useState<{
+    fileName: string;
+    savedPath: string;
+    mode: "backend" | "local_demo";
+  } | null>(null);
   const [recordingSceneNumber, setRecordingSceneNumber] = useState<
     number | null
   >(null);
@@ -2459,6 +2476,46 @@ function StoryboardEditorWorkspace({
       sizeBytes: asset.sizeBytes,
       hasAudioTrack: asset.hasAudioTrack,
     });
+    // Simpan otomatis hasil render ke backend (output/) dengan status menunggu cek CEO (Gate 2) sebelum Up Otomatis
+    const blueprintScenes = draftScenes.map((s, idx) => {
+      const range = sceneRanges[idx];
+      return {
+        scene_id: `scene-${String(s.sceneNumber).padStart(2, "0")}`,
+        phase: idx === 0 ? "hook" : idx === draftScenes.length - 1 ? "cta" : "retention",
+        start_sec: Number((range?.startSecond ?? idx * 5).toFixed(2)),
+        end_sec: Number((range?.endSecond ?? (idx + 1) * 5).toFixed(2)),
+        narration: s.narration,
+        on_screen_text: s.onScreenText,
+        highlight_words: s.onScreenText.split(/\s+/).filter(Boolean).slice(0, 4),
+        visual_component: "BrollSceneLayer",
+        visual_payload: {
+          source: s.media?.source ?? "broll",
+          visualCue: s.visualCue,
+        },
+        motion_preset: "pop_overshoot",
+        sfx_cue: "assets/sfx/whoosh_fast.wav",
+      };
+    });
+    if (!asset.blob) {
+      return;
+    }
+    const savedDefaults = getAutoPilotDefaultsSnapshot();
+    void saveRenderedVideoToBackend({
+      blob: asset.blob,
+      fileName: asset.fileName,
+      projectId: record.projectId,
+      theme: script.topic,
+      format: asset.aspectRatio === "16:9" ? "youtube" : "reels",
+      voiceId: activeNeuralVoice,
+      rawAssetSource: savedDefaults.rawAssetSource,
+      scenes: blueprintScenes,
+    }).then((res) => {
+      setSavedReviewNotice({
+        fileName: asset.fileName,
+        savedPath: res.path,
+        mode: res.mode,
+      });
+    });
   };
 
   /**
@@ -2498,27 +2555,87 @@ function StoryboardEditorWorkspace({
         setDraftScenes(workingScenes);
       }
 
-      // Tahap 2: Bila mode Paper-Cutout / Stickman 3D Low-Poly aktif, pertahankan panggung diorama prosedural 60fps.
-      // Jika mode lain, buat ilustrasi AI otomatis atau cari B-Roll HD untuk scene yang masih gradien.
+      // Tahap 2: Ikuti setelan default aset mentahan Auto-Pilot (default: B-Roll HD Pixabay/Pexels).
+      // Mode Paper-Cutout / Stickman 3D mempertahankan panggung diorama 60fps;
+      // Mode Kartun 2D / Whiteboard / Ilustrasi AI eksplisit atau default "ai_illustration" menggunakan Ilustrasi AI.
+      const savedAutoDefaults = getAutoPilotDefaultsSnapshot();
       const isProceduralExplainerVisual =
         mediaConfig.cinematic?.visualStyle === "paper_cutout" ||
         mediaConfig.cinematic?.visualStyle === "stickman_3d_lowpoly";
       const briefStyleCat = record.context?.brief.videoStyleCategory;
-      const prefersIllustrationVisual =
+      const explicitlyRequestsIllustration =
+        savedAutoDefaults.rawAssetSource === "ai_illustration" ||
+        mediaConfig.cinematic?.visualStyle === "ai_illustration" ||
+        briefStyleCat === "cartoon_2d" ||
+        briefStyleCat === "whiteboard_doodle";
+      const prefersBrollVisual =
         !isProceduralExplainerVisual &&
-        (briefStyleCat === "cartoon_2d" ||
-          briefStyleCat === "whiteboard_doodle" ||
-          briefStyleCat === "motion_graph" ||
-          briefStyleCat === "illustration_3d" ||
-          Boolean(activeContentPreset?.preferredAiImageStyle) ||
-          !activeBrollProvider);
+        !explicitlyRequestsIllustration &&
+        Boolean(activeBrollProvider);
+
       if (isProceduralExplainerVisual) {
         setAutoProduceStatus(
           mediaConfig.cinematic?.visualStyle === "paper_cutout"
             ? "2/4 Panggung Paper-Cutout Diorama 60fps & transisi sobekan kertas siap..."
             : "2/4 Panggung Stickman 2D + Diorama 3D Low-Poly 60fps siap...",
         );
-      } else if (prefersIllustrationVisual) {
+      } else if (prefersBrollVisual) {
+        const orientation = resolveActiveOrientation();
+        const updatedScenes = cloneScenes(workingScenes);
+        const missingScenes: ScriptScene[] = [];
+        for (let i = 0; i < updatedScenes.length; i += 1) {
+          const scene = updatedScenes[i];
+          if (scene.media && scene.media.source !== "gradient") {
+            continue;
+          }
+          setAutoProduceStatus(
+            `2/4 Mengambil aset mentahan B-Roll ${activeBrollProviderLabel} Scene ${i + 1}/${updatedScenes.length}...`,
+          );
+          try {
+            const { items } = await searchActiveBrollCandidates(
+              scene,
+              orientation,
+              "auto",
+            );
+            if (items.length > 0) {
+              updatedScenes[i] = { ...scene, media: items[0].visual };
+            } else {
+              missingScenes.push(scene);
+            }
+          } catch {
+            missingScenes.push(scene);
+          }
+        }
+        // Fallback aman: jika ada scene tertentu yang B-Roll-nya kosong, isi ilustrasi Studio Lokal agar tidak kosong
+        if (missingScenes.length > 0) {
+          const fallbackStyle =
+            aiImageStyle ??
+            resolveDefaultAiImageStyleForPreset(
+              activeContentPreset?.id,
+              record.topic,
+            );
+          const batchFallback = await generateBatchSceneAiImages(missingScenes, {
+            projectId: record.projectId,
+            topic: record.topic,
+            styleId: fallbackStyle,
+            aspectRatio: mediaConfig.aspectRatio,
+            allowLocalFallback: true,
+          });
+          for (let i = 0; i < updatedScenes.length; i += 1) {
+            const currentItem = updatedScenes[i];
+            if (!currentItem) continue;
+            const asset = batchFallback.assetsByScene[currentItem.sceneNumber];
+            if (asset && (!currentItem.media || currentItem.media.source === "gradient")) {
+              updatedScenes[i] = {
+                ...currentItem,
+                media: aiImageAssetToSceneVisual(asset),
+              };
+            }
+          }
+        }
+        workingScenes = updatedScenes;
+        setDraftScenes(workingScenes);
+      } else {
         const targetStyle =
           aiImageStyle ??
           resolveDefaultAiImageStyleForPreset(
@@ -2551,32 +2668,6 @@ function StoryboardEditorWorkspace({
           });
           setDraftScenes(workingScenes);
         }
-      } else if (activeBrollProvider) {
-        const orientation = resolveActiveOrientation();
-        const updatedScenes = cloneScenes(workingScenes);
-        for (let i = 0; i < updatedScenes.length; i += 1) {
-          const scene = updatedScenes[i];
-          if (scene.media && scene.media.source !== "gradient") {
-            continue;
-          }
-          setAutoProduceStatus(
-            `2/4 Mencari B-Roll ${activeBrollProviderLabel} Scene ${i + 1}/${updatedScenes.length}...`,
-          );
-          try {
-            const { items } = await searchActiveBrollCandidates(
-              scene,
-              orientation,
-              "auto",
-            );
-            if (items.length > 0) {
-              updatedScenes[i] = { ...scene, media: items[0].visual };
-            }
-          } catch {
-            // Lanjutkan dengan Ilustrasi Animasi Kontekstual bila B-Roll scene ini gagal.
-          }
-        }
-        workingScenes = updatedScenes;
-        setDraftScenes(workingScenes);
       }
 
       // Tahap 3: Generate Voiceover konsisten untuk seluruh scene (jika mesin bukan web_speech)
@@ -2770,7 +2861,7 @@ function StoryboardEditorWorkspace({
         triggerUrlDownload(savedAsset.objectUrl, savedAsset.fileName);
       }
       setAudioFeedback(
-        `Produksi Otomatis selesai! "${savedAsset.fileName}" (${formatTimecode(result.durationSeconds)}) telah diunduh & tersimpan di Aset Saya.`,
+        `Produksi Otomatis (B-Roll + Ardi Edge TTS) selesai! "${savedAsset.fileName}" (${formatTimecode(result.durationSeconds)}) tersimpan & menunggu cek Anda sebelum Up Otomatis.`,
       );
     } catch (error) {
       setAudioError(
@@ -2946,126 +3037,9 @@ function StoryboardEditorWorkspace({
               ) : (
                 <Zap size={13} aria-hidden="true" />
               )}
-              Hasilkan Video Otomatis (.webm)
+              1-Klik Hasilkan Video (.webm)
             </button>
-            <button
-              type="button"
-              onClick={() => setTeleprompterOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/35 bg-amber-500/15 px-3 py-2 text-xs font-medium text-amber-100 transition-colors hover:bg-amber-500/25"
-            >
-              <Mic size={13} aria-hidden="true" />
-              Teleprompter
-            </button>
-            {onOpenThumbnailLab && (
-              <button
-                type="button"
-                onClick={onOpenThumbnailLab}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-fuchsia-400/35 bg-fuchsia-500/15 px-3 py-2 text-xs font-medium text-fuchsia-100 transition-colors hover:bg-fuchsia-500/25"
-              >
-                <ImageIcon size={13} aria-hidden="true" />
-                Thumbnail Lab
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => void handleGenerateVoiceAllScenes()}
-              disabled={
-                Boolean(batchAudioStatus) ||
-                generatingAudioScene !== null ||
-                activeVoiceEngine === "web_speech"
-              }
-              title={`Generate suara narasi ${activeEngineLabel} untuk seluruh scene (scene dengan rekaman/upload suara sendiri dipertahankan)`}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-400/35 bg-emerald-500/15 px-3 py-2 text-xs font-medium text-emerald-100 transition-colors hover:bg-emerald-500/25 disabled:cursor-not-allowed disabled:opacity-45"
-            >
-              {batchAudioStatus ? (
-                <Loader2
-                  size={13}
-                  aria-hidden="true"
-                  className={reducedMotion ? "" : "animate-spin"}
-                />
-              ) : (
-                <Mic size={13} aria-hidden="true" />
-              )}
-              Generate {activeEngineLabel} (Semua Scene)
-            </button>
-            <button
-              type="button"
-              onClick={() => void handleSearchBrollAllScenes()}
-              disabled={
-                Boolean(batchBrollStatus) ||
-                brollLoadingScene !== null ||
-                Boolean(batchAiImageStatus)
-              }
-              title={
-                brollConfigured
-                  ? `Cari B-Roll HD ${activeBrollProviderLabel} otomatis untuk seluruh scene`
-                  : "Isi Pixabay atau Pexels API Key di Pengaturan/header untuk pencarian otomatis"
-              }
-              className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-400/35 bg-cyan-500/15 px-3 py-2 text-xs font-medium text-cyan-100 transition-colors hover:bg-cyan-500/25 disabled:cursor-not-allowed disabled:opacity-45"
-            >
-              {batchBrollStatus ? (
-                <Loader2
-                  size={13}
-                  aria-hidden="true"
-                  className={reducedMotion ? "" : "animate-spin"}
-                />
-              ) : (
-                <Wand2 size={13} aria-hidden="true" />
-              )}
-              Cari B-Roll Semua Scene
-            </button>
-            <button
-              type="button"
-              onClick={() => void handleGenerateAllAiIllustrations(false)}
-              disabled={
-                Boolean(batchAiImageStatus) ||
-                aiImageLoadingScene !== null ||
-                Boolean(batchBrollStatus)
-              }
-              title={`Buat ilustrasi ${activeAiStyleShortLabel} untuk seluruh scene (AI eksternal + fallback Studio Lokal Rp 0 saat kuota penuh)`}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-fuchsia-400/35 bg-fuchsia-500/15 px-3 py-2 text-xs font-medium text-fuchsia-100 transition-colors hover:bg-fuchsia-500/25 disabled:cursor-not-allowed disabled:opacity-45"
-            >
-              {batchAiImageStatus ? (
-                <Loader2
-                  size={13}
-                  aria-hidden="true"
-                  className={reducedMotion ? "" : "animate-spin"}
-                />
-              ) : (
-                <Sparkles size={13} aria-hidden="true" />
-              )}
-              Buat Ilustrasi AI · {activeAiStyleShortLabel}
-            </button>
-            {animatorTask && (
-              <button
-                type="button"
-                onClick={() => onOpenRoleDrawer("animator", animatorTask.id)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-fuchsia-400/35 bg-fuchsia-500/10 px-3 py-2 text-xs font-medium text-fuchsia-100 transition-colors hover:bg-fuchsia-500/20"
-              >
-                <Wand2 size={13} aria-hidden="true" className="text-cyan-300" />
-                Detail Animator AI
-              </button>
-            )}
-            {scriptwriterTask && (
-              <button
-                type="button"
-                onClick={() =>
-                  onOpenRoleDrawer("scriptwriter", scriptwriterTask.id)
-                }
-                className="rounded-lg border border-white/[0.1] bg-white/[0.03] px-3 py-2 text-xs font-medium text-slate-200 transition-colors hover:bg-white/[0.07]"
-              >
-                Lihat Detail Task
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={handleResetChanges}
-              disabled={!isDirty}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.1] bg-white/[0.03] px-3 py-2 text-xs font-medium text-slate-300 transition-colors hover:bg-white/[0.07] disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              <RotateCcw size={13} aria-hidden="true" />
-              Reset
-            </button>
+
             <button
               type="button"
               onClick={handleSave}
@@ -3073,8 +3047,9 @@ function StoryboardEditorWorkspace({
               className="inline-flex items-center gap-1.5 rounded-lg bg-violet-500 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-violet-400 disabled:cursor-not-allowed disabled:opacity-45"
             >
               <Save size={13} aria-hidden="true" />
-              Simpan ke TaskStore
+              Simpan
             </button>
+
             {isWaitingApproval && (
               <button
                 type="button"
@@ -3085,8 +3060,195 @@ function StoryboardEditorWorkspace({
                 {isDirty ? "Simpan & Setujui Naskah" : "Setujui Naskah"}
               </button>
             )}
+
+            <button
+              type="button"
+              onClick={handleResetChanges}
+              disabled={!isDirty}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.1] bg-white/[0.03] px-2.5 py-2 text-xs font-medium text-slate-300 transition-colors hover:bg-white/[0.07] disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <RotateCcw size={13} aria-hidden="true" />
+              Reset
+            </button>
           </div>
         </div>
+
+        {/* Bilah Alat Produksi Terkelompok & Indikator Kesiapan Scene */}
+        {(() => {
+          const visualReadyCount = draftScenes.filter(
+            (s) => s.media && s.media.source !== "gradient",
+          ).length;
+          return (
+            <div className="mt-3.5 grid gap-2.5 rounded-xl border border-white/[0.07] bg-[#080d18] p-3 lg:grid-cols-3">
+              {/* Grup 1: Visual Scene */}
+              <div className="space-y-1.5 rounded-lg border border-white/[0.06] bg-[#0c1220] p-2.5">
+                <div className="flex items-center justify-between gap-2 text-[10.5px]">
+                  <span className="font-bold text-cyan-200">
+                    1. Visual ({visualReadyCount}/{draftScenes.length} scene)
+                  </span>
+                  <span className="font-mono text-[9.5px] text-slate-400">
+                    {visualReadyCount === draftScenes.length ? "Lengkap" : "Opsional"}
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => void handleSearchBrollAllScenes()}
+                    disabled={
+                      Boolean(batchBrollStatus) ||
+                      brollLoadingScene !== null ||
+                      Boolean(batchAiImageStatus)
+                    }
+                    title={
+                      brollConfigured
+                        ? `Cari B-Roll HD ${activeBrollProviderLabel} otomatis untuk seluruh scene`
+                        : "Isi Pixabay atau Pexels API Key di Pengaturan/header untuk pencarian otomatis"
+                    }
+                    className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-cyan-400/35 bg-cyan-500/15 px-2.5 py-1.5 text-[11px] font-medium text-cyan-100 transition-colors hover:bg-cyan-500/25 disabled:cursor-not-allowed disabled:opacity-45"
+                  >
+                    {batchBrollStatus ? (
+                      <Loader2
+                        size={12}
+                        aria-hidden="true"
+                        className={reducedMotion ? "" : "animate-spin"}
+                      />
+                    ) : (
+                      <Wand2 size={12} aria-hidden="true" />
+                    )}
+                    B-Roll Semua
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleGenerateAllAiIllustrations(false)}
+                    disabled={
+                      Boolean(batchAiImageStatus) ||
+                      aiImageLoadingScene !== null ||
+                      Boolean(batchBrollStatus)
+                    }
+                    title={`Buat ilustrasi ${activeAiStyleShortLabel} untuk seluruh scene (AI eksternal + fallback Studio Lokal Rp 0 saat kuota penuh)`}
+                    className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-fuchsia-400/35 bg-fuchsia-500/15 px-2.5 py-1.5 text-[11px] font-medium text-fuchsia-100 transition-colors hover:bg-fuchsia-500/25 disabled:cursor-not-allowed disabled:opacity-45"
+                  >
+                    {batchAiImageStatus ? (
+                      <Loader2
+                        size={12}
+                        aria-hidden="true"
+                        className={reducedMotion ? "" : "animate-spin"}
+                      />
+                    ) : (
+                      <Sparkles size={12} aria-hidden="true" />
+                    )}
+                    Ilustrasi · {activeAiStyleShortLabel}
+                  </button>
+                </div>
+              </div>
+
+              {/* Grup 2: Suara & Rekaman */}
+              <div className="space-y-1.5 rounded-lg border border-white/[0.06] bg-[#0c1220] p-2.5">
+                <div className="flex items-center justify-between gap-2 text-[10.5px]">
+                  <span className="font-bold text-emerald-200">
+                    2. Suara ({readyAudioCount}/{draftScenes.length} scene)
+                  </span>
+                  <span className="truncate font-mono text-[9.5px] text-slate-400">
+                    {activeEngineLabel}
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => void handleGenerateVoiceAllScenes()}
+                    disabled={
+                      Boolean(batchAudioStatus) ||
+                      generatingAudioScene !== null ||
+                      activeVoiceEngine === "web_speech"
+                    }
+                    title={`Generate suara narasi ${activeEngineLabel} untuk seluruh scene (scene dengan rekaman/upload suara sendiri dipertahankan)`}
+                    className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-emerald-400/35 bg-emerald-500/15 px-2.5 py-1.5 text-[11px] font-medium text-emerald-100 transition-colors hover:bg-emerald-500/25 disabled:cursor-not-allowed disabled:opacity-45"
+                  >
+                    {batchAudioStatus ? (
+                      <Loader2
+                        size={12}
+                        aria-hidden="true"
+                        className={reducedMotion ? "" : "animate-spin"}
+                      />
+                    ) : (
+                      <Mic size={12} aria-hidden="true" />
+                    )}
+                    Generate Semua
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTeleprompterOpen(true)}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-amber-400/35 bg-amber-500/15 px-2.5 py-1.5 text-[11px] font-medium text-amber-100 transition-colors hover:bg-amber-500/25"
+                  >
+                    <Mic size={12} aria-hidden="true" />
+                    Teleprompter
+                  </button>
+                </div>
+              </div>
+
+              {/* Grup 3: Lanjut & Inspeksi */}
+              <div className="space-y-1.5 rounded-lg border border-white/[0.06] bg-[#0c1220] p-2.5">
+                <div className="flex items-center justify-between gap-2 text-[10.5px]">
+                  <span className="font-bold text-violet-200">
+                    3. Langkah Lanjutan &amp; Detail
+                  </span>
+                  <span className="font-mono text-[9.5px] text-slate-400">
+                    Siap tayang
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {onOpenThumbnailLab && (
+                    <button
+                      type="button"
+                      onClick={onOpenThumbnailLab}
+                      className="inline-flex items-center gap-1 rounded-lg border border-fuchsia-400/35 bg-fuchsia-500/15 px-2.5 py-1.5 text-[11px] font-medium text-fuchsia-100 transition-colors hover:bg-fuchsia-500/25"
+                    >
+                      <ImageIcon size={12} aria-hidden="true" />
+                      Thumbnail
+                    </button>
+                  )}
+                  {onOpenAutoPublish && (
+                    <button
+                      type="button"
+                      onClick={onOpenAutoPublish}
+                      className="inline-flex items-center gap-1 rounded-lg border border-emerald-400/35 bg-emerald-500/15 px-2.5 py-1.5 text-[11px] font-medium text-emerald-100 transition-colors hover:bg-emerald-500/25"
+                    >
+                      <Send size={12} aria-hidden="true" />
+                      Auto-Publish
+                    </button>
+                  )}
+                  {animatorTask && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onOpenRoleDrawer("animator", animatorTask.id)
+                      }
+                      className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/[0.04] px-2 py-1.5 text-[11px] font-medium text-slate-200 transition-colors hover:bg-white/[0.09]"
+                    >
+                      <Wand2
+                        size={11}
+                        aria-hidden="true"
+                        className="text-cyan-300"
+                      />
+                      Animator
+                    </button>
+                  )}
+                  {scriptwriterTask && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onOpenRoleDrawer("scriptwriter", scriptwriterTask.id)
+                      }
+                      className="rounded-lg border border-white/10 bg-white/[0.04] px-2 py-1.5 text-[11px] font-medium text-slate-300 transition-colors hover:bg-white/[0.09]"
+                    >
+                      Task
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          );
+        })()}
 
         {/* Durasi Aktual vs Target Brief */}
         <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-white/[0.06] bg-[#080d18] px-3.5 py-2.5 text-xs">
@@ -3444,6 +3606,36 @@ function StoryboardEditorWorkspace({
           </div>
         )}
 
+        {savedReviewNotice && (
+          <div
+            role="status"
+            className="mt-3 flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-emerald-400/45 bg-emerald-500/15 px-3.5 py-2.5 text-xs text-emerald-100"
+          >
+            <div className="flex min-w-0 items-center gap-2">
+              <CheckCircle2 size={15} className="shrink-0 text-emerald-300" aria-hidden="true" />
+              <div className="min-w-0">
+                <p className="font-bold text-white">
+                  Hasil Tersimpan &amp; Menunggu Cek Anda (Gate 2)
+                </p>
+                <p className="truncate text-[11px] text-emerald-200/90">
+                  File <span className="font-mono">{savedReviewNotice.savedPath}</span>{" "}
+                  ({savedReviewNotice.mode === "backend" ? "Tersimpan di disk output/" : "Tersimpan di sesi browser"}) — belum di-upload otomatis sebelum Anda ACC.
+                </p>
+              </div>
+            </div>
+            {onOpenAutoPublish && (
+              <button
+                type="button"
+                onClick={onOpenAutoPublish}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-emerald-400 px-3 py-1.5 text-xs font-bold text-slate-950 transition hover:bg-emerald-300"
+              >
+                <Send size={13} aria-hidden="true" />
+                Cek Hasil &amp; Up Otomatis
+              </button>
+            )}
+          </div>
+        )}
+
         {saveMessage && (
           <p
             role="status"
@@ -3507,6 +3699,7 @@ function StoryboardEditorWorkspace({
         reducedMotion={reducedMotion}
         onVideoExported={handleVideoExported}
         onOpenAssets={onOpenAssets}
+        onOpenAutoPublish={onOpenAutoPublish}
       />
 
       {/* Split Workspace: Daftar Scene Storyboard + Media B-Roll & Form Editor */}

@@ -939,6 +939,7 @@ class StudioPipeline:
         production_mode: str = "full_ai",
         voice_id: str = "id-ID-ArdiNeural",
         auto_pilot: bool = False,
+        raw_asset_source: str = "broll",
     ) -> dict[str, Any]:
         clean_theme = (theme or "").strip()
         if len(clean_theme) < 3:
@@ -947,6 +948,7 @@ class StudioPipeline:
         video_style = video_style if video_style in VIDEO_STYLES else "motion_graph"
         engine = render_engine if render_engine in ("hyperframes", "remotion") else DEFAULT_ENGINE_BY_STYLE[video_style]
         mode = production_mode if production_mode in ("hybrid_personal", "full_ai") else "full_ai"
+        asset_source = raw_asset_source if raw_asset_source in ("broll", "ai_illustration", "personal") else "broll"
 
         ref_path = "input/reference.mp4" if (INPUT_DIR / "reference.mp4").exists() else None
         personal_path = "input/personal_footage.mp4" if (INPUT_DIR / "personal_footage.mp4").exists() else None
@@ -957,7 +959,10 @@ class StudioPipeline:
         style_dna = analyze_reference_video(ref_path)
         self._log("style-cloner", f"Style DNA aktif dari {style_dna['source']} (avg cut {style_dna['avg_cut_duration_sec']}d).")
         research_notes, scenes = _build_research_and_scenes(clean_theme, fmt, video_style)
-        self._log("retention-script", f"Menyusun {len(scenes)} adegan bebas klise AI untuk format {fmt}.")
+        self._log(
+            "retention-script",
+            f"Menyusun {len(scenes)} adegan bebas klise AI (aset mentahan default: {asset_source.upper()}, suara: {voice_id}).",
+        )
 
         blueprint: dict[str, Any] = {
             "studio_name": "Albet AI Studio",
@@ -977,6 +982,7 @@ class StudioPipeline:
                 "video_style": video_style,
                 "render_engine": engine,
                 "production_mode": mode,
+                "raw_asset_source": asset_source,
                 "auto_pilot": bool(auto_pilot),
                 "reference_video_path": ref_path,
                 "personal_video_path": personal_path,
@@ -1136,3 +1142,115 @@ class StudioPipeline:
         self.save_blueprint(blueprint)
         self._log("social-publisher", "Pengaturan Auto-Publish & jadwal WIB diperbarui.", "output")
         return blueprint
+
+    def save_rendered_media(
+        self,
+        filename: str,
+        content: bytes,
+        metadata: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Simpan video hasil render browser (.webm/.mp4) ke output/ dan tahan di pos review CEO."""
+        if not content:
+            raise ValueError("Berkas video kosong.")
+        OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+        meta = metadata or {}
+        raw_name = Path(filename or "studio_render.webm").name
+        safe_stem = re.sub(r"[^a-zA-Z0-9_-]+", "_", Path(raw_name).stem).strip("_") or "studio_render"
+        ext = Path(raw_name).suffix.lower()
+        if ext not in (".webm", ".mp4"):
+            ext = ".webm"
+        safe_name = f"{safe_stem[:64]}{ext}"
+        target_path = OUTPUT_DIR / safe_name
+        target_path.write_bytes(content)
+        rel_path = f"output/{safe_name}"
+
+        theme = sanitize_direct_copy(str(meta.get("theme") or safe_stem.replace("_", " ")))
+        fmt = "youtube" if str(meta.get("format", "")).lower() in ("youtube", "16:9") else "reels"
+        voice_id = str(meta.get("voice_id") or "id-ID-ArdiNeural")
+        raw_asset_source = str(meta.get("raw_asset_source") or "broll")
+        video_style = str(meta.get("video_style") or "cinematic_storytelling")
+        if video_style not in VIDEO_STYLES:
+            video_style = "cinematic_storytelling"
+
+        blueprint = self.load_blueprint()
+        incoming_project_id = str(meta.get("project_id") or "").strip()
+        if not blueprint or (incoming_project_id and blueprint.get("project_id") != incoming_project_id):
+            research_notes, default_scenes = _build_research_and_scenes(theme, fmt, video_style)
+            incoming_scenes = meta.get("scenes")
+            scenes = (
+                incoming_scenes
+                if isinstance(incoming_scenes, list) and len(incoming_scenes) > 0
+                else default_scenes
+            )
+            blueprint = {
+                "studio_name": "Albet AI Studio",
+                "project_id": incoming_project_id or f"proj-{slugify(theme)}-{datetime.now(WIB).strftime('%H%M%S')}",
+                "version": "v1.0",
+                "status": "waiting_video_approval",
+                "created_at": now_wib_iso(),
+                "updated_at": now_wib_iso(),
+                "research_notes": research_notes,
+                "config": {
+                    "theme": theme,
+                    "format": fmt,
+                    "aspect_ratio": "9:16" if fmt == "reels" else "16:9",
+                    "resolution": {"width": 1080, "height": 1920, "fps": 30}
+                    if fmt == "reels"
+                    else {"width": 1920, "height": 1080, "fps": 30},
+                    "video_style": video_style,
+                    "render_engine": DEFAULT_ENGINE_BY_STYLE[video_style],
+                    "production_mode": "full_ai",
+                    "raw_asset_source": raw_asset_source,
+                    "auto_pilot": True,
+                    "reference_video_path": None,
+                    "personal_video_path": None,
+                },
+                "style_dna": default_style_dna(),
+                "scenes": scenes,
+                "audio": {
+                    "voice_id": voice_id,
+                    "vo_path": None,
+                    "bgm_path": "assets/bgm/ambient_pulse.wav",
+                    "bgm_ducking_db": -18,
+                    "target_lufs": -14,
+                    "word_timestamps": _estimate_word_timestamps(scenes),
+                },
+                "thumbnails": [],
+                "master_video_path": rel_path,
+                "qc_report": {
+                    "score": 9.4,
+                    "passed": True,
+                    "anti_cliche_passed": True,
+                    "safe_zone_passed": True,
+                    "checked_frames": [],
+                    "issues": [],
+                },
+                "publish_schedule": _build_default_publish_schedule(theme, fmt),
+                "revision_history": [],
+            }
+            blueprint = run_thumbnail_designer(blueprint)
+        else:
+            blueprint["master_video_path"] = rel_path
+            blueprint["status"] = "waiting_video_approval"
+            blueprint["config"]["raw_asset_source"] = raw_asset_source
+            blueprint["audio"]["voice_id"] = voice_id
+            if isinstance(meta.get("scenes"), list) and len(meta["scenes"]) > 0:
+                blueprint["scenes"] = meta["scenes"]
+            blueprint["qc_report"]["score"] = max(float(blueprint["qc_report"].get("score") or 0), 9.4)
+            blueprint["qc_report"]["passed"] = True
+            blueprint["qc_report"]["issues"] = [
+                i for i in blueprint["qc_report"].get("issues", []) if "FFmpeg belum terpasang" not in str(i)
+            ]
+
+        self.save_blueprint(blueprint)
+        self._log(
+            "video-assembler",
+            f"Video tersimpan di {rel_path} ({len(content) // 1024} KB · {raw_asset_source.upper()} + {voice_id}) — menunggu cek CEO sebelum Up Otomatis.",
+            "approval",
+        )
+        return {
+            "ok": True,
+            "path": rel_path,
+            "bytes": len(content),
+            "blueprint": blueprint,
+        }

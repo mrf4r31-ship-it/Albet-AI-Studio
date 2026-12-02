@@ -15,20 +15,37 @@ import {
   Clock3,
   Copy,
   Cpu,
+  Download,
   FileCode2,
+  Film,
+  Image as ImageIcon,
   Layers,
   Loader2,
   MessageSquareText,
+  Mic,
   RefreshCw,
   Rocket,
   Send,
+  Settings,
   ShieldCheck,
   Sparkles,
   Upload,
   Video,
   Wand2,
   X,
+  Zap,
 } from "lucide-react";
+import {
+  getAutoPilotDefaultsSnapshot,
+  getRawAssetSourceLabel,
+  mapStudioStyleToBlueprintStyle,
+  saveAutoPilotDefaults,
+  subscribeAutoPilotDefaults,
+} from "../../agents/autopilot-defaults.ts";
+import {
+  getLastUsedVoicePreferencesSnapshot,
+  subscribeLastUsedVoicePreferences,
+} from "../../agents/voice-engine-store.ts";
 import {
   getMultiLlmStatusSnapshot,
   subscribeMultiLlmConfig,
@@ -43,6 +60,7 @@ import {
   VIDEO_STYLE_OPTIONS,
   approveStudioScript,
   approveStudioVideoAndPublish,
+  buildBackendMediaUrl,
   buildPrimeTimeWibIso,
   fetchStudioBackendStatus,
   resolveDefaultRenderEngine,
@@ -62,6 +80,11 @@ import {
   type SocialPlatformKey,
   type StudioBackendStatus,
 } from "../../agents/studio-api-client.ts";
+import {
+  formatFileSize,
+  sessionVideoStore,
+  triggerUrlDownload,
+} from "./session-video-store.ts";
 
 const THEME_PRESETS = [
   "Kenapa 1 Notifikasi HP Merampas 23 Menit Fokusmu",
@@ -107,20 +130,70 @@ function formatLiveWibClock(now: Date): string {
   }).format(now);
 }
 
-export default function AutoPublishHub() {
+export interface AutoPublishHubProps {
+  initialProjectId?: string | null;
+  onOpenEditor?: (projectId: string) => void;
+  onOpenThumbnailLab?: (projectId: string) => void;
+  onOpenSettings?: () => void;
+  onOpenAutoPilotSettings?: () => void;
+  onLaunchAutoProduceInStudio?: (params: {
+    topic: string;
+    aspectRatio: "9:16" | "16:9";
+  }) => void;
+}
+
+export default function AutoPublishHub({
+  initialProjectId = null,
+  onOpenEditor,
+  onOpenThumbnailLab,
+  onOpenSettings,
+  onOpenAutoPilotSettings,
+  onLaunchAutoProduceInStudio,
+}: AutoPublishHubProps = {}) {
+  const savedDefaults = useSyncExternalStore(
+    (cb) => subscribeAutoPilotDefaults(cb),
+    () => getAutoPilotDefaultsSnapshot(),
+    () => getAutoPilotDefaultsSnapshot(),
+  );
+  const voicePrefs = useSyncExternalStore(
+    (cb) => subscribeLastUsedVoicePreferences(cb),
+    () => getLastUsedVoicePreferencesSnapshot(),
+    () => getLastUsedVoicePreferencesSnapshot(),
+  );
   const [status, setStatus] = useState<StudioBackendStatus | null>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
   const [wibClock, setWibClock] = useState<string>(() => formatLiveWibClock(new Date()));
 
-  // Project config form state
+  // Project config form state (otomatis membaca Setelan Default Auto-Pilot & Suara terakhir)
   const [theme, setTheme] = useState(THEME_PRESETS[0]);
-  const [format, setFormat] = useState<BlueprintFormat>("reels");
-  const [videoStyle, setVideoStyle] = useState<BlueprintVideoStyle>("motion_graph");
-  const [renderEngine, setRenderEngine] = useState<RenderEngineId>("hyperframes");
-  const [productionMode, setProductionMode] = useState<ProductionMode>("full_ai");
-  const [voiceId, setVoiceId] = useState("id-ID-ArdiNeural");
-  const [autoPilot, setAutoPilot] = useState(false);
+  const [format, setFormat] = useState<BlueprintFormat>(() =>
+    savedDefaults.aspectRatio === "16:9" ? "youtube" : "reels",
+  );
+  const [videoStyle, setVideoStyle] = useState<BlueprintVideoStyle>(() =>
+    mapStudioStyleToBlueprintStyle(savedDefaults.videoStyleCategory),
+  );
+  const [renderEngine, setRenderEngine] = useState<RenderEngineId>(() =>
+    resolveDefaultRenderEngine(
+      mapStudioStyleToBlueprintStyle(savedDefaults.videoStyleCategory),
+    ),
+  );
+  const [productionMode, setProductionMode] = useState<ProductionMode>(() =>
+    savedDefaults.rawAssetSource === "personal" ? "hybrid_personal" : "full_ai",
+  );
+  const [voiceId, setVoiceId] = useState<string>(() => voicePrefs.edgeVoice);
+  const [autoPilot, setAutoPilot] = useState<boolean>(
+    () => savedDefaults.autoPilotEnabled,
+  );
+  const [holdForReview, setHoldForReview] = useState<boolean>(
+    () => savedDefaults.holdForReviewBeforePublish,
+  );
+
+  const sessionVideos = useSyncExternalStore(
+    (cb) => sessionVideoStore.subscribe(cb),
+    () => sessionVideoStore.getSnapshot(),
+    () => sessionVideoStore.getSnapshot(),
+  );
 
   // Upload indicators
   const [refUploadName, setRefUploadName] = useState<string | null>(null);
@@ -149,7 +222,9 @@ export default function AutoPublishHub() {
     () => projectsSnapshot.slice().reverse(),
     [projectsSnapshot],
   );
-  const [selectedStudioProjectId, setSelectedStudioProjectId] = useState<string>("");
+  const [selectedStudioProjectId, setSelectedStudioProjectId] = useState<string>(
+    initialProjectId ?? "",
+  );
   const [socialCopyPack, setSocialCopyPack] = useState<GeneratedSocialCopyPack | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
@@ -232,7 +307,13 @@ export default function AutoPublishHub() {
       setFeedback({ kind: "err", text: "Isi tema konten minimal 3 karakter." });
       return;
     }
-    setBusyAction(autoPilot ? "Menjalankan Auto-Pilot end-to-end..." : "Memulai riset & penulisan naskah...");
+    setBusyAction(
+      autoPilot
+        ? holdForReview
+          ? "Menjalankan Auto-Produksi (B-Roll + Ardi Edge-TTS) -> Simpan & Tunggu Cek Anda..."
+          : "Menjalankan Auto-Pilot penuh sampai Antrean Publish..."
+        : "Memulai riset & penulisan naskah...",
+    );
     setFeedback(null);
     try {
       const next = await startStudioProject({
@@ -243,12 +324,16 @@ export default function AutoPublishHub() {
         production_mode: productionMode,
         voice_id: voiceId,
         auto_pilot: autoPilot,
+        hold_for_review: holdForReview,
+        raw_asset_source: savedDefaults.rawAssetSource,
       });
       setStatus(next);
       setFeedback({
         kind: "ok",
         text: autoPilot
-          ? "Pipeline Auto-Pilot selesai hingga antrean Auto-Publish!"
+          ? holdForReview
+            ? "Konten otomatis selesai & tersimpan! Silakan cek hasil audio/video di Pos Review Final lalu klik ACC & Up Otomatis."
+            : "Pipeline Auto-Pilot selesai hingga antrean Auto-Publish!"
           : "Gate 1 siap: tinjau draf naskah lalu klik ACC Naskah.",
       });
     } catch (err) {
@@ -505,6 +590,27 @@ export default function AutoPublishHub() {
   const bp = status?.blueprint ?? null;
   const isBackendOnline = status?.mode === "backend";
   const caps = status?.capabilities;
+  const backendVideoUrl = isBackendOnline
+    ? buildBackendMediaUrl(bp?.master_video_path)
+    : null;
+  const backendVoiceUrl = isBackendOnline
+    ? buildBackendMediaUrl(bp?.audio?.vo_path)
+    : null;
+  const matchedSessionVideo =
+    (activeStudioProject
+      ? sessionVideos.find((v) => v.projectId === activeStudioProject.projectId)
+      : undefined) ?? sessionVideos[0];
+  const reviewVideoUrl = matchedSessionVideo?.objectUrl ?? backendVideoUrl;
+  const reviewVideoName =
+    matchedSessionVideo?.fileName ??
+    bp?.master_video_path?.split("/").pop() ??
+    "hasil-konten.webm";
+  const showReviewHoldCard = Boolean(
+    reviewVideoUrl ||
+      backendVoiceUrl ||
+      bp?.status === "waiting_video_approval" ||
+      bp?.status === "scheduled_publish",
+  );
 
   return (
     <div className="space-y-6">
@@ -592,6 +698,143 @@ export default function AutoPublishHub() {
         )}
       </section>
 
+      {/* POS REVIEW FINAL CEO: Hasil Konten Tersimpan Menunggu Cek Anda Sebelum Up Otomatis */}
+      {showReviewHoldCard && (
+        <section
+          aria-label="Pos Review Final CEO sebelum Up Otomatis"
+          className="rounded-2xl border border-emerald-400/45 bg-gradient-to-br from-emerald-500/[0.10] via-[#13182B] to-cyan-500/[0.08] p-5 shadow-xl"
+        >
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/45 bg-emerald-500/20 px-2.5 py-0.5 text-[10.5px] font-bold text-emerald-200">
+                  <ShieldCheck size={12} aria-hidden="true" />
+                  {bp?.status === "scheduled_publish" || bp?.status === "published"
+                    ? "Sudah Masuk Jadwal / Up Otomatis"
+                    : "Tersimpan · Menunggu Cek Anda (Gate 2)"}
+                </span>
+                <span className="rounded-full border border-cyan-400/35 bg-cyan-500/10 px-2 py-0.5 font-mono text-[10px] text-cyan-200">
+                  Aset Default: B-Roll HD
+                </span>
+                <span className="rounded-full border border-violet-400/35 bg-violet-500/10 px-2 py-0.5 font-mono text-[10px] text-violet-200">
+                  VO: {bp?.audio?.voice_id ?? "id-ID-ArdiNeural"} (Edge-TTS)
+                </span>
+              </div>
+              <h3 className="mt-2 text-base font-bold text-white">
+                {matchedSessionVideo?.topic ?? bp?.config.theme ?? "Hasil Konten Siap Dicek"}
+              </h3>
+              <p className="mt-0.5 text-xs text-slate-300">
+                Periksa dulu video &amp; suara Ardi Edge-TTS di bawah ini. Konten <strong>tidak akan di-upload otomatis</strong> sebelum Anda menekan tombol <strong>ACC Final &amp; Up Otomatis</strong>.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {reviewVideoUrl && (
+                <button
+                  type="button"
+                  onClick={() => triggerUrlDownload(reviewVideoUrl, reviewVideoName)}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-[#0B0E1A] px-3 py-2 text-xs font-semibold text-slate-100 hover:border-cyan-400/50 hover:text-white"
+                >
+                  <Download size={13} aria-hidden="true" />
+                  Unduh Video
+                </button>
+              )}
+              {bp && (
+                <button
+                  type="button"
+                  onClick={() => void handleApproveGate2AndPublish()}
+                  disabled={Boolean(busyAction)}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-emerald-500 to-cyan-500 px-4 py-2 text-xs font-extrabold text-slate-950 shadow-lg transition hover:brightness-110 disabled:opacity-50"
+                >
+                  <Send size={14} aria-hidden="true" />
+                  ACC Final &amp; Up Otomatis ({bp.publish_schedule.mode === "immediate" ? "Sekarang" : "Jadwal WIB"})
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="mt-4 grid gap-4 lg:grid-cols-12">
+            {reviewVideoUrl && (
+              <div className="flex flex-col items-center justify-center rounded-xl border border-white/10 bg-[#070B14] p-3 lg:col-span-5">
+                <video
+                  key={reviewVideoUrl}
+                  src={reviewVideoUrl}
+                  controls
+                  playsInline
+                  className="max-h-[320px] w-full rounded-lg bg-black object-contain"
+                />
+                <div className="mt-2 flex w-full items-center justify-between text-[10.5px] text-slate-400">
+                  <span className="truncate font-mono text-cyan-200">{reviewVideoName}</span>
+                  {matchedSessionVideo && (
+                    <span className="shrink-0 font-mono">
+                      {formatFileSize(matchedSessionVideo.sizeBytes)} · {matchedSessionVideo.aspectRatio}
+                    </span>
+                  )}
+                </div>
+              </div>
+            )}
+
+            <div className={`space-y-3 ${reviewVideoUrl ? "lg:col-span-7" : "lg:col-span-12"}`}>
+              {backendVoiceUrl && (
+                <div className="rounded-xl border border-violet-400/25 bg-[#0B0E1A] p-3">
+                  <div className="mb-1.5 flex items-center justify-between text-[11px]">
+                    <span className="flex items-center gap-1.5 font-semibold text-violet-200">
+                      <Mic size={13} className="text-emerald-300" aria-hidden="true" />
+                      Preview Suara Ardi (Edge-TTS Neural · Tersimpan di Disk)
+                    </span>
+                    <span className="font-mono text-[10px] text-slate-400">{bp?.audio?.vo_path}</span>
+                  </div>
+                  <audio key={backendVoiceUrl} src={backendVoiceUrl} controls className="h-9 w-full" />
+                </div>
+              )}
+
+              <div className="grid gap-2.5 sm:grid-cols-3">
+                <div className="rounded-xl border border-white/[0.08] bg-[#0B0E1A] p-3">
+                  <p className="text-[10px] text-slate-400">Lokasi Simpan</p>
+                  <p className="mt-1 truncate font-mono text-xs font-semibold text-emerald-300">
+                    {bp?.master_video_path ?? `Sesi: ${reviewVideoName}`}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-white/[0.08] bg-[#0B0E1A] p-3">
+                  <p className="text-[10px] text-slate-400">Skor QC Anti-Klise</p>
+                  <p className="mt-1 text-xs font-bold text-white">
+                    {bp ? `${bp.qc_report.score}/10 · ${bp.qc_report.passed ? "Lulus" : "Perlu cek"}` : "Siap Dicek"}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-white/[0.08] bg-[#0B0E1A] p-3">
+                  <p className="text-[10px] text-slate-400">Target Up Otomatis</p>
+                  <p className="mt-1 truncate font-mono text-xs font-semibold text-cyan-200">
+                    {bp?.publish_schedule.mode === "immediate"
+                      ? "Langsung setelah ACC"
+                      : (bp?.publish_schedule.scheduled_at_wib ?? "Prime-Time WIB")}
+                  </p>
+                </div>
+              </div>
+
+              {!reviewVideoUrl && onLaunchAutoProduceInStudio && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-cyan-400/30 bg-cyan-500/10 px-3.5 py-2.5 text-xs text-cyan-100">
+                  <span>
+                    Ingin hasil video visual <strong>B-Roll HD + Subtitle + Ardi Edge-TTS</strong> berformat <code className="font-mono">.webm</code> siap putar &amp; simpan permanen?
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onLaunchAutoProduceInStudio({
+                        topic: bp?.config.theme ?? theme.trim(),
+                        aspectRatio: format === "youtube" ? "16:9" : "9:16",
+                      })
+                    }
+                    className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-cyan-400 px-3 py-1.5 text-xs font-bold text-slate-950 hover:bg-cyan-300"
+                  >
+                    <Zap size={13} aria-hidden="true" />
+                    Render Video B-Roll + Ardi (.webm)
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        </section>
+      )}
+
       {/* Main 2-Column Workspace */}
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
         {/* LEFT COLUMN (7 cols): Brief, 6 Styles, Dual Engine, Upload, 2-Gate Approval */}
@@ -600,22 +843,68 @@ export default function AutoPublishHub() {
             onSubmit={handleStartProject}
             className="rounded-2xl border border-white/[0.08] bg-[#13182B]/70 p-5 space-y-5"
           >
-            <div className="flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2">
-                <Sparkles size={16} className="text-violet-300" />
-                <h3 className="text-sm font-semibold text-white">
-                  1. Perintah CEO, Gaya Video & Input Studio
-                </h3>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-2">
+                  <Sparkles size={16} className="text-violet-300" />
+                  <h3 className="text-sm font-semibold text-white">
+                    1. Perintah CEO, Gaya Video & Input Studio
+                  </h3>
+                </div>
+                <p className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-cyan-200/85">
+                  <span>
+                    Default aktif:{" "}
+                    <strong>{getRawAssetSourceLabel(savedDefaults.rawAssetSource)}</strong> ·{" "}
+                    <strong>
+                      {voiceId === "id-ID-GadisNeural" ? "Gadis" : "Ardi"} (Edge-TTS)
+                    </strong>{" "}
+                    ·{" "}
+                    <strong>
+                      {holdForReview ? "Simpan & Tunggu Cek Anda" : "Langsung Antrean Publish"}
+                    </strong>
+                  </span>
+                  {onOpenAutoPilotSettings && (
+                    <button
+                      type="button"
+                      onClick={onOpenAutoPilotSettings}
+                      className="inline-flex items-center gap-1 rounded border border-cyan-400/35 bg-cyan-500/10 px-2 py-0.5 text-[10px] font-semibold text-cyan-200 hover:bg-cyan-500/20"
+                    >
+                      <Settings size={10} aria-hidden="true" />
+                      Ubah Default
+                    </button>
+                  )}
+                </p>
               </div>
-              <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-slate-300">
-                <input
-                  type="checkbox"
-                  checked={autoPilot}
-                  onChange={(e) => setAutoPilot(e.target.checked)}
-                  className="accent-violet-500"
-                />
-                <span>Mode Auto-Pilot (Langsung sampai Antrean Publish)</span>
-              </label>
+              <div className="flex flex-col items-end gap-1">
+                <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium text-emerald-200">
+                  <input
+                    type="checkbox"
+                    checked={autoPilot}
+                    onChange={(e) => {
+                      const next = e.target.checked;
+                      setAutoPilot(next);
+                      saveAutoPilotDefaults({ autoPilotEnabled: next });
+                    }}
+                    className="accent-emerald-500"
+                  />
+                  <span>Auto-Produksi Otomatis (Riset → Naskah → Edge TTS → Simpan)</span>
+                </label>
+                {autoPilot && (
+                  <label className="inline-flex cursor-pointer items-center gap-2 text-[11px] text-slate-300">
+                    <input
+                      type="checkbox"
+                      checked={holdForReview}
+                      onChange={(e) => {
+                        const next = e.target.checked;
+                        setHoldForReview(next);
+                        saveAutoPilotDefaults({ holdForReviewBeforePublish: next });
+                      }}
+                      className="accent-cyan-400"
+                    />
+                    <span>Tahan &amp; tunggu cek saya (Gate 2) sebelum Up Otomatis</span>
+                  </label>
+                )}
+              </div>
             </div>
 
             {/* Format & Mode Toggles */}
@@ -795,9 +1084,34 @@ export default function AutoPublishHub() {
                   className="inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-violet-600 to-cyan-600 px-4 py-2.5 text-xs font-semibold text-white shadow-lg shadow-violet-900/30 hover:brightness-110 disabled:opacity-50"
                 >
                   <Rocket size={14} />
-                  {autoPilot ? "Jalankan Auto-Pilot" : "Mulai Produksi"}
+                  {autoPilot
+                    ? holdForReview
+                      ? "Hasilkan & Simpan (Tunggu Cek)"
+                      : "Jalankan Auto-Pilot"
+                    : "Mulai Produksi"}
                 </button>
               </div>
+
+              {onLaunchAutoProduceInStudio && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-400/25 bg-emerald-500/[0.07] px-3 py-2 text-[11px] text-emerald-100">
+                  <span>
+                    Mau langsung jadi video lengkap <strong>B-Roll HD + Ardi Edge-TTS (.webm)</strong>, tersimpan otomatis di <code className="font-mono">output/</code> &amp; siap dicek?
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onLaunchAutoProduceInStudio({
+                        topic: theme.trim() || THEME_PRESETS[0],
+                        aspectRatio: format === "youtube" ? "16:9" : "9:16",
+                      })
+                    }
+                    className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-emerald-400 px-3 py-1.5 text-xs font-bold text-slate-950 transition hover:bg-emerald-300"
+                  >
+                    <Zap size={13} aria-hidden="true" />
+                    1-Klik Video B-Roll + Ardi TTS
+                  </button>
+                </div>
+              )}
             </div>
           </form>
 
@@ -1024,28 +1338,64 @@ export default function AutoPublishHub() {
               </div>
 
               {studioProjects.length > 0 && (
-                <div className="flex flex-col gap-2 sm:flex-row">
-                  <select
-                    aria-label="Pilih proyek dari Studio atau Editor"
-                    value={effectiveStudioProjectId}
-                    onChange={(e) => setSelectedStudioProjectId(e.target.value)}
-                    className="flex-1 truncate rounded-lg border border-white/10 bg-[#0B0E1A] px-2.5 py-1.5 text-xs text-slate-100 focus:border-cyan-400 focus:outline-none"
-                  >
-                    {studioProjects.map((proj) => (
-                      <option key={proj.projectId} value={proj.projectId}>
-                        {proj.brief.topic.slice(0, 62)} ({proj.brief.aspectRatio ?? "9:16"})
-                      </option>
-                    ))}
-                  </select>
-                  <button
-                    type="button"
-                    disabled={Boolean(busyAction)}
-                    onClick={() => void handleGenerateAiCaptions(true)}
-                    className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg border border-cyan-400/40 bg-cyan-500/20 px-3 py-1.5 text-xs font-semibold text-cyan-100 hover:bg-cyan-500/30 disabled:opacity-50"
-                  >
-                    <Sparkles size={13} />
-                    Sinkron Studio &amp; Isi Caption
-                  </button>
+                <div className="space-y-2">
+                  <div className="flex flex-col gap-2 sm:flex-row">
+                    <select
+                      aria-label="Pilih proyek dari Studio atau Editor"
+                      value={effectiveStudioProjectId}
+                      onChange={(e) => setSelectedStudioProjectId(e.target.value)}
+                      className="flex-1 truncate rounded-lg border border-white/10 bg-[#0B0E1A] px-2.5 py-1.5 text-xs text-slate-100 focus:border-cyan-400 focus:outline-none"
+                    >
+                      {studioProjects.map((proj) => (
+                        <option key={proj.projectId} value={proj.projectId}>
+                          {proj.brief.topic.slice(0, 62)} ({proj.brief.aspectRatio ?? "9:16"})
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      disabled={Boolean(busyAction)}
+                      onClick={() => void handleGenerateAiCaptions(true)}
+                      className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg border border-cyan-400/40 bg-cyan-500/20 px-3 py-1.5 text-xs font-semibold text-cyan-100 hover:bg-cyan-500/30 disabled:opacity-50"
+                    >
+                      <Sparkles size={13} />
+                      Sinkron Studio &amp; Isi Caption
+                    </button>
+                  </div>
+                  {activeStudioProject && (onOpenEditor || onOpenThumbnailLab || onOpenSettings) && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {onOpenEditor && activeStudioProject.artifacts.script && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenEditor(activeStudioProject.projectId)}
+                          className="inline-flex items-center gap-1 rounded-md border border-white/10 bg-[#0B0E1A] px-2 py-1 text-[10.5px] font-medium text-slate-200 hover:border-violet-400/45 hover:text-white"
+                        >
+                          <Film size={11} className="text-violet-300" />
+                          Buka di Editor
+                        </button>
+                      )}
+                      {onOpenThumbnailLab && activeStudioProject.artifacts.script && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenThumbnailLab(activeStudioProject.projectId)}
+                          className="inline-flex items-center gap-1 rounded-md border border-white/10 bg-[#0B0E1A] px-2 py-1 text-[10.5px] font-medium text-slate-200 hover:border-fuchsia-400/45 hover:text-white"
+                        >
+                          <ImageIcon size={11} className="text-fuchsia-300" />
+                          Buat Thumbnail
+                        </button>
+                      )}
+                      {onOpenSettings && !llmStatus.isAnyAiReady && (
+                        <button
+                          type="button"
+                          onClick={onOpenSettings}
+                          className="inline-flex items-center gap-1 rounded-md border border-amber-400/35 bg-amber-500/10 px-2 py-1 text-[10.5px] font-medium text-amber-200 hover:bg-amber-500/20"
+                        >
+                          <Settings size={11} />
+                          Atur API Key AI
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
 

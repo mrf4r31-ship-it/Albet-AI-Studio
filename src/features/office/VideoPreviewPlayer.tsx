@@ -7,10 +7,13 @@ import {
   Film,
   FolderOpen,
   Loader2,
+  Maximize2,
   Mic,
+  Minimize2,
   Pause,
   Play,
   RotateCcw,
+  Send,
   SkipBack,
   SkipForward,
   Sliders,
@@ -186,6 +189,7 @@ export interface VideoPreviewPlayerProps {
   reducedMotion?: boolean;
   onVideoExported: (asset: SessionVideoAsset) => void;
   onOpenAssets: () => void;
+  onOpenAutoPublish?: () => void;
 }
 
 function buildAudioAssetDurationKey(asset: ResolvedSceneAudioAsset): string {
@@ -377,6 +381,7 @@ export function VideoPreviewPlayer({
   reducedMotion = false,
   onVideoExported,
   onOpenAssets,
+  onOpenAutoPublish,
 }: VideoPreviewPlayerProps) {
   const [localAudioDurations, setLocalAudioDurations] = useState<
     Record<string, number>
@@ -536,6 +541,7 @@ export function VideoPreviewPlayer({
   const [activeControlTab, setActiveControlTab] = useState<
     "voice" | "visual" | "audio_export"
   >("voice");
+  const [focusPreviewMode, setFocusPreviewMode] = useState(false);
   const [isRendering, setIsRendering] = useState(false);
   const [renderProgress, setRenderProgress] =
     useState<WebmRenderProgress | null>(null);
@@ -1438,6 +1444,84 @@ export function VideoPreviewPlayer({
     tone,
   ]);
 
+  const shortcutActionsRef = useRef({
+    togglePlay: () => {},
+    prevScene: () => {},
+    nextScene: () => {},
+    toggleMute: () => {},
+    toggleSubtitle: () => {},
+  });
+
+  useEffect(() => {
+    shortcutActionsRef.current = {
+      togglePlay: () => {
+        if (!isRendering && currentScene) {
+          handleTogglePlay();
+        }
+      },
+      prevScene: () => {
+        if (safeSceneIndex > 0) {
+          jumpToScene(safeSceneIndex - 1);
+        }
+      },
+      nextScene: () => {
+        if (safeSceneIndex < scenes.length - 1) {
+          jumpToScene(safeSceneIndex + 1);
+        }
+      },
+      toggleMute: () => {
+        const next = !mediaConfig.ttsEnabled;
+        if (!next) {
+          stopAllVoiceover();
+          setSpeakingSceneNumber(null);
+        }
+        onMediaConfigChange({ ttsEnabled: next });
+      },
+      toggleSubtitle: () => {
+        onMediaConfigChange({ showSubtitles: !mediaConfig.showSubtitles });
+      },
+    };
+  });
+
+  useEffect(() => {
+    if (typeof window === "undefined") {
+      return;
+    }
+    const handlePlayerKeyDown = (event: KeyboardEvent) => {
+      if (event.ctrlKey || event.metaKey || event.altKey) {
+        return;
+      }
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (event.code === "Space") {
+        event.preventDefault();
+        shortcutActionsRef.current.togglePlay();
+      } else if (event.key === "ArrowLeft") {
+        event.preventDefault();
+        shortcutActionsRef.current.prevScene();
+      } else if (event.key === "ArrowRight") {
+        event.preventDefault();
+        shortcutActionsRef.current.nextScene();
+      } else if (event.key.toLowerCase() === "m") {
+        shortcutActionsRef.current.toggleMute();
+      } else if (event.key.toLowerCase() === "s") {
+        shortcutActionsRef.current.toggleSubtitle();
+      }
+    };
+    window.addEventListener("keydown", handlePlayerKeyDown);
+    return () => {
+      window.removeEventListener("keydown", handlePlayerKeyDown);
+    };
+  }, []);
+
   if (!currentScene || !currentRange) {
     return null;
   }
@@ -1711,6 +1795,30 @@ export function VideoPreviewPlayer({
             Subtitle
           </button>
 
+          {/* Toggle Mode Fokus Preview */}
+          <button
+            type="button"
+            aria-pressed={focusPreviewMode}
+            onClick={() => setFocusPreviewMode((prev) => !prev)}
+            title={
+              focusPreviewMode
+                ? "Tampilkan kembali panel pengaturan kanan"
+                : "Perbesar area preview (sembunyikan panel pengaturan sementara)"
+            }
+            className={`hidden items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium transition-colors lg:inline-flex ${
+              focusPreviewMode
+                ? "border-violet-400/45 bg-violet-500/20 text-violet-100"
+                : "border-white/[0.09] bg-[#080d18] text-slate-300 hover:text-white"
+            }`}
+          >
+            {focusPreviewMode ? (
+              <Minimize2 size={12} aria-hidden="true" />
+            ) : (
+              <Maximize2 size={12} aria-hidden="true" />
+            )}
+            {focusPreviewMode ? "Tampilkan Kontrol" : "Fokus Preview"}
+          </button>
+
           {/* Render & Unduh .webm */}
           {isRendering ? (
             <button
@@ -1741,7 +1849,11 @@ export function VideoPreviewPlayer({
       </div>
 
       {/* Stage Area (Sticky Kiri) + Panel Kontrol 3 Tab Ringkas (Kanan) */}
-      <div className="grid items-start gap-5 p-4 sm:p-5 lg:grid-cols-[minmax(0,1fr)_360px]">
+      <div
+        className={`grid items-start gap-5 p-4 sm:p-5 ${
+          focusPreviewMode ? "grid-cols-1" : "lg:grid-cols-[minmax(0,1fr)_360px]"
+        }`}
+      >
         {/* Stage Video Preview — sticky top-4 agar seimbang tanpa ruang kosong saat scroll */}
         <div className="flex flex-col items-center justify-center rounded-xl border border-white/[0.06] bg-[#070b14] p-4 lg:sticky lg:top-4 self-start">
           {/* Bar Telemetri Preview (di LUAR frame video agar tampilan video bersih 100%) */}
@@ -2377,10 +2489,17 @@ export function VideoPreviewPlayer({
                 <SkipForward size={13} aria-hidden="true" />
               </button>
             </div>
+            <p className="text-center text-[10px] text-slate-500">
+              Shortcut: <kbd className="rounded border border-white/10 bg-white/[0.04] px-1 font-mono text-slate-300">Space</kbd> Putar/Jeda ·{" "}
+              <kbd className="rounded border border-white/10 bg-white/[0.04] px-1 font-mono text-slate-300">←/→</kbd> Scene ·{" "}
+              <kbd className="rounded border border-white/10 bg-white/[0.04] px-1 font-mono text-slate-300">M</kbd> Suara ·{" "}
+              <kbd className="rounded border border-white/10 bg-white/[0.04] px-1 font-mono text-slate-300">S</kbd> Subtitle
+            </p>
           </div>
         </div>
 
         {/* Panel Kanan: 3 Tab Ringkas (Suara, Visual & Gaya, Audio FX & Ekspor) */}
+        {!focusPreviewMode && (
         <div className="space-y-3">
           {/* Bar Navigasi 3 Tab Ringkas */}
           <div
@@ -3452,8 +3571,30 @@ export function VideoPreviewPlayer({
                         <span className="truncate">{item.label}</span>
                       </div>
                     ))}
-                  </div>
-                </details>
+                    </div>
+                  </details>
+
+                {/* Tombol Langsung Render & Unduh .webm di dalam Tab Ekspor */}
+                {isRendering ? (
+                  <button
+                    type="button"
+                    onClick={handleCancelRender}
+                    className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-rose-400/40 bg-rose-500/15 px-3 py-2 text-xs font-semibold text-rose-100 transition-colors hover:bg-rose-500/25"
+                  >
+                    <Square size={12} aria-hidden="true" />
+                    Batalkan Render
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => void handleRenderWebm()}
+                    disabled={!webmSupported || scenes.length === 0}
+                    className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-gradient-to-r from-violet-500 to-cyan-500 px-3.5 py-2 text-xs font-bold text-slate-950 transition-opacity hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    <Download size={13} aria-hidden="true" />
+                    Render &amp; Unduh Video (.webm)
+                  </button>
+                )}
 
                 {isRendering && renderProgress && (
                   <div className="space-y-2 rounded-lg border border-violet-400/30 bg-violet-500/10 p-2.5">
@@ -3530,6 +3671,16 @@ export function VideoPreviewPlayer({
                         <FolderOpen size={11} aria-hidden="true" />
                         Lihat di Aset Saya
                       </button>
+                      {onOpenAutoPublish && (
+                        <button
+                          type="button"
+                          onClick={onOpenAutoPublish}
+                          className="inline-flex items-center gap-1 rounded-md border border-violet-400/35 bg-violet-500/15 px-2 py-1 text-[10px] font-semibold text-violet-100 hover:bg-violet-500/25"
+                        >
+                          <Send size={11} aria-hidden="true" />
+                          Lanjut Auto-Publish
+                        </button>
+                      )}
                     </div>
                   </div>
                 )}
@@ -3537,6 +3688,7 @@ export function VideoPreviewPlayer({
             </div>
           )}
         </div>
+        )}
       </div>
     </section>
   );

@@ -6,11 +6,13 @@ import {
   Clock3,
   Film,
   FolderOpen,
+  Image as ImageIcon,
   Loader2,
   PanelRightOpen,
   Play,
   RotateCcw,
   Search,
+  Send,
   Sparkles,
   XCircle,
 } from "lucide-react";
@@ -39,6 +41,8 @@ export interface ProductionOverviewProps {
   stepDelayMs?: number;
   onOpenRoleDrawer: (role: EmployeeRole, taskId?: string) => void;
   onOpenEditor: (projectId: string) => void;
+  onOpenThumbnailLab?: (projectId: string) => void;
+  onOpenAutoPublish?: (projectId: string) => void;
   onOpenAssets: (projectId: string) => void;
   onCreateNewProduction: () => void;
 }
@@ -141,6 +145,8 @@ export function ProductionOverview({
   stepDelayMs = 600,
   onOpenRoleDrawer,
   onOpenEditor,
+  onOpenThumbnailLab,
+  onOpenAutoPublish,
   onOpenAssets,
   onCreateNewProduction,
 }: ProductionOverviewProps) {
@@ -500,6 +506,28 @@ export function ProductionOverview({
                       >
                         <Film size={13} aria-hidden="true" />
                         Edit Storyboard
+                      </button>
+                    )}
+
+                    {hasScript && onOpenThumbnailLab && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenThumbnailLab(record.projectId)}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-fuchsia-400/30 bg-fuchsia-500/10 px-3 py-1.5 text-xs font-medium text-fuchsia-100 transition-colors hover:bg-fuchsia-500/20"
+                      >
+                        <ImageIcon size={13} aria-hidden="true" />
+                        Thumbnail
+                      </button>
+                    )}
+
+                    {hasScript && onOpenAutoPublish && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenAutoPublish(record.projectId)}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-400/30 bg-emerald-500/10 px-3 py-1.5 text-xs font-medium text-emerald-100 transition-colors hover:bg-emerald-500/20"
+                      >
+                        <Send size={13} aria-hidden="true" />
+                        Auto-Publish
                       </button>
                     )}
 

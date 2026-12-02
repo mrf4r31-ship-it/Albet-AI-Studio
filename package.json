@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:backend": "python -m backend.server",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
     "preview": "vite preview"

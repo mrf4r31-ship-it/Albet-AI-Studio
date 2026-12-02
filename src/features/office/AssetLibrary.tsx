@@ -9,7 +9,9 @@ import {
   FileText,
   Film,
   FolderOpen,
+  Image as ImageIcon,
   Search,
+  Send,
   ShieldCheck,
   Sparkles,
   Trash2,
@@ -44,6 +46,8 @@ export interface AssetLibraryProps {
   store?: TaskStore;
   orchestrator?: TaskOrchestrator;
   onOpenEditor: (projectId: string) => void;
+  onOpenThumbnailLab?: (projectId: string) => void;
+  onOpenAutoPublish?: (projectId: string) => void;
   onCreateNewProduction: () => void;
 }
 
@@ -79,6 +83,8 @@ export function AssetLibrary({
   store = taskStore,
   orchestrator = taskOrchestrator,
   onOpenEditor,
+  onOpenThumbnailLab,
+  onOpenAutoPublish,
   onCreateNewProduction,
 }: AssetLibraryProps) {
   const [modeFilter, setModeFilter] = useState<AssetModeFilter>("all");
@@ -299,6 +305,26 @@ export function AssetLibrary({
                       <Film size={12} aria-hidden="true" />
                       Buka di Editor
                     </button>
+                    {onOpenThumbnailLab && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenThumbnailLab(videoAsset.projectId)}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-fuchsia-400/30 bg-fuchsia-500/10 px-2.5 py-1.5 text-xs font-medium text-fuchsia-100 transition-colors hover:bg-fuchsia-500/20"
+                      >
+                        <ImageIcon size={12} aria-hidden="true" />
+                        Thumbnail
+                      </button>
+                    )}
+                    {onOpenAutoPublish && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenAutoPublish(videoAsset.projectId)}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-400/30 bg-emerald-500/10 px-2.5 py-1.5 text-xs font-medium text-emerald-100 transition-colors hover:bg-emerald-500/20"
+                      >
+                        <Send size={12} aria-hidden="true" />
+                        Publish
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => {
@@ -563,7 +589,7 @@ export function AssetLibrary({
                     )}
                   </div>
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
                       onClick={() => onOpenEditor(record.projectId)}
@@ -572,6 +598,26 @@ export function AssetLibrary({
                       <Film size={12} aria-hidden="true" />
                       Sunting di Editor
                     </button>
+                    {onOpenThumbnailLab && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenThumbnailLab(record.projectId)}
+                        className="inline-flex items-center gap-1.5 rounded-md border border-fuchsia-400/30 bg-fuchsia-500/10 px-2.5 py-1 text-[11px] font-medium text-fuchsia-100 transition-colors hover:bg-fuchsia-500/20"
+                      >
+                        <ImageIcon size={12} aria-hidden="true" />
+                        Thumbnail
+                      </button>
+                    )}
+                    {onOpenAutoPublish && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenAutoPublish(record.projectId)}
+                        className="inline-flex items-center gap-1.5 rounded-md border border-emerald-400/30 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-medium text-emerald-100 transition-colors hover:bg-emerald-500/20"
+                      >
+                        <Send size={12} aria-hidden="true" />
+                        Auto-Publish
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() =>
