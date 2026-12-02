@@ -1426,7 +1426,12 @@ function drawSceneFrame(
     totalScenes,
     aspectRatio,
   );
-  const layoutType = isComicMascotEditing ? "fullscreen" : rawLayoutType;
+  const layoutType =
+    isComicMascotEditing ||
+    cinematic.visualStyle === "ai_illustration" ||
+    Boolean(scene.media?.aiStyle)
+      ? "fullscreen"
+      : rawLayoutType;
   const isMiddleScene = sceneIndex > 0 && sceneIndex < totalScenes - 1;
   const shouldSkipHeadline =
     isPaperCutoutMode ||
@@ -2047,8 +2052,13 @@ export async function renderStoryboardToWebm(
     label: "Memuat aset visual & audio AI setiap scene...",
   });
 
+  const isComicMascotExport =
+    cinematic.editingStyle === "comic_mascot" ||
+    cinematic.puppetPreset === "chibi_comic";
   const isViralLetterbox =
-    aspectRatio === "9:16" && Boolean(cinematic.brandMascot?.viralLetterboxFrame);
+    isComicMascotExport &&
+    aspectRatio === "9:16" &&
+    Boolean(cinematic.brandMascot?.viralLetterboxFrame);
   const stageWidth = width;
   const stageHeight = isViralLetterbox
     ? Math.round((width * 9) / 16)

@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 
 export const POLLINATIONS_GEN_IMAGE_BASE_URL = "https://gen.pollinations.ai/image";
+export const POLLINATIONS_PUBLIC_IMAGE_BASE_URL = "https://image.pollinations.ai/prompt";
 export const HUGGINGFACE_ROUTER_BASE_URL = "https://router.huggingface.co/hf-inference/models";
 
 export const DEFAULT_HF_IMAGE_MODELS: readonly string[] = [
@@ -153,64 +154,128 @@ async function proxyPollinationsImage(params: {
   const safeModel = SAFE_MODEL_ID_PATTERN.test(params.model)
     ? params.model
     : "flux";
-  const query = new URLSearchParams({
-    width: String(params.width),
-    height: String(params.height),
-    seed: String(params.seed),
-    model: safeModel,
-    nologo: "true",
-  });
   const safePrompt = compactPollinationsPrompt(params.prompt, 680);
   const encodedPrompt = encodeURIComponent(safePrompt);
-  const url = `${POLLINATIONS_GEN_IMAGE_BASE_URL}/${encodedPrompt}?${query.toString()}`;
 
-  const headers: Record<string, string> = {
-    Accept: "image/*,*/*;q=0.8",
-  };
+  // Coba berurutan: 1) gen.pollinations.ai (model diminta -> fallback zimage/turbo bila 402/429),
+  // 2) image.pollinations.ai publik gratis (tanpa saldo Pollen) bila gen.pollinations.ai kehabisan kuota/402.
+  const attempts: Array<{
+    baseUrl: string;
+    model: string;
+    useKey: boolean;
+    label: string;
+  }> = [];
+
   if (params.apiKey) {
-    headers.Authorization = `Bearer ${params.apiKey}`;
-  }
-
-  const upstream = await fetchWithTimeout(url, { method: "GET", headers });
-  if (!upstream.ok) {
-    const errText = await upstream.text().catch(() => "");
-    const status = upstream.status;
-    if (status === 401 || status === 403) {
-      throw new Error(
-        `POLLINATIONS_AUTH:${status}:API Key Pollinations.ai tidak valid atau belum diisi. Buat key gratis di enter.pollinations.ai.`,
-      );
+    attempts.push({
+      baseUrl: POLLINATIONS_GEN_IMAGE_BASE_URL,
+      model: safeModel,
+      useKey: true,
+      label: `pollinations/${safeModel}`,
+    });
+    if (safeModel !== "zimage") {
+      attempts.push({
+        baseUrl: POLLINATIONS_GEN_IMAGE_BASE_URL,
+        model: "zimage",
+        useKey: true,
+        label: "pollinations/zimage",
+      });
     }
-    if (status === 402 || status === 429) {
-      throw new Error(
-        `POLLINATIONS_QUOTA:${status}:Saldo/kuota harian Pollinations.ai sedang habis atau terkena rate limit.`,
-      );
+    if (safeModel !== "turbo") {
+      attempts.push({
+        baseUrl: POLLINATIONS_GEN_IMAGE_BASE_URL,
+        model: "turbo",
+        useKey: true,
+        label: "pollinations/turbo",
+      });
     }
-    throw new Error(
-      `POLLINATIONS_HTTP:${status}:Pollinations.ai mengembalikan HTTP ${status}${errText ? ` (${errText.slice(0, 120)})` : ""}.`,
-    );
   }
 
-  const contentType =
-    upstream.headers.get("content-type")?.split(";")[0]?.trim() || "image/jpeg";
-  if (
-    !contentType.toLowerCase().startsWith("image/") &&
-    !contentType.toLowerCase().includes("octet-stream")
-  ) {
-    throw new Error(
-      `POLLINATIONS_NON_IMAGE:502:Pollinations.ai mengembalikan tipe non-gambar (${contentType}).`,
-    );
+  // Jalur publik gratis Pollinations (tidak memotong saldo gen.pollinations.ai)
+  attempts.push({
+    baseUrl: POLLINATIONS_PUBLIC_IMAGE_BASE_URL,
+    model: safeModel,
+    useKey: false,
+    label: `pollinations-free/${safeModel}`,
+  });
+
+  let lastError: Error | null = null;
+
+  for (const attempt of attempts) {
+    const query = new URLSearchParams({
+      width: String(params.width),
+      height: String(params.height),
+      seed: String(params.seed),
+      model: attempt.model,
+      nologo: "true",
+    });
+    const url = `${attempt.baseUrl}/${encodedPrompt}?${query.toString()}`;
+    const headers: Record<string, string> = {
+      Accept: "image/*,*/*;q=0.8",
+    };
+    if (attempt.useKey && params.apiKey) {
+      headers.Authorization = `Bearer ${params.apiKey}`;
+    }
+
+    try {
+      const upstream = await fetchWithTimeout(url, { method: "GET", headers });
+      if (!upstream.ok) {
+        const errText = await upstream.text().catch(() => "");
+        const status = upstream.status;
+        if (status === 401 || status === 403) {
+          lastError = new Error(
+            `POLLINATIONS_AUTH:${status}:API Key Pollinations.ai tidak valid atau belum diisi. Buat key gratis di enter.pollinations.ai atau pakai Hugging Face Token gratis.`,
+          );
+          continue;
+        }
+        if (status === 402 || status === 429) {
+          lastError = new Error(
+            `POLLINATIONS_QUOTA:${status}:Saldo Pollen/kuota harian Pollinations.ai sedang habis atau terkena rate limit. Tambahkan Hugging Face Token gratis (hf_...) di Pengaturan sebagai cadangan FLUX.`,
+          );
+          continue;
+        }
+        lastError = new Error(
+          `POLLINATIONS_HTTP:${status}:Pollinations.ai mengembalikan HTTP ${status}${errText ? ` (${errText.slice(0, 120)})` : ""}.`,
+        );
+        continue;
+      }
+
+      const contentType =
+        upstream.headers.get("content-type")?.split(";")[0]?.trim() || "image/jpeg";
+      if (
+        !contentType.toLowerCase().startsWith("image/") &&
+        !contentType.toLowerCase().includes("octet-stream")
+      ) {
+        lastError = new Error(
+          `POLLINATIONS_NON_IMAGE:502:Pollinations.ai mengembalikan tipe non-gambar (${contentType}).`,
+        );
+        continue;
+      }
+
+      const arr = await upstream.arrayBuffer();
+      if (arr.byteLength === 0) {
+        lastError = new Error(
+          "POLLINATIONS_EMPTY:502:Pollinations.ai mengembalikan gambar 0 byte.",
+        );
+        continue;
+      }
+
+      return {
+        bytes: Buffer.from(arr),
+        contentType: contentType.startsWith("image/") ? contentType : "image/jpeg",
+        modelUsed: attempt.label,
+      };
+    } catch (error) {
+      lastError = error instanceof Error ? error : new Error(String(error));
+    }
   }
 
-  const arr = await upstream.arrayBuffer();
-  if (arr.byteLength === 0) {
-    throw new Error("POLLINATIONS_EMPTY:502:Pollinations.ai mengembalikan gambar 0 byte.");
-  }
-
-  return {
-    bytes: Buffer.from(arr),
-    contentType: contentType.startsWith("image/") ? contentType : "image/jpeg",
-    modelUsed: `pollinations/${safeModel}`,
-  };
+  throw (
+    lastError ??
+    new Error(
+      "POLLINATIONS_QUOTA:429:Layanan Pollinations.ai sedang sibuk/habis kuota. Tambahkan Hugging Face Token gratis (hf_...) di Pengaturan.",
+    )
+  );
 }
 
 async function proxyHuggingFaceImage(params: {

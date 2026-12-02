@@ -635,7 +635,9 @@ export function VideoPreviewPlayer({
     cinematic.editingStyle === "comic_mascot" ||
     cinematic.puppetPreset === "chibi_comic";
   const isViralLetterbox =
-    mediaConfig.aspectRatio === "9:16" && Boolean(brandMascot.viralLetterboxFrame);
+    isComicMascotMode &&
+    mediaConfig.aspectRatio === "9:16" &&
+    Boolean(brandMascot.viralLetterboxFrame);
   const letterboxTitleParts = useMemo(
     () => resolveLetterboxHighlightParts(topic, brandMascot.highlightPhrase),
     [topic, brandMascot.highlightPhrase],
@@ -1728,7 +1730,11 @@ export function VideoPreviewPlayer({
     mediaConfig.aspectRatio,
   );
   const activeLayoutType =
-    cinematic.editingStyle === "comic_mascot" ? "fullscreen" : rawLayoutType;
+    cinematic.editingStyle === "comic_mascot" ||
+    cinematic.visualStyle === "ai_illustration" ||
+    Boolean(activeDisplayMedia?.aiStyle)
+      ? "fullscreen"
+      : rawLayoutType;
   const activeInfographicPoints = extractInfographicPoints(currentScene);
   const syncedInfographicStep = computeSyncedInfographicStep(
     activeInfographicPoints.length,
@@ -3451,10 +3457,14 @@ export function VideoPreviewPlayer({
                                 disabled={isGeneratingAiVisuals}
                                 onClick={() => {
                                   onAiImageStyleChange(st.id);
-                                  if (isComicMascotMode) {
+                                  if (isComicMascotMode || brandMascot.viralLetterboxFrame) {
                                     updateCinematicConfig({
                                       editingStyle: "clean_viral",
                                       puppetPreset: "none",
+                                      brandMascot: {
+                                        ...brandMascot,
+                                        viralLetterboxFrame: false,
+                                      },
                                     });
                                   }
                                 }}
@@ -3513,23 +3523,24 @@ export function VideoPreviewPlayer({
                         type="button"
                         disabled={isGeneratingAiVisuals || isGeneratingPixabayVisuals}
                         onClick={() => {
-                          if (isComicMascotMode) {
+                          if (isComicMascotMode || brandMascot.viralLetterboxFrame) {
                             updateCinematicConfig({
                               editingStyle: "clean_viral",
                               puppetPreset: "none",
+                              brandMascot: {
+                                ...brandMascot,
+                                viralLetterboxFrame: false,
+                              },
                             });
                           }
                           if (onGenerateAiIllustrations) {
                             onGenerateAiIllustrations({
-                              useLetterbox16x9:
-                                isPortrait && brandMascot.viralLetterboxFrame,
+                              useLetterbox16x9: false,
                               density: aiImageDensity,
                               styleId: aiImageStyle,
                             });
                           } else {
-                            onGenerateComicAiVisuals?.(
-                              isPortrait && brandMascot.viralLetterboxFrame,
-                            );
+                            onGenerateComicAiVisuals?.(false);
                           }
                         }}
                         className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-fuchsia-400/50 bg-gradient-to-r from-violet-600/85 to-fuchsia-600/85 px-3 py-1.5 text-[11px] font-bold text-white shadow transition hover:brightness-110 disabled:opacity-60"
