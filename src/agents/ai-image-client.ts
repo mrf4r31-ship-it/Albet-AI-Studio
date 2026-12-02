@@ -643,27 +643,27 @@ export interface AiImageDensityOption {
 export const AI_IMAGE_DENSITY_OPTIONS: readonly AiImageDensityOption[] = [
   {
     id: "standard",
-    label: "Standar (1 Panel / Scene)",
+    label: "Standar (1 Panel / Scene · Hemat Kuota)",
     shortLabel: "1x Standar",
-    description: "1 gambar per scene — proses generate paling cepat.",
+    description: "1 gambar AI tajam per scene — paling aman dari rate-limit kuota harian.",
   },
   {
     id: "dynamic",
-    label: "Dinamis · 2x Lebih Banyak (Rekomendasi)",
+    label: "Dinamis · 2x Panel",
     shortLabel: "2x Dinamis",
     description:
-      "Otomatis memecah narasi menjadi 2–3 panel relevan topik per scene (ganti gambar tiap ~5–7 detik).",
+      "Memecah narasi menjadi 2–3 panel relevan topik per scene (ganti gambar tiap ~5–7 detik).",
   },
   {
     id: "dense",
-    label: "Super Padat · 3x Lebih Banyak (Cut Cepat)",
+    label: "Super Padat · 3x Panel (Cut Cepat)",
     shortLabel: "3x Padat",
     description:
-      "Menghasilkan 2–4 panel relevan topik per scene dengan pergantian cepat tiap ~3–5 detik agar visual sangat hidup.",
+      "Menghasilkan 2–4 panel relevan topik per scene dengan pergantian cepat tiap ~3–5 detik.",
   },
 ] as const;
 
-export const DEFAULT_AI_IMAGE_DENSITY: AiImageDensityMode = "dynamic";
+export const DEFAULT_AI_IMAGE_DENSITY: AiImageDensityMode = "standard";
 
 const BEAT_SHOT_PROGRESSION: readonly string[] = [
   "wide establishing storytelling frame introducing the scene and environment",
@@ -2215,16 +2215,12 @@ export function renderLocalStudioIllustrationSvg(input: {
             : "M-14 20 Q0 22 14 19";
     const leftBrow =
       emotion === "empathetic"
-        ? "M-24 -16 Q-15 -22 -7 -14"
-        : emotion === "authoritative"
-          ? "M-24 -20 L-7 -13"
-          : "M-24 -18 Q-15 -24 -7 -18";
+        ? "M-22 -18 Q-14 -23 -6 -16"
+        : "M-22 -20 Q-14 -25 -6 -20";
     const rightBrow =
       emotion === "empathetic"
-        ? "M7 -14 Q15 -22 24 -16"
-        : emotion === "authoritative"
-          ? "M7 -13 L24 -20"
-          : "M7 -18 Q15 -24 24 -18";
+        ? "M6 -16 Q14 -23 22 -18"
+        : "M6 -20 Q14 -25 22 -20";
 
     // Pilih komposisi ruang cozy sesuai motif narasi (Bedroom / Study Desk / Cozy Board)
     const isBedroomLayout =
@@ -2269,30 +2265,30 @@ export function renderLocalStudioIllustrationSvg(input: {
 
     if (isBedroomLayout) {
       // Komposisi 1: Kamar Cozy di atas kasur dengan selimut taupe, sprei biru muted, bantal, karakter stickman-hoodie + HP & ikon pastel!
-      const charCx = Math.round(width * (isLandscape ? 0.64 : 0.56));
-      const charCy = Math.round(height * (isLandscape ? 0.42 : 0.44));
+      const charCx = Math.round(width * (isLandscape ? 0.65 : 0.56));
+      const charCy = Math.round(height * (isLandscape ? 0.43 : 0.45));
       const cScale = isLandscape ? 1.0 : 0.82;
       mainSceneSvg = `
         <!-- Headboard & Kasur Cozy -->
-        <rect x="${Math.round(width * 0.52)}" y="${Math.round(height * 0.35)}" width="${Math.round(width * 0.34)}" height="${Math.round(height * 0.36)}" rx="8" fill="#a88c6f" stroke="${ink}" stroke-width="4.8"/>
+        <rect x="${Math.round(width * 0.53)}" y="${Math.round(height * 0.34)}" width="${Math.round(width * 0.32)}" height="${Math.round(height * 0.34)}" rx="8" fill="#a88c6f" stroke="${ink}" stroke-width="4.5"/>
         <!-- Sprei biru muted -->
-        <polygon points="${Math.round(width * 0.04)},${Math.round(height * 0.64)} ${Math.round(width * 0.84)},${Math.round(height * 0.58)} ${Math.round(width * 0.84)},${Math.round(height * 0.86)} ${Math.round(width * 0.04)},${Math.round(height * 0.94)}" fill="#708fad" stroke="${ink}" stroke-width="4.8" stroke-linejoin="round"/>
+        <polygon points="${Math.round(width * 0.04)},${Math.round(height * 0.64)} ${Math.round(width * 0.85)},${Math.round(height * 0.57)} ${Math.round(width * 0.85)},${Math.round(height * 0.88)} ${Math.round(width * 0.04)},${Math.round(height * 0.96)}" fill="#708fad" stroke="${ink}" stroke-width="4.5" stroke-linejoin="round"/>
         <!-- Bantal sandaran -->
-        <ellipse cx="${charCx + 24}" cy="${charCy + 78}" rx="${Math.round(135 * cScale)}" ry="${Math.round(78 * cScale)}" fill="#cbc3b4" stroke="${ink}" stroke-width="4.5"/>
-        <!-- Kaki stickman tipis hitam + sepatu oval menjulur di kasur -->
-        <path d="M${charCx - 128} ${charCy + 178} L${charCx - 245} ${charCy + 96} L${charCx - 308} ${charCy + 206}" fill="none" stroke="${ink}" stroke-width="7.5" stroke-linecap="round" stroke-linejoin="round"/>
-        <ellipse cx="${charCx - 332}" cy="${charCy + 196}" rx="12" ry="26" transform="rotate(-18 ${charCx - 332} ${charCy + 196})" fill="none" stroke="${ink}" stroke-width="6.5"/>
-        <path d="M${charCx - 110} ${charCy + 205} L${charCx - 275} ${charCy + 225}" fill="none" stroke="${ink}" stroke-width="7.5" stroke-linecap="round"/>
-        <!-- Selimut cokelat taupe di sisi kiri -->
-        <path d="M-10 ${Math.round(height * 0.66)} Q${Math.round(width * 0.14)} ${Math.round(height * 0.56)} ${Math.round(width * 0.28)} ${Math.round(height * 0.64)} Q${Math.round(width * 0.38)} ${Math.round(height * 0.72)} ${Math.round(width * 0.48)} ${height + 10} L-10 ${height + 10} Z" fill="#8b7a68" stroke="${ink}" stroke-width="4.8" stroke-linejoin="round"/>
+        <ellipse cx="${charCx + 28}" cy="${charCy + 68}" rx="${Math.round(138 * cScale)}" ry="${Math.round(74 * cScale)}" fill="#d1c9ba" stroke="${ink}" stroke-width="4.5"/>
+        <!-- Kaki stickman santai rapi di kasur (menjulur ke bawah selimut) -->
+        <path d="M${charCx - 96} ${charCy + 162} L${charCx - 216} ${charCy + 112} L${charCx - 284} ${charCy + 206}" fill="none" stroke="${ink}" stroke-width="7.5" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="M${charCx - 86} ${charCy + 186} L${charCx - 252} ${charCy + 216}" fill="none" stroke="${ink}" stroke-width="7.5" stroke-linecap="round"/>
+        <!-- Selimut cokelat taupe lembut menutupi ujung kaki di sisi kiri -->
+        <path d="M-10 ${Math.round(height * 0.63)} Q${Math.round(width * 0.16)} ${Math.round(height * 0.55)} ${Math.round(width * 0.31)} ${Math.round(height * 0.64)} Q${Math.round(width * 0.42)} ${Math.round(height * 0.72)} ${Math.round(width * 0.50)} ${height + 10} L-10 ${height + 10} Z" fill="#8b7a68" stroke="${ink}" stroke-width="4.5" stroke-linejoin="round"/>
+        <path d="M${Math.round(width * 0.08)} ${Math.round(height * 0.72)} Q${Math.round(width * 0.22)} ${Math.round(height * 0.68)} ${Math.round(width * 0.34)} ${Math.round(height * 0.79)}" fill="none" stroke="${ink}" stroke-width="3" opacity="0.4" stroke-linecap="round"/>
         <!-- Karakter Stickman-Hoodie Abu-Abu -->
         <g transform="translate(${charCx}, ${charCy}) scale(${cScale})">
-          <!-- Badan Hoodie Abu-Abu -->
-          <path d="M-110 112 C-92 48, -32 18, 28 24 C66 28, 86 64, 72 118 C48 164, -22 182, -88 168 Z" fill="#9ca3af" stroke="${ink}" stroke-width="5" stroke-linejoin="round"/>
-          <!-- Kerah hood belakang -->
-          <path d="M-46 28 Q16 58 68 38" fill="none" stroke="${ink}" stroke-width="4.2" stroke-linecap="round"/>
+          <!-- Badan Hoodie Abu-Abu tersandar santai -->
+          <path d="M-98 118 C-90 52, -36 16, 26 22 C74 26, 92 68, 76 128 C58 176, -18 192, -88 174 C-104 166, -104 140, -98 118 Z" fill="#9ca3af" stroke="${ink}" stroke-width="4.8" stroke-linejoin="round"/>
+          <!-- Kerah hood santai -->
+          <path d="M-42 26 Q14 58 64 38" fill="none" stroke="${ink}" stroke-width="4.2" stroke-linecap="round"/>
           <!-- Lengan hoodie memegang ponsel -->
-          <path d="M12 52 C-16 98, -68 118, -112 88" fill="none" stroke="${ink}" stroke-width="34" stroke-linecap="round"/>
+          <path d="M10 56 C-16 102, -62 114, -106 86" fill="none" stroke="${ink}" stroke-width="32" stroke-linecap="round"/>
           <path d="M12 52 C-16 98, -68 118, -112 88" fill="none" stroke="#9ca3af" stroke-width="24" stroke-linecap="round"/>
           <path d="M-98 86 L-114 78" stroke="${ink}" stroke-width="4.5" stroke-linecap="round"/>
           <!-- Ponsel gelap -->

@@ -2501,14 +2501,15 @@ export function VideoPreviewPlayer({
                 <div
                   className={
                     editBehavior.framelessSubtitle &&
-                    cinematic.subtitleStyle !== "classic_pill"
+                    cinematic.subtitleStyle !== "classic_pill" &&
+                    !activeDisplayMedia?.aiStyle
                       ? "max-w-[92%] px-1 py-0.5 text-center"
-                      : `max-w-[92%] rounded-xl border px-3 py-1.5 text-center shadow-lg backdrop-blur-xs ${
+                      : `max-w-[92%] rounded-lg border px-3 py-1.5 text-center shadow-lg backdrop-blur-xs ${
                           cinematic.subtitleStyle === "lower_third_clean"
-                            ? "border-white/15 border-l-2 border-l-amber-300 bg-[#060a14]/84"
+                            ? "border-white/15 border-l-2 border-l-amber-300 bg-[#060a14]/86"
                             : cinematic.subtitleStyle === "kinetic_glow"
-                              ? "border-cyan-400/35 bg-[#050912]/74"
-                              : "border-white/15 bg-[#050912]/80"
+                              ? "border-cyan-400/35 bg-[#050912]/80"
+                              : "border-white/12 bg-[#070b14]/82"
                         }`
                   }
                 >
@@ -3432,13 +3433,32 @@ export function VideoPreviewPlayer({
                             (st) => st.isReferenceCore,
                           ).map((st) => {
                             const active = aiImageStyle === st.id;
+                            const compactChipLabel =
+                              st.id === "comic_opinion_2d"
+                                ? "Cozy"
+                                : st.id === "stickman_moody_glow"
+                                  ? "Bohlam"
+                                  : st.id === "stickman_spotlight"
+                                    ? "Spotlight"
+                                    : st.id === "pixel_art_cozy"
+                                      ? "Pixel 16-Bit"
+                                      : st.shortLabel;
                             return (
                               <button
                                 key={st.id}
                                 type="button"
+                                title={st.label}
                                 disabled={isGeneratingAiVisuals}
-                                onClick={() => onAiImageStyleChange(st.id)}
-                                className={`flex items-center gap-1.5 rounded-md border px-2 py-1 text-left text-[9.5px] font-semibold transition ${
+                                onClick={() => {
+                                  onAiImageStyleChange(st.id);
+                                  if (isComicMascotMode) {
+                                    updateCinematicConfig({
+                                      editingStyle: "clean_viral",
+                                      puppetPreset: "none",
+                                    });
+                                  }
+                                }}
+                                className={`flex items-center gap-1.5 rounded-md border px-2 py-1.5 text-left text-[10px] font-semibold transition ${
                                   active
                                     ? "border-fuchsia-400 bg-fuchsia-500/20 text-white"
                                     : "border-white/10 bg-[#070b14] text-slate-300 hover:border-white/25 hover:text-white"
@@ -3456,7 +3476,7 @@ export function VideoPreviewPlayer({
                                     />
                                   ))}
                                 </span>
-                                <span className="truncate">{st.shortLabel}</span>
+                                <span className="truncate">{compactChipLabel}</span>
                               </button>
                             );
                           })}
@@ -3493,6 +3513,12 @@ export function VideoPreviewPlayer({
                         type="button"
                         disabled={isGeneratingAiVisuals || isGeneratingPixabayVisuals}
                         onClick={() => {
+                          if (isComicMascotMode) {
+                            updateCinematicConfig({
+                              editingStyle: "clean_viral",
+                              puppetPreset: "none",
+                            });
+                          }
                           if (onGenerateAiIllustrations) {
                             onGenerateAiIllustrations({
                               useLetterbox16x9:
@@ -3528,36 +3554,55 @@ export function VideoPreviewPlayer({
                     {aiVisualNotice && (
                       <div className="rounded-lg border border-amber-400/30 bg-amber-500/10 px-2.5 py-2 text-[10px] leading-relaxed text-amber-100">
                         <p>{aiVisualNotice}</p>
-                        {onOpenSettings && (
-                          <button
-                            type="button"
-                            onClick={onOpenSettings}
-                            className="mt-1.5 inline-flex items-center gap-1 rounded border border-amber-300/40 bg-amber-400/15 px-2 py-0.5 text-[10px] font-bold text-amber-100 hover:bg-amber-400/25"
-                          >
-                            Buka Pengaturan API Key Gambar AI ↗
-                          </button>
-                        )}
+                        <div className="mt-1.5 flex flex-wrap gap-1.5">
+                          {onGenerateAiIllustrations && (
+                            <button
+                              type="button"
+                              disabled={isGeneratingAiVisuals}
+                              onClick={() =>
+                                onGenerateAiIllustrations({
+                                  useLetterbox16x9:
+                                    isPortrait && brandMascot.viralLetterboxFrame,
+                                  density: aiImageDensity,
+                                  styleId: aiImageStyle,
+                                })
+                              }
+                              className="inline-flex items-center gap-1 rounded border border-fuchsia-300/45 bg-fuchsia-500/20 px-2 py-0.5 text-[10px] font-bold text-fuchsia-100 hover:bg-fuchsia-500/30 disabled:opacity-50"
+                            >
+                              Coba Ulang ke AI
+                            </button>
+                          )}
+                          {onOpenSettings && (
+                            <button
+                              type="button"
+                              onClick={onOpenSettings}
+                              className="inline-flex items-center gap-1 rounded border border-amber-300/40 bg-amber-400/15 px-2 py-0.5 text-[10px] font-bold text-amber-100 hover:bg-amber-400/25"
+                            >
+                              Atur API Key (HF / Pollinations) ↗
+                            </button>
+                          )}
+                        </div>
                       </div>
                     )}
                   </div>
                 )}
               </div>
 
-              {/* 0B. 1-Klik Mode Komik 1 Karakter Ciri Khas (Gaya Ilmu Lidi) */}
-              <div className="rounded-lg border border-amber-400/30 bg-gradient-to-br from-amber-500/10 via-[#0c1220] to-rose-500/10 p-2.5 space-y-2">
+              {/* 0B. Overlay Maskot Chibi (Opsional — Matikan untuk gaya Stickman / Pixel Art agar tidak tabrakan) */}
+              <div className="rounded-lg border border-white/10 bg-[#0c1220] p-2.5 space-y-2">
                 <div className="flex items-center justify-between gap-2">
                   <div className="min-w-0">
-                    <p className="text-[11px] font-bold text-amber-100">
-                      1 Karakter Ciri Khas + Bingkai Komik Viral
+                    <p className="text-[11px] font-bold text-slate-200">
+                      Overlay Maskot Chibi (Opsional)
                     </p>
                     <p className="text-[10px] text-slate-400">
-                      Maskot chibi konsisten (nama channel di kaos) + pose emosi otomatis + bingkai Letterbox 9:16
+                      Matikan saat memakai gaya Stickman/Pixel agar tidak ada 2 karakter tabrakan di layar.
                     </p>
                   </div>
                   <button
                     type="button"
                     onClick={() => {
-                      if (isComicMascotMode && brandMascot.viralLetterboxFrame) {
+                      if (isComicMascotMode) {
                         updateCinematicConfig({
                           editingStyle: "clean_viral",
                           puppetPreset: "none",
@@ -3581,11 +3626,11 @@ export function VideoPreviewPlayer({
                     }}
                     className={`shrink-0 rounded-lg border px-2.5 py-1 text-[10px] font-bold transition ${
                       isComicMascotMode
-                        ? "border-emerald-400/50 bg-emerald-500/20 text-emerald-100"
-                        : "border-amber-400/50 bg-amber-500/20 text-amber-100 hover:bg-amber-500/30"
+                        ? "border-rose-400/50 bg-rose-500/20 text-rose-100 hover:bg-rose-500/30"
+                        : "border-white/15 bg-[#070b14] text-slate-300 hover:text-white"
                     }`}
                   >
-                    {isComicMascotMode ? "Aktif ✓" : "Aktifkan 1-Klik"}
+                    {isComicMascotMode ? "Matikan Maskot" : "Aktifkan"}
                   </button>
                 </div>
 
@@ -3682,59 +3727,6 @@ export function VideoPreviewPlayer({
                           className="accent-red-500"
                         />
                       </label>
-                    )}
-                    {(onGenerateAiIllustrations || onGenerateComicAiVisuals) && (
-                      <button
-                        type="button"
-                        disabled={isGeneratingAiVisuals || isGeneratingPixabayVisuals}
-                        onClick={() => {
-                          onIllustrationCategoryChange?.("ai_image");
-                          onAiImageStyleChange?.("comic_opinion_2d");
-                          if (onGenerateAiIllustrations) {
-                            onGenerateAiIllustrations({
-                              useLetterbox16x9:
-                                isPortrait && brandMascot.viralLetterboxFrame,
-                              density: aiImageDensity,
-                              styleId: "comic_opinion_2d",
-                            });
-                          } else {
-                            onGenerateComicAiVisuals?.(
-                              isPortrait && brandMascot.viralLetterboxFrame,
-                            );
-                          }
-                        }}
-                        className="col-span-2 inline-flex items-center justify-center gap-1.5 rounded-lg border border-fuchsia-400/45 bg-gradient-to-r from-violet-600/80 to-fuchsia-600/80 px-3 py-1.5 text-[11px] font-bold text-white shadow transition hover:brightness-110 disabled:opacity-60"
-                      >
-                        {isGeneratingAiVisuals ? (
-                          <>
-                            <Loader2 size={12} className="animate-spin" aria-hidden="true" />
-                            <span>
-                              {aiVisualStatusLabel || "Membuat Panel AI Komik..."}
-                            </span>
-                          </>
-                        ) : (
-                          <>
-                            <Sparkles size={12} aria-hidden="true" />
-                            <span>
-                              Generate Komik 2D ({plannedPanelCount} Panel · {scenes.length} Scene)
-                            </span>
-                          </>
-                        )}
-                      </button>
-                    )}
-                    {aiVisualNotice && (
-                      <div className="col-span-2 rounded-lg border border-amber-400/30 bg-amber-500/10 px-2.5 py-2 text-[10px] leading-relaxed text-amber-100">
-                        <p>{aiVisualNotice}</p>
-                        {onOpenSettings && (
-                          <button
-                            type="button"
-                            onClick={onOpenSettings}
-                            className="mt-1.5 inline-flex items-center gap-1 rounded border border-amber-300/40 bg-amber-400/15 px-2 py-0.5 text-[10px] font-bold text-amber-100 hover:bg-amber-400/25"
-                          >
-                            Buka Pengaturan API Key Gambar AI ↗
-                          </button>
-                        )}
-                      </div>
                     )}
                   </div>
                 )}

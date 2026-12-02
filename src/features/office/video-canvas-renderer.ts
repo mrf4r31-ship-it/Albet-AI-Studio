@@ -1578,7 +1578,7 @@ function drawSceneFrame(
         sceneProgress: syncedSpeechProgress,
         style: cinematic.subtitleStyle,
         accentColor: preset.accent,
-        frameless: editBehavior.framelessSubtitle,
+        frameless: editBehavior.framelessSubtitle && !scene.media?.aiStyle,
       });
     } else {
       const lineState = getActiveKineticSubtitleLine(
