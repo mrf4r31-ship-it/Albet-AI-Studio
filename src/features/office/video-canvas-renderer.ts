@@ -1,3 +1,4 @@
+import { ArrayBufferTarget, Muxer } from "webm-muxer";
 import {
   extractInfographicPoints,
   resolveSceneFoleySfx,
@@ -526,9 +527,50 @@ export interface RenderStoryboardToWebmResult {
 }
 
 type LoadedSceneMedia =
-  | { kind: "image"; element: HTMLImageElement }
+  | {
+      kind: "image";
+      element: HTMLImageElement | HTMLCanvasElement;
+      width: number;
+      height: number;
+    }
   | { kind: "video"; element: HTMLVideoElement }
   | { kind: "gradient" };
+
+/**
+ * Merasterisasi gambar (termasuk SVG data URL atau foto 4K besar) 1x saja ke kanvas bitmap
+ * berukuran pas agar drawImage tiap frame menjadi blit GPU <0.4ms tanpa decode/SVG ulang.
+ */
+function bakeImageToBitmapCanvas(
+  img: HTMLImageElement,
+  maxWidth: number,
+  maxHeight: number,
+): { element: HTMLImageElement | HTMLCanvasElement; width: number; height: number } {
+  const natW = img.naturalWidth || 0;
+  const natH = img.naturalHeight || 0;
+  if (natW <= 0 || natH <= 0 || typeof document === "undefined") {
+    return { element: img, width: natW, height: natH };
+  }
+  const scale = Math.min(1, maxWidth / natW, maxHeight / natH);
+  const targetW = Math.max(1, Math.round(natW * scale));
+  const targetH = Math.max(1, Math.round(natH * scale));
+  try {
+    const bmpCanvas = document.createElement("canvas");
+    bmpCanvas.width = targetW;
+    bmpCanvas.height = targetH;
+    const bctx = bmpCanvas.getContext("2d", { alpha: false }) ?? bmpCanvas.getContext("2d");
+    if (!bctx) {
+      return { element: img, width: natW, height: natH };
+    }
+    bctx.imageSmoothingEnabled = true;
+    if ("imageSmoothingQuality" in bctx) {
+      bctx.imageSmoothingQuality = "high";
+    }
+    bctx.drawImage(img, 0, 0, targetW, targetH);
+    return { element: bmpCanvas, width: targetW, height: targetH };
+  } catch {
+    return { element: img, width: natW, height: natH };
+  }
+}
 
 function loadImageWithCors(url: string): Promise<HTMLImageElement | null> {
   return new Promise((resolve) => {
@@ -642,7 +684,7 @@ function wrapCanvasText(
 
 function drawMediaCover(
   ctx: CanvasRenderingContext2D,
-  source: HTMLImageElement | HTMLVideoElement,
+  source: HTMLImageElement | HTMLVideoElement | HTMLCanvasElement,
   sourceWidth: number,
   sourceHeight: number,
   canvasWidth: number,
@@ -1058,6 +1100,7 @@ function drawSceneFrame(
     mouthLevel?: number;
     voiceProgress?: number;
     staticOverlayCanvas?: HTMLCanvasElement | null;
+    skipFilmGrain?: boolean;
   },
 ): void {
   const { width, height } = ctx.canvas;
@@ -1081,6 +1124,7 @@ function drawSceneFrame(
     mouthLevel = 0,
     voiceProgress,
     staticOverlayCanvas = null,
+    skipFilmGrain = false,
   } = params;
   const isPortrait = aspectRatio === "9:16";
   const sceneProgress =
@@ -1148,12 +1192,12 @@ function drawSceneFrame(
     }
   } else if (media.kind === "image") {
     try {
-      if (media.element.naturalWidth > 0 && media.element.naturalHeight > 0) {
+      if (media.width > 0 && media.height > 0) {
         drawMediaCover(
           ctx,
           media.element,
-          media.element.naturalWidth,
-          media.element.naturalHeight,
+          media.width,
+          media.height,
           width,
           height,
           combinedScale,
@@ -1172,8 +1216,8 @@ function drawSceneFrame(
     mediaBlendAlpha > 0.01 &&
     mediaNext &&
     mediaNext.kind === "image" &&
-    mediaNext.element.naturalWidth > 0 &&
-    mediaNext.element.naturalHeight > 0
+    mediaNext.width > 0 &&
+    mediaNext.height > 0
   ) {
     try {
       ctx.save();
@@ -1181,8 +1225,8 @@ function drawSceneFrame(
       drawMediaCover(
         ctx,
         mediaNext.element,
-        mediaNext.element.naturalWidth,
-        mediaNext.element.naturalHeight,
+        mediaNext.width,
+        mediaNext.height,
         width,
         height,
         combinedScale * (1.015 - mediaBlendAlpha * 0.015),
@@ -1248,24 +1292,13 @@ function drawSceneFrame(
     }
   }
 
-  // Anamorphic light-leak halus di awal cut + denyut cahaya audio-reactive (ringan tanpa screen blend readback)
-  const introLeakAlpha = Math.max(0, 1 - sceneElapsedSec / 0.55) * 0.18;
-  const voiceGlowAlpha = Math.min(0.12, mouthLevel * 0.14);
-  if (introLeakAlpha > 0.015 || voiceGlowAlpha > 0.025) {
+  // Anamorphic light-leak singkat hanya 0.35d di awal transisi scene (hindari alokasi gradient tiap frame!)
+  const introLeakAlpha = Math.max(0, 1 - sceneElapsedSec / 0.35) * 0.14;
+  if (introLeakAlpha > 0.02) {
     ctx.save();
-    const leak = ctx.createRadialGradient(
-      width * (0.2 + syncedSpeechProgress * 0.6),
-      height * 0.22,
-      12,
-      width * 0.5,
-      height * 0.4,
-      Math.max(width, height) * 0.55,
-    );
-    leak.addColorStop(0, `${preset.accent}`);
-    leak.addColorStop(1, "rgba(0,0,0,0)");
-    ctx.globalAlpha = introLeakAlpha + voiceGlowAlpha;
-    ctx.fillStyle = leak;
-    ctx.fillRect(0, 0, width, height);
+    ctx.globalAlpha = introLeakAlpha;
+    ctx.fillStyle = preset.accent;
+    ctx.fillRect(0, 0, width, Math.round(height * 0.12));
     ctx.restore();
   }
 
@@ -1293,7 +1326,10 @@ function drawSceneFrame(
   }
 
   // 2c. 35mm Organic Film Grain & Chromatic Impact Flash
-  drawFilmGrain(ctx, width, height, frameIndex, cinematic.filmGrainStrength);
+  // (lewati shifting noise saat real-time MediaRecorder agar VP8 tidak bottleneck pada noise acak)
+  if (!skipFilmGrain) {
+    drawFilmGrain(ctx, width, height, frameIndex, cinematic.filmGrainStrength);
+  }
   if (cinematic.chromaticImpact) {
     drawChromaticImpactFlash(ctx, width, height, sceneElapsedSec);
   }
@@ -2000,13 +2036,33 @@ export async function renderStoryboardToWebm(
     label: "Memuat aset visual & audio AI setiap scene...",
   });
 
+  const isViralLetterbox =
+    aspectRatio === "9:16" && Boolean(cinematic.brandMascot?.viralLetterboxFrame);
+  const stageWidth = width;
+  const stageHeight = isViralLetterbox
+    ? Math.round((width * 9) / 16)
+    : height;
+  const stageY = isViralLetterbox
+    ? Math.round((height - stageHeight) / 2)
+    : 0;
+  const stageAspectRatio: VideoAspectRatio = isViralLetterbox
+    ? "16:9"
+    : aspectRatio;
+  const maxBakeW = Math.ceil(stageWidth * 1.25);
+  const maxBakeH = Math.ceil(stageHeight * 1.25);
+
   // Preload media (termasuk seluruh urutan multi-panel `mediaSequence`) per scene
+  // Semua gambar (termasuk SVG data URL & foto besar) langsung di-bake 1x ke bitmap canvas ukuran pas!
   const loadSingleMediaVisual = async (
     visual?: SceneVisualMedia,
   ): Promise<LoadedSceneMedia> => {
     if (visual?.url && visual.kind === "image") {
       const img = await loadImageWithCors(visual.url);
-      return img ? { kind: "image", element: img } : { kind: "gradient" };
+      if (!img) {
+        return { kind: "gradient" };
+      }
+      const baked = bakeImageToBitmapCanvas(img, maxBakeW, maxBakeH);
+      return { kind: "image", ...baked };
     }
     if (visual?.url && visual.kind === "video") {
       const vid = await loadVideoWithCors(visual.url);
@@ -2015,9 +2071,10 @@ export async function renderStoryboardToWebm(
       }
       if (visual.previewImageUrl) {
         const previewImg = await loadImageWithCors(visual.previewImageUrl);
-        return previewImg
-          ? { kind: "image", element: previewImg }
-          : { kind: "gradient" };
+        if (previewImg) {
+          const baked = bakeImageToBitmapCanvas(previewImg, maxBakeW, maxBakeH);
+          return { kind: "image", ...baked };
+        }
       }
     }
     return { kind: "gradient" };
@@ -2160,28 +2217,16 @@ export async function renderStoryboardToWebm(
   const canvas = document.createElement("canvas");
   canvas.width = width;
   canvas.height = height;
+  // PENTING: Hindari `desynchronized: true` pada canvas perekaman karena di Chromium Windows
+  // `desynchronized` melewati antrean compositor sehingga captureStream / readback sering drop frame.
   const ctx =
-    canvas.getContext("2d", { alpha: false, desynchronized: true }) ??
-    canvas.getContext("2d");
+    canvas.getContext("2d", { alpha: false }) ?? canvas.getContext("2d");
   if (!ctx) {
     if (audioCtx) {
       void audioCtx.close();
     }
     throw new Error("Gagal membuat konteks 2D HTML5 Canvas.");
   }
-
-  const isViralLetterbox =
-    aspectRatio === "9:16" && Boolean(cinematic.brandMascot?.viralLetterboxFrame);
-  const stageWidth = width;
-  const stageHeight = isViralLetterbox
-    ? Math.round((width * 9) / 16)
-    : height;
-  const stageY = isViralLetterbox
-    ? Math.round((height - stageHeight) / 2)
-    : 0;
-  const stageAspectRatio: VideoAspectRatio = isViralLetterbox
-    ? "16:9"
-    : aspectRatio;
 
   const letterboxShellCanvas = isViralLetterbox
     ? createViralLetterboxShellCanvas(
@@ -2236,47 +2281,6 @@ export async function renderStoryboardToWebm(
   const toCtx =
     bufferTo.getContext("2d", { alpha: false }) ?? bufferTo.getContext("2d");
 
-  // Gunakan captureStream(0) + requestFrame() bila didukung agar setiap frame tepat sinkron
-  // dengan selesai gambar Canvas (tanpa duplikasi / micro-stutter dari timer asinkron browser).
-  let canvasStream = canvas.captureStream(0);
-  let manualVideoTrack: (MediaStreamTrack & { requestFrame?: () => void }) | null =
-    (canvasStream.getVideoTracks()[0] as
-      | (MediaStreamTrack & { requestFrame?: () => void })
-      | undefined) ?? null;
-  if (!manualVideoTrack || typeof manualVideoTrack.requestFrame !== "function") {
-    for (const track of canvasStream.getTracks()) {
-      track.stop();
-    }
-    canvasStream = canvas.captureStream(fps);
-    manualVideoTrack = null;
-  }
-  const pushCanvasFrame = () => {
-    if (manualVideoTrack && typeof manualVideoTrack.requestFrame === "function") {
-      manualVideoTrack.requestFrame();
-    }
-  };
-
-  const combinedStream =
-    hasAudioTrack && audioDestination
-      ? new MediaStream([
-          ...canvasStream.getVideoTracks(),
-          ...audioDestination.stream.getAudioTracks(),
-        ])
-      : canvasStream;
-
-  const recorder = new MediaRecorder(combinedStream, {
-    mimeType,
-    videoBitsPerSecond: aspectRatio === "16:9" ? 4_500_000 : 3_600_000,
-    ...(hasAudioTrack ? { audioBitsPerSecond: 128_000 } : {}),
-  });
-
-  const recordedChunks: Blob[] = [];
-  recorder.ondataavailable = (event) => {
-    if (event.data && event.data.size > 0) {
-      recordedChunks.push(event.data);
-    }
-  };
-
   // Precompute scene start/end boundaries tersinkronisasi dengan durasi asli audio hasil decode
   const resolvedAudioDurations: Record<number, number> = {
     ...(sceneAudioDurations ?? {}),
@@ -2301,7 +2305,6 @@ export async function renderStoryboardToWebm(
 
   // Ekstrak Lip-Sync RMS envelope dari audio tiap scene agar mulut 2D Puppet bergerak sinkron suara asli
   const lipSyncBySceneIndex = new Map<number, LipSyncEnvelope>();
-  // Ekstrak envelope amplitudo RMS untuk Lip-Sync 2D Puppet & Audio-Reactive Glow
   for (const [sceneIdx, audioBuffer] of decodedAudioBySceneIndex.entries()) {
     lipSyncBySceneIndex.set(sceneIdx, extractAudioLipSyncEnvelope(audioBuffer));
   }
@@ -2353,6 +2356,573 @@ export async function renderStoryboardToWebm(
     return sceneElapsed < Math.max(0.2, sceneDuration - 0.35)
       ? 0.25 + 0.55 * Math.abs(Math.sin(sceneElapsed * 11.4) * Math.cos(sceneElapsed * 4.7))
       : 0;
+  };
+
+  const hasLoadedVideoClips = loadedMediaBeats.some((beats) =>
+    beats.some((item) => item.kind === "video"),
+  );
+
+  // =========================================================================
+  // MESIN UTAMA: OFFLINE WEBCODECS CONSTANT-30FPS (0% DROP FRAME / 0% LAG!)
+  // Aktif otomatis untuk seluruh video berbasis Ilustrasi AI, Pixabay Ilustrasi/Foto,
+  // Komik Maskot, Paper-Cutout, Stickman 3D, dan Gradien di Chrome/Edge/Safari modern.
+  // =========================================================================
+  const canTryOfflineWebCodecs =
+    !hasLoadedVideoClips &&
+    typeof VideoEncoder !== "undefined" &&
+    typeof VideoFrame !== "undefined" &&
+    typeof OfflineAudioContext !== "undefined" &&
+    (!hasAudioTrack ||
+      (typeof AudioEncoder !== "undefined" && typeof AudioData !== "undefined"));
+
+  if (canTryOfflineWebCodecs) {
+    try {
+      const videoCandidates: Array<{
+        webCodecsCodec: string;
+        muxerCodec: "V_VP8" | "V_VP9";
+        bitrate: number;
+      }> = [
+        {
+          webCodecsCodec: "vp8",
+          muxerCodec: "V_VP8",
+          bitrate: aspectRatio === "16:9" ? 3_400_000 : 2_800_000,
+        },
+        {
+          webCodecsCodec: "vp09.00.10.08",
+          muxerCodec: "V_VP9",
+          bitrate: aspectRatio === "16:9" ? 3_000_000 : 2_400_000,
+        },
+      ];
+
+      let chosenVideoCodec: (typeof videoCandidates)[number] | null = null;
+      for (const candidate of videoCandidates) {
+        try {
+          const support = await VideoEncoder.isConfigSupported({
+            codec: candidate.webCodecsCodec,
+            width,
+            height,
+            bitrate: candidate.bitrate,
+            framerate: fps,
+          });
+          if (support.supported) {
+            chosenVideoCodec = candidate;
+            break;
+          }
+        } catch {
+          // Coba kandidat codec berikutnya.
+        }
+      }
+
+      const offlineAudioSampleRate = 48_000;
+      let offlineAudioSupported = !hasAudioTrack;
+      if (hasAudioTrack && typeof AudioEncoder !== "undefined") {
+        try {
+          const aSup = await AudioEncoder.isConfigSupported({
+            codec: "opus",
+            sampleRate: offlineAudioSampleRate,
+            numberOfChannels: 2,
+            bitrate: 128_000,
+          });
+          offlineAudioSupported = Boolean(aSup.supported);
+        } catch {
+          offlineAudioSupported = false;
+        }
+      }
+
+      if (chosenVideoCodec && offlineAudioSupported) {
+        if (signal?.aborted) {
+          throw new Error("Render video dibatalkan oleh pengguna.");
+        }
+
+        const muxerTarget = new ArrayBufferTarget();
+        const muxer = new Muxer({
+          target: muxerTarget,
+          video: {
+            codec: chosenVideoCodec.muxerCodec,
+            width,
+            height,
+            frameRate: fps,
+          },
+          ...(hasAudioTrack
+            ? {
+                audio: {
+                  codec: "A_OPUS",
+                  numberOfChannels: 2,
+                  sampleRate: offlineAudioSampleRate,
+                },
+              }
+            : {}),
+          firstTimestampBehavior: "offset",
+        });
+
+        let encoderFailure: Error | null = null;
+
+        // 1) Render & encode seluruh trek audio Studio Pro secara OFFLINE (<0.5 dtk, 100% akurat sampel!)
+        if (hasAudioTrack) {
+          onProgress?.({
+            phase: "preparing",
+            currentSceneIndex: 0,
+            totalScenes: scenes.length,
+            elapsedSeconds: 0,
+            totalSeconds: totalDurationSeconds,
+            percent: 4,
+            label: "Mencampur Audio Studio Pro (Voice EQ + SFX + BGM) secara offline...",
+          });
+
+          const totalAudioSamples = Math.max(
+            offlineAudioSampleRate,
+            Math.ceil((totalDurationSeconds + 0.05) * offlineAudioSampleRate),
+          );
+          const offlineAudioCtx = new OfflineAudioContext(
+            2,
+            totalAudioSamples,
+            offlineAudioSampleRate,
+          );
+          const offlineRegistry: AudioScheduledSourceNode[] = [];
+          const voiceChain = createStudioVoiceChain(
+            offlineAudioCtx,
+            offlineAudioCtx.destination,
+            cinematic.studioVoiceEq,
+          );
+
+          const voicePlayDurations = new Map<number, number>();
+          for (const [sceneIdx, audioBuffer] of decodedAudioBySceneIndex.entries()) {
+            const bound = boundaries[sceneIdx];
+            if (!bound) continue;
+            voicePlayDurations.set(
+              sceneIdx,
+              audioBuffer.duration / Math.max(0.5, bound.relativePlaybackRate),
+            );
+          }
+
+          const voiceSchedule = computeJCutVoiceSchedule(
+            boundaries,
+            voicePlayDurations,
+            cinematic.jCutOverlapMs,
+          );
+
+          const speechIntervals: SpeechIntervalSec[] = [];
+          for (const [sceneIdx, audioBuffer] of decodedAudioBySceneIndex.entries()) {
+            const bound = boundaries[sceneIdx];
+            const slot = voiceSchedule.get(sceneIdx);
+            if (!bound || !slot) continue;
+            jCutOffsetBySceneIndex.set(sceneIdx, slot.startSec - bound.start);
+            const source = offlineAudioCtx.createBufferSource();
+            source.buffer = audioBuffer;
+            source.playbackRate.value = bound.relativePlaybackRate;
+            source.connect(voiceChain.input);
+            source.start(slot.startSec);
+            offlineRegistry.push(source);
+            speechIntervals.push({
+              startSec: slot.startSec,
+              endSec: slot.speechEndSec,
+            });
+          }
+
+          if (cinematic.foleySfxEnabled) {
+            const sfxBus = createSfxMasterBus(
+              offlineAudioCtx,
+              offlineAudioCtx.destination,
+            );
+            const interactiveCues = planInteractiveSceneSfxCues({
+              scenes,
+              boundaries,
+              aspectRatio,
+              cinematic,
+              speechBoundsBySceneIndex,
+            });
+            for (const cue of interactiveCues) {
+              scheduleFoleySfx(
+                offlineAudioCtx,
+                sfxBus.input,
+                cue.type,
+                cue.atSec,
+                cinematic.sfxVolume,
+                offlineRegistry,
+                cue.relativeWeight,
+              );
+            }
+          }
+
+          const silenceDropWindows = computeSilenceDropWindows(
+            boundaries,
+            cinematic.silenceDropEnabled,
+          );
+          scheduleCinematicBgmAndRoomTone({
+            audioCtx: offlineAudioCtx,
+            destination: offlineAudioCtx.destination,
+            startAtSec: 0,
+            totalDurationSec: totalDurationSeconds,
+            config: cinematic,
+            speechIntervals,
+            silenceDropWindows,
+            registry: offlineRegistry,
+          });
+
+          const mixedAudioBuffer = await offlineAudioCtx.startRendering();
+          if (signal?.aborted) {
+            throw new Error("Render video dibatalkan oleh pengguna.");
+          }
+
+          const audioEncoder = new AudioEncoder({
+            output: (chunk, meta) => {
+              muxer.addAudioChunk(chunk, meta);
+            },
+            error: (err) => {
+              encoderFailure =
+                err instanceof Error ? err : new Error(String(err));
+            },
+          });
+          audioEncoder.configure({
+            codec: "opus",
+            sampleRate: offlineAudioSampleRate,
+            numberOfChannels: 2,
+            bitrate: 128_000,
+          });
+
+          const ch0 = mixedAudioBuffer.getChannelData(0);
+          const ch1 =
+            mixedAudioBuffer.numberOfChannels > 1
+              ? mixedAudioBuffer.getChannelData(1)
+              : ch0;
+          const totalMixFrames = Math.min(
+            mixedAudioBuffer.length,
+            Math.ceil(totalDurationSeconds * offlineAudioSampleRate),
+          );
+          const chunkFrames = 9600; // 200ms (kelipatan tepat 960 sampel Opus 20ms)
+          for (let offset = 0; offset < totalMixFrames; offset += chunkFrames) {
+            if (signal?.aborted) {
+              audioEncoder.close();
+              throw new Error("Render video dibatalkan oleh pengguna.");
+            }
+            if (encoderFailure) {
+              audioEncoder.close();
+              throw encoderFailure;
+            }
+            const count = Math.min(chunkFrames, totalMixFrames - offset);
+            const planar = new Float32Array(count * 2);
+            planar.set(ch0.subarray(offset, offset + count), 0);
+            planar.set(ch1.subarray(offset, offset + count), count);
+            const audioData = new AudioData({
+              format: "f32-planar",
+              sampleRate: offlineAudioSampleRate,
+              numberOfFrames: count,
+              numberOfChannels: 2,
+              timestamp: Math.round((offset * 1_000_000) / offlineAudioSampleRate),
+              data: planar,
+            });
+            audioEncoder.encode(audioData);
+            audioData.close();
+            if (audioEncoder.encodeQueueSize > 8) {
+              await new Promise((resolve) => setTimeout(resolve, 4));
+            }
+          }
+          await audioEncoder.flush();
+          audioEncoder.close();
+        }
+
+        // 2) Render setiap frame secara deterministik pada tepat 30.000 fps (0% drop frame!)
+        const videoEncoder = new VideoEncoder({
+          output: (chunk, meta) => {
+            muxer.addVideoChunk(chunk, meta);
+          },
+          error: (err) => {
+            encoderFailure = err instanceof Error ? err : new Error(String(err));
+          },
+        });
+        videoEncoder.configure({
+          codec: chosenVideoCodec.webCodecsCodec,
+          width,
+          height,
+          bitrate: chosenVideoCodec.bitrate,
+          framerate: fps,
+        });
+
+        const totalFrames = Math.max(1, Math.ceil(totalDurationSeconds * fps));
+        const frameDurationUs = Math.round(1_000_000 / fps);
+        let lastOfflineProgressMs = 0;
+
+        try {
+          for (let frameIdx = 0; frameIdx < totalFrames; frameIdx += 1) {
+            if (signal?.aborted) {
+              throw new Error("Render video dibatalkan oleh pengguna.");
+            }
+            if (encoderFailure) {
+              throw encoderFailure;
+            }
+
+            const elapsedSec = Math.min(totalDurationSeconds, frameIdx / fps);
+            let sceneIdx = boundaries.findIndex(
+              (b) => elapsedSec >= b.start && elapsedSec < b.end,
+            );
+            if (sceneIdx === -1) {
+              sceneIdx = scenes.length - 1;
+            }
+            const bound = boundaries[sceneIdx];
+            const sceneElapsed = Math.max(0, elapsedSec - bound.start);
+            const remainingInScene = Math.max(0, bound.end - elapsedSec);
+            const transitionWindow = Math.min(
+              SCENE_TRANSITION_DURATION_SEC,
+              bound.duration * 0.35,
+            );
+            const hasNextScene = sceneIdx < scenes.length - 1;
+
+            if (
+              hasNextScene &&
+              remainingInScene <= transitionWindow &&
+              transitionWindow > 0 &&
+              fromCtx &&
+              toCtx
+            ) {
+              const transitionProgress = 1 - remainingInScene / transitionWindow;
+              const nextIdx = sceneIdx + 1;
+              const currVoiceProg = resolveVoiceProgressForScene(
+                sceneIdx,
+                sceneElapsed,
+                bound.duration,
+              );
+              const currBeat = resolveLoadedBeatMedia(sceneIdx, currVoiceProg);
+              const nextElapsed =
+                Math.max(0, transitionWindow - remainingInScene) * 0.4;
+              const nextVoiceProg = resolveVoiceProgressForScene(
+                nextIdx,
+                nextElapsed,
+                boundaries[nextIdx].duration,
+              );
+              const nextBeat = resolveLoadedBeatMedia(nextIdx, nextVoiceProg);
+
+              drawSceneFrame(fromCtx, {
+                scene: scenes[sceneIdx],
+                animation: resolvedAnimations[sceneIdx],
+                sceneIndex: sceneIdx,
+                totalScenes: scenes.length,
+                media: currBeat.media,
+                mediaNext: currBeat.mediaNext,
+                mediaBlendAlpha: currBeat.mediaBlendAlpha,
+                sceneElapsedSec: sceneElapsed,
+                sceneDurationSec: bound.duration,
+                totalElapsedSec: elapsedSec,
+                totalDurationSec: totalDurationSeconds,
+                aspectRatio: stageAspectRatio,
+                showSubtitles,
+                cinematic,
+                frameIndex: frameIdx,
+                tone,
+                mouthLevel: resolveMouthLevelForScene(
+                  sceneIdx,
+                  sceneElapsed,
+                  bound.duration,
+                ),
+                voiceProgress: currVoiceProg,
+                staticOverlayCanvas,
+              });
+              drawSceneFrame(toCtx, {
+                scene: scenes[nextIdx],
+                animation: resolvedAnimations[nextIdx],
+                sceneIndex: nextIdx,
+                totalScenes: scenes.length,
+                media: nextBeat.media,
+                mediaNext: nextBeat.mediaNext,
+                mediaBlendAlpha: nextBeat.mediaBlendAlpha,
+                sceneElapsedSec: nextElapsed,
+                sceneDurationSec: boundaries[nextIdx].duration,
+                totalElapsedSec: elapsedSec,
+                totalDurationSec: totalDurationSeconds,
+                aspectRatio: stageAspectRatio,
+                showSubtitles,
+                cinematic,
+                frameIndex: frameIdx,
+                tone,
+                mouthLevel: resolveMouthLevelForScene(
+                  nextIdx,
+                  nextElapsed,
+                  boundaries[nextIdx].duration,
+                ),
+                voiceProgress: nextVoiceProg,
+                staticOverlayCanvas,
+              });
+              compositeSceneTransition(
+                activeStageCtx,
+                bufferFrom,
+                bufferTo,
+                resolvedAnimations[sceneIdx].transitionOut,
+                transitionProgress,
+              );
+            } else {
+              const currVoiceProg = resolveVoiceProgressForScene(
+                sceneIdx,
+                sceneElapsed,
+                bound.duration,
+              );
+              const currBeat = resolveLoadedBeatMedia(sceneIdx, currVoiceProg);
+              drawSceneFrame(activeStageCtx, {
+                scene: scenes[sceneIdx],
+                animation: resolvedAnimations[sceneIdx],
+                sceneIndex: sceneIdx,
+                totalScenes: scenes.length,
+                media: currBeat.media,
+                mediaNext: currBeat.mediaNext,
+                mediaBlendAlpha: currBeat.mediaBlendAlpha,
+                sceneElapsedSec: sceneElapsed,
+                sceneDurationSec: bound.duration,
+                totalElapsedSec: elapsedSec,
+                totalDurationSec: totalDurationSeconds,
+                aspectRatio: stageAspectRatio,
+                showSubtitles,
+                cinematic,
+                frameIndex: frameIdx,
+                tone,
+                mouthLevel: resolveMouthLevelForScene(
+                  sceneIdx,
+                  sceneElapsed,
+                  bound.duration,
+                ),
+                voiceProgress: currVoiceProg,
+                staticOverlayCanvas,
+              });
+            }
+
+            presentFrameToOutput();
+
+            const timestampUs = Math.round((frameIdx * 1_000_000) / fps);
+            const videoFrame = new VideoFrame(canvas, {
+              timestamp: timestampUs,
+              duration: frameDurationUs,
+            });
+            videoEncoder.encode(videoFrame, {
+              keyFrame: frameIdx % (fps * 2) === 0,
+            });
+            videoFrame.close();
+
+            while (videoEncoder.encodeQueueSize > 6) {
+              if (signal?.aborted) {
+                throw new Error("Render video dibatalkan oleh pengguna.");
+              }
+              await new Promise((resolve) => setTimeout(resolve, 4));
+            }
+
+            if (frameIdx % 4 === 0) {
+              const nowMs = performance.now();
+              if (nowMs - lastOfflineProgressMs >= 260) {
+                lastOfflineProgressMs = nowMs;
+                const pct = Math.min(
+                  97,
+                  Math.max(5, Math.round(((frameIdx + 1) / totalFrames) * 95) + 3),
+                );
+                onProgress?.({
+                  phase: "rendering",
+                  currentSceneIndex: sceneIdx,
+                  totalScenes: scenes.length,
+                  elapsedSeconds: elapsedSec,
+                  totalSeconds: totalDurationSeconds,
+                  percent: pct,
+                  label: `Merender Offline 30fps Mulus · Scene ${sceneIdx + 1}/${scenes.length} (Frame ${frameIdx + 1}/${totalFrames})`,
+                });
+              }
+              await new Promise((resolve) => setTimeout(resolve, 0));
+            }
+          }
+
+          onProgress?.({
+            phase: "finalizing",
+            currentSceneIndex: scenes.length - 1,
+            totalScenes: scenes.length,
+            elapsedSeconds: totalDurationSeconds,
+            totalSeconds: totalDurationSeconds,
+            percent: 99,
+            label: "Menyusun berkas .webm 30fps konstan...",
+          });
+
+          await videoEncoder.flush();
+          videoEncoder.close();
+          muxer.finalize();
+        } catch (offlineErr) {
+          try {
+            if (videoEncoder.state !== "closed") {
+              videoEncoder.close();
+            }
+          } catch {
+            // Abaikan error penutupan encoder.
+          }
+          throw offlineErr;
+        }
+
+        if (audioCtx) {
+          void audioCtx.close().catch(() => {});
+          audioCtx = null;
+        }
+
+        const offlineBlob = new Blob([muxerTarget.buffer], { type: "video/webm" });
+        if (offlineBlob.size === 0) {
+          throw new Error("Hasil render offline kosong (0 byte).");
+        }
+
+        onProgress?.({
+          phase: "finalizing",
+          currentSceneIndex: scenes.length - 1,
+          totalScenes: scenes.length,
+          elapsedSeconds: totalDurationSeconds,
+          totalSeconds: totalDurationSeconds,
+          percent: 100,
+          label: hasAudioTrack
+            ? "Video .webm 30fps Mulus + Audio AI selesai dirender dan siap diunduh."
+            : "Video .webm 30fps Mulus selesai dirender dan siap diunduh.",
+        });
+
+        return {
+          blob: offlineBlob,
+          mimeType: "video/webm",
+          durationSeconds: totalDurationSeconds,
+          width,
+          height,
+          hasAudioTrack,
+        };
+      }
+    } catch (offlineError) {
+      if (
+        signal?.aborted ||
+        (offlineError instanceof Error &&
+          offlineError.message.includes("dibatalkan"))
+      ) {
+        if (audioCtx) {
+          void audioCtx.close().catch(() => {});
+          audioCtx = null;
+        }
+        throw offlineError;
+      }
+      // Jika WebCodecs gagal pada perangkat tertentu, lanjut otomatis ke fallback MediaRecorder real-time yang sudah dioptimasi.
+      jCutOffsetBySceneIndex.clear();
+    }
+  }
+
+  // =========================================================================
+  // FALLBACK REAL-TIME MEDIARECORDER (untuk scene Video B-Roll / browser lama)
+  // Menggunakan captureStream(fps) stabil + phase-locked pacing + tanpa desynchronized/filmGrain noise.
+  // =========================================================================
+  const canvasStream = canvas.captureStream(fps);
+  const pushCanvasFrame = () => {
+    // Biarkan compositor Chromium menangkap frame konstan di `fps` tanpa VFR jitter dari requestFrame manual.
+  };
+
+  const combinedStream =
+    hasAudioTrack && audioDestination
+      ? new MediaStream([
+          ...canvasStream.getVideoTracks(),
+          ...audioDestination.stream.getAudioTracks(),
+        ])
+      : canvasStream;
+
+  const recorder = new MediaRecorder(combinedStream, {
+    mimeType,
+    videoBitsPerSecond: aspectRatio === "16:9" ? 3_000_000 : 2_400_000,
+    ...(hasAudioTrack ? { audioBitsPerSecond: 128_000 } : {}),
+  });
+
+  const recordedChunks: Blob[] = [];
+  recorder.ondataavailable = (event) => {
+    if (event.data && event.data.size > 0) {
+      recordedChunks.push(event.data);
+    }
   };
 
   const playingVideoIndices = new Set<number>();
@@ -2649,6 +3219,7 @@ export async function renderStoryboardToWebm(
     }
 
     const frameIntervalMs = 1000 / Math.max(15, fps);
+    let nextFrameTargetMs = startTimeMs;
     let lastFrameRenderMs = startTimeMs;
     let lastElapsedSec = 0;
     const renderTick = (force = false) => {
@@ -2657,13 +3228,16 @@ export async function renderStoryboardToWebm(
       }
 
       const nowMs = performance.now();
-      // Kunci ritme gambar tepat pada target FPS (mis. 30fps) agar layar 60/120/144Hz
-      // tidak membuang 2x-4.8x CPU menggambar frame berlebih yang membuat MediaRecorder patah-patah.
-      if (!force && nowMs - lastFrameRenderMs < frameIntervalMs - 1.5) {
+      // Phase-locked grid pacing (toleransi 3.5ms agar VSync 60Hz yang meleset 0.3ms lebih awal
+      // TIDAK melompat ke frame berikutnya dan menyebabkan judder 30fps -> 20fps!)
+      if (!force && nowMs < nextFrameTargetMs - 3.5) {
         return;
       }
 
       lastFrameRenderMs = nowMs;
+      while (nextFrameTargetMs <= nowMs + 3.5) {
+        nextFrameTargetMs += frameIntervalMs;
+      }
       frameCounter += 1;
 
       // Kunci jam video ke Web Audio Master Clock (sample-accurate) agar suara, lip-sync,
@@ -2786,6 +3360,7 @@ export async function renderStoryboardToWebm(
           mouthLevel: resolveMouthLevelForScene(sceneIdx, sceneElapsed, bound.duration),
           voiceProgress: currVoiceProg,
           staticOverlayCanvas,
+          skipFilmGrain: true,
         });
         drawSceneFrame(toCtx, {
           scene: scenes[nextIdx],
@@ -2811,6 +3386,7 @@ export async function renderStoryboardToWebm(
           ),
           voiceProgress: nextVoiceProg,
           staticOverlayCanvas,
+          skipFilmGrain: true,
         });
         compositeSceneTransition(
           activeStageCtx,
@@ -2846,13 +3422,14 @@ export async function renderStoryboardToWebm(
           mouthLevel: resolveMouthLevelForScene(sceneIdx, sceneElapsed, bound.duration),
           voiceProgress: currVoiceProg,
           staticOverlayCanvas,
+          skipFilmGrain: true,
         });
       }
 
       presentFrameToOutput();
       pushCanvasFrame();
 
-      if (nowMs - lastProgressReportMs >= 450) {
+      if (nowMs - lastProgressReportMs >= 1000) {
         lastProgressReportMs = nowMs;
         onProgress?.({
           phase: "rendering",

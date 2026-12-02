@@ -59,7 +59,7 @@ export interface SfxMasterBus {
  * agar seluruh SFX interaktif duduk rapi -12 dB di bawah vokal narator & terekam bersih ke .webm.
  */
 export function createSfxMasterBus(
-  audioCtx: AudioContext,
+  audioCtx: BaseAudioContext,
   destination: AudioNode,
 ): SfxMasterBus {
   const inputGain = audioCtx.createGain();
@@ -115,7 +115,7 @@ export interface StudioVoiceChain {
  * -> DynamicsCompressor (-18 dB, 4:1) -> MakeupGain -> Safety Limiter (-1.5 dB, 12:1)
  */
 export function createStudioVoiceChain(
-  audioCtx: AudioContext,
+  audioCtx: BaseAudioContext,
   destination: AudioNode,
   enabled: boolean,
 ): StudioVoiceChain {
@@ -218,7 +218,7 @@ export function createStudioVoiceChain(
 }
 
 function createNoiseBuffer(
-  audioCtx: AudioContext,
+  audioCtx: BaseAudioContext,
   durationSec: number,
   pinkish = false,
 ): AudioBuffer {
@@ -249,7 +249,7 @@ function createNoiseBuffer(
  * dengan kalibrasi volume proporsional (-12 dB di bawah narator).
  */
 export function scheduleFoleySfx(
-  audioCtx: AudioContext,
+  audioCtx: BaseAudioContext,
   destination: AudioNode,
   type: FoleySfxType,
   whenSec: number,
@@ -1054,7 +1054,7 @@ export function resolveMusicSwitchPresetForProgress(
  * ke `AudioContext` (digunakan saat ekspor `.webm` maupun pratinjau langsung).
  */
 export function scheduleCinematicBgmAndRoomTone(input: {
-  audioCtx: AudioContext;
+  audioCtx: BaseAudioContext;
   destination: AudioNode;
   startAtSec: number;
   totalDurationSec: number;
