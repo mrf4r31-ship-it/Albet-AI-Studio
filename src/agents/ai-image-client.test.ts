@@ -726,6 +726,64 @@ await runCase(
   },
 );
 
+await runCase(
+  "Cloudflare Workers AI (FLUX.1-schnell) menjadi prioritas utama via /api/ai-image saat kredensial tersedia",
+  async () => {
+    const cache = new SceneAiImageCacheStore();
+    let requestedProvider = "";
+    let requestedAccountId = "";
+
+    const res = await generateSceneAiImage(
+      {
+        sceneNumber: 1,
+        label: "Hook",
+        narration: "Kenapa fokus itu mahal di era notifikasi nonstop?",
+        onScreenText: "Fokus Itu Mahal",
+        visualCue: "stickman sitting thoughtfully beside glowing amber lightbulb",
+        voiceEmotion: "empathetic",
+      },
+      {
+        projectId: "proj_cf_test",
+        topic: "Frugal Living",
+        styleId: "stickman_moody_glow",
+        aspectRatio: "16:9",
+        cloudflareAccountId: "0123456789abcdef0123456789abcdef",
+        cloudflareApiToken: "cf-test-token-123456",
+        cache,
+        fetchImpl: async (input, init) => {
+          const url = String(input);
+          if (url === "/api/ai-image" && typeof init?.body === "string") {
+            const parsed = JSON.parse(init.body) as {
+              provider?: string;
+              accountId?: string;
+            };
+            requestedProvider = parsed.provider ?? "";
+            requestedAccountId = parsed.accountId ?? "";
+            return new Response(new Uint8Array(createTinyPngBytes()), {
+              status: 200,
+              headers: {
+                "Content-Type": "image/jpeg",
+                "X-Albet-Image-Model": "cloudflare/flux-1-schnell",
+              },
+            });
+          }
+          return new Response("Not Found", { status: 404 });
+        },
+      },
+    );
+
+    assert(
+      requestedProvider === "cloudflare" &&
+        requestedAccountId === "0123456789abcdef0123456789abcdef" &&
+        res.asset.provider === "cloudflare" &&
+        Boolean(res.visual.photographer?.includes("Cloudflare FLUX")),
+      `Harus memanggil provider cloudflare dan melabeli Cloudflare FLUX (aktual: ${requestedProvider}, ${res.asset.provider}, ${res.visual.photographer ?? ""})`,
+    );
+
+    cache.clearAll();
+  },
+);
+
 console.log(
   `\nRingkasan verifikasi AI Image Client: ${passed} lulus, ${failed} gagal.`,
 );

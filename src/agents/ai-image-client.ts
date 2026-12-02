@@ -21,8 +21,11 @@ export const POLLINATIONS_GEN_IMAGE_BASE_URL = "https://gen.pollinations.ai/imag
 export const AI_IMAGE_PROXY_ENDPOINT = "/api/ai-image";
 export const POLLINATIONS_API_KEY_STORAGE_KEY = "albet_ai_studio_pollinations_api_key";
 export const HUGGINGFACE_TOKEN_STORAGE_KEY = "albet_ai_studio_huggingface_token";
+export const CLOUDFLARE_ACCOUNT_ID_STORAGE_KEY = "albet_ai_studio_cloudflare_account_id";
+export const CLOUDFLARE_API_TOKEN_STORAGE_KEY = "albet_ai_studio_cloudflare_api_token";
 export const DEFAULT_POLLINATIONS_MODEL = "flux";
 export const DEFAULT_HUGGINGFACE_IMAGE_MODEL = "black-forest-labs/FLUX.1-schnell";
+export const DEFAULT_CLOUDFLARE_IMAGE_MODEL = "@cf/black-forest-labs/flux-1-schnell";
 export const AI_IMAGE_BATCH_DELAY_MS = 450;
 const DEFAULT_IMAGE_TIMEOUT_MS = 38_000;
 
@@ -144,10 +147,89 @@ export function hasHuggingFaceToken(
   return getHuggingFaceToken(storage) !== null;
 }
 
+export function getCloudflareAccountId(
+  storage?: GeminiStorageLike | null,
+): string | null {
+  const target = resolveAiImageStorage(storage);
+  if (!target) return null;
+  try {
+    const raw = target.getItem(CLOUDFLARE_ACCOUNT_ID_STORAGE_KEY);
+    return typeof raw === "string" && raw.trim().length > 0 ? raw.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+export function setCloudflareAccountId(
+  accountId: string,
+  storage?: GeminiStorageLike | null,
+): boolean {
+  const target = resolveAiImageStorage(storage);
+  if (!target) return false;
+  try {
+    const trimmed = accountId.trim();
+    if (!trimmed) {
+      target.removeItem(CLOUDFLARE_ACCOUNT_ID_STORAGE_KEY);
+    } else {
+      target.setItem(CLOUDFLARE_ACCOUNT_ID_STORAGE_KEY, trimmed);
+    }
+    emitAiImageKeyChange();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function getCloudflareApiToken(
+  storage?: GeminiStorageLike | null,
+): string | null {
+  const target = resolveAiImageStorage(storage);
+  if (!target) return null;
+  try {
+    const raw = target.getItem(CLOUDFLARE_API_TOKEN_STORAGE_KEY);
+    return typeof raw === "string" && raw.trim().length > 0 ? raw.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+export function setCloudflareApiToken(
+  token: string,
+  storage?: GeminiStorageLike | null,
+): boolean {
+  const target = resolveAiImageStorage(storage);
+  if (!target) return false;
+  try {
+    const trimmed = token.trim();
+    if (!trimmed) {
+      target.removeItem(CLOUDFLARE_API_TOKEN_STORAGE_KEY);
+    } else {
+      target.setItem(CLOUDFLARE_API_TOKEN_STORAGE_KEY, trimmed);
+    }
+    emitAiImageKeyChange();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function hasCloudflareWorkersAiCredentials(
+  storage?: GeminiStorageLike | null,
+): boolean {
+  return (
+    getCloudflareAccountId(storage) !== null &&
+    getCloudflareApiToken(storage) !== null
+  );
+}
+
 export function hasDedicatedAiImageApiKey(
   storage?: GeminiStorageLike | null,
 ): boolean {
-  return hasPollinationsApiKey(storage) || hasHuggingFaceToken(storage);
+  return (
+    hasCloudflareWorkersAiCredentials(storage) ||
+    hasPollinationsApiKey(storage) ||
+    hasHuggingFaceToken(storage)
+  );
 }
 
 export type AiImageStyleId =
@@ -1130,6 +1212,7 @@ export function toAiImageTaskError(error: unknown, apiKey?: string): TaskError {
 }
 
 export type AiImageProviderUsed =
+  | "cloudflare"
   | "pollinations"
   | "huggingface"
   | "gemini"
@@ -1256,13 +1339,15 @@ export function aiImageAssetToSceneVisual(
 ): SceneVisualMedia {
   const stylePreset = getAiImageStylePreset(asset.styleId);
   const providerLabel =
-    asset.provider === "gemini"
-      ? "Gemini AI"
-      : asset.provider === "huggingface"
-        ? "Hugging Face FLUX"
-        : asset.provider === "local_studio"
-          ? "Studio Lokal"
-          : "Pollinations AI";
+    asset.provider === "cloudflare"
+      ? "Cloudflare FLUX"
+      : asset.provider === "gemini"
+        ? "Gemini AI"
+        : asset.provider === "huggingface"
+          ? "Hugging Face FLUX"
+          : asset.provider === "local_studio"
+            ? "Studio Lokal"
+            : "Pollinations AI";
   return {
     kind: "image",
     source: "ai_generated",
@@ -1303,13 +1388,14 @@ function createTimedAbortController(
 }
 
 async function fetchProxiedAiImage(input: {
-  provider: "pollinations" | "huggingface";
+  provider: "pollinations" | "huggingface" | "cloudflare";
   prompt: string;
   width: number;
   height: number;
   seed: number;
   model?: string;
   apiKey: string;
+  accountId?: string;
   fetchImpl: typeof fetch;
   timeoutMs: number;
   signal?: AbortSignal;
@@ -1332,6 +1418,7 @@ async function fetchProxiedAiImage(input: {
         height: input.height,
         seed: input.seed,
         ...(input.model ? { model: input.model } : {}),
+        ...(input.accountId ? { accountId: input.accountId } : {}),
         apiKey: input.apiKey,
       }),
       signal: controller.signal,
@@ -3124,6 +3211,9 @@ export interface GenerateSceneAiImageOptions {
   aspectRatio?: VideoAspectRatio;
   pollinationsModel?: string;
   pollinationsApiKey?: string;
+  cloudflareAccountId?: string;
+  cloudflareApiToken?: string;
+  cloudflareModel?: string;
   huggingFaceToken?: string;
   huggingFaceModel?: string;
   geminiApiKey?: string;
@@ -3134,6 +3224,7 @@ export interface GenerateSceneAiImageOptions {
    * otomatis menghasilkan Ilustrasi Vektor Studio Lokal (Rp 0) yang dilabeli jujur sebagai Studio Lokal.
    */
   allowLocalFallback?: boolean;
+  skipCloudflare?: boolean;
   skipPollinations?: boolean;
   skipHuggingFace?: boolean;
   skipGemini?: boolean;
@@ -3241,6 +3332,14 @@ export async function generateSceneAiImage(
   const timeoutMs = options.timeoutMs ?? DEFAULT_IMAGE_TIMEOUT_MS;
   const pollinationsModel =
     options.pollinationsModel?.trim() || DEFAULT_POLLINATIONS_MODEL;
+  const cloudflareAccountId =
+    options.cloudflareAccountId?.trim() ||
+    getCloudflareAccountId(options.storage) ||
+    "";
+  const cloudflareApiToken =
+    options.cloudflareApiToken?.trim() ||
+    getCloudflareApiToken(options.storage) ||
+    "";
   const pollinationsKey =
     options.pollinationsApiKey?.trim() ||
     getPollinationsApiKey(options.storage) ||
@@ -3262,6 +3361,46 @@ export async function generateSceneAiImage(
   } | null = null;
   let lastError: AiImageClientError | null = null;
   let primaryDedicatedError: AiImageClientError | null = null;
+
+  // 0) Jalur gratis 10.000 neurons/hari: Cloudflare Workers AI (FLUX.1-schnell -> SDXL) via /api/ai-image
+  if (
+    !generated &&
+    fetchImpl &&
+    !options.skipCloudflare &&
+    cloudflareAccountId &&
+    cloudflareApiToken
+  ) {
+    try {
+      const cfRes = await fetchProxiedAiImage({
+        provider: "cloudflare",
+        prompt,
+        width: dimensions.width,
+        height: dimensions.height,
+        seed,
+        model: options.cloudflareModel || DEFAULT_CLOUDFLARE_IMAGE_MODEL,
+        apiKey: cloudflareApiToken,
+        accountId: cloudflareAccountId,
+        fetchImpl,
+        timeoutMs,
+        signal: options.signal,
+      });
+      generated = {
+        blob: cfRes.blob,
+        mimeType: cfRes.mimeType,
+        modelUsed: cfRes.modelUsed,
+        provider: "cloudflare",
+      };
+    } catch (error) {
+      lastError =
+        error instanceof AiImageClientError
+          ? error
+          : new AiImageClientError(toAiImageTaskError(error, cloudflareApiToken));
+      primaryDedicatedError = lastError;
+      if (options.signal?.aborted) {
+        throw lastError;
+      }
+    }
+  }
 
   // 1) Jalur utama gratis & stabil: Pollinations gen.pollinations.ai via proxy /api/ai-image (bila API key diisi)
   if (
@@ -3609,6 +3748,7 @@ export async function generateBatchSceneAiImages(
   const totalPanels = plannedPanels.length;
 
   // Circuit breaker per batch HANYA memblokir provider yang auth/kuota-nya benar-benar mati (bukan error sementara).
+  let cfBlocked = Boolean(options.skipCloudflare);
   let pollinationsBlocked = Boolean(options.skipPollinations);
   let hfBlocked = Boolean(options.skipHuggingFace);
   let geminiBlocked = Boolean(options.skipGemini);
@@ -3624,7 +3764,7 @@ export async function generateBatchSceneAiImages(
     const shouldThrottle =
       liveRequestsSent > 0 &&
       batchDelay > 0 &&
-      !(pollinationsBlocked && hfBlocked && geminiBlocked);
+      !(cfBlocked && pollinationsBlocked && hfBlocked && geminiBlocked);
 
     if (shouldThrottle) {
       // Jeda aman >= 1.6 detik antar permintaan live (Pollinations/HF/Gemini) agar tidak kena rate-limit 429
@@ -3683,6 +3823,7 @@ export async function generateBatchSceneAiImages(
           beat.beatCount > 1
             ? compactPromptSegment(beat.beatNarration, 85)
             : undefined,
+        skipCloudflare: cfBlocked,
         skipPollinations: pollinationsBlocked,
         skipHuggingFace: hfBlocked,
         skipGemini: geminiBlocked,
@@ -3691,6 +3832,7 @@ export async function generateBatchSceneAiImages(
 
       // Auto-retry 1x jika kena gangguan sementara (HTTP 429/5xx) dan bukan error auth/kuota mati
       const isFatalExternalErr =
+        res.externalError?.code === "CF_AUTH" ||
         res.externalError?.code === "POLLINATIONS_AUTH" ||
         res.externalError?.code === "HF_AUTH" ||
         res.externalError?.code === "GEMINI_IMAGE_INVALID_API_KEY" ||
@@ -3700,7 +3842,7 @@ export async function generateBatchSceneAiImages(
         res.asset.provider === "local_studio" &&
         !isFatalExternalErr &&
         batchDelay > 0 &&
-        !(pollinationsBlocked && hfBlocked && geminiBlocked) &&
+        !(cfBlocked && pollinationsBlocked && hfBlocked && geminiBlocked) &&
         !options.signal?.aborted
       ) {
         options.onProgress?.({
@@ -3744,6 +3886,9 @@ export async function generateBatchSceneAiImages(
         localFallbackCount += 1;
         consecutiveFallbackCount += 1;
         const errCode = res.externalError?.code;
+        if (errCode === "CF_AUTH" || errCode === "CF_QUOTA") {
+          cfBlocked = true;
+        }
         if (errCode === "POLLINATIONS_AUTH" || errCode === "POLLINATIONS_QUOTA") {
           pollinationsBlocked = true;
         }
@@ -3759,6 +3904,7 @@ export async function generateBatchSceneAiImages(
         }
         // Jika 2 panel berturut-turut gagal ke lokal (semua provider benar-benar tidak tersedia), aktifkan circuit breaker
         if (consecutiveFallbackCount >= 2 || isFatalExternalErr) {
+          cfBlocked = true;
           pollinationsBlocked = true;
           hfBlocked = true;
         }

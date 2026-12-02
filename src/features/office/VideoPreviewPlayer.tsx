@@ -3589,7 +3589,7 @@ export function VideoPreviewPlayer({
                               onClick={onOpenSettings}
                               className="inline-flex items-center gap-1 rounded border border-amber-300/40 bg-amber-400/15 px-2 py-0.5 text-[10px] font-bold text-amber-100 hover:bg-amber-400/25"
                             >
-                              Atur API Key (HF / Pollinations) ↗
+                              Atur API Key (Cloudflare / HF / Pollinations) ↗
                             </button>
                           )}
                         </div>

@@ -120,8 +120,11 @@ import {
 import {
   getAiImageStylePreset,
   getPreferredAiImageStyle,
+  hasCloudflareWorkersAiCredentials,
   hasHuggingFaceToken,
   hasPollinationsApiKey,
+  setCloudflareAccountId,
+  setCloudflareApiToken,
   setHuggingFaceToken,
   setPollinationsApiKey,
   subscribeAiImageApiKeys,
@@ -519,10 +522,18 @@ function OfficeDashboard({
   const [openAiKeyFeedback, setOpenAiKeyFeedback] = useState<string | null>(
     null,
   );
+  const [cloudflareAccountIdInput, setCloudflareAccountIdInput] =
+    useState<string>("");
+  const [cloudflareTokenInput, setCloudflareTokenInput] = useState<string>("");
   const [pollinationsKeyInput, setPollinationsKeyInput] = useState<string>("");
   const [huggingFaceTokenInput, setHuggingFaceTokenInput] = useState<string>("");
   const [aiImageKeyFeedback, setAiImageKeyFeedback] = useState<string | null>(
     null,
+  );
+  const isCloudflareAiActive = useSyncExternalStore(
+    (listener) => subscribeAiImageApiKeys(listener),
+    () => hasCloudflareWorkersAiCredentials(),
+    () => false,
   );
   const isPollinationsKeyActive = useSyncExternalStore(
     (listener) => subscribeAiImageApiKeys(listener),
@@ -3326,6 +3337,15 @@ function OfficeDashboard({
                     <div className="flex flex-wrap gap-1.5">
                       <span
                         className={`rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-bold ${
+                          isCloudflareAiActive
+                            ? "border-emerald-400/40 bg-emerald-500/15 text-emerald-200"
+                            : "border-white/10 bg-white/[0.04] text-slate-400"
+                        }`}
+                      >
+                        Cloudflare AI: {isCloudflareAiActive ? "AKTIF" : "BELUM DIISI"}
+                      </span>
+                      <span
+                        className={`rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-bold ${
                           isPollinationsKeyActive
                             ? "border-emerald-400/40 bg-emerald-500/15 text-emerald-200"
                             : "border-white/10 bg-white/[0.04] text-slate-400"
@@ -3344,6 +3364,101 @@ function OfficeDashboard({
                       </span>
                     </div>
                   </div>
+
+                  {/* Cloudflare Workers AI (Gratis 10.000 Neurons/Hari · Prioritas Utama) */}
+                  <form
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      const trimmedAcc = cloudflareAccountIdInput.trim();
+                      const trimmedTok = cloudflareTokenInput.trim();
+                      if (!trimmedAcc || !trimmedTok) {
+                        setAiImageKeyFeedback(
+                          "Masukkan Cloudflare Account ID dan Workers AI API Token keduanya.",
+                        );
+                        return;
+                      }
+                      const okAcc = setCloudflareAccountId(trimmedAcc);
+                      const okTok = setCloudflareApiToken(trimmedTok);
+                      if (okAcc && okTok) {
+                        setCloudflareAccountIdInput("");
+                        setCloudflareTokenInput("");
+                        setAiImageKeyFeedback(
+                          "Cloudflare Workers AI tersimpan lokal! Generator FLUX.1-schnell (10.000 neurons gratis/hari) sekarang jadi prioritas utama.",
+                        );
+                      }
+                    }}
+                    className="mt-4 space-y-2.5 rounded-xl border border-amber-400/35 bg-amber-500/[0.06] p-4"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="text-xs font-bold text-amber-100">
+                          1. Cloudflare Workers AI (Terbaik · 10.000 Neurons Gratis Tiap Hari · FLUX.1-schnell)
+                        </p>
+                        <p className="mt-0.5 text-[11px] text-slate-300">
+                          Reset kuota otomatis tiap 24 jam (~50–100 gambar FLUX tajam/hari gratis). Buat API Token dengan template <strong>Workers AI</strong> lalu salin <strong>Account ID</strong> dari dashboard Cloudflare.
+                        </p>
+                      </div>
+                      <a
+                        href="https://dash.cloudflare.com/profile/api-tokens"
+                        target="_blank"
+                        rel="noreferrer"
+                        className="shrink-0 text-[11px] font-semibold text-amber-300 underline hover:text-amber-200"
+                      >
+                        Buat Token Cloudflare ↗
+                      </a>
+                    </div>
+                    <div className="grid gap-2.5 md:grid-cols-2">
+                      <input
+                        id="settings-cf-account-id"
+                        type="text"
+                        autoComplete="off"
+                        value={cloudflareAccountIdInput}
+                        onChange={(e) => setCloudflareAccountIdInput(e.target.value)}
+                        placeholder={
+                          isCloudflareAiActive
+                            ? "Account ID tersimpan — isi ulang untuk mengganti"
+                            : "Tempel Cloudflare Account ID (32 karakter hex)"
+                        }
+                        className="w-full rounded-lg border border-white/10 bg-[#0d1424] px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-amber-400 focus:outline-none"
+                      />
+                      <input
+                        id="settings-cf-api-token"
+                        type="password"
+                        autoComplete="off"
+                        value={cloudflareTokenInput}
+                        onChange={(e) => setCloudflareTokenInput(e.target.value)}
+                        placeholder={
+                          isCloudflareAiActive
+                            ? "API Token tersimpan — isi ulang untuk mengganti"
+                            : "Tempel Cloudflare Workers AI API Token"
+                        }
+                        className="w-full rounded-lg border border-white/10 bg-[#0d1424] px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-amber-400 focus:outline-none"
+                      />
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="submit"
+                        className="rounded-lg bg-amber-400 px-3.5 py-1.5 text-xs font-bold text-slate-950 transition hover:bg-amber-300"
+                      >
+                        Simpan Cloudflare AI
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!isCloudflareAiActive}
+                        onClick={() => {
+                          setCloudflareAccountId("");
+                          setCloudflareApiToken("");
+                          setCloudflareAccountIdInput("");
+                          setCloudflareTokenInput("");
+                          setAiImageKeyFeedback("Kredensial Cloudflare Workers AI dihapus.");
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg border border-rose-400/30 bg-rose-500/10 px-3 py-1.5 text-xs font-medium text-rose-200 transition hover:bg-rose-500/20 disabled:cursor-not-allowed disabled:opacity-40"
+                      >
+                        <Trash2 size={12} aria-hidden="true" />
+                        Hapus
+                      </button>
+                    </div>
+                  </form>
 
                   <div className="mt-4 grid gap-4 md:grid-cols-2">
                     {/* Pollinations gen.pollinations.ai */}
@@ -3369,7 +3484,7 @@ function OfficeDashboard({
                           htmlFor="settings-pollinations-key"
                           className="text-xs font-semibold text-white"
                         >
-                          1. Pollinations.ai API Key (Rekomendasi · Gratis)
+                          2. Pollinations.ai API Key (Cadangan · Gratis)
                         </label>
                         <a
                           href="https://enter.pollinations.ai"
@@ -3439,7 +3554,7 @@ function OfficeDashboard({
                           htmlFor="settings-hf-token"
                           className="text-xs font-semibold text-white"
                         >
-                          2. Hugging Face Token (FLUX.1-schnell · Gratis)
+                          3. Hugging Face Token (FLUX.1-schnell · Cadangan Gratis)
                         </label>
                         <a
                           href="https://huggingface.co/settings/tokens"
