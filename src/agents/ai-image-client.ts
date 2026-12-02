@@ -186,12 +186,12 @@ export const AI_IMAGE_STYLE_PRESETS: readonly AiImageStylePreset[] = [
   },
   {
     id: "comic_opinion_2d",
-    label: "Komik Opini 2D (Bold Ink · Gaya Ilmu Lidi)",
-    shortLabel: "Komik Opini 2D",
+    label: "Komik Stickman Hoodie 2D (Cozy Webcomic)",
+    shortLabel: "Komik 2D",
     description:
-      "Ilustrasi panel komik 2D garis tinta hitam tebal, cel-shading dramatis & dunia visual seragam antar scene (siap dipadukan dengan 1 Karakter Ciri Khas).",
+      "Ilustrasi komik 2D bergaya YouTube explainer cozy: karakter berkepala bulat putih + hoodie abu-abu + kaki stickman, garis tinta hitam bersih, palet pastel krem hangat & interior kamar/meja nyaman.",
     promptDirective:
-      "2D Indonesian editorial comic strip panel illustration, crisp bold black ink outlines, cel-shaded muted warm and dramatic lighting, consistent unified comic book art direction across all scenes, expressive environmental storytelling, clean foreground space on the lower-right side for a narrator mascot overlay",
+      "Minimalist 2D YouTube explainer webcomic illustration, round pure-white circular stickman head with simple black dot eyes, subtle eyebrows, minimal line mouth, wearing a muted grey pullover hoodie with thin black stick-figure legs, clean hand-drawn black ink outlines, flat muted pastel cel-shading on cozy warm cream-beige interior rooms, soft warm desk lamp lighting, no realism, no neon",
   },
   {
     id: "editorial_kurzgesagt",
@@ -656,7 +656,10 @@ export function buildProjectVisualBible(input: {
 
   let protagonistAnchor =
     "consistent recurring young Indonesian protagonist in modern everyday attire with the same face shape, hairstyle, and comic proportions in every panel";
-  if (/(guru|s\.pd|pendidik|honorer|sekolah)/.test(fullContext)) {
+  if (style.id === "comic_opinion_2d") {
+    protagonistAnchor =
+      "EXACT same minimalist 2D stickman-hoodie character in every panel: big pure-white blank circular head (no hair, no nose) with simple black dot eyes, subtle curved eyebrows, minimal line mouth, wearing a relaxed muted grey pullover hoodie with thin black stick-figure legs and simple oval stick feet";
+  } else if (/(guru|s\.pd|pendidik|honorer|sekolah)/.test(fullContext)) {
     protagonistAnchor =
       "consistent recurring protagonist across all panels: Indonesian teacher wearing a brown batik shirt and black peci with expressive 2D comic face";
   } else if (/(pejabat|polisi|hoegeng|menteri|presiden|korupsi|dpr|hukum)/.test(fullContext)) {
@@ -674,7 +677,7 @@ export function buildProjectVisualBible(input: {
     "unified matte warm-amber, deep slate-blue, and muted cream color palette across all scenes";
   if (style.id === "comic_opinion_2d") {
     colorPaletteLock =
-      "IDENTICAL 2D comic episode palette across all panels: muted slate-grey shadows, warm ochre/amber highlights, subtle crimson accents, crisp uniform 3px black ink outlines, flat cel-shading";
+      "IDENTICAL cozy muted pastel webcomic palette across all panels: warm cream-beige walls (#E8DFC8), soft taupe wood (#A68C72), muted dusty slate-blue (#708FAD), grey hoodie (#9CA3AF), warm beige lamp glow (#E6C387), crisp uniform hand-drawn black ink outlines, flat soft cel-shading";
   } else if (style.id === "stickman") {
     colorPaletteLock =
       "IDENTICAL warm off-white sketchbook paper background, uniform bold black ink strokes, and subtle yellow-cyan highlighter accents in every panel";
@@ -1901,97 +1904,269 @@ export function renderLocalStudioIllustrationSvg(input: {
   const charScale = isLandscape ? 1.08 : 0.84;
 
   if (input.styleId === "comic_opinion_2d") {
-    // Panel komik editorial 2D cerah bergaris tinta hitam tebal + halftone dots + tokoh komik ekspresif
-    const comicPalettes = [
-      { wallTop: "#fef3c7", wallBot: "#fde68a", floor: "#d97706", accent: "#ef4444", shirt: "#2563eb", halftone: "#f59e0b" },
-      { wallTop: "#e0f2fe", wallBot: "#bae6fd", floor: "#0284c7", accent: "#f97316", shirt: "#dc2626", halftone: "#38bdf8" },
-      { wallTop: "#fce7f3", wallBot: "#fbcfe8", floor: "#9d174d", accent: "#facc15", shirt: "#0f766e", halftone: "#f472b6" },
-      { wallTop: "#ecfccb", wallBot: "#d9f99d", floor: "#4d7c0f", accent: "#dc2626", shirt: "#7c3aed", halftone: "#84cc16" },
-    ];
-    const pal = comicPalettes[variant];
-    const floorY = Math.round(height * 0.71);
-    const comicCharX = isLandscape ? Math.round(width * 0.23) : Math.round(width * 0.28);
-    const comicCharY = Math.round(floorY - 94 * charScale);
-    const comicPropX = isLandscape ? Math.round(width * 0.56) : Math.round(width * 0.64);
-    const comicPropY = isLandscape ? Math.round(height * 0.46) : Math.round(height * 0.42);
-    const propSvg = renderLocalPropSvg(motif, comicPropX, comicPropY, propScale * 1.02, {
-      primary: pal.accent,
-      secondary: "#38bdf8",
-      accent: "#fde047",
-      stroke: "#0f172a",
-      surface: "#ffffff",
-    });
-    const symX = comicCharX + 58;
-    const symY = comicCharY - 88;
-    const comicSymbol =
-      emotion === "curious"
-        ? `<g transform="translate(${symX}, ${symY})">
-            <path d="M-12 -14 C-12 -28, 14 -28, 14 -12 C14 -2, 0 0, 0 12" fill="none" stroke="#0f172a" stroke-width="11" stroke-linecap="round"/>
-            <path d="M-12 -14 C-12 -28, 14 -28, 14 -12 C14 -2, 0 0, 0 12" fill="none" stroke="#ef4444" stroke-width="5.5" stroke-linecap="round"/>
-            <circle cx="0" cy="24" r="6" fill="#ef4444" stroke="#0f172a" stroke-width="3"/>
-          </g>`
+    // Gaya Komik Stickman Hoodie 2D Cozy Webcomic (dinding krem hangat, jam dinding bulat, lukisan pot tanaman,
+    // kasur/meja kayu taupe + lampu meja hangat + buku + gelas kopi, karakter kepala bulat putih + hoodie abu-abu + kaki stickman!)
+    const ink = "#18181b";
+    const wallLeft = "#dfd5bd";
+    const wallRight = "#ece3cd";
+    const floorTone = "#d2c6ad";
+    const cornerX = Math.round(width * (isLandscape ? 0.56 : 0.62));
+    const floorY = Math.round(height * 0.72);
+
+    // Jam dinding bulat klasik + lukisan pot tanaman di dinding kiri (persis DNA gaya referensi!)
+    const clockX = Math.round(width * (isLandscape ? 0.12 : 0.17));
+    const clockY = Math.round(height * (isLandscape ? 0.16 : 0.13));
+    const clockR = isLandscape ? 58 : 44;
+    const frameX = Math.round(width * (isLandscape ? 0.23 : 0.34));
+    const frameY = Math.round(height * (isLandscape ? 0.08 : 0.07));
+    const frameW = isLandscape ? 82 : 66;
+    const frameH = isLandscape ? 104 : 84;
+
+    const wallDecorSvg = `
+      <!-- Jam dinding bulat klasik -->
+      <g transform="translate(${clockX}, ${clockY})">
+        <circle cx="0" cy="0" r="${clockR}" fill="#9ca3af" stroke="${ink}" stroke-width="4.5"/>
+        <circle cx="0" cy="0" r="${Math.round(clockR * 0.85)}" fill="#f3efe4" stroke="${ink}" stroke-width="3.2"/>
+        <line x1="0" y1="${-Math.round(clockR * 0.72)}" x2="0" y2="${-Math.round(clockR * 0.58)}" stroke="${ink}" stroke-width="3.5" stroke-linecap="round"/>
+        <line x1="${Math.round(clockR * 0.72)}" y1="0" x2="${Math.round(clockR * 0.58)}" y2="0" stroke="${ink}" stroke-width="3.5" stroke-linecap="round"/>
+        <line x1="0" y1="${Math.round(clockR * 0.72)}" x2="0" y2="${Math.round(clockR * 0.58)}" stroke="${ink}" stroke-width="3.5" stroke-linecap="round"/>
+        <line x1="${-Math.round(clockR * 0.72)}" y1="0" x2="${-Math.round(clockR * 0.58)}" y2="0" stroke="${ink}" stroke-width="3.5" stroke-linecap="round"/>
+        <!-- Jarum jam (berubah lembut per scene) -->
+        <line x1="0" y1="0" x2="0" y2="${-Math.round(clockR * 0.54)}" stroke="${ink}" stroke-width="3.8" stroke-linecap="round"/>
+        <line x1="0" y1="0" x2="${Math.round(Math.cos((variant + 1) * 1.1) * clockR * 0.42)}" y2="${Math.round(Math.sin((variant + 1) * 1.1) * clockR * 0.42)}" stroke="${ink}" stroke-width="4.2" stroke-linecap="round"/>
+        <circle cx="0" cy="0" r="4.5" fill="${ink}"/>
+      </g>
+      <!-- Bingkai lukisan pot tanaman minimalis -->
+      <g transform="translate(${frameX}, ${frameY})">
+        <path d="M${Math.round(frameW * 0.36)} 0 L${Math.round(frameW * 0.5)} -14 L${Math.round(frameW * 0.64)} 0" fill="none" stroke="${ink}" stroke-width="2.6" stroke-linejoin="round"/>
+        <rect x="0" y="0" width="${frameW}" height="${frameH}" rx="3" fill="#a88b6b" stroke="${ink}" stroke-width="4"/>
+        <rect x="9" y="9" width="${frameW - 18}" height="${frameH - 18}" fill="#f5efe0" stroke="${ink}" stroke-width="2.5"/>
+        <!-- Pot & daun hijau muted -->
+        <polygon points="${Math.round(frameW * 0.34)},${Math.round(frameH * 0.62)} ${Math.round(frameW * 0.66)},${Math.round(frameH * 0.62)} ${Math.round(frameW * 0.6)},${Math.round(frameH * 0.84)} ${Math.round(frameW * 0.4)},${Math.round(frameH * 0.84)}" fill="#b67a56" stroke="${ink}" stroke-width="2.8" stroke-linejoin="round"/>
+        <line x1="${Math.round(frameW * 0.5)}" y1="${Math.round(frameH * 0.62)}" x2="${Math.round(frameW * 0.5)}" y2="${Math.round(frameH * 0.28)}" stroke="${ink}" stroke-width="2.8" stroke-linecap="round"/>
+        <ellipse cx="${Math.round(frameW * 0.4)}" cy="${Math.round(frameH * 0.45)}" rx="10" ry="6" transform="rotate(-25 ${Math.round(frameW * 0.4)} ${Math.round(frameH * 0.45)})" fill="#7aa66e" stroke="${ink}" stroke-width="2.4"/>
+        <ellipse cx="${Math.round(frameW * 0.61)}" cy="${Math.round(frameH * 0.42)}" rx="10" ry="6" transform="rotate(24 ${Math.round(frameW * 0.61)} ${Math.round(frameH * 0.42)})" fill="#7aa66e" stroke="${ink}" stroke-width="2.4"/>
+        <ellipse cx="${Math.round(frameW * 0.5)}" cy="${Math.round(frameH * 0.28)}" rx="7" ry="10" fill="#8bb87e" stroke="${ink}" stroke-width="2.4"/>
+      </g>
+    `;
+
+    // Ekspresi wajah minimalis bulat putih (dot eyes + alis tipis + garis mulut sederhana)
+    const webcomicMouth =
+      emotion === "enthusiastic"
+        ? "M-13 18 Q0 30 13 18"
         : emotion === "empathetic"
-          ? `<path d="M${symX} ${symY - 12} Q${symX + 14} ${symY + 10} ${symX} ${symY + 22} Q${symX - 14} ${symY + 10} ${symX} ${symY - 12} Z" fill="#38bdf8" stroke="#0f172a" stroke-width="4"/>`
-          : `<g transform="translate(${symX}, ${symY})">
-            <line x1="0" y1="-22" x2="0" y2="10" stroke="#0f172a" stroke-width="12" stroke-linecap="round"/>
-            <line x1="0" y1="-22" x2="0" y2="10" stroke="#facc15" stroke-width="6" stroke-linecap="round"/>
-            <circle cx="0" cy="24" r="6.5" fill="#facc15" stroke="#0f172a" stroke-width="3"/>
-          </g>`;
+          ? "M-12 24 Q0 16 12 24"
+          : emotion === "curious"
+            ? "M-7 21 A6 6 0 1 0 7 21 A6 6 0 1 0 -7 21"
+            : "M-14 20 Q0 22 14 19";
+    const leftBrow =
+      emotion === "empathetic"
+        ? "M-24 -16 Q-15 -22 -7 -14"
+        : emotion === "authoritative"
+          ? "M-24 -20 L-7 -13"
+          : "M-24 -18 Q-15 -24 -7 -18";
+    const rightBrow =
+      emotion === "empathetic"
+        ? "M7 -14 Q15 -22 24 -16"
+        : emotion === "authoritative"
+          ? "M7 -13 L24 -20"
+          : "M7 -18 Q15 -24 24 -18";
+
+    // Pilih komposisi ruang cozy sesuai motif narasi (Bedroom / Study Desk / Cozy Board)
+    const isBedroomLayout =
+      motif === "phone_social" ||
+      (motif === "lightbulb_focus" && variant % 2 === 0);
+    const isStudyDeskLayout =
+      motif === "diploma_graduate" ||
+      motif === "paycheck_money" ||
+      motif === "coding_bug" ||
+      motif === "office_desk" ||
+      motif === "growth_chart" ||
+      motif === "workflow_steps";
+
+    // Lampu meja hangat di sisi kanan (signature cozy ambient light!)
+    const lampBaseX = Math.round(width * (isLandscape ? 0.91 : 0.85));
+    const lampTableY = Math.round(height * 0.72);
+    const cozyLampSvg = `
+      <g>
+        <!-- Cahaya lembut lampu meja -->
+        <radialGradient id="lampglow" cx="50%" cy="40%" r="55%">
+          <stop offset="0%" stop-color="#fde68a" stop-opacity="0.45"/>
+          <stop offset="100%" stop-color="#fde68a" stop-opacity="0"/>
+        </radialGradient>
+        <circle cx="${lampBaseX}" cy="${lampTableY - 120}" r="${isLandscape ? 190 : 140}" fill="url(#lampglow)"/>
+        <!-- Nakas / meja kecil kanan -->
+        <rect x="${lampBaseX - 150}" y="${lampTableY}" width="240" height="${height - lampTableY + 10}" rx="4" fill="#9c8064" stroke="${ink}" stroke-width="4.5"/>
+        <rect x="${lampBaseX - 160}" y="${lampTableY - 12}" width="256" height="22" rx="4" fill="#b19476" stroke="${ink}" stroke-width="4.5"/>
+        <rect x="${lampBaseX - 126}" y="${lampTableY + 34}" width="188" height="62" rx="3" fill="#8f7459" stroke="${ink}" stroke-width="3.5"/>
+        <circle cx="${lampBaseX - 32}" cy="${lampTableY + 65}" r="7" fill="#c7ae91" stroke="${ink}" stroke-width="3"/>
+        <!-- Buku terbuka + gelas kopi -->
+        <path d="M${lampBaseX - 140} ${lampTableY - 10} Q${lampBaseX - 104} ${lampTableY - 26} ${lampBaseX - 72} ${lampTableY - 10} Q${lampBaseX - 42} ${lampTableY - 26} ${lampBaseX - 16} ${lampTableY - 10} L${lampBaseX - 24} ${lampTableY + 6} L${lampBaseX - 134} ${lampTableY + 6} Z" fill="#f7f2e7" stroke="${ink}" stroke-width="3.5" stroke-linejoin="round"/>
+        <rect x="${lampBaseX - 44}" y="${lampTableY - 52}" width="36" height="42" rx="5" fill="#d8cfc0" stroke="${ink}" stroke-width="3.5"/>
+        <path d="M${lampBaseX - 8} ${lampTableY - 44} C${lampBaseX + 6} ${lampTableY - 44}, ${lampBaseX + 6} ${lampTableY - 20}, ${lampBaseX - 8} ${lampTableY - 20}" fill="none" stroke="${ink}" stroke-width="3.5"/>
+        <!-- Tiang & kap lampu krem hangat -->
+        <ellipse cx="${lampBaseX + 26}" cy="${lampTableY - 12}" rx="30" ry="9" fill="#8b735b" stroke="${ink}" stroke-width="4"/>
+        <rect x="${lampBaseX + 19}" y="${lampTableY - 96}" width="14" height="84" fill="#a89078" stroke="${ink}" stroke-width="4"/>
+        <polygon points="${lampBaseX - 16},${lampTableY - 190} ${lampBaseX + 68},${lampTableY - 190} ${lampBaseX + 86},${lampTableY - 92} ${lampBaseX - 34},${lampTableY - 92}" fill="#e6c687" stroke="${ink}" stroke-width="4.5" stroke-linejoin="round"/>
+      </g>
+    `;
+
+    let mainSceneSvg = "";
+
+    if (isBedroomLayout) {
+      // Komposisi 1: Kamar Cozy di atas kasur dengan selimut taupe, sprei biru muted, bantal, karakter stickman-hoodie + HP & ikon pastel!
+      const charCx = Math.round(width * (isLandscape ? 0.64 : 0.56));
+      const charCy = Math.round(height * (isLandscape ? 0.42 : 0.44));
+      const cScale = isLandscape ? 1.0 : 0.82;
+      mainSceneSvg = `
+        <!-- Headboard & Kasur Cozy -->
+        <rect x="${Math.round(width * 0.52)}" y="${Math.round(height * 0.35)}" width="${Math.round(width * 0.34)}" height="${Math.round(height * 0.36)}" rx="8" fill="#a88c6f" stroke="${ink}" stroke-width="4.8"/>
+        <!-- Sprei biru muted -->
+        <polygon points="${Math.round(width * 0.04)},${Math.round(height * 0.64)} ${Math.round(width * 0.84)},${Math.round(height * 0.58)} ${Math.round(width * 0.84)},${Math.round(height * 0.86)} ${Math.round(width * 0.04)},${Math.round(height * 0.94)}" fill="#708fad" stroke="${ink}" stroke-width="4.8" stroke-linejoin="round"/>
+        <!-- Bantal sandaran -->
+        <ellipse cx="${charCx + 24}" cy="${charCy + 78}" rx="${Math.round(135 * cScale)}" ry="${Math.round(78 * cScale)}" fill="#cbc3b4" stroke="${ink}" stroke-width="4.5"/>
+        <!-- Kaki stickman tipis hitam + sepatu oval menjulur di kasur -->
+        <path d="M${charCx - 128} ${charCy + 178} L${charCx - 245} ${charCy + 96} L${charCx - 308} ${charCy + 206}" fill="none" stroke="${ink}" stroke-width="7.5" stroke-linecap="round" stroke-linejoin="round"/>
+        <ellipse cx="${charCx - 332}" cy="${charCy + 196}" rx="12" ry="26" transform="rotate(-18 ${charCx - 332} ${charCy + 196})" fill="none" stroke="${ink}" stroke-width="6.5"/>
+        <path d="M${charCx - 110} ${charCy + 205} L${charCx - 275} ${charCy + 225}" fill="none" stroke="${ink}" stroke-width="7.5" stroke-linecap="round"/>
+        <!-- Selimut cokelat taupe di sisi kiri -->
+        <path d="M-10 ${Math.round(height * 0.66)} Q${Math.round(width * 0.14)} ${Math.round(height * 0.56)} ${Math.round(width * 0.28)} ${Math.round(height * 0.64)} Q${Math.round(width * 0.38)} ${Math.round(height * 0.72)} ${Math.round(width * 0.48)} ${height + 10} L-10 ${height + 10} Z" fill="#8b7a68" stroke="${ink}" stroke-width="4.8" stroke-linejoin="round"/>
+        <!-- Karakter Stickman-Hoodie Abu-Abu -->
+        <g transform="translate(${charCx}, ${charCy}) scale(${cScale})">
+          <!-- Badan Hoodie Abu-Abu -->
+          <path d="M-110 112 C-92 48, -32 18, 28 24 C66 28, 86 64, 72 118 C48 164, -22 182, -88 168 Z" fill="#9ca3af" stroke="${ink}" stroke-width="5" stroke-linejoin="round"/>
+          <!-- Kerah hood belakang -->
+          <path d="M-46 28 Q16 58 68 38" fill="none" stroke="${ink}" stroke-width="4.2" stroke-linecap="round"/>
+          <!-- Lengan hoodie memegang ponsel -->
+          <path d="M12 52 C-16 98, -68 118, -112 88" fill="none" stroke="${ink}" stroke-width="34" stroke-linecap="round"/>
+          <path d="M12 52 C-16 98, -68 118, -112 88" fill="none" stroke="#9ca3af" stroke-width="24" stroke-linecap="round"/>
+          <path d="M-98 86 L-114 78" stroke="${ink}" stroke-width="4.5" stroke-linecap="round"/>
+          <!-- Ponsel gelap -->
+          <rect x="-152" y="18" width="44" height="74" rx="8" transform="rotate(-14 -130 55)" fill="#374151" stroke="${ink}" stroke-width="4.5"/>
+          <circle cx="-112" cy="84" r="14" fill="#ffffff" stroke="${ink}" stroke-width="4"/>
+          <!-- Kepala bulat putih murni -->
+          <circle cx="8" cy="-48" r="82" fill="#ffffff" stroke="${ink}" stroke-width="5"/>
+          <path d="${leftBrow}" transform="translate(-14, -56)" fill="none" stroke="${ink}" stroke-width="4" stroke-linecap="round"/>
+          <path d="${rightBrow}" transform="translate(10, -54)" fill="none" stroke="${ink}" stroke-width="4" stroke-linecap="round"/>
+          <circle cx="-26" cy="-48" r="6" fill="${ink}"/>
+          <circle cx="14" cy="-44" r="6" fill="${ink}"/>
+          <path d="${webcomicMouth}" transform="translate(-8, -38)" fill="none" stroke="${ink}" stroke-width="4.5" stroke-linecap="round"/>
+        </g>
+        <!-- Ikon sosial media pastel mengambang di atas ponsel -->
+        <g transform="translate(${charCx - 178}, ${charCy - 108})">
+          <rect x="-22" y="-20" width="44" height="36" rx="8" fill="#d97373" stroke="${ink}" stroke-width="3.6"/>
+          <path d="M0 6 C-12 -2, -10 -12, -2 -10 C0 -9, 0 -7, 0 -7 C0 -7, 0 -9, 2 -10 C10 -12, 12 -2, 0 6 Z" fill="none" stroke="${ink}" stroke-width="3"/>
+          <rect x="18" y="34" width="44" height="34" rx="8" fill="#7096bf" stroke="${ink}" stroke-width="3.6"/>
+          <circle cx="31" cy="51" r="2.8" fill="${ink}"/><circle cx="40" cy="51" r="2.8" fill="${ink}"/><circle cx="49" cy="51" r="2.8" fill="${ink}"/>
+          <rect x="-24" y="76" width="46" height="34" rx="8" fill="#8ab87a" stroke="${ink}" stroke-width="3.6"/>
+          <polygon points="-6,85 10,93 -6,101" fill="none" stroke="${ink}" stroke-width="3" stroke-linejoin="round"/>
+          <circle cx="42" cy="108" r="14" fill="#e0c068" stroke="${ink}" stroke-width="3.4"/>
+        </g>
+        ${cozyLampSvg}
+      `;
+    } else if (isStudyDeskLayout) {
+      // Komposisi 2: Meja Kerja / Belajar Cozy dengan karakter Stickman-Hoodie + Properti Topik (Ijazah, Amplop Gaji, Laptop, Grafik, Berkas)!
+      const deskY = Math.round(height * 0.64);
+      const charCx = Math.round(width * (isLandscape ? 0.34 : 0.36));
+      const charCy = Math.round(deskY - 122);
+      const propCx = Math.round(width * (isLandscape ? 0.62 : 0.66));
+      const propCy = Math.round(deskY - 96);
+      const cScale = isLandscape ? 0.96 : 0.78;
+      const propSvg = renderLocalPropSvg(motif, propCx, propCy, propScale * 0.94, {
+        primary: "#708fad",
+        secondary: "#8ab87a",
+        accent: "#e0c068",
+        stroke: ink,
+        surface: "#f5efe0",
+      });
+      mainSceneSvg = `
+        <!-- Karakter Stickman-Hoodie duduk di belakang meja kayu cozy -->
+        <g transform="translate(${charCx}, ${charCy}) scale(${cScale})">
+          <!-- Sandaran kursi -->
+          <rect x="-62" y="-12" width="124" height="142" rx="14" fill="#708fad" stroke="${ink}" stroke-width="4.5"/>
+          <!-- Badan Hoodie Abu-Abu -->
+          <path d="M-74 134 C-78 48, -42 18, 0 18 C42 18, 78 48, 74 134 Z" fill="#9ca3af" stroke="${ink}" stroke-width="5" stroke-linejoin="round"/>
+          <path d="M-36 26 Q0 54 36 26" fill="none" stroke="${ink}" stroke-width="4" stroke-linecap="round"/>
+          <!-- Kepala bulat putih murni -->
+          <circle cx="0" cy="-54" r="76" fill="#ffffff" stroke="${ink}" stroke-width="5"/>
+          <path d="${leftBrow}" transform="translate(-8, -60)" fill="none" stroke="${ink}" stroke-width="4" stroke-linecap="round"/>
+          <path d="${rightBrow}" transform="translate(8, -60)" fill="none" stroke="${ink}" stroke-width="4" stroke-linecap="round"/>
+          <circle cx="-18" cy="-52" r="5.8" fill="${ink}"/>
+          <circle cx="20" cy="-52" r="5.8" fill="${ink}"/>
+          <path d="${webcomicMouth}" transform="translate(2, -44)" fill="none" stroke="${ink}" stroke-width="4.5" stroke-linecap="round"/>
+          <!-- Lengan hoodie menunjuk/mengamati prop di meja -->
+          <path d="M56 76 Q104 94 128 84" fill="none" stroke="${ink}" stroke-width="28" stroke-linecap="round"/>
+          <path d="M56 76 Q104 94 128 84" fill="none" stroke="#9ca3af" stroke-width="19" stroke-linecap="round"/>
+          <circle cx="136" cy="82" r="13" fill="#ffffff" stroke="${ink}" stroke-width="4"/>
+        </g>
+        <!-- Meja kayu hangat penuh -->
+        <rect x="${Math.round(width * 0.06)}" y="${deskY}" width="${Math.round(width * 0.72)}" height="28" rx="6" fill="#b19476" stroke="${ink}" stroke-width="4.8"/>
+        <rect x="${Math.round(width * 0.1)}" y="${deskY + 28}" width="24" height="${height - deskY}" fill="#8f7459" stroke="${ink}" stroke-width="4.5"/>
+        <rect x="${Math.round(width * 0.68)}" y="${deskY + 28}" width="24" height="${height - deskY}" fill="#8f7459" stroke="${ink}" stroke-width="4.5"/>
+        <!-- Kaki stickman tipis di bawah meja -->
+        <path d="M${charCx - 20} ${deskY + 28} L${charCx - 38} ${deskY + 130} M${charCx + 20} ${deskY + 28} L${charCx + 36} ${deskY + 130}" stroke="${ink}" stroke-width="7" stroke-linecap="round"/>
+        <!-- Properti pastel sesuai topik di atas meja -->
+        ${propSvg}
+        ${cozyLampSvg}
+      `;
+    } else {
+      // Komposisi 3: Ruang Presentasi / Papan Cozy (Guru/Kelas, Timbangan, Peringatan, Solusi/Roket)
+      const charCx = Math.round(width * (isLandscape ? 0.26 : 0.28));
+      const charCy = Math.round(floorY - 122);
+      const propCx = Math.round(width * (isLandscape ? 0.62 : 0.64));
+      const propCy = Math.round(height * 0.45);
+      const cScale = isLandscape ? 0.94 : 0.78;
+      const propSvg = renderLocalPropSvg(motif, propCx, propCy, propScale * 1.0, {
+        primary: "#708fad",
+        secondary: "#8ab87a",
+        accent: "#e0c068",
+        stroke: ink,
+        surface: "#f5efe0",
+      });
+      mainSceneSvg = `
+        <ellipse cx="${charCx}" cy="${floorY + 10}" rx="${Math.round(62 * cScale)}" ry="12" fill="${ink}" opacity="0.16"/>
+        <ellipse cx="${propCx}" cy="${floorY + 12}" rx="${Math.round(126 * propScale)}" ry="14" fill="${ink}" opacity="0.16"/>
+        ${propSvg}
+        <!-- Karakter Stickman-Hoodie berdiri menunjuk papan/prop -->
+        <g transform="translate(${charCx}, ${charCy}) scale(${cScale})">
+          <!-- Kaki stickman tipis + sepatu oval -->
+          <line x1="-18" y1="68" x2="-34" y2="140" stroke="${ink}" stroke-width="7.5" stroke-linecap="round"/>
+          <line x1="18" y1="68" x2="36" y2="140" stroke="${ink}" stroke-width="7.5" stroke-linecap="round"/>
+          <ellipse cx="-42" cy="144" rx="18" ry="8" fill="#ffffff" stroke="${ink}" stroke-width="4.5"/>
+          <ellipse cx="46" cy="144" rx="18" ry="8" fill="#ffffff" stroke="${ink}" stroke-width="4.5"/>
+          <!-- Badan Hoodie Abu-Abu -->
+          <path d="M-46 -18 L46 -18 L54 72 L-54 72 Z" fill="#9ca3af" stroke="${ink}" stroke-width="5" stroke-linejoin="round"/>
+          <path d="M-26 -16 Q0 8 26 -16" fill="none" stroke="${ink}" stroke-width="4" stroke-linecap="round"/>
+          <!-- Saku depan hoodie -->
+          <path d="M-26 34 L26 34 L32 62 L-32 62 Z" fill="#8b929e" stroke="${ink}" stroke-width="3.5" stroke-linejoin="round"/>
+          <!-- Lengan hoodie -->
+          <path d="M44 4 L96 -22" stroke="${ink}" stroke-width="24" stroke-linecap="round"/>
+          <path d="M44 4 L96 -22" stroke="#9ca3af" stroke-width="15" stroke-linecap="round"/>
+          <circle cx="104" cy="-26" r="12" fill="#ffffff" stroke="${ink}" stroke-width="4"/>
+          <path d="M-44 6 L-64 46" stroke="${ink}" stroke-width="24" stroke-linecap="round"/>
+          <path d="M-44 6 L-64 46" stroke="#9ca3af" stroke-width="15" stroke-linecap="round"/>
+          <circle cx="-68" cy="52" r="11" fill="#ffffff" stroke="${ink}" stroke-width="4"/>
+          <!-- Kepala bulat putih murni -->
+          <circle cx="0" cy="-76" r="64" fill="#ffffff" stroke="${ink}" stroke-width="5"/>
+          <path d="${leftBrow}" transform="translate(-4, -80) scale(0.86)" fill="none" stroke="${ink}" stroke-width="4" stroke-linecap="round"/>
+          <path d="${rightBrow}" transform="translate(8, -80) scale(0.86)" fill="none" stroke="${ink}" stroke-width="4" stroke-linecap="round"/>
+          <circle cx="-14" cy="-74" r="5.5" fill="${ink}"/>
+          <circle cx="20" cy="-74" r="5.5" fill="${ink}"/>
+          <path d="${webcomicMouth}" transform="translate(4, -68) scale(0.88)" fill="none" stroke="${ink}" stroke-width="4.5" stroke-linecap="round"/>
+        </g>
+      `;
+    }
 
     return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">
-      <defs>
-        <linearGradient id="cwall" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stop-color="${pal.wallTop}"/>
-          <stop offset="100%" stop-color="${pal.wallBot}"/>
-        </linearGradient>
-        <pattern id="halftone" width="22" height="22" patternUnits="userSpaceOnUse">
-          <circle cx="11" cy="11" r="2.2" fill="${pal.halftone}" opacity="0.28"/>
-        </pattern>
-      </defs>
-      <!-- Langit/dinding komik 2D + titik halftone -->
-      <rect width="${width}" height="${floorY}" fill="url(#cwall)"/>
-      <rect width="${width}" height="${floorY}" fill="url(#halftone)"/>
-      <!-- Garis aksi komik radial lembut -->
-      <g stroke="#ffffff" stroke-opacity="0.45" stroke-width="6">
-        <line x1="${comicPropX}" y1="${comicPropY}" x2="0" y2="0"/>
-        <line x1="${comicPropX}" y1="${comicPropY}" x2="${width}" y2="0"/>
-        <line x1="${comicPropX}" y1="${comicPropY}" x2="0" y2="${floorY}"/>
-        <line x1="${comicPropX}" y1="${comicPropY}" x2="${width}" y2="${Math.round(floorY * 0.4)}"/>
-      </g>
-      <!-- Lantai panggung komik -->
-      <rect y="${floorY}" width="${width}" height="${height - floorY}" fill="${pal.floor}" opacity="0.32"/>
-      <rect y="${floorY}" width="${width}" height="14" fill="#0f172a" opacity="0.16"/>
-      <line x1="0" y1="${floorY}" x2="${width}" y2="${floorY}" stroke="#0f172a" stroke-width="6"/>
-      <!-- Bayangan objek & karakter -->
-      <ellipse cx="${comicCharX}" cy="${floorY + 12}" rx="${Math.round(68 * charScale)}" ry="13" fill="#0f172a" opacity="0.24"/>
-      <ellipse cx="${comicPropX}" cy="${floorY + 14}" rx="${Math.round(130 * propScale)}" ry="16" fill="#0f172a" opacity="0.24"/>
-      <!-- Properti komik sesuai topik & narasi -->
-      ${propSvg}
-      <!-- Tokoh komik 2D cerita (sisi kiri, menghadap prop) -->
-      <g transform="translate(${comicCharX}, ${comicCharY}) scale(${charScale})">
-        <!-- Rambut & kepala komik bergaris tinta tebal -->
-        <path d="M-38 -72 Q-42 -118 0 -116 Q44 -118 38 -68 Z" fill="#1e293b" stroke="#0f172a" stroke-width="5"/>
-        <circle cx="0" cy="-62" r="38" fill="#fed7aa" stroke="#0f172a" stroke-width="5"/>
-        <!-- Mata & alis ekspresif -->
-        <circle cx="-11" cy="-66" r="5" fill="#0f172a"/>
-        <circle cx="13" cy="-66" r="5" fill="#0f172a"/>
-        <path d="M-20 -78 L-4 -74 M6 -74 L22 -78" stroke="#0f172a" stroke-width="4" stroke-linecap="round"/>
-        <path d="${mouthPath}" transform="translate(0, -64)" fill="none" stroke="#0f172a" stroke-width="4.5" stroke-linecap="round"/>
-        <!-- Badan berkaos / kemeja komik -->
-        <path d="M-32 -22 L32 -22 L40 54 L-40 54 Z" fill="${pal.shirt}" stroke="#0f172a" stroke-width="5" stroke-linejoin="round"/>
-        <path d="M-12 -22 L0 -4 L12 -22" fill="#ffffff" stroke="#0f172a" stroke-width="4" stroke-linejoin="round"/>
-        <!-- Tangan menunjuk ke prop cerita -->
-        <path d="M30 -8 L78 -24" stroke="#0f172a" stroke-width="11" stroke-linecap="round"/>
-        <path d="M30 -8 L78 -24" stroke="#fed7aa" stroke-width="5" stroke-linecap="round"/>
-        <path d="M-30 -6 L-50 32" stroke="#0f172a" stroke-width="11" stroke-linecap="round"/>
-        <path d="M-30 -6 L-50 32" stroke="#fed7aa" stroke-width="5" stroke-linecap="round"/>
-        <!-- Celana & kaki -->
-        <rect x="-32" y="54" width="26" height="40" rx="5" fill="#1e293b" stroke="#0f172a" stroke-width="5"/>
-        <rect x="6" y="54" width="26" height="40" rx="5" fill="#1e293b" stroke="#0f172a" stroke-width="5"/>
-      </g>
-      ${comicSymbol}
-      <!-- Bingkai tinta komik 2D tegas -->
-      <rect x="6" y="6" width="${width - 12}" height="${height - 12}" fill="none" stroke="#0f172a" stroke-width="8"/>
+      <!-- Dinding kamar krem-beige hangat 2 sisi (gaya cozy webcomic) -->
+      <rect x="0" y="0" width="${cornerX}" height="${floorY}" fill="${wallLeft}"/>
+      <rect x="${cornerX}" y="0" width="${width - cornerX}" height="${floorY}" fill="${wallRight}"/>
+      <line x1="${cornerX}" y1="0" x2="${cornerX}" y2="${floorY}" stroke="${ink}" stroke-width="3.5" opacity="0.72"/>
+      <!-- Lantai kayu / karpet hangat -->
+      <rect x="0" y="${floorY}" width="${width}" height="${height - floorY}" fill="${floorTone}"/>
+      <line x1="0" y1="${floorY}" x2="${width}" y2="${floorY}" stroke="${ink}" stroke-width="4"/>
+      ${wallDecorSvg}
+      ${mainSceneSvg}
     </svg>`;
   }
 

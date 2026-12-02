@@ -2183,19 +2183,31 @@ export function VideoPreviewPlayer({
                 </div>
               )}
 
-              {/* Vignette Sinematik Radial + Scrim keterbacaan teks */}
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-0 bg-gradient-to-b from-[#070b14]/65 via-[#070b14]/15 to-[#070b14]/82"
-              />
-              <div
-                aria-hidden="true"
-                style={{
-                  background:
-                    "radial-gradient(circle at 50% 46%, rgba(2,6,23,0) 36%, rgba(2,6,23,0.18) 66%, rgba(2,6,23,0.56) 100%)",
-                }}
-                className="pointer-events-none absolute inset-0"
-              />
+              {/* Vignette Sinematik Radial + Scrim keterbacaan teks (ringan & cerah saat panel komik 2D / ilustrasi pastel aktif) */}
+              {activeDisplayMedia?.aiStyle === "comic_opinion_2d" ||
+              activeDisplayMedia?.aiStyle === "stickman" ||
+              activeDisplayMedia?.mediaSubType === "illustration" ||
+              (cinematic.editingStyle === "comic_mascot" && hasRealVisualMedia) ? (
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-x-0 bottom-0 h-[28%] bg-gradient-to-t from-[#0f172a]/30 to-transparent"
+                />
+              ) : (
+                <>
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0 bg-gradient-to-b from-[#070b14]/65 via-[#070b14]/15 to-[#070b14]/82"
+                  />
+                  <div
+                    aria-hidden="true"
+                    style={{
+                      background:
+                        "radial-gradient(circle at 50% 46%, rgba(2,6,23,0) 36%, rgba(2,6,23,0.18) 66%, rgba(2,6,23,0.56) 100%)",
+                    }}
+                    className="pointer-events-none absolute inset-0"
+                  />
+                </>
+              )}
 
               {/* Color Grading 35mm */}
               {colorGradeStyle && (

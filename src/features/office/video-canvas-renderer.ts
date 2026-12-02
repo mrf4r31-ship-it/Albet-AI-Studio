@@ -1032,6 +1032,7 @@ function createStaticFrameOverlayCanvas(
   width: number,
   height: number,
   cinematic: CinematicProductionConfig,
+  isBrightComic = false,
 ): HTMLCanvasElement | null {
   if (typeof document === "undefined") {
     return null;
@@ -1042,6 +1043,16 @@ function createStaticFrameOverlayCanvas(
   const octx = overlay.getContext("2d");
   if (!octx) {
     return null;
+  }
+
+  if (isBrightComic) {
+    // Jaga latar komik 2D krem/pastel tetap cerah, bersih, & natural (tanpa kabut navy gelap)
+    const gentleBottom = octx.createLinearGradient(0, height * 0.72, 0, height);
+    gentleBottom.addColorStop(0, "rgba(15, 23, 42, 0)");
+    gentleBottom.addColorStop(1, "rgba(15, 23, 42, 0.28)");
+    octx.fillStyle = gentleBottom;
+    octx.fillRect(0, height * 0.72, width, height * 0.28);
+    return overlay;
   }
 
   const scrim = octx.createLinearGradient(0, 0, 0, height);
@@ -2262,10 +2273,19 @@ export async function renderStoryboardToWebm(
   };
 
   // Pra-render overlay statis (scrim + vignette + color grade + bottom scrim) sekali saja
+  const isBrightComicProject =
+    cinematic.editingStyle === "comic_mascot" ||
+    scenes.some(
+      (s) =>
+        s.media?.aiStyle === "comic_opinion_2d" ||
+        s.media?.aiStyle === "stickman" ||
+        s.media?.mediaSubType === "illustration",
+    );
   const staticOverlayCanvas = createStaticFrameOverlayCanvas(
     stageWidth,
     stageHeight,
     cinematic,
+    isBrightComicProject,
   );
 
   // Buffer offscreen reusable untuk komposisi transisi antar-scene (tanpa alokasi per frame)
