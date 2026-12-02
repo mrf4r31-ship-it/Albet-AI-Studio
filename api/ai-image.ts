@@ -41,7 +41,35 @@ function sendJson(
 
 function clampDim(value: unknown, fallback: number): number {
   const num = typeof value === "number" && Number.isFinite(value) ? value : fallback;
-  return Math.max(256, Math.min(1536, Math.round(num / 8) * 8));
+  return Math.max(256, Math.min(1024, Math.round(num / 8) * 8));
+}
+
+function fitUpstreamDimensions(
+  rawWidth: unknown,
+  rawHeight: unknown,
+): { width: number; height: number } {
+  const w0 =
+    typeof rawWidth === "number" && Number.isFinite(rawWidth) && rawWidth > 0
+      ? rawWidth
+      : 1024;
+  const h0 =
+    typeof rawHeight === "number" && Number.isFinite(rawHeight) && rawHeight > 0
+      ? rawHeight
+      : 576;
+  const maxSide = 1024;
+  const scale = Math.min(1, maxSide / Math.max(w0, h0));
+  return {
+    width: clampDim(w0 * scale, 1024),
+    height: clampDim(h0 * scale, 576),
+  };
+}
+
+function compactPollinationsPrompt(prompt: string, maxChars = 680): string {
+  const clean = prompt.replace(/\s+/g, " ").trim();
+  if (clean.length <= maxChars) {
+    return clean;
+  }
+  return clean.slice(0, maxChars).replace(/\s+\S*$/, "").trim();
 }
 
 async function readJsonBody(
@@ -132,7 +160,8 @@ async function proxyPollinationsImage(params: {
     model: safeModel,
     nologo: "true",
   });
-  const encodedPrompt = encodeURIComponent(params.prompt);
+  const safePrompt = compactPollinationsPrompt(params.prompt, 680);
+  const encodedPrompt = encodeURIComponent(safePrompt);
   const url = `${POLLINATIONS_GEN_IMAGE_BASE_URL}/${encodedPrompt}?${query.toString()}`;
 
   const headers: Record<string, string> = {
@@ -355,8 +384,7 @@ export async function handleAiImageNodeRequest(
     return;
   }
 
-  const width = clampDim(body.width, 1024);
-  const height = clampDim(body.height, 576);
+  const { width, height } = fitUpstreamDimensions(body.width, body.height);
   const seed =
     typeof body.seed === "number" && Number.isFinite(body.seed)
       ? Math.max(1, Math.floor(Math.abs(body.seed)))

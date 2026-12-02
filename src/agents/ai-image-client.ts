@@ -765,8 +765,8 @@ export function buildAiImagePrompt(input: {
   const dims = resolveAiImageDimensions(aspectRatio);
   const framing =
     aspectRatio === "16:9"
-      ? `16:9 widescreen cinematic frame (${dims.width}x${dims.height})`
-      : `9:16 vertical portrait frame (${dims.width}x${dims.height})`;
+      ? `16:9 widescreen (${dims.width}x${dims.height})`
+      : `9:16 vertical portrait (${dims.width}x${dims.height})`;
 
   const bible =
     input.visualBible ??
@@ -776,35 +776,23 @@ export function buildAiImagePrompt(input: {
       scenes: [input.scene],
     });
   const narrativeVisual = extractNarrativeVisualDirectives(input.scene, input.topic);
-  const narration = compactPromptSegment(input.scene.narration, 170);
-  const topic = compactPromptSegment(input.topic, 80);
-  const prevCue = compactPromptSegment(input.previousVisualCue, 90);
-  const beatSuffix =
-    input.beatCount && input.beatCount > 1
-      ? ` (Shot ${(input.beatIndex ?? 0) + 1}/${input.beatCount})`
-      : "";
-  const panelProgress =
-    input.totalScenes && input.totalScenes > 1
-      ? `Panel ${input.scene.sceneNumber} of ${input.totalScenes}${beatSuffix}`
-      : `Panel ${input.scene.sceneNumber}${beatSuffix}`;
-  const effectiveShot =
-    input.shotDirectiveOverride?.trim() || narrativeVisual.shotType;
-
-  const comicStandingRoom =
-    style.id === "comic_opinion_2d"
-      ? "Leave clear foreground space on one lower corner so the recurring channel mascot overlay integrates naturally without overlapping faces."
-      : "";
+  const topic = compactPromptSegment(input.topic, 55);
+  const concreteAction = compactPromptSegment(narrativeVisual.concreteScene, 145);
+  const effectiveShot = compactPromptSegment(
+    input.shotDirectiveOverride?.trim() || narrativeVisual.shotType,
+    65,
+  );
+  const compactStyle = compactPromptSegment(style.promptDirective, 150);
+  const compactPalette = compactPromptSegment(bible.colorPaletteLock, 95);
+  const compactProtagonist = compactPromptSegment(bible.protagonistAnchor, 95);
 
   return [
-    `${bible.styleLock}.`,
-    `Color & Lighting Lock: ${bible.colorPaletteLock}.`,
-    `Series Character/World Lock (${panelProgress} for "${topic || "story"}"): ${bible.protagonistAnchor}.`,
-    `Camera & Composition: ${framing}, ${effectiveShot}, main focal action in upper-middle safe zone with clean bottom 25% for subtitles. ${comicStandingRoom}`.trim(),
-    `Exact Scene Action Matching Narration: ${narrativeVisual.concreteScene}.`,
-    prevCue ? `Continuity from previous panel: smoothly continues the same episode after "${prevCue}".` : "",
-    narration ? `Narration meaning to depict visually: "${narration}".` : "",
-    `Mood & Expression: ${narrativeVisual.moodLighting}.`,
-    "Strict negative rules: no text, no words, no letters, no numbers, no captions, no speech bubbles, no watermark, no logo, no style shift.",
+    `${compactStyle}.`,
+    `Consistent series palette: ${compactPalette}.`,
+    `Recurring character (${topic || "story"}): ${compactProtagonist}.`,
+    `Scene: ${concreteAction}.`,
+    `Framing: ${framing}, ${effectiveShot}, ${compactPromptSegment(narrativeVisual.moodLighting, 60)}.`,
+    "Negative: no text, no words, no letters, no speech bubbles, no watermark.",
   ]
     .filter(Boolean)
     .join(" ");
@@ -1614,6 +1602,12 @@ async function fetchGeminiFallbackImage(input: {
 }
 
 type LocalIllustrationMotif =
+  | "diploma_graduate"
+  | "paycheck_money"
+  | "balance_scale"
+  | "classroom_teacher"
+  | "office_desk"
+  | "phone_social"
   | "coding_bug"
   | "warning_alert"
   | "lightbulb_focus"
@@ -1625,34 +1619,67 @@ function detectLocalIllustrationMotif(
   scene: Pick<ScriptScene, "label" | "narration" | "visualCue">,
   topic?: string,
 ): LocalIllustrationMotif {
-  const combined =
-    `${topic ?? ""} ${scene.label} ${scene.visualCue} ${scene.narration}`.toLowerCase();
+  // Prioritaskan kecocokan langsung pada kalimat narasi & visualCue scene ini agar tiap panel punya adegan berbeda!
+  const sceneText = `${scene.label} ${scene.visualCue} ${scene.narration}`.toLowerCase();
+  const combined = `${sceneText} ${(topic ?? "").toLowerCase()}`;
+
+  const matchIn = (re: RegExp) => re.test(sceneText) || re.test(combined);
+  if (/(gaji|slip|uang|rupiah|juta|biaya|mahal|murah|amplop|kantong|utang|habis|miskin|dompet)/i.test(sceneText)) {
+    return "paycheck_money";
+  }
+  if (/(timbangan|banding|kalah|ketimpangan|adil|harga diri|lebih rendah|kontras)/i.test(sceneText)) {
+    return "balance_scale";
+  }
+  if (/(guru|s\.pd|pendidik|mengajar|kelas|papan tulis|murid|sekolah|honorer)/i.test(sceneText)) {
+    return "classroom_teacher";
+  }
+  if (/(sarjana|ijazah|gelar|wisuda|kuliah|kampus|skripsi|pengangguran|lulusan|toga)/i.test(sceneText)) {
+    return "diploma_graduate";
+  }
+  if (/(kerja|kantor|lamaran|cv|interview|hrd|perusahaan|pejabat|menteri|birokrasi|karir)/i.test(sceneText)) {
+    return "office_desk";
+  }
+  if (/(hp|ponsel|scroll|tiktok|instagram|medsos|media sosial|notifikasi|algoritma)/i.test(sceneText)) {
+    return "phone_social";
+  }
   if (
     /(coding|koding|code|kode|laptop|komputer|error|bug|syntax|program|developer|script|vscode|terminal)/i.test(
-      combined,
+      sceneText,
     )
   ) {
     return "coding_bug";
   }
   if (
     /(salah|kesalahan|jangan|bahaya|stop|gagal|jebakan|masalah|risiko|hindari)/i.test(
-      combined,
+      sceneText,
     )
   ) {
     return "warning_alert";
   }
   if (
     /(cta|mulai|subscribe|simpan|bagikan|komentar|terapkan|sekarang|aksi|penutup)/i.test(
-      combined,
+      sceneText,
     )
   ) {
     return "rocket_cta";
   }
-  if (/(grafik|naik|profit|uang|bisnis|viral|views|hasil|sukses|tumbuh)/i.test(combined)) {
+  if (/(grafik|naik|profit|bisnis|viral|views|hasil|sukses|tumbuh|investasi|saham)/i.test(sceneText)) {
     return "growth_chart";
   }
-  if (/(langkah|tahap|alur|proses|sistem|tips|cara|checklist|pilar)/i.test(combined)) {
+  if (/(langkah|tahap|alur|proses|sistem|tips|cara|checklist|pilar|solusi)/i.test(sceneText)) {
     return "workflow_steps";
+  }
+  if (matchIn(/(sarjana|ijazah|kuliah|kampus|pengangguran|lulusan)/i)) {
+    return "diploma_graduate";
+  }
+  if (matchIn(/(guru|sekolah|kelas|pendidikan)/i)) {
+    return "classroom_teacher";
+  }
+  if (matchIn(/(gaji|uang|rupiah|juta|biaya|ekonomi)/i)) {
+    return "paycheck_money";
+  }
+  if (matchIn(/(coding|koding|laptop|developer)/i)) {
+    return "coding_bug";
   }
   return "lightbulb_focus";
 }
@@ -1666,6 +1693,107 @@ function renderLocalPropSvg(
 ): string {
   const s = scale;
   switch (motif) {
+    case "diploma_graduate":
+      return `
+        <g transform="translate(${cx}, ${cy}) scale(${s})">
+          <!-- Tumpukan buku kuliah -->
+          <rect x="-142" y="34" width="118" height="24" rx="5" fill="#2563eb" stroke="${palette.stroke}" stroke-width="5"/>
+          <rect x="-134" y="12" width="112" height="22" rx="5" fill="#ef4444" stroke="${palette.stroke}" stroke-width="5"/>
+          <rect x="-126" y="-8" width="104" height="20" rx="5" fill="#f59e0b" stroke="${palette.stroke}" stroke-width="5"/>
+          <!-- Bingkai Ijazah Sarjana -->
+          <rect x="-26" y="-92" width="166" height="122" rx="10" fill="#fffbeb" stroke="${palette.stroke}" stroke-width="6"/>
+          <rect x="-14" y="-80" width="142" height="98" rx="4" fill="none" stroke="#d97706" stroke-width="4" stroke-dasharray="8 4"/>
+          <rect x="8" y="-62" width="98" height="12" rx="4" fill="${palette.stroke}" opacity="0.82"/>
+          <rect x="22" y="-40" width="70" height="8" rx="4" fill="#64748b"/>
+          <rect x="14" y="-22" width="86" height="8" rx="4" fill="#64748b"/>
+          <circle cx="106" cy="2" r="16" fill="#dc2626" stroke="${palette.stroke}" stroke-width="4"/>
+          <path d="M98 16 L92 38 L106 30 L120 38 L114 16" fill="#dc2626" stroke="${palette.stroke}" stroke-width="4" stroke-linejoin="round"/>
+          <!-- Topi Toga Wisuda -->
+          <polygon points="-74,-92 2,-120 78,-92 2,-64" fill="#1e293b" stroke="${palette.stroke}" stroke-width="5" stroke-linejoin="round"/>
+          <rect x="-34" y="-76" width="72" height="24" rx="6" fill="#334155" stroke="${palette.stroke}" stroke-width="5"/>
+          <path d="M62 -86 L76 -46" stroke="#facc15" stroke-width="5" stroke-linecap="round"/>
+          <circle cx="76" cy="-42" r="7" fill="#facc15" stroke="${palette.stroke}" stroke-width="3"/>
+        </g>`;
+    case "paycheck_money":
+      return `
+        <g transform="translate(${cx}, ${cy}) scale(${s})">
+          <!-- Amplop slip gaji cokelat -->
+          <rect x="-134" y="-58" width="236" height="142" rx="14" fill="#fde68a" stroke="${palette.stroke}" stroke-width="6"/>
+          <path d="M-134 -50 L-16 26 L102 -50" fill="#fcd34d" stroke="${palette.stroke}" stroke-width="6" stroke-linejoin="round"/>
+          <!-- Lembar uang keluar tipis -->
+          <rect x="-92" y="-98" width="152" height="62" rx="8" fill="#86efac" stroke="${palette.stroke}" stroke-width="5"/>
+          <circle cx="-16" cy="-67" r="18" fill="#22c55e" stroke="${palette.stroke}" stroke-width="4"/>
+          <!-- Tumpukan koin kecil -->
+          <ellipse cx="116" cy="68" rx="34" ry="12" fill="#f59e0b" stroke="${palette.stroke}" stroke-width="5"/>
+          <ellipse cx="116" cy="54" rx="34" ry="12" fill="#fbbf24" stroke="${palette.stroke}" stroke-width="5"/>
+          <ellipse cx="116" cy="40" rx="34" ry="12" fill="#fde047" stroke="${palette.stroke}" stroke-width="5"/>
+          <!-- Tanda panah turun merah -->
+          <path d="M-112 42 L-62 42 L-24 68 L28 68" fill="none" stroke="#dc2626" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+          <polygon points="44,74 22,56 20,82" fill="#dc2626"/>
+        </g>`;
+    case "balance_scale":
+      return `
+        <g transform="translate(${cx}, ${cy}) scale(${s})">
+          <!-- Tiang timbangan klasik -->
+          <rect x="-56" y="72" width="112" height="20" rx="8" fill="#78350f" stroke="${palette.stroke}" stroke-width="5"/>
+          <rect x="-10" y="-96" width="20" height="170" rx="6" fill="#d97706" stroke="${palette.stroke}" stroke-width="5"/>
+          <circle cx="0" cy="-102" r="16" fill="#fbbf24" stroke="${palette.stroke}" stroke-width="5"/>
+          <!-- Palang miring ketimpangan -->
+          <line x1="-126" y1="-88" x2="126" y2="-36" stroke="${palette.stroke}" stroke-width="10" stroke-linecap="round"/>
+          <!-- Piring kiri (naik/ringan) -->
+          <line x1="-116" y1="-84" x2="-142" y2="-16" stroke="${palette.stroke}" stroke-width="4"/>
+          <line x1="-116" y1="-84" x2="-90" y2="-16" stroke="${palette.stroke}" stroke-width="4"/>
+          <path d="M-154 -16 Q-116 14 -78 -16 Z" fill="#f59e0b" stroke="${palette.stroke}" stroke-width="5"/>
+          <rect x="-134" y="-44" width="36" height="26" rx="4" fill="#fef3c7" stroke="${palette.stroke}" stroke-width="4"/>
+          <!-- Piring kanan (turun/berat) -->
+          <line x1="116" y1="-38" x2="88" y2="34" stroke="${palette.stroke}" stroke-width="4"/>
+          <line x1="116" y1="-38" x2="144" y2="34" stroke="${palette.stroke}" stroke-width="4"/>
+          <path d="M74 34 Q116 66 158 34 Z" fill="#f59e0b" stroke="${palette.stroke}" stroke-width="5"/>
+          <rect x="88" y="-12" width="56" height="44" rx="6" fill="#ef4444" stroke="${palette.stroke}" stroke-width="5"/>
+        </g>`;
+    case "classroom_teacher":
+      return `
+        <g transform="translate(${cx}, ${cy}) scale(${s})">
+          <!-- Papan tulis hijau kelas -->
+          <rect x="-148" y="-98" width="296" height="176" rx="12" fill="#92400e" stroke="${palette.stroke}" stroke-width="6"/>
+          <rect x="-132" y="-82" width="264" height="144" rx="4" fill="#14532d" stroke="${palette.stroke}" stroke-width="4"/>
+          <line x1="-106" y1="-44" x2="48" y2="-44" stroke="#f8fafc" stroke-width="6" stroke-linecap="round" opacity="0.85"/>
+          <line x1="-106" y1="-18" x2="94" y2="-18" stroke="#fde047" stroke-width="6" stroke-linecap="round" opacity="0.85"/>
+          <line x1="-106" y1="8" x2="26" y2="8" stroke="#f8fafc" stroke-width="6" stroke-linecap="round" opacity="0.7"/>
+          <circle cx="88" cy="18" r="26" fill="none" stroke="#38bdf8" stroke-width="5"/>
+          <path d="M76 18 L86 28 L104 8" fill="none" stroke="#38bdf8" stroke-width="5" stroke-linecap="round"/>
+          <!-- Kapur & penghapus -->
+          <rect x="-112" y="64" width="46" height="12" rx="3" fill="#fef3c7" stroke="${palette.stroke}" stroke-width="3"/>
+          <rect x="52" y="60" width="58" height="16" rx="4" fill="#f97316" stroke="${palette.stroke}" stroke-width="3"/>
+        </g>`;
+    case "office_desk":
+      return `
+        <g transform="translate(${cx}, ${cy}) scale(${s})">
+          <!-- Tumpukan map lamaran & berkas kantor -->
+          <rect x="-138" y="42" width="276" height="28" rx="6" fill="#b45309" stroke="${palette.stroke}" stroke-width="5"/>
+          <rect x="-120" y="-44" width="112" height="86" rx="8" fill="#f8fafc" stroke="${palette.stroke}" stroke-width="5"/>
+          <rect x="-102" y="-26" width="76" height="10" rx="4" fill="#3b82f6"/>
+          <rect x="-102" y="-8" width="60" height="8" rx="4" fill="#94a3b8"/>
+          <rect x="-102" y="8" width="72" height="8" rx="4" fill="#94a3b8"/>
+          <!-- Stempel merah REJECT / URGENT -->
+          <rect x="10" y="-76" width="116" height="118" rx="8" fill="#fef3c7" stroke="${palette.stroke}" stroke-width="5"/>
+          <circle cx="68" cy="-18" r="32" fill="#ef4444" stroke="${palette.stroke}" stroke-width="5"/>
+          <path d="M54 -32 L82 -4 M82 -32 L54 -4" stroke="#ffffff" stroke-width="7" stroke-linecap="round"/>
+        </g>`;
+    case "phone_social":
+      return `
+        <g transform="translate(${cx}, ${cy}) scale(${s})">
+          <rect x="-66" y="-108" width="132" height="216" rx="22" fill="#1e293b" stroke="${palette.stroke}" stroke-width="6"/>
+          <rect x="-52" y="-84" width="104" height="166" rx="10" fill="#e0f2fe" stroke="${palette.stroke}" stroke-width="4"/>
+          <rect x="-38" y="-66" width="76" height="58" rx="8" fill="#38bdf8" stroke="${palette.stroke}" stroke-width="4"/>
+          <polygon points="-8,-48 16,-37 -8,-26" fill="#ffffff"/>
+          <rect x="-38" y="6" width="76" height="14" rx="4" fill="#94a3b8"/>
+          <rect x="-38" y="28" width="52" height="12" rx="4" fill="#cbd5e1"/>
+          <!-- Bubble notifikasi merah -->
+          <circle cx="72" cy="-76" r="24" fill="#ef4444" stroke="${palette.stroke}" stroke-width="5"/>
+          <path d="M72 -88 L72 -72 M72 -64 L72 -62" stroke="#ffffff" stroke-width="6" stroke-linecap="round"/>
+          <circle cx="-84" cy="-34" r="18" fill="#facc15" stroke="${palette.stroke}" stroke-width="4"/>
+        </g>`;
     case "coding_bug":
       return `
         <g transform="translate(${cx}, ${cy}) scale(${s})">
@@ -1773,51 +1901,97 @@ export function renderLocalStudioIllustrationSvg(input: {
   const charScale = isLandscape ? 1.08 : 0.84;
 
   if (input.styleId === "comic_opinion_2d") {
+    // Panel komik editorial 2D cerah bergaris tinta hitam tebal + halftone dots + tokoh komik ekspresif
     const comicPalettes = [
-      { wallTop: "#475569", wallBot: "#1e293b", floor: "#5c4033", accent: "#f59e0b", beam: "#fef08a" },
-      { wallTop: "#3f4f5c", wallBot: "#1b2631", floor: "#4a3728", accent: "#ef4444", beam: "#fde68a" },
-      { wallTop: "#4b5563", wallBot: "#1f2937", floor: "#544032", accent: "#38bdf8", beam: "#e0f2fe" },
-      { wallTop: "#52493f", wallBot: "#26211c", floor: "#3f2e22", accent: "#fb923c", beam: "#ffedd5" },
+      { wallTop: "#fef3c7", wallBot: "#fde68a", floor: "#d97706", accent: "#ef4444", shirt: "#2563eb", halftone: "#f59e0b" },
+      { wallTop: "#e0f2fe", wallBot: "#bae6fd", floor: "#0284c7", accent: "#f97316", shirt: "#dc2626", halftone: "#38bdf8" },
+      { wallTop: "#fce7f3", wallBot: "#fbcfe8", floor: "#9d174d", accent: "#facc15", shirt: "#0f766e", halftone: "#f472b6" },
+      { wallTop: "#ecfccb", wallBot: "#d9f99d", floor: "#4d7c0f", accent: "#dc2626", shirt: "#7c3aed", halftone: "#84cc16" },
     ];
     const pal = comicPalettes[variant];
-    const floorY = Math.round(height * 0.67);
-    const comicPropX = isLandscape ? Math.round(width * 0.42) : Math.round(width * 0.45);
-    const comicPropY = isLandscape ? Math.round(height * 0.45) : Math.round(height * 0.43);
-    const propSvg = renderLocalPropSvg(motif, comicPropX, comicPropY, propScale * 1.08, {
+    const floorY = Math.round(height * 0.71);
+    const comicCharX = isLandscape ? Math.round(width * 0.23) : Math.round(width * 0.28);
+    const comicCharY = Math.round(floorY - 94 * charScale);
+    const comicPropX = isLandscape ? Math.round(width * 0.56) : Math.round(width * 0.64);
+    const comicPropY = isLandscape ? Math.round(height * 0.46) : Math.round(height * 0.42);
+    const propSvg = renderLocalPropSvg(motif, comicPropX, comicPropY, propScale * 1.02, {
       primary: pal.accent,
-      secondary: "#60a5fa",
+      secondary: "#38bdf8",
       accent: "#fde047",
       stroke: "#0f172a",
-      surface: "#f8fafc",
+      surface: "#ffffff",
     });
+    const symX = comicCharX + 58;
+    const symY = comicCharY - 88;
+    const comicSymbol =
+      emotion === "curious"
+        ? `<g transform="translate(${symX}, ${symY})">
+            <path d="M-12 -14 C-12 -28, 14 -28, 14 -12 C14 -2, 0 0, 0 12" fill="none" stroke="#0f172a" stroke-width="11" stroke-linecap="round"/>
+            <path d="M-12 -14 C-12 -28, 14 -28, 14 -12 C14 -2, 0 0, 0 12" fill="none" stroke="#ef4444" stroke-width="5.5" stroke-linecap="round"/>
+            <circle cx="0" cy="24" r="6" fill="#ef4444" stroke="#0f172a" stroke-width="3"/>
+          </g>`
+        : emotion === "empathetic"
+          ? `<path d="M${symX} ${symY - 12} Q${symX + 14} ${symY + 10} ${symX} ${symY + 22} Q${symX - 14} ${symY + 10} ${symX} ${symY - 12} Z" fill="#38bdf8" stroke="#0f172a" stroke-width="4"/>`
+          : `<g transform="translate(${symX}, ${symY})">
+            <line x1="0" y1="-22" x2="0" y2="10" stroke="#0f172a" stroke-width="12" stroke-linecap="round"/>
+            <line x1="0" y1="-22" x2="0" y2="10" stroke="#facc15" stroke-width="6" stroke-linecap="round"/>
+            <circle cx="0" cy="24" r="6.5" fill="#facc15" stroke="#0f172a" stroke-width="3"/>
+          </g>`;
+
     return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">
       <defs>
         <linearGradient id="cwall" x1="0" y1="0" x2="0" y2="1">
           <stop offset="0%" stop-color="${pal.wallTop}"/>
           <stop offset="100%" stop-color="${pal.wallBot}"/>
         </linearGradient>
-        <linearGradient id="cbeam" x1="0" y1="0" x2="0.4" y2="1">
-          <stop offset="0%" stop-color="${pal.beam}" stop-opacity="0.28"/>
-          <stop offset="100%" stop-color="${pal.beam}" stop-opacity="0"/>
-        </linearGradient>
+        <pattern id="halftone" width="22" height="22" patternUnits="userSpaceOnUse">
+          <circle cx="11" cy="11" r="2.2" fill="${pal.halftone}" opacity="0.28"/>
+        </pattern>
       </defs>
+      <!-- Langit/dinding komik 2D + titik halftone -->
       <rect width="${width}" height="${floorY}" fill="url(#cwall)"/>
-      <rect y="${floorY}" width="${width}" height="${height - floorY}" fill="${pal.floor}"/>
+      <rect width="${width}" height="${floorY}" fill="url(#halftone)"/>
+      <!-- Garis aksi komik radial lembut -->
+      <g stroke="#ffffff" stroke-opacity="0.45" stroke-width="6">
+        <line x1="${comicPropX}" y1="${comicPropY}" x2="0" y2="0"/>
+        <line x1="${comicPropX}" y1="${comicPropY}" x2="${width}" y2="0"/>
+        <line x1="${comicPropX}" y1="${comicPropY}" x2="0" y2="${floorY}"/>
+        <line x1="${comicPropX}" y1="${comicPropY}" x2="${width}" y2="${Math.round(floorY * 0.4)}"/>
+      </g>
+      <!-- Lantai panggung komik -->
+      <rect y="${floorY}" width="${width}" height="${height - floorY}" fill="${pal.floor}" opacity="0.32"/>
+      <rect y="${floorY}" width="${width}" height="14" fill="#0f172a" opacity="0.16"/>
       <line x1="0" y1="${floorY}" x2="${width}" y2="${floorY}" stroke="#0f172a" stroke-width="6"/>
-      <!-- Garis papan lantai komik 2D -->
-      <line x1="0" y1="${floorY + 34}" x2="${width}" y2="${floorY + 34}" stroke="#0f172a" stroke-opacity="0.32" stroke-width="3"/>
-      <line x1="0" y1="${floorY + 76}" x2="${width}" y2="${floorY + 76}" stroke="#0f172a" stroke-opacity="0.32" stroke-width="3"/>
-      <!-- Jendela / papan latar komik -->
-      <rect x="${Math.round(width * 0.08)}" y="${Math.round(height * 0.14)}" width="${Math.round(width * 0.24)}" height="${Math.round(height * 0.32)}" rx="6" fill="#0f172a" fill-opacity="0.28" stroke="#0f172a" stroke-width="5"/>
-      <line x1="${Math.round(width * 0.20)}" y1="${Math.round(height * 0.14)}" x2="${Math.round(width * 0.20)}" y2="${Math.round(height * 0.46)}" stroke="#0f172a" stroke-width="4"/>
-      <line x1="${Math.round(width * 0.08)}" y1="${Math.round(height * 0.30)}" x2="${Math.round(width * 0.32)}" y2="${Math.round(height * 0.30)}" stroke="#0f172a" stroke-width="4"/>
-      <!-- Sorot cahaya dramatis -->
-      <polygon points="${Math.round(width * 0.08)},${Math.round(height * 0.14)} ${Math.round(width * 0.32)},${Math.round(height * 0.14)} ${Math.round(width * 0.66)},${height} ${Math.round(width * 0.18)},${height}" fill="url(#cbeam)"/>
-      <!-- Meja / panggung prop di sisi tengah-kiri agar ruang kanan bersih untuk Maskot Ciri Khas -->
-      <ellipse cx="${comicPropX}" cy="${floorY + 18}" rx="${Math.round(138 * propScale)}" ry="18" fill="#0f172a" opacity="0.36"/>
+      <!-- Bayangan objek & karakter -->
+      <ellipse cx="${comicCharX}" cy="${floorY + 12}" rx="${Math.round(68 * charScale)}" ry="13" fill="#0f172a" opacity="0.24"/>
+      <ellipse cx="${comicPropX}" cy="${floorY + 14}" rx="${Math.round(130 * propScale)}" ry="16" fill="#0f172a" opacity="0.24"/>
+      <!-- Properti komik sesuai topik & narasi -->
       ${propSvg}
-      <!-- Bingkai tinta komik halus -->
-      <rect x="4" y="4" width="${width - 8}" height="${height - 8}" fill="none" stroke="#0f172a" stroke-width="6"/>
+      <!-- Tokoh komik 2D cerita (sisi kiri, menghadap prop) -->
+      <g transform="translate(${comicCharX}, ${comicCharY}) scale(${charScale})">
+        <!-- Rambut & kepala komik bergaris tinta tebal -->
+        <path d="M-38 -72 Q-42 -118 0 -116 Q44 -118 38 -68 Z" fill="#1e293b" stroke="#0f172a" stroke-width="5"/>
+        <circle cx="0" cy="-62" r="38" fill="#fed7aa" stroke="#0f172a" stroke-width="5"/>
+        <!-- Mata & alis ekspresif -->
+        <circle cx="-11" cy="-66" r="5" fill="#0f172a"/>
+        <circle cx="13" cy="-66" r="5" fill="#0f172a"/>
+        <path d="M-20 -78 L-4 -74 M6 -74 L22 -78" stroke="#0f172a" stroke-width="4" stroke-linecap="round"/>
+        <path d="${mouthPath}" transform="translate(0, -64)" fill="none" stroke="#0f172a" stroke-width="4.5" stroke-linecap="round"/>
+        <!-- Badan berkaos / kemeja komik -->
+        <path d="M-32 -22 L32 -22 L40 54 L-40 54 Z" fill="${pal.shirt}" stroke="#0f172a" stroke-width="5" stroke-linejoin="round"/>
+        <path d="M-12 -22 L0 -4 L12 -22" fill="#ffffff" stroke="#0f172a" stroke-width="4" stroke-linejoin="round"/>
+        <!-- Tangan menunjuk ke prop cerita -->
+        <path d="M30 -8 L78 -24" stroke="#0f172a" stroke-width="11" stroke-linecap="round"/>
+        <path d="M30 -8 L78 -24" stroke="#fed7aa" stroke-width="5" stroke-linecap="round"/>
+        <path d="M-30 -6 L-50 32" stroke="#0f172a" stroke-width="11" stroke-linecap="round"/>
+        <path d="M-30 -6 L-50 32" stroke="#fed7aa" stroke-width="5" stroke-linecap="round"/>
+        <!-- Celana & kaki -->
+        <rect x="-32" y="54" width="26" height="40" rx="5" fill="#1e293b" stroke="#0f172a" stroke-width="5"/>
+        <rect x="6" y="54" width="26" height="40" rx="5" fill="#1e293b" stroke="#0f172a" stroke-width="5"/>
+      </g>
+      ${comicSymbol}
+      <!-- Bingkai tinta komik 2D tegas -->
+      <rect x="6" y="6" width="${width - 12}" height="${height - 12}" fill="none" stroke="#0f172a" stroke-width="8"/>
     </svg>`;
   }
 
@@ -2217,6 +2391,7 @@ export async function generateSceneAiImage(
     sourceUrl?: string;
   } | null = null;
   let lastError: AiImageClientError | null = null;
+  let primaryDedicatedError: AiImageClientError | null = null;
 
   // 1) Jalur utama gratis & stabil: Pollinations gen.pollinations.ai via proxy /api/ai-image (bila API key diisi)
   if (
@@ -2249,6 +2424,7 @@ export async function generateSceneAiImage(
         error instanceof AiImageClientError
           ? error
           : new AiImageClientError(toAiImageTaskError(error, pollinationsKey));
+      primaryDedicatedError = lastError;
       if (options.signal?.aborted) {
         throw lastError;
       }
@@ -2286,6 +2462,9 @@ export async function generateSceneAiImage(
         error instanceof AiImageClientError
           ? error
           : new AiImageClientError(toAiImageTaskError(error, huggingFaceToken));
+      if (!primaryDedicatedError) {
+        primaryDedicatedError = lastError;
+      }
       if (options.signal?.aborted) {
         throw lastError;
       }
@@ -2400,8 +2579,12 @@ export async function generateSceneAiImage(
       ...localArt,
       provider: "local_studio",
     };
-    if (lastError) {
-      externalError = toAiImageTaskError(lastError, geminiKey || pollinationsKey || huggingFaceToken);
+    const reportedError = primaryDedicatedError ?? lastError;
+    if (reportedError) {
+      externalError = toAiImageTaskError(
+        reportedError,
+        geminiKey || pollinationsKey || huggingFaceToken,
+      );
       const hintSuffix =
         !pollinationsKey && !huggingFaceToken
           ? " — Buka Pengaturan > Otak AI & LLM lalu isi Pollinations API Key gratis (enter.pollinations.ai) atau Hugging Face Token gratis (FLUX.1-schnell)."
