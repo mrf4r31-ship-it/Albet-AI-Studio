@@ -201,6 +201,7 @@ export interface VideoPreviewPlayerProps {
   }>;
   isGeneratingAiVisuals?: boolean;
   aiVisualStatusLabel?: string | null;
+  aiVisualNotice?: string | null;
   onGenerateComicAiVisuals?: (useLetterbox16x9: boolean) => void;
   onVideoExported: (asset: SessionVideoAsset) => void;
   onOpenAssets: () => void;
@@ -397,6 +398,7 @@ export function VideoPreviewPlayer({
   onPrepareBeforeRender,
   isGeneratingAiVisuals = false,
   aiVisualStatusLabel = null,
+  aiVisualNotice = null,
   onGenerateComicAiVisuals,
   onVideoExported,
   onOpenAssets,
@@ -3349,6 +3351,20 @@ export function VideoPreviewPlayer({
                           </>
                         )}
                       </button>
+                    )}
+                    {aiVisualNotice && (
+                      <div className="col-span-2 rounded-lg border border-amber-400/30 bg-amber-500/10 px-2.5 py-2 text-[10px] leading-relaxed text-amber-100">
+                        <p>{aiVisualNotice}</p>
+                        {onOpenSettings && (
+                          <button
+                            type="button"
+                            onClick={onOpenSettings}
+                            className="mt-1.5 inline-flex items-center gap-1 rounded border border-amber-300/40 bg-amber-400/15 px-2 py-0.5 text-[10px] font-bold text-amber-100 hover:bg-amber-400/25"
+                          >
+                            Buka Pengaturan API Key Gambar AI ↗
+                          </button>
+                        )}
+                      </div>
                     )}
                   </div>
                 )}

@@ -17,9 +17,138 @@ import type {
 } from "./workers/scriptwriter.worker.ts";
 
 export const POLLINATIONS_IMAGE_BASE_URL = "https://image.pollinations.ai/prompt";
+export const POLLINATIONS_GEN_IMAGE_BASE_URL = "https://gen.pollinations.ai/image";
+export const AI_IMAGE_PROXY_ENDPOINT = "/api/ai-image";
+export const POLLINATIONS_API_KEY_STORAGE_KEY = "albet_ai_studio_pollinations_api_key";
+export const HUGGINGFACE_TOKEN_STORAGE_KEY = "albet_ai_studio_huggingface_token";
 export const DEFAULT_POLLINATIONS_MODEL = "flux";
+export const DEFAULT_HUGGINGFACE_IMAGE_MODEL = "black-forest-labs/FLUX.1-schnell";
 export const AI_IMAGE_BATCH_DELAY_MS = 450;
-const DEFAULT_IMAGE_TIMEOUT_MS = 35_000;
+const DEFAULT_IMAGE_TIMEOUT_MS = 38_000;
+
+type AiImageKeyListener = () => void;
+const aiImageKeyListeners = new Set<AiImageKeyListener>();
+
+function emitAiImageKeyChange(): void {
+  for (const listener of aiImageKeyListeners) {
+    listener();
+  }
+}
+
+export function subscribeAiImageApiKeys(listener: AiImageKeyListener): () => void {
+  aiImageKeyListeners.add(listener);
+  return () => {
+    aiImageKeyListeners.delete(listener);
+  };
+}
+
+function resolveAiImageStorage(
+  storage?: GeminiStorageLike | null,
+): GeminiStorageLike | null {
+  if (storage !== undefined) {
+    return storage;
+  }
+  try {
+    if (typeof globalThis !== "undefined" && "localStorage" in globalThis) {
+      const target = globalThis.localStorage;
+      if (
+        target &&
+        typeof target.getItem === "function" &&
+        typeof target.setItem === "function" &&
+        typeof target.removeItem === "function"
+      ) {
+        return target;
+      }
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+export function getPollinationsApiKey(
+  storage?: GeminiStorageLike | null,
+): string | null {
+  const target = resolveAiImageStorage(storage);
+  if (!target) return null;
+  try {
+    const raw = target.getItem(POLLINATIONS_API_KEY_STORAGE_KEY);
+    return typeof raw === "string" && raw.trim().length > 0 ? raw.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+export function setPollinationsApiKey(
+  apiKey: string,
+  storage?: GeminiStorageLike | null,
+): boolean {
+  const target = resolveAiImageStorage(storage);
+  if (!target) return false;
+  try {
+    const trimmed = apiKey.trim();
+    if (!trimmed) {
+      target.removeItem(POLLINATIONS_API_KEY_STORAGE_KEY);
+    } else {
+      target.setItem(POLLINATIONS_API_KEY_STORAGE_KEY, trimmed);
+    }
+    emitAiImageKeyChange();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function hasPollinationsApiKey(
+  storage?: GeminiStorageLike | null,
+): boolean {
+  return getPollinationsApiKey(storage) !== null;
+}
+
+export function getHuggingFaceToken(
+  storage?: GeminiStorageLike | null,
+): string | null {
+  const target = resolveAiImageStorage(storage);
+  if (!target) return null;
+  try {
+    const raw = target.getItem(HUGGINGFACE_TOKEN_STORAGE_KEY);
+    return typeof raw === "string" && raw.trim().length > 0 ? raw.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+export function setHuggingFaceToken(
+  token: string,
+  storage?: GeminiStorageLike | null,
+): boolean {
+  const target = resolveAiImageStorage(storage);
+  if (!target) return false;
+  try {
+    const trimmed = token.trim();
+    if (!trimmed) {
+      target.removeItem(HUGGINGFACE_TOKEN_STORAGE_KEY);
+    } else {
+      target.setItem(HUGGINGFACE_TOKEN_STORAGE_KEY, trimmed);
+    }
+    emitAiImageKeyChange();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function hasHuggingFaceToken(
+  storage?: GeminiStorageLike | null,
+): boolean {
+  return getHuggingFaceToken(storage) !== null;
+}
+
+export function hasDedicatedAiImageApiKey(
+  storage?: GeminiStorageLike | null,
+): boolean {
+  return hasPollinationsApiKey(storage) || hasHuggingFaceToken(storage);
+}
 
 export type AiImageStyleId =
   | "stickman"
@@ -266,7 +395,7 @@ export class AiImageClientError extends Error {
 }
 
 const SENSITIVE_KEY_PATTERN =
-  /\b(AIza[0-9A-Za-z_-]{10,}|sk[-_][a-zA-Z0-9_-]{8,}|Bearer\s+[a-zA-Z0-9._-]+)\b/g;
+  /\b(AIza[0-9A-Za-z_-]{10,}|(?:sk|pk|hf)[-_][a-zA-Z0-9_-]{8,}|Bearer\s+[a-zA-Z0-9._-]+)\b/g;
 
 function sanitizeErrorText(text: string, apiKey?: string): string {
   let clean = text.replace(SENSITIVE_KEY_PATTERN, "[REDACTED]");
@@ -308,7 +437,11 @@ export function toAiImageTaskError(error: unknown, apiKey?: string): TaskError {
   };
 }
 
-export type AiImageProviderUsed = "pollinations" | "gemini" | "local_studio";
+export type AiImageProviderUsed =
+  | "pollinations"
+  | "huggingface"
+  | "gemini"
+  | "local_studio";
 
 export interface GeneratedSceneAiImageAsset {
   cacheKey: string;
@@ -433,9 +566,11 @@ export function aiImageAssetToSceneVisual(
   const providerLabel =
     asset.provider === "gemini"
       ? "Gemini AI"
-      : asset.provider === "local_studio"
-        ? "Studio Lokal"
-        : "Pollinations AI";
+      : asset.provider === "huggingface"
+        ? "Hugging Face FLUX"
+        : asset.provider === "local_studio"
+          ? "Studio Lokal"
+          : "Pollinations AI";
   return {
     kind: "image",
     source: "ai_generated",
@@ -473,6 +608,116 @@ function createTimedAbortController(
       externalSignal?.removeEventListener("abort", onExternalAbort);
     },
   };
+}
+
+async function fetchProxiedAiImage(input: {
+  provider: "pollinations" | "huggingface";
+  prompt: string;
+  width: number;
+  height: number;
+  seed: number;
+  model?: string;
+  apiKey: string;
+  fetchImpl: typeof fetch;
+  timeoutMs: number;
+  signal?: AbortSignal;
+}): Promise<{ blob: Blob; mimeType: string; modelUsed: string }> {
+  const { controller, cleanup } = createTimedAbortController(
+    input.timeoutMs,
+    input.signal,
+  );
+  try {
+    const response = await input.fetchImpl(AI_IMAGE_PROXY_ENDPOINT, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "image/*,application/json",
+      },
+      body: JSON.stringify({
+        provider: input.provider,
+        prompt: input.prompt,
+        width: input.width,
+        height: input.height,
+        seed: input.seed,
+        ...(input.model ? { model: input.model } : {}),
+        apiKey: input.apiKey,
+      }),
+      signal: controller.signal,
+    });
+
+    if (!response.ok) {
+      let errCode = `${input.provider.toUpperCase()}_HTTP_ERROR`;
+      let errMessage = `Proxy gambar AI (${input.provider}) mengembalikan HTTP ${response.status}.`;
+      try {
+        const errJson: unknown = await response.json();
+        if (isPlainRecord(errJson)) {
+          if (typeof errJson.code === "string" && errJson.code.trim()) {
+            errCode = errJson.code.trim();
+          }
+          if (typeof errJson.error === "string" && errJson.error.trim()) {
+            errMessage = sanitizeErrorText(errJson.error.trim(), input.apiKey);
+          }
+        }
+      } catch {
+        // Gunakan pesan default.
+      }
+      throw new AiImageClientError({
+        code: errCode,
+        message: errMessage,
+        retryable: response.status >= 500 || response.status === 429,
+      });
+    }
+
+    const rawContentType = response.headers.get("content-type")?.trim() ?? "";
+    if (
+      rawContentType &&
+      !rawContentType.toLowerCase().startsWith("image/") &&
+      !rawContentType.toLowerCase().includes("octet-stream")
+    ) {
+      throw new AiImageClientError({
+        code: `${input.provider.toUpperCase()}_NON_IMAGE_RESPONSE`,
+        message: `Layanan ${input.provider} tidak mengembalikan gambar (${rawContentType}).`,
+        retryable: true,
+      });
+    }
+
+    const rawBlob = await response.blob();
+    if (!rawBlob || rawBlob.size === 0) {
+      throw new AiImageClientError({
+        code: `${input.provider.toUpperCase()}_EMPTY_IMAGE`,
+        message: `Layanan ${input.provider} mengembalikan gambar kosong (0 byte).`,
+        retryable: true,
+      });
+    }
+
+    const mimeType =
+      rawBlob.type && rawBlob.type.toLowerCase().startsWith("image/")
+        ? rawBlob.type
+        : rawContentType.toLowerCase().startsWith("image/")
+          ? rawContentType.split(";")[0].trim()
+          : "image/jpeg";
+
+    const blob =
+      rawBlob.type === mimeType
+        ? rawBlob
+        : new Blob([await rawBlob.arrayBuffer()], { type: mimeType });
+
+    const modelHeader = response.headers.get("x-albet-image-model")?.trim();
+    const modelUsed =
+      modelHeader ||
+      (input.provider === "huggingface"
+        ? `hf/${input.model || DEFAULT_HUGGINGFACE_IMAGE_MODEL}`
+        : `pollinations/${input.model || DEFAULT_POLLINATIONS_MODEL}`);
+
+    return { blob, mimeType, modelUsed };
+  } catch (error) {
+    if (error instanceof AiImageClientError) {
+      throw error;
+    }
+    throw new AiImageClientError(toAiImageTaskError(error, input.apiKey));
+  } finally {
+    cleanup();
+  }
 }
 
 async function fetchPollinationsImage(input: {
@@ -1387,6 +1632,9 @@ export interface GenerateSceneAiImageOptions {
   styleId?: AiImageStyleId;
   aspectRatio?: VideoAspectRatio;
   pollinationsModel?: string;
+  pollinationsApiKey?: string;
+  huggingFaceToken?: string;
+  huggingFaceModel?: string;
   geminiApiKey?: string;
   geminiModel?: string;
   providerPreference?: "pollinations_first" | "gemini_first" | "pollinations_only";
@@ -1396,6 +1644,7 @@ export interface GenerateSceneAiImageOptions {
    */
   allowLocalFallback?: boolean;
   skipPollinations?: boolean;
+  skipHuggingFace?: boolean;
   skipGemini?: boolean;
   variantOffset?: number;
   forceRegenerate?: boolean;
@@ -1482,6 +1731,14 @@ export async function generateSceneAiImage(
   const timeoutMs = options.timeoutMs ?? DEFAULT_IMAGE_TIMEOUT_MS;
   const pollinationsModel =
     options.pollinationsModel?.trim() || DEFAULT_POLLINATIONS_MODEL;
+  const pollinationsKey =
+    options.pollinationsApiKey?.trim() ||
+    getPollinationsApiKey(options.storage) ||
+    "";
+  const huggingFaceToken =
+    options.huggingFaceToken?.trim() ||
+    getHuggingFaceToken(options.storage) ||
+    "";
   const geminiKey =
     options.geminiApiKey?.trim() || getGeminiApiKey(options.storage) || "";
   const preference = options.providerPreference ?? "pollinations_first";
@@ -1495,7 +1752,83 @@ export async function generateSceneAiImage(
   } | null = null;
   let lastError: AiImageClientError | null = null;
 
+  // 1) Jalur utama gratis & stabil: Pollinations gen.pollinations.ai via proxy /api/ai-image (bila API key diisi)
   if (
+    !generated &&
+    fetchImpl &&
+    !options.skipPollinations &&
+    pollinationsKey
+  ) {
+    try {
+      const pollProxyRes = await fetchProxiedAiImage({
+        provider: "pollinations",
+        prompt,
+        width: dimensions.width,
+        height: dimensions.height,
+        seed,
+        model: pollinationsModel,
+        apiKey: pollinationsKey,
+        fetchImpl,
+        timeoutMs,
+        signal: options.signal,
+      });
+      generated = {
+        blob: pollProxyRes.blob,
+        mimeType: pollProxyRes.mimeType,
+        modelUsed: pollProxyRes.modelUsed,
+        provider: "pollinations",
+      };
+    } catch (error) {
+      lastError =
+        error instanceof AiImageClientError
+          ? error
+          : new AiImageClientError(toAiImageTaskError(error, pollinationsKey));
+      if (options.signal?.aborted) {
+        throw lastError;
+      }
+    }
+  }
+
+  // 2) Jalur gratis FLUX.1-schnell: Hugging Face Router via proxy /api/ai-image (bila HF token diisi)
+  if (
+    !generated &&
+    fetchImpl &&
+    !options.skipHuggingFace &&
+    huggingFaceToken
+  ) {
+    try {
+      const hfRes = await fetchProxiedAiImage({
+        provider: "huggingface",
+        prompt,
+        width: dimensions.width,
+        height: dimensions.height,
+        seed,
+        model: options.huggingFaceModel || DEFAULT_HUGGINGFACE_IMAGE_MODEL,
+        apiKey: huggingFaceToken,
+        fetchImpl,
+        timeoutMs,
+        signal: options.signal,
+      });
+      generated = {
+        blob: hfRes.blob,
+        mimeType: hfRes.mimeType,
+        modelUsed: hfRes.modelUsed,
+        provider: "huggingface",
+      };
+    } catch (error) {
+      lastError =
+        error instanceof AiImageClientError
+          ? error
+          : new AiImageClientError(toAiImageTaskError(error, huggingFaceToken));
+      if (options.signal?.aborted) {
+        throw lastError;
+      }
+    }
+  }
+
+  // 3) Gemini Image langsung (jika preferensi gemini_first & billing Gemini aktif)
+  if (
+    !generated &&
     fetchImpl &&
     !options.skipGemini &&
     preference === "gemini_first" &&
@@ -1523,7 +1856,13 @@ export async function generateSceneAiImage(
     }
   }
 
-  if (!generated && fetchImpl && !options.skipPollinations) {
+  // 4) Percobaan Pollinations langsung tanpa key (fallback legacy & kompatibilitas test)
+  if (
+    !generated &&
+    fetchImpl &&
+    !options.skipPollinations &&
+    !pollinationsKey
+  ) {
     try {
       const pollRes = await fetchPollinationsImage({
         prompt,
@@ -1553,7 +1892,7 @@ export async function generateSceneAiImage(
     }
   }
 
-  // Fallback otomatis ke Gemini Image jika Pollinations gagal & user punya Gemini API Key
+  // 5) Fallback otomatis ke Gemini Image jika Pollinations gagal & user punya Gemini API Key
   if (
     !generated &&
     fetchImpl &&
@@ -1596,8 +1935,12 @@ export async function generateSceneAiImage(
       provider: "local_studio",
     };
     if (lastError) {
-      externalError = toAiImageTaskError(lastError, geminiKey);
-      fallbackReason = externalError.message;
+      externalError = toAiImageTaskError(lastError, geminiKey || pollinationsKey || huggingFaceToken);
+      const hintSuffix =
+        !pollinationsKey && !huggingFaceToken
+          ? " — Buka Pengaturan > Otak AI & LLM lalu isi Pollinations API Key gratis (enter.pollinations.ai) atau Hugging Face Token gratis (FLUX.1-schnell)."
+          : "";
+      fallbackReason = `${externalError.message}${hintSuffix}`;
     }
   }
 
@@ -1705,6 +2048,7 @@ export async function generateBatchSceneAiImages(
 
   // Circuit breaker per batch agar tidak terus menembak provider yang kuotanya sudah habis / ditolak.
   let pollinationsBlocked = Boolean(options.skipPollinations);
+  let hfBlocked = Boolean(options.skipHuggingFace);
   let geminiBlocked = Boolean(options.skipGemini);
   let lastProviderUsed: AiImageProviderUsed | null = null;
 
@@ -1716,7 +2060,7 @@ export async function generateBatchSceneAiImages(
     const shouldThrottle =
       liveRequestsSent > 0 &&
       batchDelay > 0 &&
-      !(pollinationsBlocked && geminiBlocked);
+      !(pollinationsBlocked && hfBlocked && geminiBlocked);
 
     if (shouldThrottle) {
       const effectiveDelay =
@@ -1735,7 +2079,7 @@ export async function generateBatchSceneAiImages(
       totalScenes: scenes.length,
       sceneNumber: scene.sceneNumber,
       stage:
-        pollinationsBlocked && geminiBlocked && options.allowLocalFallback
+        pollinationsBlocked && hfBlocked && geminiBlocked && options.allowLocalFallback
           ? "local_fallback"
           : "generating",
     });
@@ -1744,6 +2088,7 @@ export async function generateBatchSceneAiImages(
       const res = await generateSceneAiImage(scene, {
         ...options,
         skipPollinations: pollinationsBlocked,
+        skipHuggingFace: hfBlocked,
         skipGemini: geminiBlocked,
       });
       assetsByScene[scene.sceneNumber] = res.asset;
@@ -1760,6 +2105,7 @@ export async function generateBatchSceneAiImages(
       if (res.asset.provider === "local_studio") {
         localFallbackCount += 1;
         pollinationsBlocked = true;
+        hfBlocked = true;
         if (
           res.externalError?.code === "GEMINI_IMAGE_QUOTA_EXCEEDED" ||
           res.externalError?.code === "GEMINI_IMAGE_INVALID_API_KEY" ||

@@ -801,9 +801,11 @@ function StoryboardEditorWorkspace({
       const providerLabel =
         result.asset.provider === "gemini"
           ? "Gemini Image"
-          : result.asset.provider === "local_studio"
-            ? "Studio Vektor Lokal (Rp 0)"
-            : "Pollinations.ai";
+          : result.asset.provider === "huggingface"
+            ? "Hugging Face FLUX"
+            : result.asset.provider === "local_studio"
+              ? "Studio Vektor Lokal (Rp 0)"
+              : "Pollinations.ai";
       setBrollFeedback(
         result.cached
           ? `Ilustrasi (${styleLabel}) Scene #${targetScene.sceneNumber} dimuat dari cache sesi.`
@@ -4121,6 +4123,7 @@ function StoryboardEditorWorkspace({
         onPrepareBeforeRender={(opts) => ensureDefaultVisualsAndArdiVoice(opts)}
         isGeneratingAiVisuals={Boolean(batchAiImageStatus)}
         aiVisualStatusLabel={batchAiImageStatus}
+        aiVisualNotice={aiImageFallbackNotice}
         onGenerateComicAiVisuals={(useLetterbox16x9) =>
           void handleGenerateAllAiIllustrations(
             true,

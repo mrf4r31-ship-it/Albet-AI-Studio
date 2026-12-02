@@ -119,6 +119,13 @@ import {
   setPixabayApiKey,
   subscribePixabayApiKey,
 } from "../../agents/pixabay-client.ts";
+import {
+  hasHuggingFaceToken,
+  hasPollinationsApiKey,
+  setHuggingFaceToken,
+  setPollinationsApiKey,
+  subscribeAiImageApiKeys,
+} from "../../agents/ai-image-client.ts";
 import { EMPLOYEE_SKILL_PROFILES } from "../../agents/employee-skills.ts";
 import { TaskEventLog, taskEventLog } from "../../agents/task-event-log.ts";
 import { resetStudioState } from "../../agents/studio-persistence.ts";
@@ -510,6 +517,21 @@ function OfficeDashboard({
   );
   const [openAiKeyFeedback, setOpenAiKeyFeedback] = useState<string | null>(
     null,
+  );
+  const [pollinationsKeyInput, setPollinationsKeyInput] = useState<string>("");
+  const [huggingFaceTokenInput, setHuggingFaceTokenInput] = useState<string>("");
+  const [aiImageKeyFeedback, setAiImageKeyFeedback] = useState<string | null>(
+    null,
+  );
+  const isPollinationsKeyActive = useSyncExternalStore(
+    (listener) => subscribeAiImageApiKeys(listener),
+    () => hasPollinationsApiKey(),
+    () => false,
+  );
+  const isHuggingFaceTokenActive = useSyncExternalStore(
+    (listener) => subscribeAiImageApiKeys(listener),
+    () => hasHuggingFaceToken(),
+    () => false,
   );
   const [inspectedRole, setInspectedRole] =
     useState<EmployeeRole>("scriptwriter");
@@ -3334,6 +3356,191 @@ function OfficeDashboard({
                       className="mt-3 rounded-lg border border-white/[0.08] bg-white/[0.03] px-3 py-2 text-xs text-slate-300"
                     >
                       {pexelsKeyFeedback}
+                    </p>
+                  )}
+                </section>
+
+                {/* Generator Gambar AI Gratis: Pollinations (gen.pollinations.ai) & Hugging Face FLUX */}
+                <section className="rounded-xl border border-fuchsia-400/30 bg-[#0c1220] p-5 lg:col-span-2">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <h2 className="text-sm font-bold text-white">
+                        Generator Ilustrasi Gambar AI Gratis (Komik 2D / FLUX)
+                      </h2>
+                      <p className="mt-1 text-xs text-slate-400">
+                        Gemini API Key Free Tier hanya mengizinkan naskah (kuota gambar API = 0). Untuk menghasilkan <strong>ilustrasi komik 2D AI nyata</strong> secara otomatis di Vercel, isi salah satu API Key gratis di bawah (berjalan via proxy <code className="text-cyan-300">/api/ai-image</code> tanpa blokir CORS).
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      <span
+                        className={`rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-bold ${
+                          isPollinationsKeyActive
+                            ? "border-emerald-400/40 bg-emerald-500/15 text-emerald-200"
+                            : "border-white/10 bg-white/[0.04] text-slate-400"
+                        }`}
+                      >
+                        Pollinations: {isPollinationsKeyActive ? "AKTIF" : "BELUM DIISI"}
+                      </span>
+                      <span
+                        className={`rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-bold ${
+                          isHuggingFaceTokenActive
+                            ? "border-emerald-400/40 bg-emerald-500/15 text-emerald-200"
+                            : "border-white/10 bg-white/[0.04] text-slate-400"
+                        }`}
+                      >
+                        HF FLUX: {isHuggingFaceTokenActive ? "AKTIF" : "BELUM DIISI"}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="mt-4 grid gap-4 md:grid-cols-2">
+                    {/* Pollinations gen.pollinations.ai */}
+                    <form
+                      onSubmit={(event) => {
+                        event.preventDefault();
+                        const trimmed = pollinationsKeyInput.trim();
+                        if (!trimmed) {
+                          setAiImageKeyFeedback("Masukkan API Key Pollinations.ai (pk_... atau sk_...).");
+                          return;
+                        }
+                        if (setPollinationsApiKey(trimmed)) {
+                          setPollinationsKeyInput("");
+                          setAiImageKeyFeedback(
+                            "Pollinations API Key tersimpan lokal! Generator ilustrasi AI (gen.pollinations.ai) sekarang aktif.",
+                          );
+                        }
+                      }}
+                      className="space-y-2.5 rounded-xl border border-white/[0.07] bg-[#080d18] p-4"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <label
+                          htmlFor="settings-pollinations-key"
+                          className="text-xs font-semibold text-white"
+                        >
+                          1. Pollinations.ai API Key (Rekomendasi · Gratis)
+                        </label>
+                        <a
+                          href="https://enter.pollinations.ai"
+                          target="_blank"
+                          rel="noreferrer"
+                          className="text-[11px] font-medium text-cyan-300 underline hover:text-cyan-200"
+                        >
+                          Ambil Key Gratis ↗
+                        </a>
+                      </div>
+                      <input
+                        id="settings-pollinations-key"
+                        type="password"
+                        autoComplete="off"
+                        value={pollinationsKeyInput}
+                        onChange={(e) => setPollinationsKeyInput(e.target.value)}
+                        placeholder={
+                          isPollinationsKeyActive
+                            ? "Key tersimpan — isi ulang untuk mengganti"
+                            : "Tempel pk_... atau sk_... dari enter.pollinations.ai"
+                        }
+                        className="w-full rounded-lg border border-white/10 bg-[#0d1424] px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-fuchsia-400 focus:outline-none"
+                      />
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="submit"
+                          className="rounded-lg bg-fuchsia-500 px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-fuchsia-400"
+                        >
+                          Simpan Pollinations Key
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!isPollinationsKeyActive}
+                          onClick={() => {
+                            setPollinationsApiKey("");
+                            setPollinationsKeyInput("");
+                            setAiImageKeyFeedback("Pollinations API Key dihapus.");
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg border border-rose-400/30 bg-rose-500/10 px-3 py-1.5 text-xs font-medium text-rose-200 transition hover:bg-rose-500/20 disabled:cursor-not-allowed disabled:opacity-40"
+                        >
+                          <Trash2 size={12} aria-hidden="true" />
+                          Hapus
+                        </button>
+                      </div>
+                    </form>
+
+                    {/* Hugging Face FLUX.1-schnell */}
+                    <form
+                      onSubmit={(event) => {
+                        event.preventDefault();
+                        const trimmed = huggingFaceTokenInput.trim();
+                        if (!trimmed) {
+                          setAiImageKeyFeedback("Masukkan Hugging Face Access Token (hf_...).");
+                          return;
+                        }
+                        if (setHuggingFaceToken(trimmed)) {
+                          setHuggingFaceTokenInput("");
+                          setAiImageKeyFeedback(
+                            "Hugging Face Token tersimpan lokal! Generator ilustrasi FLUX.1-schnell sekarang aktif.",
+                          );
+                        }
+                      }}
+                      className="space-y-2.5 rounded-xl border border-white/[0.07] bg-[#080d18] p-4"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <label
+                          htmlFor="settings-hf-token"
+                          className="text-xs font-semibold text-white"
+                        >
+                          2. Hugging Face Token (FLUX.1-schnell · Gratis)
+                        </label>
+                        <a
+                          href="https://huggingface.co/settings/tokens"
+                          target="_blank"
+                          rel="noreferrer"
+                          className="text-[11px] font-medium text-cyan-300 underline hover:text-cyan-200"
+                        >
+                          Buat Token Gratis ↗
+                        </a>
+                      </div>
+                      <input
+                        id="settings-hf-token"
+                        type="password"
+                        autoComplete="off"
+                        value={huggingFaceTokenInput}
+                        onChange={(e) => setHuggingFaceTokenInput(e.target.value)}
+                        placeholder={
+                          isHuggingFaceTokenActive
+                            ? "Token tersimpan — isi ulang untuk mengganti"
+                            : "Tempel hf_... (Read / Inference token)"
+                        }
+                        className="w-full rounded-lg border border-white/10 bg-[#0d1424] px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-cyan-400 focus:outline-none"
+                      />
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="submit"
+                          className="rounded-lg bg-cyan-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 transition hover:bg-cyan-400"
+                        >
+                          Simpan HF Token
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!isHuggingFaceTokenActive}
+                          onClick={() => {
+                            setHuggingFaceToken("");
+                            setHuggingFaceTokenInput("");
+                            setAiImageKeyFeedback("Hugging Face Token dihapus.");
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg border border-rose-400/30 bg-rose-500/10 px-3 py-1.5 text-xs font-medium text-rose-200 transition hover:bg-rose-500/20 disabled:cursor-not-allowed disabled:opacity-40"
+                        >
+                          <Trash2 size={12} aria-hidden="true" />
+                          Hapus
+                        </button>
+                      </div>
+                    </form>
+                  </div>
+
+                  {aiImageKeyFeedback && (
+                    <p
+                      role="status"
+                      className="mt-3 rounded-lg border border-emerald-400/25 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-200"
+                    >
+                      {aiImageKeyFeedback}
                     </p>
                   )}
                 </section>
