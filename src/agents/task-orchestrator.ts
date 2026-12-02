@@ -25,7 +25,10 @@ import {
   isValidLlmProviderId,
   type LlmProviderId,
 } from "./multi-llm-client.ts";
-import { isValidNeuralVoiceId } from "./neural-tts-client.ts";
+import {
+  DEFAULT_NEURAL_VOICE_ID,
+  isValidNeuralVoiceId,
+} from "./neural-tts-client.ts";
 import {
   getVideoStyleCategoryById,
   isValidVideoStyleCategoryId,
@@ -541,9 +544,8 @@ export class TaskOrchestrator {
               ...(preset?.recommendedGeminiVoice
                 ? { geminiVoiceName: preset.recommendedGeminiVoice }
                 : {}),
-              ...(preset?.recommendedNeuralVoice
-                ? { neuralVoiceId: preset.recommendedNeuralVoice }
-                : {}),
+              // Default suara Edge Neural selalu Ardi (id-ID-ArdiNeural); pengguna tetap bisa ganti manual kapan saja.
+              neuralVoiceId: DEFAULT_NEURAL_VOICE_ID,
               cinematic: {
                 ...DEFAULT_CINEMATIC_CONFIG,
                 visualStyle:

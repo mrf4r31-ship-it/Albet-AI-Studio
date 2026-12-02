@@ -240,6 +240,10 @@ export function computeVoiceSyncedProgress(
   return Math.max(0, Math.min(1, (sceneElapsedSec - estStart) / (estEnd - estStart)));
 }
 
+const timedSubtitleWordsCache = new Map<string, TimedSubtitleWord[]>();
+const subtitleLineGroupsCache = new Map<string, TimedSubtitleWord[][]>();
+const MAX_SUBTITLE_CACHE_ENTRIES = 160;
+
 /**
  * Memecah narasi menjadi deretan kata dengan rasio waktu proporsional terhadap suku kata
  * Bahasa Indonesia dan jeda tanda baca (elipsis/titik/koma mendapat bobot jeda napas nyata).
@@ -248,6 +252,10 @@ export function buildTimedSubtitleWords(narration: string): TimedSubtitleWord[] 
   const cleaned = narration.replace(/\s+/g, " ").trim();
   if (!cleaned) {
     return [];
+  }
+  const cached = timedSubtitleWordsCache.get(cleaned);
+  if (cached) {
+    return cached;
   }
   const rawWords = cleaned.split(" ").filter(Boolean);
   if (rawWords.length === 0) {
@@ -269,7 +277,7 @@ export function buildTimedSubtitleWords(narration: string): TimedSubtitleWord[] 
   const totalWeight = weights.reduce((sum, w) => sum + w, 0);
 
   let cursor = 0;
-  return rawWords.map((word, idx) => {
+  const result = rawWords.map((word, idx) => {
     const span = weights[idx] / totalWeight;
     const startRatio = cursor;
     const endRatio = idx === rawWords.length - 1 ? 1 : cursor + span;
@@ -281,6 +289,12 @@ export function buildTimedSubtitleWords(narration: string): TimedSubtitleWord[] 
       highlight: classifySubtitleWord(word),
     };
   });
+
+  if (timedSubtitleWordsCache.size >= MAX_SUBTITLE_CACHE_ENTRIES) {
+    timedSubtitleWordsCache.clear();
+  }
+  timedSubtitleWordsCache.set(cleaned, result);
+  return result;
 }
 
 /**
@@ -301,39 +315,51 @@ export function getActiveKineticSubtitleLine(
   sceneProgress: number,
   maxWordsPerLine = 4,
 ): KineticSubtitleLineState | null {
-  const allWords = buildTimedSubtitleWords(narration);
-  if (allWords.length === 0) {
+  const safeMaxWords = Math.max(2, Math.round(maxWordsPerLine));
+  const cacheKey = `${safeMaxWords}|${narration}`;
+  let lines = subtitleLineGroupsCache.get(cacheKey);
+  if (!lines) {
+    const allWords = buildTimedSubtitleWords(narration);
+    if (allWords.length === 0) {
+      return null;
+    }
+
+    // Kelompokkan menjadi baris ringkas 3-4 kata agar ritme baca cepat & viral
+    lines = [];
+    let buffer: TimedSubtitleWord[] = [];
+    for (const word of allWords) {
+      buffer.push(word);
+      const endsPhrase = /[.!?…,:;]$/.test(word.text);
+      if (
+        buffer.length >= safeMaxWords ||
+        (endsPhrase && buffer.length >= Math.max(2, Math.floor(safeMaxWords * 0.6)))
+      ) {
+        lines.push(buffer);
+        buffer = [];
+      }
+    }
+    if (buffer.length > 0) {
+      if (
+        lines.length > 0 &&
+        buffer.length === 1 &&
+        lines[lines.length - 1].length + buffer.length <= safeMaxWords
+      ) {
+        lines[lines.length - 1] = [...lines[lines.length - 1], ...buffer];
+      } else {
+        lines.push(buffer);
+      }
+    }
+
+    if (subtitleLineGroupsCache.size >= MAX_SUBTITLE_CACHE_ENTRIES) {
+      subtitleLineGroupsCache.clear();
+    }
+    subtitleLineGroupsCache.set(cacheKey, lines);
+  }
+  if (lines.length === 0) {
     return null;
   }
 
   const clamped = Math.max(0, Math.min(0.9999, sceneProgress));
-  const safeMaxWords = Math.max(2, Math.round(maxWordsPerLine));
-
-  // Kelompokkan menjadi baris ringkas 3-4 kata agar ritme baca cepat & viral
-  const lines: TimedSubtitleWord[][] = [];
-  let buffer: TimedSubtitleWord[] = [];
-  for (const word of allWords) {
-    buffer.push(word);
-    const endsPhrase = /[.!?…,:;]$/.test(word.text);
-    if (
-      buffer.length >= safeMaxWords ||
-      (endsPhrase && buffer.length >= Math.max(2, Math.floor(safeMaxWords * 0.6)))
-    ) {
-      lines.push(buffer);
-      buffer = [];
-    }
-  }
-  if (buffer.length > 0) {
-    if (
-      lines.length > 0 &&
-      buffer.length === 1 &&
-      lines[lines.length - 1].length + buffer.length <= safeMaxWords
-    ) {
-      lines[lines.length - 1] = [...lines[lines.length - 1], ...buffer];
-    } else {
-      lines.push(buffer);
-    }
-  }
 
   const lineIndex = Math.max(
     0,
@@ -365,6 +391,7 @@ export function getActiveKineticSubtitleLine(
 }
 
 let cachedGrainCanvas: HTMLCanvasElement | null = null;
+const cachedGrainPatterns = new WeakMap<CanvasRenderingContext2D, CanvasPattern>();
 
 function ensureGrainTile(): HTMLCanvasElement | null {
   if (typeof document === "undefined") {
@@ -387,11 +414,11 @@ function ensureGrainTile(): HTMLCanvasElement | null {
   let seed = 1337;
   for (let i = 0; i < data.length; i += 4) {
     seed = (seed * 16807) % 2147483647;
-    const v = (seed & 0xff);
+    const v = seed & 0xff;
     data[i] = v;
     data[i + 1] = v;
     data[i + 2] = v;
-    data[i + 3] = 28;
+    data[i + 3] = 22;
   }
   gctx.putImageData(imageData, 0, 0);
   cachedGrainCanvas = tile;
@@ -399,7 +426,8 @@ function ensureGrainTile(): HTMLCanvasElement | null {
 }
 
 /**
- * Menambahkan tekstur 35mm Film Grain super cepat berbasis offscreen pattern tile.
+ * Menambahkan tekstur 35mm Film Grain super cepat berbasis offscreen pattern tile yang di-cache
+ * (tanpa createPattern ulang per frame & tanpa overlay readback mahal).
  */
 export function drawFilmGrain(
   ctx: CanvasRenderingContext2D,
@@ -416,13 +444,17 @@ export function drawFilmGrain(
   if (!tile) {
     return;
   }
-  const pattern = ctx.createPattern(tile, "repeat");
+  let pattern = cachedGrainPatterns.get(ctx);
   if (!pattern) {
-    return;
+    const created = ctx.createPattern(tile, "repeat");
+    if (!created) {
+      return;
+    }
+    cachedGrainPatterns.set(ctx, created);
+    pattern = created;
   }
   ctx.save();
-  ctx.globalAlpha = Math.min(0.45, s * 0.42);
-  ctx.globalCompositeOperation = "overlay";
+  ctx.globalAlpha = Math.min(0.32, s * 0.30);
   const shiftX = (frameIndex * 37) % tile.width;
   const shiftY = (frameIndex * 53) % tile.height;
   ctx.translate(-shiftX, -shiftY);
@@ -1131,13 +1163,12 @@ export function drawKineticSubtitle(
     ctx.lineJoin = "round";
     ctx.miterLimit = 2;
     ctx.lineWidth = Math.round(fontSize * 0.24);
+    ctx.strokeStyle = "rgba(0, 0, 0, 0.55)";
+    ctx.strokeText(activeWord.text, 0, 4, width - padX * 1.4);
+
     ctx.strokeStyle = "#05070E";
-    ctx.shadowColor = "rgba(0, 0, 0, 0.78)";
-    ctx.shadowBlur = 12;
-    ctx.shadowOffsetY = 4;
     ctx.strokeText(activeWord.text, 0, 0, width - padX * 1.4);
 
-    ctx.shadowColor = "transparent";
     ctx.fillStyle = "#FFFFFF";
     ctx.fillText(activeWord.text, 0, 0, width - padX * 1.4);
     ctx.restore();
@@ -1287,29 +1318,17 @@ export function drawKineticSubtitle(
         );
       }
 
-      // Outline hitam tipis + shadow lembut agar kontras tajam di atas B-Roll gelap maupun terang
+      // Outline hitam tajam + drop-shadow cepat (tanpa shadowBlur Gaussian mahal per kata)
       ctx.lineJoin = "round";
       ctx.lineWidth = isKinetic ? (isPortrait ? 5.2 : 4.6) : 3.8;
-      ctx.strokeStyle = "rgba(2, 6, 23, 0.95)";
-      ctx.shadowColor = isActive
-        ? style === "kinetic_glow"
-          ? "rgba(34, 211, 238, 0.48)"
-          : "rgba(0, 0, 0, 0.78)"
-        : "rgba(0, 0, 0, 0.72)";
-      ctx.shadowBlur = isActive ? 14 : 10;
-      ctx.shadowOffsetY = 3;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
+      ctx.strokeStyle = "rgba(0, 0, 0, 0.52)";
+      ctx.strokeText(item.text, 0, 3);
+      ctx.strokeStyle = "rgba(2, 6, 23, 0.95)";
       ctx.strokeText(item.text, 0, 0);
 
       // Isi warna teks karaoke: kata aktif menyala kuning/cyan, kata sudah diucap putih bersih, kata berikutnya putih lembut
-      ctx.shadowColor = isActive
-        ? style === "kinetic_glow"
-          ? "rgba(34, 211, 238, 0.42)"
-          : "rgba(250, 204, 21, 0.34)"
-        : "transparent";
-      ctx.shadowBlur = isActive ? 10 : 0;
-      ctx.shadowOffsetY = 0;
       ctx.fillStyle = isActive
         ? activeColor
         : isSpoken

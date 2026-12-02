@@ -187,6 +187,13 @@ export interface VideoPreviewPlayerProps {
   onGenerateSceneAudio?: (sceneIndex: number) => void;
   onOpenSettings?: () => void;
   reducedMotion?: boolean;
+  onPrepareBeforeRender?: (options: {
+    signal?: AbortSignal;
+    onStatus?: (label: string) => void;
+  }) => Promise<{
+    scenes: readonly ScriptScene[];
+    sceneAudioMap: Readonly<Record<number, ResolvedSceneAudioAsset>>;
+  }>;
   onVideoExported: (asset: SessionVideoAsset) => void;
   onOpenAssets: () => void;
   onOpenAutoPublish?: () => void;
@@ -379,6 +386,7 @@ export function VideoPreviewPlayer({
   onGenerateSceneAudio,
   onOpenSettings,
   reducedMotion = false,
+  onPrepareBeforeRender,
   onVideoExported,
   onOpenAssets,
   onOpenAutoPublish,
@@ -1177,28 +1185,65 @@ export function VideoPreviewPlayer({
     renderAbortRef.current = controller;
     setIsRendering(true);
 
-    const sceneAudioBlobs: Record<number, Blob> = {};
-    const sceneAudioRates: Record<number, number> = {};
-    const sceneAudioPlaybackRates: Record<number, number> = {};
-    const sceneAudioDurations: Record<number, number> = {};
-    for (const scene of scenes) {
-      const audioAsset = sceneAudioMap[scene.sceneNumber];
-      if (audioAsset) {
-        sceneAudioBlobs[scene.sceneNumber] = audioAsset.blob;
-        sceneAudioRates[scene.sceneNumber] = audioAsset.bakedRate;
-        if (audioAsset.preserveNaturalRate) {
-          sceneAudioPlaybackRates[scene.sceneNumber] = 1.0;
-        }
-        const knownDur = resolvedAudioDurationsByScene[scene.sceneNumber];
-        if (knownDur !== undefined && knownDur > 0) {
-          sceneAudioDurations[scene.sceneNumber] = knownDur;
+    try {
+      let renderScenes: readonly ScriptScene[] = scenes;
+      let renderAudioMap: Readonly<Record<number, ResolvedSceneAudioAsset>> =
+        sceneAudioMap;
+
+      if (onPrepareBeforeRender) {
+        setRenderProgress({
+          phase: "preparing",
+          currentSceneIndex: 0,
+          totalScenes: scenes.length,
+          elapsedSeconds: 0,
+          totalSeconds: totalDurationSeconds,
+          percent: 0,
+          label: "Menyiapkan visual Pexels/Pixabay & suara Ardi otomatis...",
+        });
+        const prepared = await onPrepareBeforeRender({
+          signal: controller.signal,
+          onStatus: (label) =>
+            setRenderProgress({
+              phase: "preparing",
+              currentSceneIndex: 0,
+              totalScenes: scenes.length,
+              elapsedSeconds: 0,
+              totalSeconds: totalDurationSeconds,
+              percent: 0,
+              label,
+            }),
+        });
+        renderScenes = prepared.scenes;
+        renderAudioMap = prepared.sceneAudioMap;
+      }
+
+      if (controller.signal.aborted) {
+        throw new Error("Render video dibatalkan oleh pengguna.");
+      }
+
+      const sceneAudioBlobs: Record<number, Blob> = {};
+      const sceneAudioRates: Record<number, number> = {};
+      const sceneAudioPlaybackRates: Record<number, number> = {};
+      const sceneAudioDurations: Record<number, number> = {};
+      for (const scene of renderScenes) {
+        const audioAsset = renderAudioMap[scene.sceneNumber];
+        if (audioAsset) {
+          sceneAudioBlobs[scene.sceneNumber] = audioAsset.blob;
+          sceneAudioRates[scene.sceneNumber] = audioAsset.bakedRate;
+          if (audioAsset.preserveNaturalRate) {
+            sceneAudioPlaybackRates[scene.sceneNumber] = 1.0;
+          }
+          const knownDur =
+            audioAsset.durationSeconds ??
+            resolvedAudioDurationsByScene[scene.sceneNumber];
+          if (knownDur !== undefined && knownDur > 0) {
+            sceneAudioDurations[scene.sceneNumber] = knownDur;
+          }
         }
       }
-    }
 
-    try {
       const result = await renderStoryboardToWebm({
-        scenes,
+        scenes: renderScenes,
         aspectRatio: mediaConfig.aspectRatio,
         showSubtitles: mediaConfig.showSubtitles,
         topic,
@@ -1226,7 +1271,7 @@ export function VideoPreviewPlayer({
         mimeType: result.mimeType,
         aspectRatio: mediaConfig.aspectRatio,
         durationSeconds: result.durationSeconds,
-        sceneCount: scenes.length,
+        sceneCount: renderScenes.length,
         hasAudioTrack: result.hasAudioTrack,
       });
 

@@ -757,6 +757,11 @@ function StoryboardEditorWorkspace({
     );
   });
   const autoRunTriggeredRef = useRef<boolean>(false);
+  const autoHydrateTriggeredRef = useRef<boolean>(false);
+  const autoHydratePromiseRef = useRef<Promise<{
+    scenes: readonly ScriptScene[];
+    sceneAudioMap: Readonly<Record<number, ResolvedSceneAudioAsset>>;
+  }> | null>(null);
   const [aiImageLoadingScene, setAiImageLoadingScene] = useState<number | null>(
     null,
   );
@@ -1410,6 +1415,7 @@ function StoryboardEditorWorkspace({
     scene: ScriptScene,
     orientation: "portrait" | "landscape",
     prefer: "auto" | "video" | "image",
+    signal?: AbortSignal,
   ): Promise<{
     provider: "pixabay" | "pexels";
     providerLabel: string;
@@ -1418,8 +1424,42 @@ function StoryboardEditorWorkspace({
     const activeContentPresetId =
       script.contentPresetId ?? record.context?.brief.contentPresetId;
 
-    if (activeBrollProvider === "pixabay") {
-      const pixabayItems = await searchPixabayForScene(
+    const searchFromProvider = async (
+      provider: "pixabay" | "pexels",
+    ): Promise<{
+      provider: "pixabay" | "pexels";
+      providerLabel: string;
+      items: BrollCandidateItem[];
+    }> => {
+      if (provider === "pixabay") {
+        const pixabayItems = await searchPixabayForScene(
+          scene,
+          script.durationSeconds,
+          {
+            orientation,
+            prefer,
+            perPage: 6,
+            fallbackTopic: script.topic,
+            contentPresetId: activeContentPresetId,
+            signal,
+          },
+        );
+        return {
+          provider: "pixabay",
+          providerLabel: "Pixabay",
+          items: pixabayItems.map((item) => ({
+            key: `pixabay-${item.kind}-${item.id}`,
+            source: "pixabay",
+            kind: item.kind,
+            url: item.url,
+            previewImageUrl: item.previewImageUrl,
+            photographer: item.photographer,
+            visual: pixabayMediaToSceneVisual(item),
+          })),
+        };
+      }
+
+      const pexelsItems = await searchPexelsForScene(
         scene,
         script.durationSeconds,
         {
@@ -1428,46 +1468,52 @@ function StoryboardEditorWorkspace({
           perPage: 6,
           fallbackTopic: script.topic,
           contentPresetId: activeContentPresetId,
+          signal,
         },
       );
       return {
-        provider: "pixabay",
-        providerLabel: "Pixabay",
-        items: pixabayItems.map((item) => ({
-          key: `pixabay-${item.kind}-${item.id}`,
-          source: "pixabay",
+        provider: "pexels",
+        providerLabel: "Pexels",
+        items: pexelsItems.map((item) => ({
+          key: `pexels-${item.kind}-${item.id}`,
+          source: "pexels",
           kind: item.kind,
           url: item.url,
           previewImageUrl: item.previewImageUrl,
           photographer: item.photographer,
-          visual: pixabayMediaToSceneVisual(item),
+          visual: pexelsMediaToSceneVisual(item),
         })),
       };
+    };
+
+    const providers: ("pixabay" | "pexels")[] = [];
+    if (pixabayConfigured) providers.push("pixabay");
+    if (pexelsConfigured) providers.push("pexels");
+    if (providers.length === 0) {
+      return { provider: "pexels", providerLabel: "Pexels", items: [] };
     }
 
-    const pexelsItems = await searchPexelsForScene(
-      scene,
-      script.durationSeconds,
-      {
-        orientation,
-        prefer,
-        perPage: 6,
-        fallbackTopic: script.topic,
-        contentPresetId: activeContentPresetId,
-      },
-    );
+    let lastError: unknown = null;
+    for (let i = 0; i < providers.length; i += 1) {
+      try {
+        const result = await searchFromProvider(providers[i]);
+        if (result.items.length > 0 || i === providers.length - 1) {
+          return result;
+        }
+      } catch (error) {
+        if (signal?.aborted) {
+          throw error;
+        }
+        lastError = error;
+      }
+    }
+    if (lastError) {
+      throw lastError;
+    }
     return {
-      provider: "pexels",
-      providerLabel: "Pexels",
-      items: pexelsItems.map((item) => ({
-        key: `pexels-${item.kind}-${item.id}`,
-        source: "pexels",
-        kind: item.kind,
-        url: item.url,
-        previewImageUrl: item.previewImageUrl,
-        photographer: item.photographer,
-        visual: pexelsMediaToSceneVisual(item),
-      })),
+      provider: providers[0],
+      providerLabel: providers[0] === "pixabay" ? "Pixabay" : "Pexels",
+      items: [],
     };
   };
 
@@ -2583,6 +2629,11 @@ function StoryboardEditorWorkspace({
         const orientation = resolveActiveOrientation();
         const updatedScenes = cloneScenes(workingScenes);
         const missingScenes: ScriptScene[] = [];
+        const usedMediaUrls = new Set<string>(
+          updatedScenes
+            .map((s) => s.media?.url)
+            .filter((url): url is string => Boolean(url)),
+        );
         for (let i = 0; i < updatedScenes.length; i += 1) {
           const scene = updatedScenes[i];
           if (scene.media && scene.media.source !== "gradient") {
@@ -2598,7 +2649,11 @@ function StoryboardEditorWorkspace({
               "auto",
             );
             if (items.length > 0) {
-              updatedScenes[i] = { ...scene, media: items[0].visual };
+              const freshPick =
+                items.find((cand) => !usedMediaUrls.has(cand.url)) ??
+                items[i % items.length];
+              usedMediaUrls.add(freshPick.url);
+              updatedScenes[i] = { ...scene, media: freshPick.visual };
             } else {
               missingScenes.push(scene);
             }
@@ -2874,11 +2929,270 @@ function StoryboardEditorWorkspace({
     }
   };
 
+  /**
+   * Pastikan setiap scene secara otomatis memiliki:
+   * 1) Visual B-Roll HD dari Pexels / Pixabay (bila API key aktif & mode default B-Roll)
+   * 2) Voiceover Edge Neural Ardi (id-ID-ArdiNeural) default untuk setiap scene yang belum punya audio
+   */
+  const ensureDefaultVisualsAndArdiVoice = async (options: {
+    signal?: AbortSignal;
+    onStatus?: (label: string) => void;
+    silentIfAlreadyReady?: boolean;
+  } = {}): Promise<{
+    scenes: readonly ScriptScene[];
+    sceneAudioMap: Readonly<Record<number, ResolvedSceneAudioAsset>>;
+  }> => {
+    if (autoHydratePromiseRef.current) {
+      return autoHydratePromiseRef.current;
+    }
+
+    const runner = (async () => {
+      const { signal, onStatus } = options;
+      const latestConfig = mediaConfigRef.current;
+      let workingScenes = cloneScenes(draftScenes);
+      let visualsUpdated = false;
+
+      // 1) Auto-fill visual scene dari Pixabay / Pexels bila mode B-Roll default aktif
+      const savedAutoDefaults = getAutoPilotDefaultsSnapshot();
+      const isProceduralExplainerVisual =
+        latestConfig.cinematic?.visualStyle === "paper_cutout" ||
+        latestConfig.cinematic?.visualStyle === "stickman_3d_lowpoly";
+      const briefStyleCat = record.context?.brief.videoStyleCategory;
+      const explicitlyRequestsIllustration =
+        savedAutoDefaults.rawAssetSource === "ai_illustration" ||
+        latestConfig.cinematic?.visualStyle === "ai_illustration" ||
+        briefStyleCat === "cartoon_2d" ||
+        briefStyleCat === "whiteboard_doodle";
+      const shouldAutoSearchBroll =
+        !isProceduralExplainerVisual &&
+        !explicitlyRequestsIllustration &&
+        Boolean(activeBrollProvider);
+
+      const scenesMissingMedia = workingScenes.filter(
+        (s) => !s.media || s.media.source === "gradient",
+      );
+
+      if (shouldAutoSearchBroll && scenesMissingMedia.length > 0) {
+        const orientation = resolveActiveOrientation();
+        const usedMediaUrls = new Set<string>(
+          workingScenes
+            .map((s) => s.media?.url)
+            .filter((url): url is string => Boolean(url)),
+        );
+        const nextCandidates: Record<number, readonly BrollCandidateItem[]> = {
+          ...brollCandidatesByScene,
+        };
+        let filledCount = 0;
+
+        for (let i = 0; i < workingScenes.length; i += 1) {
+          if (signal?.aborted) {
+            break;
+          }
+          const scene = workingScenes[i];
+          if (scene.media && scene.media.source !== "gradient") {
+            continue;
+          }
+          const statusMsg = `Mencari visual otomatis ${activeBrollProviderLabel} Scene ${i + 1}/${workingScenes.length}...`;
+          setBatchBrollStatus(statusMsg);
+          onStatus?.(statusMsg);
+          try {
+            const { items } = await searchActiveBrollCandidates(
+              scene,
+              orientation,
+              "auto",
+              signal,
+            );
+            if (items.length > 0) {
+              nextCandidates[scene.sceneNumber] = items;
+              const freshPick =
+                items.find((cand) => !usedMediaUrls.has(cand.url)) ??
+                items[i % items.length];
+              usedMediaUrls.add(freshPick.url);
+              workingScenes[i] = { ...scene, media: freshPick.visual };
+              filledCount += 1;
+              visualsUpdated = true;
+            }
+          } catch {
+            // Lewati scene yang gagal agar scene lain tetap terisi otomatis.
+          }
+        }
+        setBatchBrollStatus(null);
+        if (visualsUpdated) {
+          setBrollCandidatesByScene(nextCandidates);
+          setDraftScenes(workingScenes);
+          setBrollFeedback(
+            `${filledCount}/${workingScenes.length} scene otomatis diisi visual B-Roll HD (${activeBrollProviderLabel}).`,
+          );
+          try {
+            orchestrator.updateProjectScriptScenes(record.projectId, workingScenes, {
+              selectedHookId,
+              mediaConfig: latestConfig,
+            });
+          } catch {
+            // Biarkan draft lokal tetap terpasang.
+          }
+        }
+      }
+
+      // 2) Auto-fill voiceover dengan Edge Neural Ardi (id-ID-ArdiNeural) sebagai default
+      const resolvedSafe = resolveSafeVoiceEngine(
+        latestConfig.voiceEngine ?? activeVoiceEngine,
+        {
+          hasGeminiKey: geminiConfigured,
+          hasElevenLabsKey: elevenLabsConfigured,
+        },
+      );
+      const targetEngine: VoiceEngineId =
+        resolvedSafe.engine === "web_speech" ? "edge_neural" : resolvedSafe.engine;
+      const targetArdiVoice: NeuralVoiceId =
+        latestConfig.neuralVoiceId ?? DEFAULT_NEURAL_VOICE_ID;
+
+      const currentAudioResolution = resolveProjectSceneAudioMap({
+        scenes: workingScenes,
+        activeVoiceEngine: targetEngine,
+        activeGeminiVoice: latestConfig.geminiVoiceName ?? activeGeminiVoice,
+        activeNeuralVoice: targetArdiVoice,
+        activeElevenLabsVoice: latestConfig.elevenLabsVoiceId ?? activeElevenLabsVoice,
+        activeElevenLabsModel: latestConfig.elevenLabsModelId ?? activeElevenLabsModel,
+        hasGeminiKey: geminiConfigured,
+        hasElevenLabsKey: elevenLabsConfigured,
+        humanVoiceMap: humanVoiceAudioStore.getProjectAudioMap(record.projectId),
+        geminiAudioMap: geminiTtsAudioCacheStore.getProjectAudioMap(
+          record.projectId,
+        ),
+        neuralAudioMap: neuralAudioCacheStore.getProjectAudioMap(record.projectId),
+        elevenLabsAudioMap: sceneAudioCacheStore.getProjectAudioMap(
+          record.projectId,
+        ),
+      });
+
+      const scenesMissingAudio = workingScenes.filter(
+        (s) =>
+          s.narration.trim().length > 0 &&
+          !currentAudioResolution.sceneAudioMap[s.sceneNumber],
+      );
+
+      if (
+        latestConfig.ttsEnabled &&
+        scenesMissingAudio.length > 0 &&
+        !signal?.aborted
+      ) {
+        const skipReady = new Set<number>(
+          workingScenes
+            .filter((s) => Boolean(currentAudioResolution.sceneAudioMap[s.sceneNumber]))
+            .map((s) => s.sceneNumber),
+        );
+        try {
+          if (targetEngine === "edge_neural") {
+            const voiceLabel = getNeuralVoiceLabel(targetArdiVoice);
+            const initMsg = `Mengisi suara otomatis ${voiceLabel} untuk ${scenesMissingAudio.length} scene...`;
+            setBatchAudioStatus(initMsg);
+            onStatus?.(initMsg);
+            await generateBatchSceneNeuralAudio(
+              workingScenes.map((s) => ({
+                sceneNumber: s.sceneNumber,
+                sceneId: `scene_${s.sceneNumber}`,
+                narration: s.narration,
+                emotion: resolveSceneVoiceEmotion(s, script.tone),
+                voiceDirection: s.voiceDirection,
+              })),
+              {
+                projectId: record.projectId,
+                voice: targetArdiVoice,
+                rate: latestConfig.ttsRate,
+                skipSceneNumbers: skipReady,
+                signal,
+                onProgress: (ev) => {
+                  const msg = `Mengisi suara ${voiceLabel} Scene ${ev.sceneIndex + 1}/${ev.totalScenes}...`;
+                  setBatchAudioStatus(msg);
+                  onStatus?.(msg);
+                },
+              },
+            );
+            setAudioFeedback(
+              `Suara default ${voiceLabel} otomatis siap untuk seluruh scene.`,
+            );
+          } else if (targetEngine === "gemini_tts") {
+            const fallbackEdgeVoice = mapGeminiVoiceToNeuralVoice(
+              latestConfig.geminiVoiceName ?? activeGeminiVoice,
+              targetArdiVoice,
+            );
+            setBatchAudioStatus("Mengisi suara otomatis Gemini / Ardi...");
+            onStatus?.("Mengisi suara otomatis Gemini / Ardi...");
+            await generateBatchSceneAudioWithGeminiFallback(
+              workingScenes.map((s) => ({
+                sceneNumber: s.sceneNumber,
+                narration: s.narration,
+                emotion: resolveSceneVoiceEmotion(s, script.tone),
+                voiceDirection: s.voiceDirection,
+              })),
+              {
+                projectId: record.projectId,
+                voiceName: latestConfig.geminiVoiceName ?? activeGeminiVoice,
+                tone: script.tone,
+                edgeVoice: fallbackEdgeVoice,
+                edgeRate: latestConfig.ttsRate,
+                skipSceneNumbers: skipReady,
+                batchDelayMs: GEMINI_TTS_BATCH_DELAY_MS,
+                rateLimitRetries: GEMINI_TTS_RATE_LIMIT_RETRIES,
+                rateLimitBackoffMs: GEMINI_TTS_RATE_LIMIT_BACKOFF_MS,
+                signal,
+                onProgress: (ev) => {
+                  const msg = `Mengisi suara otomatis Scene ${ev.sceneIndex + 1}/${ev.totalScenes}...`;
+                  setBatchAudioStatus(msg);
+                  onStatus?.(msg);
+                },
+              },
+            );
+          }
+        } catch {
+          // Jangan blokir editor jika server TTS sedang tidak terjangkau.
+        } finally {
+          setBatchAudioStatus(null);
+        }
+      }
+
+      const finalResolution = resolveProjectSceneAudioMap({
+        scenes: workingScenes,
+        activeVoiceEngine: targetEngine,
+        activeGeminiVoice: latestConfig.geminiVoiceName ?? activeGeminiVoice,
+        activeNeuralVoice: targetArdiVoice,
+        activeElevenLabsVoice: latestConfig.elevenLabsVoiceId ?? activeElevenLabsVoice,
+        activeElevenLabsModel: latestConfig.elevenLabsModelId ?? activeElevenLabsModel,
+        hasGeminiKey: geminiConfigured,
+        hasElevenLabsKey: elevenLabsConfigured,
+        humanVoiceMap: humanVoiceAudioStore.getProjectAudioMap(record.projectId),
+        geminiAudioMap: geminiTtsAudioCacheStore.getProjectAudioMap(
+          record.projectId,
+        ),
+        neuralAudioMap: neuralAudioCacheStore.getProjectAudioMap(record.projectId),
+        elevenLabsAudioMap: sceneAudioCacheStore.getProjectAudioMap(
+          record.projectId,
+        ),
+      });
+
+      return {
+        scenes: workingScenes,
+        sceneAudioMap: finalResolution.sceneAudioMap,
+      };
+    })();
+
+    autoHydratePromiseRef.current = runner;
+    try {
+      return await runner;
+    } finally {
+      if (autoHydratePromiseRef.current === runner) {
+        autoHydratePromiseRef.current = null;
+      }
+    }
+  };
+
   useEffect(() => {
     if (!autoRunProduceOnMount || autoRunTriggeredRef.current) {
       return;
     }
     autoRunTriggeredRef.current = true;
+    autoHydrateTriggeredRef.current = true;
     onAutoRunConsumed?.();
     const timer = setTimeout(() => {
       void handleAutoProduceVideo();
@@ -2886,6 +3200,29 @@ function StoryboardEditorWorkspace({
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoRunProduceOnMount]);
+
+  // Saat proyek dibuka langsung di Editor (bukan mode Auto-Run), otomatis lengkapi visual Pexels/Pixabay & suara default Ardi.
+  useEffect(() => {
+    if (autoRunProduceOnMount || autoHydrateTriggeredRef.current) {
+      return;
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      if (autoHydrateTriggeredRef.current || controller.signal.aborted) {
+        return;
+      }
+      autoHydrateTriggeredRef.current = true;
+      void ensureDefaultVisualsAndArdiVoice({
+        signal: controller.signal,
+        silentIfAlreadyReady: true,
+      });
+    }, 250);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [record.projectId, autoRunProduceOnMount]);
 
   const youtubeAutoTimestamps = sceneRanges
     .map((range, idx) => {
@@ -3697,6 +4034,7 @@ function StoryboardEditorWorkspace({
         }
         onOpenSettings={onOpenSettings}
         reducedMotion={reducedMotion}
+        onPrepareBeforeRender={(opts) => ensureDefaultVisualsAndArdiVoice(opts)}
         onVideoExported={handleVideoExported}
         onOpenAssets={onOpenAssets}
         onOpenAutoPublish={onOpenAutoPublish}

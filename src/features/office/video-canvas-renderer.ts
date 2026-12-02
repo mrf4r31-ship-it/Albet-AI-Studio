@@ -373,15 +373,23 @@ export function pickSupportedWebmMimeType(includeAudio = false): string | null {
   if (typeof MediaRecorder === "undefined") {
     return null;
   }
+  // Prioritaskan codec ringan real-time (VP8 / H264) agar MediaRecorder tidak drop frame di CPU;
+  // VP9 tetap tersedia sebagai fallback bila codec ringan tidak didukung browser.
   const candidates = includeAudio
     ? [
-        "video/webm;codecs=vp9,opus",
         "video/webm;codecs=vp8,opus",
-        "video/webm;codecs=vp9",
+        "video/webm;codecs=h264,opus",
+        "video/webm;codecs=vp9,opus",
         "video/webm;codecs=vp8",
+        "video/webm;codecs=vp9",
         "video/webm",
       ]
-    : ["video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm"];
+    : [
+        "video/webm;codecs=vp8",
+        "video/webm;codecs=h264",
+        "video/webm;codecs=vp9",
+        "video/webm",
+      ];
   for (const mime of candidates) {
     if (
       typeof MediaRecorder.isTypeSupported !== "function" ||
@@ -660,7 +668,7 @@ function drawMediaCover(
   ctx.save();
   ctx.imageSmoothingEnabled = true;
   if ("imageSmoothingQuality" in ctx) {
-    ctx.imageSmoothingQuality = "high";
+    ctx.imageSmoothingQuality = "medium";
   }
   ctx.drawImage(source, dx, dy, drawW, drawH);
   ctx.restore();
@@ -970,6 +978,60 @@ function drawGradientBackground(
   ctx.restore();
 }
 
+/**
+ * Pra-render lapisan overlay statis (scrim keterbacaan + vignette + color grade + bottom scrim)
+ * ke satu kanvas offscreen sekali per render sehingga per frame cukup 1x drawImage.
+ */
+function createStaticFrameOverlayCanvas(
+  width: number,
+  height: number,
+  cinematic: CinematicProductionConfig,
+): HTMLCanvasElement | null {
+  if (typeof document === "undefined") {
+    return null;
+  }
+  const overlay = document.createElement("canvas");
+  overlay.width = width;
+  overlay.height = height;
+  const octx = overlay.getContext("2d");
+  if (!octx) {
+    return null;
+  }
+
+  const scrim = octx.createLinearGradient(0, 0, 0, height);
+  scrim.addColorStop(0, "rgba(7, 11, 20, 0.64)");
+  scrim.addColorStop(0.32, "rgba(7, 11, 20, 0.16)");
+  scrim.addColorStop(0.68, "rgba(7, 11, 20, 0.34)");
+  scrim.addColorStop(1, "rgba(7, 11, 20, 0.82)");
+  octx.fillStyle = scrim;
+  octx.fillRect(0, 0, width, height);
+
+  drawCinematicVignette(octx, width, height);
+  applyColorGradeOverlay(octx, width, height, cinematic.colorGrade);
+
+  const editBehavior = resolveEditingStyleBehavior(
+    cinematic.editingStyle,
+    cinematic.visualStyle,
+  );
+  if (editBehavior.bottomScrimStrength > 0.05) {
+    const scrimTop = height * 0.56;
+    const bottomScrim = octx.createLinearGradient(0, scrimTop, 0, height);
+    bottomScrim.addColorStop(0, "rgba(2, 6, 23, 0)");
+    bottomScrim.addColorStop(
+      0.55,
+      `rgba(2, 6, 23, ${(editBehavior.bottomScrimStrength * 0.55).toFixed(2)})`,
+    );
+    bottomScrim.addColorStop(
+      1,
+      `rgba(2, 6, 23, ${editBehavior.bottomScrimStrength.toFixed(2)})`,
+    );
+    octx.fillStyle = bottomScrim;
+    octx.fillRect(0, scrimTop, width, height - scrimTop);
+  }
+
+  return overlay;
+}
+
 function drawSceneFrame(
   ctx: CanvasRenderingContext2D,
   params: {
@@ -989,6 +1051,7 @@ function drawSceneFrame(
     tone?: WorkerBriefTone;
     mouthLevel?: number;
     voiceProgress?: number;
+    staticOverlayCanvas?: HTMLCanvasElement | null;
   },
 ): void {
   const { width, height } = ctx.canvas;
@@ -1009,6 +1072,7 @@ function drawSceneFrame(
     tone,
     mouthLevel = 0,
     voiceProgress,
+    staticOverlayCanvas = null,
   } = params;
   const isPortrait = aspectRatio === "9:16";
   const sceneProgress =
@@ -1048,23 +1112,16 @@ function drawSceneFrame(
     (camera.scale + (cinematic.handheldStrength > 0 ? 0.02 : 0)) *
     patternInterruptBoost;
 
-  // 1. Visual background (video / image / fallback gradient) dengan kamera Animator AI + Handheld + Micro-Shake + Pattern Interrupt
-  ctx.save();
-  ctx.translate(
-    width / 2 + combinedPanX * width,
-    height / 2 + combinedPanY * height,
-  );
-  if (combinedRotation !== 0) {
-    ctx.rotate(combinedRotation);
-  }
-  ctx.scale(combinedScale, combinedScale);
-  ctx.translate(-width / 2, -height / 2);
-  drawGradientBackground(ctx, width, height, preset, sceneProgress);
-  ctx.restore();
-
+  // 1. Visual background: gambar media penuh langsung jika siap (hemat 1x fill gradient layar penuh/frame),
+  //    dan hanya gambar fallback gradient bila media belum siap / gagal / memang mode gradient.
+  let drewOpaqueMedia = false;
   if (media.kind === "video") {
     try {
-      if (media.element.readyState >= 2) {
+      if (
+        media.element.readyState >= 2 &&
+        media.element.videoWidth > 0 &&
+        media.element.videoHeight > 0
+      ) {
         drawMediaCover(
           ctx,
           media.element,
@@ -1076,57 +1133,44 @@ function drawSceneFrame(
           combinedPanX,
           combinedPanY,
         );
+        drewOpaqueMedia = true;
       }
     } catch {
       // Tetap gunakan fallback gradien bila canvas terkena CORS taint.
     }
   } else if (media.kind === "image") {
     try {
-      drawMediaCover(
-        ctx,
-        media.element,
-        media.element.naturalWidth,
-        media.element.naturalHeight,
-        width,
-        height,
-        combinedScale,
-        combinedPanX,
-        combinedPanY,
-      );
+      if (media.element.naturalWidth > 0 && media.element.naturalHeight > 0) {
+        drawMediaCover(
+          ctx,
+          media.element,
+          media.element.naturalWidth,
+          media.element.naturalHeight,
+          width,
+          height,
+          combinedScale,
+          combinedPanX,
+          combinedPanY,
+        );
+        drewOpaqueMedia = true;
+      }
     } catch {
       // Tetap gunakan fallback gradien bila gagal menggambar gambar.
     }
   }
 
-  // 2. Cinematic vignette & readability scrim + Audio-Reactive Light Leak
-  const scrim = ctx.createLinearGradient(0, 0, 0, height);
-  scrim.addColorStop(0, "rgba(7, 11, 20, 0.64)");
-  scrim.addColorStop(0.32, "rgba(7, 11, 20, 0.16)");
-  scrim.addColorStop(0.68, "rgba(7, 11, 20, 0.34)");
-  scrim.addColorStop(1, "rgba(7, 11, 20, 0.82)");
-  ctx.fillStyle = scrim;
-  ctx.fillRect(0, 0, width, height);
-  drawCinematicVignette(ctx, width, height);
-
-  // Anamorphic light-leak halus di awal cut + denyut cahaya audio-reactive agar visual terasa hidup
-  const introLeakAlpha = Math.max(0, 1 - sceneElapsedSec / 0.55) * 0.22;
-  const voiceGlowAlpha = Math.min(0.16, mouthLevel * 0.18);
-  if (introLeakAlpha > 0.01 || voiceGlowAlpha > 0.02) {
+  if (!drewOpaqueMedia) {
     ctx.save();
-    ctx.globalCompositeOperation = "screen";
-    const leak = ctx.createRadialGradient(
-      width * (0.2 + syncedSpeechProgress * 0.6),
-      height * 0.22,
-      12,
-      width * 0.5,
-      height * 0.4,
-      Math.max(width, height) * 0.62,
+    ctx.translate(
+      width / 2 + combinedPanX * width,
+      height / 2 + combinedPanY * height,
     );
-    leak.addColorStop(0, `${preset.accent}`);
-    leak.addColorStop(1, "rgba(0,0,0,0)");
-    ctx.globalAlpha = introLeakAlpha + voiceGlowAlpha;
-    ctx.fillStyle = leak;
-    ctx.fillRect(0, 0, width, height);
+    if (combinedRotation !== 0) {
+      ctx.rotate(combinedRotation);
+    }
+    ctx.scale(combinedScale, combinedScale);
+    ctx.translate(-width / 2, -height / 2);
+    drawGradientBackground(ctx, width, height, preset, sceneProgress);
     ctx.restore();
   }
 
@@ -1135,24 +1179,56 @@ function drawSceneFrame(
     cinematic.visualStyle,
   );
 
-  applyColorGradeOverlay(ctx, width, height, cinematic.colorGrade);
-
-  // 2a-scrim. Gradasi bawah halus (Cinematic Scrim) agar subtitle tanpa kotak tetap tajam terbaca
-  if (editBehavior.bottomScrimStrength > 0.05) {
-    ctx.save();
-    const scrimTop = height * 0.56;
-    const scrim = ctx.createLinearGradient(0, scrimTop, 0, height);
-    scrim.addColorStop(0, "rgba(2, 6, 23, 0)");
-    scrim.addColorStop(
-      0.55,
-      `rgba(2, 6, 23, ${(editBehavior.bottomScrimStrength * 0.55).toFixed(2)})`,
-    );
-    scrim.addColorStop(
-      1,
-      `rgba(2, 6, 23, ${editBehavior.bottomScrimStrength.toFixed(2)})`,
-    );
+  // 2. Cinematic vignette, readability scrim, color grading & bottom scrim (1x drawImage dari cache!)
+  if (staticOverlayCanvas) {
+    ctx.drawImage(staticOverlayCanvas, 0, 0);
+  } else {
+    const scrim = ctx.createLinearGradient(0, 0, 0, height);
+    scrim.addColorStop(0, "rgba(7, 11, 20, 0.64)");
+    scrim.addColorStop(0.32, "rgba(7, 11, 20, 0.16)");
+    scrim.addColorStop(0.68, "rgba(7, 11, 20, 0.34)");
+    scrim.addColorStop(1, "rgba(7, 11, 20, 0.82)");
     ctx.fillStyle = scrim;
-    ctx.fillRect(0, scrimTop, width, height - scrimTop);
+    ctx.fillRect(0, 0, width, height);
+    drawCinematicVignette(ctx, width, height);
+    applyColorGradeOverlay(ctx, width, height, cinematic.colorGrade);
+    if (editBehavior.bottomScrimStrength > 0.05) {
+      ctx.save();
+      const scrimTop = height * 0.56;
+      const bottomScrim = ctx.createLinearGradient(0, scrimTop, 0, height);
+      bottomScrim.addColorStop(0, "rgba(2, 6, 23, 0)");
+      bottomScrim.addColorStop(
+        0.55,
+        `rgba(2, 6, 23, ${(editBehavior.bottomScrimStrength * 0.55).toFixed(2)})`,
+      );
+      bottomScrim.addColorStop(
+        1,
+        `rgba(2, 6, 23, ${editBehavior.bottomScrimStrength.toFixed(2)})`,
+      );
+      ctx.fillStyle = bottomScrim;
+      ctx.fillRect(0, scrimTop, width, height - scrimTop);
+      ctx.restore();
+    }
+  }
+
+  // Anamorphic light-leak halus di awal cut + denyut cahaya audio-reactive (ringan tanpa screen blend readback)
+  const introLeakAlpha = Math.max(0, 1 - sceneElapsedSec / 0.55) * 0.18;
+  const voiceGlowAlpha = Math.min(0.12, mouthLevel * 0.14);
+  if (introLeakAlpha > 0.015 || voiceGlowAlpha > 0.025) {
+    ctx.save();
+    const leak = ctx.createRadialGradient(
+      width * (0.2 + syncedSpeechProgress * 0.6),
+      height * 0.22,
+      12,
+      width * 0.5,
+      height * 0.4,
+      Math.max(width, height) * 0.55,
+    );
+    leak.addColorStop(0, `${preset.accent}`);
+    leak.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.globalAlpha = introLeakAlpha + voiceGlowAlpha;
+    ctx.fillStyle = leak;
+    ctx.fillRect(0, 0, width, height);
     ctx.restore();
   }
 
@@ -1350,10 +1426,9 @@ function drawSceneFrame(
         ctx.save();
         ctx.lineJoin = "round";
         ctx.lineWidth = 7;
+        ctx.strokeStyle = "rgba(0, 0, 0, 0.52)";
+        ctx.strokeText(line, width / 2, y + 4, textMaxW);
         ctx.strokeStyle = "rgba(2, 6, 23, 0.94)";
-        ctx.shadowColor = "rgba(0, 0, 0, 0.85)";
-        ctx.shadowBlur = 16;
-        ctx.shadowOffsetY = 4;
         ctx.strokeText(line, width / 2, y, textMaxW);
         ctx.restore();
 
@@ -1466,10 +1541,9 @@ function drawSceneFrame(
           }
           ctx.lineJoin = "round";
           ctx.lineWidth = 3.8;
+          ctx.strokeStyle = "rgba(0, 0, 0, 0.5)";
+          ctx.strokeText(item.text, 0, 2.5);
           ctx.strokeStyle = "rgba(2, 6, 23, 0.94)";
-          ctx.shadowColor = "rgba(0, 0, 0, 0.72)";
-          ctx.shadowBlur = 10;
-          ctx.shadowOffsetY = 2;
           ctx.strokeText(item.text, 0, 0);
           ctx.fillStyle = isActive
             ? item.highlight === "danger"
@@ -1555,24 +1629,24 @@ function compositeSceneTransition(
     ctx.globalAlpha = eased;
     ctx.drawImage(toCanvas, (width - inW) / 2, (height - inH) / 2, inW, inH);
   } else if (transition === "slide-left") {
-    // Slide-Blur sinematik: geser halus dengan motion blur memuncak di tengah transisi
+    // Slide sinematik ultra-halus tanpa ctx.filter blur (bebas frame-drop 50-150ms):
+    // gunakan directional ghost trail ringan berbasis globalAlpha + drawImage GPU-fast.
     const shiftX = eased * width;
-    const blurPx = midPeak * 6.5;
-    if ("filter" in ctx && blurPx > 0.3) {
-      ctx.filter = `blur(${blurPx.toFixed(1)}px)`;
-    }
-    ctx.globalAlpha = Math.max(0.15, 1 - eased * 0.35);
+    const trailPx = midPeak * 18;
+    ctx.globalAlpha = Math.max(0.12, 1 - eased * 0.35);
     ctx.drawImage(fromCanvas, -shiftX, 0, width, height);
-    ctx.globalAlpha = Math.min(1, 0.65 + eased * 0.35);
+    if (trailPx > 1.5) {
+      ctx.globalAlpha = midPeak * 0.22;
+      ctx.drawImage(fromCanvas, -shiftX + trailPx, 0, width, height);
+    }
+    ctx.globalAlpha = Math.min(1, 0.72 + eased * 0.28);
     ctx.drawImage(toCanvas, width - shiftX, 0, width, height);
-    if ("filter" in ctx) {
-      ctx.filter = "none";
+    if (trailPx > 1.5) {
+      ctx.globalAlpha = midPeak * 0.2;
+      ctx.drawImage(toCanvas, width - shiftX + trailPx, 0, width, height);
     }
   } else if (transition === "zoom-blur") {
-    const blurPx = midPeak * 8.0;
-    if ("filter" in ctx && blurPx > 0.3) {
-      ctx.filter = `blur(${blurPx.toFixed(1)}px)`;
-    }
+    // Zoom-crossfade sinematik tanpa ctx.filter blur mahal (tetap 30fps mulus di semua perangkat)
     const outScale = 1 + eased * 0.14;
     const outW = width * outScale;
     const outH = height * outScale;
@@ -1584,6 +1658,13 @@ function compositeSceneTransition(
       outW,
       outH,
     );
+    if (midPeak > 0.15) {
+      const ghostScale = outScale + midPeak * 0.045;
+      const gw = width * ghostScale;
+      const gh = height * ghostScale;
+      ctx.globalAlpha = (1 - eased) * midPeak * 0.26;
+      ctx.drawImage(fromCanvas, (width - gw) / 2, (height - gh) / 2, gw, gh);
+    }
 
     const inScale = 0.95 + eased * 0.05;
     const inW = width * inScale;
@@ -1596,13 +1677,10 @@ function compositeSceneTransition(
       inW,
       inH,
     );
-    if ("filter" in ctx) {
-      ctx.filter = "none";
-    }
 
     // Subtle neon bloom peak at transition midpoint
-    const bloomAlpha = midPeak * 0.18;
-    if (bloomAlpha > 0.01) {
+    const bloomAlpha = midPeak * 0.16;
+    if (bloomAlpha > 0.015) {
       ctx.globalAlpha = 1;
       const bloom = ctx.createRadialGradient(
         width / 2,
@@ -1610,7 +1688,7 @@ function compositeSceneTransition(
         0,
         width / 2,
         height / 2,
-        Math.max(width, height) * 0.6,
+        Math.max(width, height) * 0.58,
       );
       bloom.addColorStop(0, `rgba(167, 139, 250, ${bloomAlpha.toFixed(2)})`);
       bloom.addColorStop(1, "rgba(0, 0, 0, 0)");
@@ -1798,7 +1876,9 @@ export async function renderStoryboardToWebm(
   const canvas = document.createElement("canvas");
   canvas.width = width;
   canvas.height = height;
-  const ctx = canvas.getContext("2d");
+  const ctx =
+    canvas.getContext("2d", { alpha: false, desynchronized: true }) ??
+    canvas.getContext("2d");
   if (!ctx) {
     if (audioCtx) {
       void audioCtx.close();
@@ -1806,18 +1886,46 @@ export async function renderStoryboardToWebm(
     throw new Error("Gagal membuat konteks 2D HTML5 Canvas.");
   }
 
+  // Pra-render overlay statis (scrim + vignette + color grade + bottom scrim) sekali saja
+  const staticOverlayCanvas = createStaticFrameOverlayCanvas(
+    width,
+    height,
+    cinematic,
+  );
+
   // Buffer offscreen reusable untuk komposisi transisi antar-scene (tanpa alokasi per frame)
   const bufferFrom = document.createElement("canvas");
   bufferFrom.width = width;
   bufferFrom.height = height;
-  const fromCtx = bufferFrom.getContext("2d");
+  const fromCtx =
+    bufferFrom.getContext("2d", { alpha: false }) ?? bufferFrom.getContext("2d");
 
   const bufferTo = document.createElement("canvas");
   bufferTo.width = width;
   bufferTo.height = height;
-  const toCtx = bufferTo.getContext("2d");
+  const toCtx =
+    bufferTo.getContext("2d", { alpha: false }) ?? bufferTo.getContext("2d");
 
-  const canvasStream = canvas.captureStream(fps);
+  // Gunakan captureStream(0) + requestFrame() bila didukung agar setiap frame tepat sinkron
+  // dengan selesai gambar Canvas (tanpa duplikasi / micro-stutter dari timer asinkron browser).
+  let canvasStream = canvas.captureStream(0);
+  let manualVideoTrack: (MediaStreamTrack & { requestFrame?: () => void }) | null =
+    (canvasStream.getVideoTracks()[0] as
+      | (MediaStreamTrack & { requestFrame?: () => void })
+      | undefined) ?? null;
+  if (!manualVideoTrack || typeof manualVideoTrack.requestFrame !== "function") {
+    for (const track of canvasStream.getTracks()) {
+      track.stop();
+    }
+    canvasStream = canvas.captureStream(fps);
+    manualVideoTrack = null;
+  }
+  const pushCanvasFrame = () => {
+    if (manualVideoTrack && typeof manualVideoTrack.requestFrame === "function") {
+      manualVideoTrack.requestFrame();
+    }
+  };
+
   const combinedStream =
     hasAudioTrack && audioDestination
       ? new MediaStream([
@@ -1828,7 +1936,7 @@ export async function renderStoryboardToWebm(
 
   const recorder = new MediaRecorder(combinedStream, {
     mimeType,
-    videoBitsPerSecond: aspectRatio === "16:9" ? 4_000_000 : 3_200_000,
+    videoBitsPerSecond: aspectRatio === "16:9" ? 4_500_000 : 3_600_000,
     ...(hasAudioTrack ? { audioBitsPerSecond: 128_000 } : {}),
   });
 
@@ -1917,24 +2025,46 @@ export async function renderStoryboardToWebm(
       : 0;
   };
 
-  let activeVideoIndex = -1;
-  const syncActiveVideo = (sceneIdx: number) => {
-    if (activeVideoIndex === sceneIdx) {
+  const playingVideoIndices = new Set<number>();
+  const ensureVideoPlaying = (sceneIdx: number, resetTime = false) => {
+    if (sceneIdx < 0 || sceneIdx >= loadedMedia.length) {
       return;
     }
-    if (activeVideoIndex >= 0) {
-      const prev = loadedMedia[activeVideoIndex];
-      if (prev?.kind === "video") {
-        prev.element.pause();
-      }
+    const item = loadedMedia[sceneIdx];
+    if (item?.kind !== "video") {
+      return;
     }
-    activeVideoIndex = sceneIdx;
-    const next = loadedMedia[sceneIdx];
-    if (next?.kind === "video") {
-      next.element.currentTime = 0;
-      void next.element.play().catch(() => {
+    if (!playingVideoIndices.has(sceneIdx)) {
+      if (resetTime) {
+        try {
+          item.element.currentTime = 0;
+        } catch {
+          // Abaikan bila media belum siap seek.
+        }
+      }
+      playingVideoIndices.add(sceneIdx);
+      void item.element.play().catch(() => {
         // Abaikan jika browser menolak autoplay offscreen.
       });
+    } else if (item.element.paused) {
+      void item.element.play().catch(() => {
+        // Abaikan jika browser menolak autoplay offscreen.
+      });
+    }
+  };
+  const syncActiveVideos = (primaryIdx: number, prewarmNextIdx: number | null) => {
+    ensureVideoPlaying(primaryIdx, !playingVideoIndices.has(primaryIdx));
+    if (prewarmNextIdx !== null) {
+      ensureVideoPlaying(prewarmNextIdx, true);
+    }
+    for (const activeIdx of Array.from(playingVideoIndices)) {
+      if (activeIdx !== primaryIdx && activeIdx !== prewarmNextIdx) {
+        const mediaItem = loadedMedia[activeIdx];
+        if (mediaItem?.kind === "video") {
+          mediaItem.element.pause();
+        }
+        playingVideoIndices.delete(activeIdx);
+      }
     }
   };
 
@@ -2066,7 +2196,7 @@ export async function renderStoryboardToWebm(
 
     // Gambar frame pertama sebelum start agar stream langsung memiliki frame valid.
     let frameCounter = 0;
-    syncActiveVideo(0);
+    syncActiveVideos(0, null);
     drawSceneFrame(ctx, {
       scene: scenes[0],
       animation: resolvedAnimations[0],
@@ -2083,10 +2213,13 @@ export async function renderStoryboardToWebm(
       frameIndex: 0,
       tone,
       mouthLevel: resolveMouthLevelForScene(0, 0, boundaries[0].duration),
+      staticOverlayCanvas,
     });
 
     const startTimeMs = performance.now();
-    recorder.start(250);
+    // Timeslice 1000ms mengurangi GC & IPC stall pada main thread saat perekaman real-time.
+    recorder.start(1000);
+    pushCanvasFrame();
 
     // Jadwalkan Studio Voice EQ + J-Cut Voiceover + 6 Foley SFX + Procedural BGM Auto-Ducking + Room Tone
     if (hasAudioTrack && audioCtx && audioDestination) {
@@ -2180,13 +2313,20 @@ export async function renderStoryboardToWebm(
       disposeBgmChain = bgmSession.dispose;
     }
 
-    let lastFrameRenderMs = performance.now();
-    const renderTick = () => {
+    const frameIntervalMs = 1000 / Math.max(15, fps);
+    let lastFrameRenderMs = startTimeMs;
+    const renderTick = (force = false) => {
       if (aborted) {
         return;
       }
 
       const nowMs = performance.now();
+      // Kunci ritme gambar tepat pada target FPS (mis. 30fps) agar layar 60/120/144Hz
+      // tidak membuang 2x-4.8x CPU menggambar frame berlebih yang membuat MediaRecorder patah-patah.
+      if (!force && nowMs - lastFrameRenderMs < frameIntervalMs - 1.5) {
+        return;
+      }
+
       lastFrameRenderMs = nowMs;
       frameCounter += 1;
       const elapsedSec = (nowMs - startTimeMs) / 1000;
@@ -2209,7 +2349,9 @@ export async function renderStoryboardToWebm(
           frameIndex: frameCounter,
           tone,
           mouthLevel: 0,
+          staticOverlayCanvas,
         });
+        pushCanvasFrame();
         onProgress?.({
           phase: "finalizing",
           currentSceneIndex: lastIdx,
@@ -2233,7 +2375,6 @@ export async function renderStoryboardToWebm(
         sceneIdx = scenes.length - 1;
       }
 
-      syncActiveVideo(sceneIdx);
       const bound = boundaries[sceneIdx];
       const sceneElapsed = Math.max(0, elapsedSec - bound.start);
       const remainingInScene = bound.end - elapsedSec;
@@ -2242,6 +2383,9 @@ export async function renderStoryboardToWebm(
         bound.duration * 0.35,
       );
       const hasNextScene = sceneIdx < scenes.length - 1;
+      const shouldPrewarmNextVideo =
+        hasNextScene && remainingInScene <= transitionWindow + 0.45;
+      syncActiveVideos(sceneIdx, shouldPrewarmNextVideo ? sceneIdx + 1 : null);
 
       if (
         hasNextScene &&
@@ -2269,6 +2413,7 @@ export async function renderStoryboardToWebm(
           tone,
           mouthLevel: resolveMouthLevelForScene(sceneIdx, sceneElapsed, bound.duration),
           voiceProgress: resolveVoiceProgressForScene(sceneIdx, sceneElapsed, bound.duration),
+          staticOverlayCanvas,
         });
         drawSceneFrame(toCtx, {
           scene: scenes[nextIdx],
@@ -2295,6 +2440,7 @@ export async function renderStoryboardToWebm(
             Math.max(0, transitionWindow - remainingInScene) * 0.4,
             boundaries[nextIdx].duration,
           ),
+          staticOverlayCanvas,
         });
         compositeSceneTransition(
           ctx,
@@ -2321,10 +2467,13 @@ export async function renderStoryboardToWebm(
           tone,
           mouthLevel: resolveMouthLevelForScene(sceneIdx, sceneElapsed, bound.duration),
           voiceProgress: resolveVoiceProgressForScene(sceneIdx, sceneElapsed, bound.duration),
+          staticOverlayCanvas,
         });
       }
 
-      if (nowMs - lastProgressReportMs >= 200) {
+      pushCanvasFrame();
+
+      if (nowMs - lastProgressReportMs >= 450) {
         lastProgressReportMs = nowMs;
         onProgress?.({
           phase: "rendering",
@@ -2340,7 +2489,7 @@ export async function renderStoryboardToWebm(
 
     const scheduleRaf = () => {
       rafId = requestAnimationFrame(() => {
-        renderTick();
+        renderTick(false);
         if (!aborted && recorder.state === "recording") {
           scheduleRaf();
         }
@@ -2348,11 +2497,11 @@ export async function renderStoryboardToWebm(
     };
 
     scheduleRaf();
-    // Cadangan interval ringan HANYA aktif jika rAF melambat (mis. tab di latar belakang) agar tidak double-draw patah-patah.
-    const fallbackIntervalMs = Math.round(1000 / Math.min(fps, 15));
+    // Cadangan interval HANYA aktif jika rAF terlewat (mis. tab berpindah fokus) agar tetap menjaga pacing target FPS.
+    const fallbackIntervalMs = Math.max(16, Math.round(frameIntervalMs));
     fallbackTimer = setInterval(() => {
-      if (performance.now() - lastFrameRenderMs >= fallbackIntervalMs * 1.4) {
-        renderTick();
+      if (performance.now() - lastFrameRenderMs >= frameIntervalMs * 1.6) {
+        renderTick(true);
       }
     }, fallbackIntervalMs);
   });
