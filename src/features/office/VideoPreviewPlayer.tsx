@@ -199,6 +199,9 @@ export interface VideoPreviewPlayerProps {
     scenes: readonly ScriptScene[];
     sceneAudioMap: Readonly<Record<number, ResolvedSceneAudioAsset>>;
   }>;
+  isGeneratingAiVisuals?: boolean;
+  aiVisualStatusLabel?: string | null;
+  onGenerateComicAiVisuals?: (useLetterbox16x9: boolean) => void;
   onVideoExported: (asset: SessionVideoAsset) => void;
   onOpenAssets: () => void;
   onOpenAutoPublish?: () => void;
@@ -392,6 +395,9 @@ export function VideoPreviewPlayer({
   onOpenSettings,
   reducedMotion = false,
   onPrepareBeforeRender,
+  isGeneratingAiVisuals = false,
+  aiVisualStatusLabel = null,
+  onGenerateComicAiVisuals,
   onVideoExported,
   onOpenAssets,
   onOpenAutoPublish,
@@ -3315,6 +3321,34 @@ export function VideoPreviewPlayer({
                           className="accent-red-500"
                         />
                       </label>
+                    )}
+                    {onGenerateComicAiVisuals && (
+                      <button
+                        type="button"
+                        disabled={isGeneratingAiVisuals}
+                        onClick={() =>
+                          onGenerateComicAiVisuals(
+                            isPortrait && brandMascot.viralLetterboxFrame,
+                          )
+                        }
+                        className="col-span-2 inline-flex items-center justify-center gap-1.5 rounded-lg border border-fuchsia-400/45 bg-gradient-to-r from-violet-600/80 to-fuchsia-600/80 px-3 py-1.5 text-[11px] font-bold text-white shadow transition hover:brightness-110 disabled:opacity-60"
+                      >
+                        {isGeneratingAiVisuals ? (
+                          <>
+                            <Loader2 size={12} className="animate-spin" aria-hidden="true" />
+                            <span>
+                              {aiVisualStatusLabel || "Membuat Ilustrasi AI Komik..."}
+                            </span>
+                          </>
+                        ) : (
+                          <>
+                            <Sparkles size={12} aria-hidden="true" />
+                            <span>
+                              Generate Ilustrasi AI Komik 2D (Semua {scenes.length} Scene)
+                            </span>
+                          </>
+                        )}
+                      </button>
                     )}
                   </div>
                 )}

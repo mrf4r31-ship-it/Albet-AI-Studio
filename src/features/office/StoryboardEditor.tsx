@@ -183,6 +183,7 @@ import type {
   SceneVisualMedia,
   ScriptDraftArtifact,
   ScriptScene,
+  VideoAspectRatio,
   WorkspaceMediaConfig,
 } from "../../agents/workers/scriptwriter.worker.ts";
 import {
@@ -791,6 +792,7 @@ function StoryboardEditorWorkspace({
         topic: record.topic,
         styleId: aiImageStyle,
         aspectRatio: mediaConfig.aspectRatio,
+        providerPreference: geminiConfigured ? "gemini_first" : "pollinations_first",
         forceRegenerate,
         allowLocalFallback: true,
       });
@@ -820,10 +822,19 @@ function StoryboardEditorWorkspace({
     }
   };
 
-  const handleGenerateAllAiIllustrations = async (forceRegenerate = false) => {
-    const styleLabel = getAiImageStylePreset(aiImageStyle).shortLabel;
+  const handleGenerateAllAiIllustrations = async (
+    forceRegenerate = false,
+    overrideStyleId?: AiImageStyleId,
+    overrideAspectRatio?: VideoAspectRatio,
+  ) => {
+    const resolvedStyle = overrideStyleId ?? aiImageStyle;
+    const resolvedAspect = overrideAspectRatio ?? mediaConfig.aspectRatio;
+    if (overrideStyleId && overrideStyleId !== aiImageStyle) {
+      setAiImageStyle(overrideStyleId);
+    }
+    const styleLabel = getAiImageStylePreset(resolvedStyle).shortLabel;
     setBatchAiImageStatus(
-      `Menyiapkan pembuatan ilustrasi ${styleLabel} untuk ${draftScenes.length} scene...`,
+      `Menyiapkan pembuatan ilustrasi AI ${styleLabel} untuk ${draftScenes.length} scene...`,
     );
     setBrollError(null);
     setBrollFeedback(null);
@@ -833,8 +844,9 @@ function StoryboardEditorWorkspace({
       const batchRes = await generateBatchSceneAiImages(draftScenes, {
         projectId: record.projectId,
         topic: record.topic,
-        styleId: aiImageStyle,
-        aspectRatio: mediaConfig.aspectRatio,
+        styleId: resolvedStyle,
+        aspectRatio: resolvedAspect,
+        providerPreference: geminiConfigured ? "gemini_first" : "pollinations_first",
         forceRegenerate,
         allowLocalFallback: true,
         onProgress: (ev) => {
@@ -2715,6 +2727,7 @@ function StoryboardEditorWorkspace({
             topic: record.topic,
             styleId: targetStyle,
             aspectRatio: targetImageAspect,
+            providerPreference: geminiConfigured ? "gemini_first" : "pollinations_first",
             allowLocalFallback: true,
             onProgress: (ev) => {
               setAutoProduceStatus(
@@ -2985,23 +2998,36 @@ function StoryboardEditorWorkspace({
         (s) => !s.media || s.media.source === "gradient",
       );
 
-      if (isComicMascotMode && scenesMissingMedia.length > 0) {
-        const comicAspect = latestConfig.cinematic?.brandMascot?.viralLetterboxFrame
-          ? "16:9"
-          : latestConfig.aspectRatio;
-        const statusMsg = `Menyusun panel komik 2D seragam untuk ${scenesMissingMedia.length} scene...`;
+      if (explicitlyRequestsIllustration && scenesMissingMedia.length > 0) {
+        const targetArtStyle: AiImageStyleId = isComicMascotMode
+          ? "comic_opinion_2d"
+          : (aiImageStyle ??
+            resolveDefaultAiImageStyleForPreset(
+              activeContentPreset?.id,
+              record.topic,
+            ));
+        const targetArtAspect: VideoAspectRatio =
+          isComicMascotMode && latestConfig.cinematic?.brandMascot?.viralLetterboxFrame
+            ? "16:9"
+            : latestConfig.aspectRatio;
+        const styleLabel = getAiImageStylePreset(targetArtStyle).shortLabel;
+        const statusMsg = `Membuat ilustrasi AI (${styleLabel}) otomatis untuk ${scenesMissingMedia.length} scene...`;
         setBatchAiImageStatus(statusMsg);
         onStatus?.(statusMsg);
         try {
           const batchArt = await generateBatchSceneAiImages(scenesMissingMedia, {
             projectId: record.projectId,
             topic: record.topic,
-            styleId: "comic_opinion_2d",
-            aspectRatio: comicAspect,
+            styleId: targetArtStyle,
+            aspectRatio: targetArtAspect,
+            providerPreference: geminiConfigured ? "gemini_first" : "pollinations_first",
             allowLocalFallback: true,
             signal,
             onProgress: (ev) => {
-              const msg = `Menyusun panel komik 2D Scene ${ev.sceneIndex + 1}/${ev.totalScenes}...`;
+              const msg =
+                ev.stage === "local_fallback"
+                  ? `Menyusun panel lokal (${styleLabel}) Scene ${ev.sceneIndex + 1}/${ev.totalScenes}...`
+                  : `Membuat ilustrasi AI (${styleLabel}) Scene ${ev.sceneIndex + 1}/${ev.totalScenes}...`;
               setBatchAiImageStatus(msg);
               onStatus?.(msg);
             },
@@ -3014,6 +3040,9 @@ function StoryboardEditorWorkspace({
           });
           visualsUpdated = true;
           setDraftScenes(workingScenes);
+          setBrollFeedback(
+            `Ilustrasi AI (${styleLabel}) otomatis dibuat untuk ${batchArt.generatedCount + batchArt.cachedCount}/${scenesMissingMedia.length} scene.`,
+          );
           try {
             orchestrator.updateProjectScriptScenes(record.projectId, workingScenes, {
               selectedHookId,
@@ -4090,6 +4119,15 @@ function StoryboardEditorWorkspace({
         onOpenSettings={onOpenSettings}
         reducedMotion={reducedMotion}
         onPrepareBeforeRender={(opts) => ensureDefaultVisualsAndArdiVoice(opts)}
+        isGeneratingAiVisuals={Boolean(batchAiImageStatus)}
+        aiVisualStatusLabel={batchAiImageStatus}
+        onGenerateComicAiVisuals={(useLetterbox16x9) =>
+          void handleGenerateAllAiIllustrations(
+            true,
+            "comic_opinion_2d",
+            useLetterbox16x9 ? "16:9" : mediaConfig.aspectRatio,
+          )
+        }
         onVideoExported={handleVideoExported}
         onOpenAssets={onOpenAssets}
         onOpenAutoPublish={onOpenAutoPublish}

@@ -1749,7 +1749,10 @@ export async function generateBatchSceneAiImages(
       assetsByScene[scene.sceneNumber] = res.asset;
       lastProviderUsed = res.asset.provider;
 
-      if (res.asset.provider === "gemini") {
+      if (
+        res.asset.provider === "gemini" &&
+        (options.providerPreference ?? "pollinations_first") === "pollinations_first"
+      ) {
         // Pollinations gagal pada scene ini sehingga jatuh ke Gemini — hentikan percobaan ulang Pollinations di sisa batch.
         pollinationsBlocked = true;
       }
