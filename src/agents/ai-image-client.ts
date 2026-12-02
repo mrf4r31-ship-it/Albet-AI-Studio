@@ -319,14 +319,213 @@ function compactPromptSegment(text: string | undefined, maxLength: number): stri
   return clean.slice(0, maxLength).replace(/\s+\S*$/, "").trim();
 }
 
+export interface ProjectVisualBible {
+  /** Aturan garis, palet warna, pencahayaan, dan gaya ilustrasi yang dikunci identik untuk semua scene */
+  styleLock: string;
+  /** Karakter / dunia visual berulang agar Scene 1..N terasa satu episode yang sama */
+  protagonistAnchor: string;
+  /** Palet warna seragam antar panel */
+  colorPaletteLock: string;
+}
+
+const VISUAL_NARRATIVE_PATTERNS: readonly [RegExp, string][] = [
+  [
+    /(guru|s\.pd|pendidik|mengajar|kelas|papan tulis|murid|sekolah|honorer)/i,
+    "Indonesian teacher wearing brown batik shirt and black peci in a classroom with chalkboard and wooden desks",
+  ],
+  [
+    /(ijazah|gelar|sarjana|wisuda|kuliah|kampus|skripsi|dosen)/i,
+    "tired university graduate holding a framed diploma beside tall stacks of thesis books under a warm desk lamp",
+  ],
+  [
+    /(tukang masak|koki|dapur|cuci piring|makan bergizi|makanan|chef)/i,
+    "chef in crisp white uniform standing in a bright stainless-steel commercial kitchen with steaming pots",
+  ],
+  [
+    /(gaji|slip gaji|uang|murah|rupiah|amplop|honor|tunjangan|umk|miskin|kantong)/i,
+    "character looking down at a thin paycheck envelope and tiny stack of coins on a wooden table",
+  ],
+  [
+    /(timbangan|banding|lebih rendah|kalah|ketimpangan|tidak adil|harga diri)/i,
+    "giant antique brass balance scale dramatically contrasting two unequal symbolic objects",
+  ],
+  [
+    /(pejabat|menteri|presiden|pemerintah|birokrasi|apbn|anggaran|dpr|kursi|negara)/i,
+    "authority figure in dark formal suit behind a heavy mahogany desk inside a dramatic wood-paneled government hall",
+  ],
+  [
+    /(polisi|hoegeng|hukum|pengadilan|hakim|penjara|korupsi|suap|integritas|lurus)/i,
+    "principled Indonesian official standing firm in a shadowy marble corridor with dramatic light shafts and legal files",
+  ],
+  [
+    /(lilin|api|bakar|pengorbanan|pahlawan|jasa)/i,
+    "tall melting wax candle glowing in a dark classroom symbolizing sacrifice",
+  ],
+  [
+    /(injak|sepatu|raksasa|tekanan|beban|batu|administrasi)/i,
+    "dramatic low-angle metaphor of a giant heavy stone burden or massive boot looming over a small desk",
+  ],
+  [
+    /(hp|ponsel|scroll|notifikasi|media sosial|tiktok|instagram|layar|algoritma)/i,
+    "person illuminated by glowing smartphone screen at night with floating notification bubbles around them",
+  ],
+  [
+    /(coding|koding|laptop|komputer|ai|robot|teknologi|aplikasi|desain|skill|bisnis|affiliate)/i,
+    "focused creator working on a glowing laptop at a modern study desk surrounded by digital tools and sketches",
+  ],
+  [
+    /(otak|pikiran|stres|pusing|mental|fokus|kebiasaan|tidur|burnout)/i,
+    "expressive character holding their head in deep thought with swirling symbolic mind-map lines behind them",
+  ],
+  [
+    /(waktu|jam|deadline|terlambat|detik|menit|tahun)/i,
+    "oversized ticking clock casting dramatic shadows across a busy workspace",
+  ],
+  [
+    /(pasar|warung|toko|dagang|jualan|ekonomi|harga|investasi|saham|grafik)/i,
+    "busy Indonesian marketplace or rising financial chart board with expressive onlookers",
+  ],
+  [
+    /(simpan|praktik|langkah|solusi|mulai|ubah|putus|gunting|bangkit|masa depan)/i,
+    "determined protagonist breaking free with confident posture stepping toward a bright open doorway of light",
+  ],
+];
+
+const EMOTION_VISUAL_MOOD_MAP: Record<string, string> = {
+  curious: "inquisitive wide-eyed expression, dramatic spotlight on central clue, intriguing atmosphere",
+  empathetic: "somber moody overcast lighting, emotional slumped posture, deep blue-grey shadows with warm rim light",
+  authoritative: "bold dramatic low-angle perspective, strong high-contrast shadows, assertive commanding composition",
+  enthusiastic: "dynamic energetic diagonal framing, bright warm golden key light, uplifting expressive posture",
+  conversational: "natural eye-level medium shot, warm balanced editorial lighting, clear readable storytelling",
+};
+
+const PANEL_SHOT_CYCLE: readonly string[] = [
+  "establishing wide editorial shot showing full environment",
+  "medium storytelling shot focusing on character action and key props",
+  "dramatic symbolic close-up highlighting the core visual metaphor",
+  "two-sided contrast composition comparing opposite situations clearly",
+  "over-the-shoulder perspective drawing viewer into the character's view",
+  "dynamic low-angle dramatic reveal shot with strong depth",
+] as const;
+
+/**
+ * Menyusun 1 Visual Series Bible terkunci untuk seluruh video agar Scene 1..N
+ * memakai garis tinta, palet warna, pencahayaan, dan tokoh utama yang SERAGAM.
+ */
+export function buildProjectVisualBible(input: {
+  topic?: string;
+  styleId?: AiImageStyleId;
+  scenes?: readonly Pick<ScriptScene, "narration" | "visualCue" | "label">[];
+}): ProjectVisualBible {
+  const style = getAiImageStylePreset(input.styleId);
+  const fullContext = [
+    input.topic ?? "",
+    ...(input.scenes ?? []).map((s) => `${s.label} ${s.narration} ${s.visualCue}`),
+  ]
+    .join(" ")
+    .toLowerCase();
+
+  let protagonistAnchor =
+    "consistent recurring young Indonesian protagonist in modern everyday attire with the same face shape, hairstyle, and comic proportions in every panel";
+  if (/(guru|s\.pd|pendidik|honorer|sekolah)/.test(fullContext)) {
+    protagonistAnchor =
+      "consistent recurring protagonist across all panels: Indonesian teacher wearing a brown batik shirt and black peci with expressive 2D comic face";
+  } else if (/(pejabat|polisi|hoegeng|menteri|presiden|korupsi|dpr|hukum)/.test(fullContext)) {
+    protagonistAnchor =
+      "consistent recurring visual world across all panels: Indonesian public officials in classic dark suits or uniforms inside wood-paneled halls and courtrooms";
+  } else if (/(sarjana|mahasiswa|kampus|skripsi|kuliah|ijazah)/.test(fullContext)) {
+    protagonistAnchor =
+      "consistent recurring protagonist across all panels: young Indonesian university student/graduate with messy dark hair and collared shirt in warm moody rooms";
+  } else if (/(bisnis|kantor|gaji|pekerja|kerja|karir|produktivitas)/.test(fullContext)) {
+    protagonistAnchor =
+      "consistent recurring protagonist across all panels: young Indonesian office worker in casual collared shirt at relatable modern workspaces";
+  }
+
+  let colorPaletteLock =
+    "unified matte warm-amber, deep slate-blue, and muted cream color palette across all scenes";
+  if (style.id === "comic_opinion_2d") {
+    colorPaletteLock =
+      "IDENTICAL 2D comic episode palette across all panels: muted slate-grey shadows, warm ochre/amber highlights, subtle crimson accents, crisp uniform 3px black ink outlines, flat cel-shading";
+  } else if (style.id === "stickman") {
+    colorPaletteLock =
+      "IDENTICAL warm off-white sketchbook paper background, uniform bold black ink strokes, and subtle yellow-cyan highlighter accents in every panel";
+  } else if (style.id === "editorial_kurzgesagt") {
+    colorPaletteLock =
+      "IDENTICAL deep navy slate background with clean geometric flat-vector cyan, violet, and warm amber accents across all panels";
+  } else if (style.id === "cartoon_2d") {
+    colorPaletteLock =
+      "IDENTICAL warm storybook cel-shaded palette with soft rounded ink outlines and cheerful pastel-warm lighting in every panel";
+  } else if (style.id === "cinematic") {
+    colorPaletteLock =
+      "IDENTICAL cinematic teal-and-amber film color grading, consistent 35mm lens depth of field, and atmospheric volumetric lighting across every scene";
+  }
+
+  return {
+    styleLock: `${style.promptDirective}, strictly identical rendering style, brushwork, line weight, and character design consistency across every single panel of the series`,
+    protagonistAnchor,
+    colorPaletteLock,
+  };
+}
+
+/**
+ * Menerjemahkan narasi Bahasa Indonesia & visualCue menjadi deskripsi adegan visual konkret
+ * Bahasa Inggris yang langsung dipahami model FLUX / Pollinations / Gemini Image.
+ */
+export function extractNarrativeVisualDirectives(
+  scene: Pick<ScriptScene, "sceneNumber" | "label" | "narration" | "visualCue" | "voiceEmotion"> & {
+    onScreenText?: string;
+  },
+  topic?: string,
+): { concreteScene: string; moodLighting: string; shotType: string } {
+  const combined = `${scene.label} ${scene.onScreenText ?? ""} ${scene.narration} ${scene.visualCue}`.toLowerCase();
+  const matchedVisuals: string[] = [];
+
+  for (const [pattern, visualDesc] of VISUAL_NARRATIVE_PATTERNS) {
+    if (pattern.test(combined)) {
+      matchedVisuals.push(visualDesc);
+      if (matchedVisuals.length >= 2) {
+        break;
+      }
+    }
+  }
+
+  const cue = compactPromptSegment(scene.visualCue, 150);
+  const concreteParts: string[] = [];
+  if (cue) {
+    concreteParts.push(cue);
+  }
+  if (matchedVisuals.length > 0) {
+    concreteParts.push(matchedVisuals.join(", combined with "));
+  }
+  if (concreteParts.length === 0 && topic) {
+    concreteParts.push(`expressive visual scene illustrating ${compactPromptSegment(topic, 70)}`);
+  }
+
+  const moodLighting =
+    (scene.voiceEmotion && EMOTION_VISUAL_MOOD_MAP[scene.voiceEmotion]) ||
+    EMOTION_VISUAL_MOOD_MAP.conversational;
+
+  const shotIdx = Math.max(0, (scene.sceneNumber - 1)) % PANEL_SHOT_CYCLE.length;
+  const shotType = PANEL_SHOT_CYCLE[shotIdx];
+
+  return {
+    concreteScene: concreteParts.join(" — "),
+    moodLighting,
+    shotType,
+  };
+}
+
 export function buildAiImagePrompt(input: {
   scene: Pick<
     ScriptScene,
     "sceneNumber" | "label" | "narration" | "visualCue" | "voiceEmotion"
-  >;
+  > & { onScreenText?: string };
   topic?: string;
   styleId?: AiImageStyleId;
   aspectRatio?: VideoAspectRatio;
+  visualBible?: ProjectVisualBible;
+  previousVisualCue?: string;
+  totalScenes?: number;
 }): string {
   const style = getAiImageStylePreset(input.styleId);
   const aspectRatio: VideoAspectRatio =
@@ -337,27 +536,37 @@ export function buildAiImagePrompt(input: {
       ? `16:9 widescreen cinematic frame (${dims.width}x${dims.height})`
       : `9:16 vertical portrait frame (${dims.width}x${dims.height})`;
 
-  const visualCue = compactPromptSegment(input.scene.visualCue, 140);
-  const narration = compactPromptSegment(input.scene.narration, 180);
+  const bible =
+    input.visualBible ??
+    buildProjectVisualBible({
+      topic: input.topic,
+      styleId: style.id,
+      scenes: [input.scene],
+    });
+  const narrativeVisual = extractNarrativeVisualDirectives(input.scene, input.topic);
+  const narration = compactPromptSegment(input.scene.narration, 170);
   const topic = compactPromptSegment(input.topic, 80);
-  const emotion = input.scene.voiceEmotion
-    ? `Mood: ${input.scene.voiceEmotion}.`
-    : "";
+  const prevCue = compactPromptSegment(input.previousVisualCue, 90);
+  const panelProgress =
+    input.totalScenes && input.totalScenes > 1
+      ? `Panel ${input.scene.sceneNumber} of ${input.totalScenes}`
+      : `Panel ${input.scene.sceneNumber}`;
 
-  const continuityRule =
+  const comicStandingRoom =
     style.id === "comic_opinion_2d"
-      ? `Series continuity lock: same 2D comic book universe, same line thickness, same color grading and cel-shading style throughout the entire episode "${topic || "story"}", leave clean standing room on one side of the foreground for the signature host mascot.`
+      ? "Leave clear foreground space on one lower corner so the recurring channel mascot overlay integrates naturally without overlapping faces."
       : "";
 
   return [
-    `${style.promptDirective}.`,
-    `Composition: ${framing}, main subject centered in upper-middle safe zone with clean space at bottom 25% for subtitles.`,
-    continuityRule,
-    visualCue ? `Visual scene: ${visualCue}.` : "",
-    narration ? `Story context: ${narration}.` : "",
-    topic ? `Topic: ${topic}.` : "",
-    emotion,
-    "Strict negative rules: no text, no words, no letters, no captions, no speech bubbles, no watermark, no logo.",
+    `${bible.styleLock}.`,
+    `Color & Lighting Lock: ${bible.colorPaletteLock}.`,
+    `Series Character/World Lock (${panelProgress} for "${topic || "story"}"): ${bible.protagonistAnchor}.`,
+    `Camera & Composition: ${framing}, ${narrativeVisual.shotType}, main focal action in upper-middle safe zone with clean bottom 25% for subtitles. ${comicStandingRoom}`.trim(),
+    `Exact Scene Action Matching Narration: ${narrativeVisual.concreteScene}.`,
+    prevCue ? `Continuity from previous panel: smoothly continues the same episode after "${prevCue}".` : "",
+    narration ? `Narration meaning to depict visually: "${narration}".` : "",
+    `Mood & Expression: ${narrativeVisual.moodLighting}.`,
+    "Strict negative rules: no text, no words, no letters, no numbers, no captions, no speech bubbles, no watermark, no logo, no style shift.",
   ]
     .filter(Boolean)
     .join(" ");
@@ -1646,6 +1855,9 @@ export interface GenerateSceneAiImageOptions {
   skipPollinations?: boolean;
   skipHuggingFace?: boolean;
   skipGemini?: boolean;
+  visualBible?: ProjectVisualBible;
+  previousVisualCue?: string;
+  totalScenes?: number;
   variantOffset?: number;
   forceRegenerate?: boolean;
   fetchImpl?: typeof fetch;
@@ -1727,6 +1939,9 @@ export async function generateSceneAiImage(
     topic: options.topic,
     styleId,
     aspectRatio,
+    visualBible: options.visualBible,
+    previousVisualCue: options.previousVisualCue,
+    totalScenes: options.totalScenes,
   });
   const timeoutMs = options.timeoutMs ?? DEFAULT_IMAGE_TIMEOUT_MS;
   const pollinationsModel =
@@ -2046,25 +2261,41 @@ export async function generateBatchSceneAiImages(
   let liveRequestsSent = 0;
   let externalFallbackReason: string | undefined;
 
-  // Circuit breaker per batch agar tidak terus menembak provider yang kuotanya sudah habis / ditolak.
+  // Buat 1 Visual Series Bible terkunci untuk seluruh batch agar gaya, warna, garis, & karakter konsisten Scene 1..N!
+  const sharedVisualBible =
+    options.visualBible ??
+    buildProjectVisualBible({
+      topic: options.topic,
+      styleId: options.styleId,
+      scenes,
+    });
+
+  // Circuit breaker per batch HANYA memblokir provider yang auth/kuota-nya benar-benar mati (bukan error sementara).
   let pollinationsBlocked = Boolean(options.skipPollinations);
   let hfBlocked = Boolean(options.skipHuggingFace);
   let geminiBlocked = Boolean(options.skipGemini);
   let lastProviderUsed: AiImageProviderUsed | null = null;
+  let consecutiveFallbackCount = 0;
 
   for (let i = 0; i < scenes.length; i += 1) {
     if (options.signal?.aborted) {
       break;
     }
     const scene = scenes[i];
+    const previousScene = i > 0 ? scenes[i - 1] : undefined;
     const shouldThrottle =
       liveRequestsSent > 0 &&
       batchDelay > 0 &&
       !(pollinationsBlocked && hfBlocked && geminiBlocked);
 
     if (shouldThrottle) {
+      // Jeda aman >= 1.6 detik antar permintaan live (Pollinations/HF/Gemini) agar tidak kena rate-limit 429
       const effectiveDelay =
-        lastProviderUsed === "gemini" ? Math.max(batchDelay, 1_500) : batchDelay;
+        options.batchDelayMs !== undefined
+          ? lastProviderUsed === "gemini"
+            ? Math.max(batchDelay, 1_500)
+            : batchDelay
+          : Math.max(batchDelay, 1_600);
       options.onProgress?.({
         sceneIndex: i,
         totalScenes: scenes.length,
@@ -2085,12 +2316,46 @@ export async function generateBatchSceneAiImages(
     });
 
     try {
-      const res = await generateSceneAiImage(scene, {
+      const callOptions: GenerateSceneAiImageOptions = {
         ...options,
+        visualBible: sharedVisualBible,
+        previousVisualCue: previousScene?.visualCue || previousScene?.onScreenText,
+        totalScenes: scenes.length,
         skipPollinations: pollinationsBlocked,
         skipHuggingFace: hfBlocked,
         skipGemini: geminiBlocked,
-      });
+      };
+      let res = await generateSceneAiImage(scene, callOptions);
+
+      // Auto-retry 1x jika kena gangguan sementara (HTTP 429/5xx) dan bukan error auth/kuota mati
+      const isFatalExternalErr =
+        res.externalError?.code === "POLLINATIONS_AUTH" ||
+        res.externalError?.code === "HF_AUTH" ||
+        res.externalError?.code === "GEMINI_IMAGE_INVALID_API_KEY" ||
+        res.externalError?.code === "GEMINI_IMAGE_QUOTA_EXCEEDED";
+
+      if (
+        res.asset.provider === "local_studio" &&
+        !isFatalExternalErr &&
+        batchDelay > 0 &&
+        !(pollinationsBlocked && hfBlocked && geminiBlocked) &&
+        !options.signal?.aborted
+      ) {
+        options.onProgress?.({
+          sceneIndex: i,
+          totalScenes: scenes.length,
+          sceneNumber: scene.sceneNumber,
+          stage: "throttle_wait",
+        });
+        await sleep(Math.max(batchDelay, 2_200), options.signal);
+        if (!options.signal?.aborted) {
+          res = await generateSceneAiImage(scene, {
+            ...callOptions,
+            forceRegenerate: true,
+          });
+        }
+      }
+
       assetsByScene[scene.sceneNumber] = res.asset;
       lastProviderUsed = res.asset.provider;
 
@@ -2104,18 +2369,31 @@ export async function generateBatchSceneAiImages(
 
       if (res.asset.provider === "local_studio") {
         localFallbackCount += 1;
-        pollinationsBlocked = true;
-        hfBlocked = true;
+        consecutiveFallbackCount += 1;
+        const errCode = res.externalError?.code;
+        if (errCode === "POLLINATIONS_AUTH" || errCode === "POLLINATIONS_QUOTA") {
+          pollinationsBlocked = true;
+        }
+        if (errCode === "HF_AUTH" || errCode === "HF_QUOTA") {
+          hfBlocked = true;
+        }
         if (
-          res.externalError?.code === "GEMINI_IMAGE_QUOTA_EXCEEDED" ||
-          res.externalError?.code === "GEMINI_IMAGE_INVALID_API_KEY" ||
-          res.externalError?.code === "GEMINI_IMAGE_RATE_LIMIT"
+          errCode === "GEMINI_IMAGE_QUOTA_EXCEEDED" ||
+          errCode === "GEMINI_IMAGE_INVALID_API_KEY" ||
+          errCode === "GEMINI_IMAGE_RATE_LIMIT"
         ) {
           geminiBlocked = true;
+        }
+        // Jika 2 scene berturut-turut gagal ke lokal (semua provider benar-benar tidak tersedia), aktifkan circuit breaker
+        if (consecutiveFallbackCount >= 2 || isFatalExternalErr) {
+          pollinationsBlocked = true;
+          hfBlocked = true;
         }
         if (!externalFallbackReason && res.fallbackReason) {
           externalFallbackReason = res.fallbackReason;
         }
+      } else {
+        consecutiveFallbackCount = 0;
       }
 
       if (res.cached) {

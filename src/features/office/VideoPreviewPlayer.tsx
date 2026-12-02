@@ -1660,12 +1660,14 @@ export function VideoPreviewPlayer({
   const visualTransformStyle = {
     transform: `translate3d(${((cameraTransform.panXRatio + handheldDrift.xRatio + impactShake.xRatio) * 100).toFixed(2)}%, ${((cameraTransform.panYRatio + handheldDrift.yRatio + impactShake.yRatio) * 100).toFixed(2)}%, 0) scale(${effectiveScale.toFixed(3)}) rotate(${((handheldDrift.rotationRad + impactShake.rotationRad) * 57.2958).toFixed(2)}deg)`,
   };
-  const activeLayoutType = resolveSceneLayoutType(
+  const rawLayoutType = resolveSceneLayoutType(
     currentScene,
     safeSceneIndex,
     scenes.length,
     mediaConfig.aspectRatio,
   );
+  const activeLayoutType =
+    cinematic.editingStyle === "comic_mascot" ? "fullscreen" : rawLayoutType;
   const activeInfographicPoints = extractInfographicPoints(currentScene);
   const syncedInfographicStep = computeSyncedInfographicStep(
     activeInfographicPoints.length,
@@ -2132,12 +2134,13 @@ export function VideoPreviewPlayer({
                 />
               )}
 
-              {/* Motion Overlay dari Animator AI (sembunyikan partikel pengganggu di atas foto/video pada gaya bersih) */}
-              {!(
-                editBehavior.suppressParticlesOnMedia &&
-                hasRealVisualMedia &&
-                activeAnimation.motionOverlay === "floating-particles"
-              ) && (
+              {/* Motion Overlay dari Animator AI (sembunyikan grid/partikel pengganggu pada mode Komik Maskot atau foto/video gaya bersih) */}
+              {!(cinematic.editingStyle === "comic_mascot" && hasRealVisualMedia) &&
+                !(
+                  editBehavior.suppressParticlesOnMedia &&
+                  hasRealVisualMedia &&
+                  activeAnimation.motionOverlay === "floating-particles"
+                ) && (
                 <PreviewMotionOverlay
                   overlay={activeAnimation.motionOverlay}
                   sceneIndex={safeSceneIndex}

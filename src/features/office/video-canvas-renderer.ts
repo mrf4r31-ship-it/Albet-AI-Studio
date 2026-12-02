@@ -1235,12 +1235,16 @@ function drawSceneFrame(
     ctx.restore();
   }
 
-  // 2b. Motion Overlay dari Animator AI (sembunyikan partikel acak saat media gambar/video aktif pada gaya bersih)
-  const shouldDrawOverlay = !(
-    editBehavior.suppressParticlesOnMedia &&
-    media.kind !== "gradient" &&
-    animation.motionOverlay === "floating-particles"
-  );
+  const isComicMascotEditing = cinematic.editingStyle === "comic_mascot";
+
+  // 2b. Motion Overlay dari Animator AI (sembunyikan grid/partikel pengganggu saat media gambar/video atau gaya Komik Maskot aktif)
+  const shouldDrawOverlay =
+    !(isComicMascotEditing && media.kind !== "gradient") &&
+    !(
+      editBehavior.suppressParticlesOnMedia &&
+      media.kind !== "gradient" &&
+      animation.motionOverlay === "floating-particles"
+    );
   if (shouldDrawOverlay) {
     drawMotionOverlay(
       ctx,
@@ -1334,12 +1338,14 @@ function drawSceneFrame(
   const displayOnScreenText = sanitizeOnScreenText(scene.onScreenText, scene.label, 5);
 
   // 4. Layout Visual Scene: Infographic Slide / Chapter Bumper / Notes Callout / Fullscreen Headline
-  const layoutType = resolveSceneLayoutType(
+  //    Pada mode Komik Maskot, pertahankan panggung ilustrasi komik bersih (fullscreen punchline) tanpa tertutup kotak infografis.
+  const rawLayoutType = resolveSceneLayoutType(
     scene,
     sceneIndex,
     totalScenes,
     aspectRatio,
   );
+  const layoutType = isComicMascotEditing ? "fullscreen" : rawLayoutType;
   const isMiddleScene = sceneIndex > 0 && sceneIndex < totalScenes - 1;
   const shouldSkipHeadline =
     isPaperCutoutMode ||

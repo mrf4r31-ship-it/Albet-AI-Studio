@@ -76,6 +76,7 @@ import { getVideoStyleCategoryById } from "../../agents/reference-style-dna.ts";
 import {
   AI_IMAGE_STYLE_PRESETS,
   aiImageAssetToSceneVisual,
+  buildProjectVisualBible,
   generateBatchSceneAiImages,
   generateSceneAiImage,
   getAiImageStylePreset,
@@ -787,11 +788,20 @@ function StoryboardEditorWorkspace({
     setAiImageFallbackNotice(null);
     setSaveMessage(null);
     try {
+      const sharedBible = buildProjectVisualBible({
+        topic: record.topic,
+        styleId: aiImageStyle,
+        scenes: draftScenes,
+      });
+      const prevScene = sceneIndex > 0 ? draftScenes[sceneIndex - 1] : undefined;
       const result = await generateSceneAiImage(targetScene, {
         projectId: record.projectId,
         topic: record.topic,
         styleId: aiImageStyle,
         aspectRatio: mediaConfig.aspectRatio,
+        visualBible: sharedBible,
+        previousVisualCue: prevScene?.visualCue || prevScene?.onScreenText,
+        totalScenes: draftScenes.length,
         providerPreference: geminiConfigured ? "gemini_first" : "pollinations_first",
         forceRegenerate,
         allowLocalFallback: true,
