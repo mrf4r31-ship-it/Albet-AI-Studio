@@ -11,8 +11,11 @@ import {
   roundDurationToTenth,
 } from "../../agents/audio-duration.ts";
 import {
+  normalizeBrandMascotConfig,
   normalizeCinematicConfig,
   resolveEditingStyleBehavior,
+  resolveLetterboxHighlightParts,
+  type BrandMascotConfig,
   type CinematicProductionConfig,
 } from "../../agents/cinematic-types.ts";
 import {
@@ -1559,7 +1562,7 @@ function drawSceneFrame(
     }
   }
 
-  // 5b. Karakter Kartun 2D Lip-Sync (hindari menumpuk puppet saat mode Paper-Cutout / Stickman 3D / aset AI aktif)
+  // 5b. Karakter Kartun 2D Lip-Sync / Maskot Ciri Khas (hindari menumpuk puppet saat mode Paper-Cutout / Stickman 3D / aset AI stickman)
   const skipRedundantStickmanPuppet =
     isPaperCutoutMode ||
     isStickmanLowPolyMode ||
@@ -1574,9 +1577,12 @@ function drawSceneFrame(
       height,
       isPortrait,
       elapsedSec: totalElapsedSec,
+      sceneElapsedSec,
+      sceneIndex,
       mouthLevel,
       emotion,
       accentColor: preset.accent,
+      brandMascot: cinematic.brandMascot,
     });
   }
 
@@ -1711,6 +1717,188 @@ function compositeSceneTransition(
   ctx.restore();
 }
 
+/**
+ * Pra-render bingkai Viral Letterbox 9:16 (gaya Ilmu Lidi) ke satu kanvas statis:
+ * - Atas putih bersih: judul bold hitam + kotak highlight merah huruf putih
+ * - Tengah: slot viewport komik 16:9 berbingkai tinta tipis
+ * - Bawah putih bersih: PART X di kiri + tombol merah FULL VIDEO: YOUTUBE: <CHANNEL> di kanan
+ */
+function createViralLetterboxShellCanvas(
+  width: number,
+  height: number,
+  stageY: number,
+  stageH: number,
+  topic: string,
+  rawMascot?: Partial<BrandMascotConfig> | null,
+): HTMLCanvasElement | null {
+  if (typeof document === "undefined") {
+    return null;
+  }
+  const mascot = normalizeBrandMascotConfig(rawMascot);
+  const shell = document.createElement("canvas");
+  shell.width = width;
+  shell.height = height;
+  const sctx = shell.getContext("2d");
+  if (!sctx) {
+    return null;
+  }
+
+  // Latar putih bersih atas & bawah
+  sctx.fillStyle = "#FFFFFF";
+  sctx.fillRect(0, 0, width, height);
+
+  // Header judul bold hitam + highlight merah
+  const cleanTitle = topic.replace(/\s+/g, " ").trim() || "Fakta Mengejutkan Hari Ini!";
+  const { before, highlight, after } = resolveLetterboxHighlightParts(
+    cleanTitle,
+    mascot.highlightPhrase,
+  );
+  type HeaderToken = { text: string; isHighlight: boolean };
+  const tokens: HeaderToken[] = [
+    ...before
+      .split(" ")
+      .filter(Boolean)
+      .map((t) => ({ text: t, isHighlight: false })),
+    ...highlight
+      .split(" ")
+      .filter(Boolean)
+      .map((t) => ({ text: t, isHighlight: true })),
+    ...after
+      .split(" ")
+      .filter(Boolean)
+      .map((t) => ({ text: t, isHighlight: false })),
+  ];
+
+  const headerFontSize = cleanTitle.length > 52 ? 42 : 48;
+  sctx.font = `900 ${headerFontSize}px Inter, system-ui, sans-serif`;
+  sctx.textBaseline = "middle";
+  sctx.textAlign = "left";
+  const maxHeaderW = width - 84;
+  const spaceW = sctx.measureText(" ").width;
+
+  const lines: HeaderToken[][] = [];
+  let currentLine: HeaderToken[] = [];
+  let currentW = 0;
+  for (const token of tokens) {
+    const tw = sctx.measureText(token.text).width + (token.isHighlight ? 10 : 0);
+    const needed = currentLine.length === 0 ? tw : currentW + spaceW + tw;
+    if (needed > maxHeaderW && currentLine.length > 0 && lines.length < 3) {
+      lines.push(currentLine);
+      currentLine = [token];
+      currentW = tw;
+    } else {
+      currentLine.push(token);
+      currentW = needed;
+    }
+  }
+  if (currentLine.length > 0) {
+    lines.push(currentLine);
+  }
+
+  const lineH = Math.round(headerFontSize * 1.24);
+  const blockH = lines.length * lineH;
+  const headerCenterY = Math.round(stageY * 0.54);
+  const startY = headerCenterY - blockH / 2 + lineH / 2;
+
+  for (let li = 0; li < lines.length; li += 1) {
+    const lineTokens = lines[li];
+    const lineW =
+      lineTokens.reduce((sum, tok) => sum + sctx.measureText(tok.text).width, 0) +
+      Math.max(0, lineTokens.length - 1) * spaceW;
+    let cx = (width - lineW) / 2;
+    const cy = startY + li * lineH;
+
+    // Gambar kotak merah menyatu untuk run token highlight pada baris ini
+    let idx = 0;
+    while (idx < lineTokens.length) {
+      if (!lineTokens[idx].isHighlight) {
+        idx += 1;
+        continue;
+      }
+      const runStart = idx;
+      while (idx < lineTokens.length && lineTokens[idx].isHighlight) {
+        idx += 1;
+      }
+      let rx = (width - lineW) / 2;
+      for (let k = 0; k < runStart; k += 1) {
+        rx += sctx.measureText(lineTokens[k].text).width + spaceW;
+      }
+      let rw = 0;
+      for (let k = runStart; k < idx; k += 1) {
+        rw += sctx.measureText(lineTokens[k].text).width;
+        if (k < idx - 1) rw += spaceW;
+      }
+      drawRoundedRect(
+        sctx,
+        rx - 10,
+        cy - headerFontSize * 0.56,
+        rw + 20,
+        headerFontSize * 1.12,
+        6,
+      );
+      sctx.fillStyle = "#DC2626";
+      sctx.fill();
+    }
+
+    for (const tok of lineTokens) {
+      const tw = sctx.measureText(tok.text).width;
+      sctx.fillStyle = tok.isHighlight ? "#FFFFFF" : "#0F172A";
+      sctx.fillText(tok.text, cx, cy);
+      cx += tw + spaceW;
+    }
+  }
+
+  // Footer bawah: PART X di kiri + Tombol merah FULL VIDEO: YOUTUBE: <CHANNEL> di kanan
+  const footerTop = stageY + stageH;
+  const footerCenterY = footerTop + Math.round((height - footerTop) * 0.36);
+
+  // Kiri: PART label
+  const partText = mascot.partLabel || "PART 1";
+  sctx.font = "900 58px Inter, system-ui, sans-serif";
+  sctx.fillStyle = "#0F172A";
+  sctx.textAlign = "left";
+  sctx.textBaseline = "middle";
+  sctx.fillText(partText, 42, footerCenterY, width * 0.36);
+
+  // Kanan: Tombol merah bergaya YouTube CTA
+  const ctaX = Math.round(width * 0.43);
+  const ctaW = width - ctaX - 38;
+  const ctaH = 98;
+  const ctaY = footerCenterY - ctaH / 2;
+
+  drawRoundedRect(sctx, ctaX, ctaY, ctaW, ctaH, 14);
+  sctx.fillStyle = "#DC2626";
+  sctx.fill();
+  sctx.strokeStyle = "#0F172A";
+  sctx.lineWidth = 5;
+  sctx.stroke();
+
+  drawRoundedRect(sctx, ctaX + 6, ctaY + 6, ctaW - 12, ctaH - 12, 10);
+  sctx.strokeStyle = "#FFFFFF";
+  sctx.lineWidth = 3;
+  sctx.stroke();
+
+  sctx.textAlign = "center";
+  sctx.textBaseline = "middle";
+  sctx.fillStyle = "#FFFFFF";
+  sctx.font = "900 26px Inter, system-ui, sans-serif";
+  sctx.fillText("FULL VIDEO:", ctaX + ctaW / 2, ctaY + 32, ctaW - 28);
+  sctx.font = "900 28px Inter, system-ui, sans-serif";
+  sctx.fillText(
+    `YOUTUBE: ${mascot.channelName}`,
+    ctaX + ctaW / 2,
+    ctaY + 66,
+    ctaW - 28,
+  );
+
+  // Garis bingkai panggung 16:9 tengah
+  sctx.fillStyle = "#0F172A";
+  sctx.fillRect(0, stageY - 3, width, 3);
+  sctx.fillRect(0, stageY + stageH, width, 3);
+
+  return shell;
+}
+
 export async function renderStoryboardToWebm(
   options: RenderStoryboardToWebmOptions,
 ): Promise<RenderStoryboardToWebmResult> {
@@ -1724,6 +1912,7 @@ export async function renderStoryboardToWebm(
     scenes,
     aspectRatio,
     showSubtitles,
+    topic,
     animationPlan,
     tone,
     sceneAudioBlobs,
@@ -1886,23 +2075,69 @@ export async function renderStoryboardToWebm(
     throw new Error("Gagal membuat konteks 2D HTML5 Canvas.");
   }
 
+  const isViralLetterbox =
+    aspectRatio === "9:16" && Boolean(cinematic.brandMascot?.viralLetterboxFrame);
+  const stageWidth = width;
+  const stageHeight = isViralLetterbox
+    ? Math.round((width * 9) / 16)
+    : height;
+  const stageY = isViralLetterbox
+    ? Math.round((height - stageHeight) / 2)
+    : 0;
+  const stageAspectRatio: VideoAspectRatio = isViralLetterbox
+    ? "16:9"
+    : aspectRatio;
+
+  const letterboxShellCanvas = isViralLetterbox
+    ? createViralLetterboxShellCanvas(
+        width,
+        height,
+        stageY,
+        stageHeight,
+        topic,
+        cinematic.brandMascot,
+      )
+    : null;
+
+  const stageCanvas = isViralLetterbox ? document.createElement("canvas") : null;
+  if (stageCanvas) {
+    stageCanvas.width = stageWidth;
+    stageCanvas.height = stageHeight;
+  }
+  const stageCtx = stageCanvas
+    ? (stageCanvas.getContext("2d", { alpha: false }) ?? stageCanvas.getContext("2d"))
+    : null;
+  const activeStageCtx: CanvasRenderingContext2D = stageCtx ?? ctx;
+
+  const presentFrameToOutput = () => {
+    if (isViralLetterbox && stageCanvas) {
+      if (letterboxShellCanvas) {
+        ctx.drawImage(letterboxShellCanvas, 0, 0);
+      } else {
+        ctx.fillStyle = "#FFFFFF";
+        ctx.fillRect(0, 0, width, height);
+      }
+      ctx.drawImage(stageCanvas, 0, stageY);
+    }
+  };
+
   // Pra-render overlay statis (scrim + vignette + color grade + bottom scrim) sekali saja
   const staticOverlayCanvas = createStaticFrameOverlayCanvas(
-    width,
-    height,
+    stageWidth,
+    stageHeight,
     cinematic,
   );
 
   // Buffer offscreen reusable untuk komposisi transisi antar-scene (tanpa alokasi per frame)
   const bufferFrom = document.createElement("canvas");
-  bufferFrom.width = width;
-  bufferFrom.height = height;
+  bufferFrom.width = stageWidth;
+  bufferFrom.height = stageHeight;
   const fromCtx =
     bufferFrom.getContext("2d", { alpha: false }) ?? bufferFrom.getContext("2d");
 
   const bufferTo = document.createElement("canvas");
-  bufferTo.width = width;
-  bufferTo.height = height;
+  bufferTo.width = stageWidth;
+  bufferTo.height = stageHeight;
   const toCtx =
     bufferTo.getContext("2d", { alpha: false }) ?? bufferTo.getContext("2d");
 
@@ -2197,7 +2432,7 @@ export async function renderStoryboardToWebm(
     // Gambar frame pertama sebelum start agar stream langsung memiliki frame valid.
     let frameCounter = 0;
     syncActiveVideos(0, null);
-    drawSceneFrame(ctx, {
+    drawSceneFrame(activeStageCtx, {
       scene: scenes[0],
       animation: resolvedAnimations[0],
       sceneIndex: 0,
@@ -2207,7 +2442,7 @@ export async function renderStoryboardToWebm(
       sceneDurationSec: boundaries[0].duration,
       totalElapsedSec: 0,
       totalDurationSec: totalDurationSeconds,
-      aspectRatio,
+      aspectRatio: stageAspectRatio,
       showSubtitles,
       cinematic,
       frameIndex: 0,
@@ -2215,6 +2450,7 @@ export async function renderStoryboardToWebm(
       mouthLevel: resolveMouthLevelForScene(0, 0, boundaries[0].duration),
       staticOverlayCanvas,
     });
+    presentFrameToOutput();
 
     const startTimeMs = performance.now();
     // Timeslice 1000ms mengurangi GC & IPC stall pada main thread saat perekaman real-time.
@@ -2222,8 +2458,10 @@ export async function renderStoryboardToWebm(
     pushCanvasFrame();
 
     // Jadwalkan Studio Voice EQ + J-Cut Voiceover + 6 Foley SFX + Procedural BGM Auto-Ducking + Room Tone
+    let masterAudioStartSec: number | null = null;
     if (hasAudioTrack && audioCtx && audioDestination) {
       const baseAudioTime = audioCtx.currentTime + 0.03;
+      masterAudioStartSec = baseAudioTime;
       const voiceChain = createStudioVoiceChain(
         audioCtx,
         audioDestination,
@@ -2315,6 +2553,7 @@ export async function renderStoryboardToWebm(
 
     const frameIntervalMs = 1000 / Math.max(15, fps);
     let lastFrameRenderMs = startTimeMs;
+    let lastElapsedSec = 0;
     const renderTick = (force = false) => {
       if (aborted) {
         return;
@@ -2329,11 +2568,28 @@ export async function renderStoryboardToWebm(
 
       lastFrameRenderMs = nowMs;
       frameCounter += 1;
-      const elapsedSec = (nowMs - startTimeMs) / 1000;
+
+      // Kunci jam video ke Web Audio Master Clock (sample-accurate) agar suara, lip-sync,
+      // subtitle, SFX, dan pergantian scene 100% sinkron tanpa drift!
+      let elapsedSec = (nowMs - startTimeMs) / 1000;
+      if (
+        hasAudioTrack &&
+        audioCtx &&
+        audioCtx.state === "running" &&
+        masterAudioStartSec !== null
+      ) {
+        const audioElapsed = audioCtx.currentTime - masterAudioStartSec;
+        if (Number.isFinite(audioElapsed) && audioElapsed >= 0) {
+          elapsedSec = Math.max(lastElapsedSec, audioElapsed);
+        }
+      } else {
+        elapsedSec = Math.max(lastElapsedSec, elapsedSec);
+      }
+      lastElapsedSec = elapsedSec;
 
       if (elapsedSec >= totalDurationSeconds) {
         const lastIdx = scenes.length - 1;
-        drawSceneFrame(ctx, {
+        drawSceneFrame(activeStageCtx, {
           scene: scenes[lastIdx],
           animation: resolvedAnimations[lastIdx],
           sceneIndex: lastIdx,
@@ -2343,7 +2599,7 @@ export async function renderStoryboardToWebm(
           sceneDurationSec: boundaries[lastIdx].duration,
           totalElapsedSec: totalDurationSeconds,
           totalDurationSec: totalDurationSeconds,
-          aspectRatio,
+          aspectRatio: stageAspectRatio,
           showSubtitles,
           cinematic,
           frameIndex: frameCounter,
@@ -2351,6 +2607,7 @@ export async function renderStoryboardToWebm(
           mouthLevel: 0,
           staticOverlayCanvas,
         });
+        presentFrameToOutput();
         pushCanvasFrame();
         onProgress?.({
           phase: "finalizing",
@@ -2406,7 +2663,7 @@ export async function renderStoryboardToWebm(
           sceneDurationSec: bound.duration,
           totalElapsedSec: elapsedSec,
           totalDurationSec: totalDurationSeconds,
-          aspectRatio,
+          aspectRatio: stageAspectRatio,
           showSubtitles,
           cinematic,
           frameIndex: frameCounter,
@@ -2425,7 +2682,7 @@ export async function renderStoryboardToWebm(
           sceneDurationSec: boundaries[nextIdx].duration,
           totalElapsedSec: elapsedSec,
           totalDurationSec: totalDurationSeconds,
-          aspectRatio,
+          aspectRatio: stageAspectRatio,
           showSubtitles,
           cinematic,
           frameIndex: frameCounter,
@@ -2443,14 +2700,14 @@ export async function renderStoryboardToWebm(
           staticOverlayCanvas,
         });
         compositeSceneTransition(
-          ctx,
+          activeStageCtx,
           bufferFrom,
           bufferTo,
           resolvedAnimations[sceneIdx].transitionOut,
           transitionProgress,
         );
       } else {
-        drawSceneFrame(ctx, {
+        drawSceneFrame(activeStageCtx, {
           scene: scenes[sceneIdx],
           animation: resolvedAnimations[sceneIdx],
           sceneIndex: sceneIdx,
@@ -2460,7 +2717,7 @@ export async function renderStoryboardToWebm(
           sceneDurationSec: bound.duration,
           totalElapsedSec: elapsedSec,
           totalDurationSec: totalDurationSeconds,
-          aspectRatio,
+          aspectRatio: stageAspectRatio,
           showSubtitles,
           cinematic,
           frameIndex: frameCounter,
@@ -2471,6 +2728,7 @@ export async function renderStoryboardToWebm(
         });
       }
 
+      presentFrameToOutput();
       pushCanvasFrame();
 
       if (nowMs - lastProgressReportMs >= 450) {

@@ -363,28 +363,42 @@ await runCase(
 );
 
 await runCase(
-  "Gaya Visual (6 opsi) & Gaya Editing (6 opsi) tervalidasi, tersimpan normal, & menghasilkan perilaku bersih anti-tabrakan",
+  "Gaya Visual (6 opsi) & Gaya Editing (7 opsi termasuk Komik Maskot) tervalidasi, tersimpan normal, & menghasilkan perilaku bersih anti-tabrakan",
   () => {
     assert(
-      VISUAL_STYLE_OPTIONS.length === 6 && EDITING_STYLE_OPTIONS.length === 6,
-      "Harus ada 6 Gaya Visual dan 6 Gaya Editing",
+      VISUAL_STYLE_OPTIONS.length === 6 && EDITING_STYLE_OPTIONS.length === 7,
+      "Harus ada 6 Gaya Visual dan 7 Gaya Editing",
     );
     assert(
       isValidVisualStyleMode("ai_illustration") &&
         isValidVisualStyleMode("pexels_broll") &&
         isValidEditingStylePreset("clean_viral") &&
-        isValidEditingStylePreset("story_illustration"),
+        isValidEditingStylePreset("story_illustration") &&
+        isValidEditingStylePreset("comic_mascot"),
       "Validator Gaya Visual & Gaya Editing harus menerima nilai valid",
     );
 
     const cfg = normalizeCinematicConfig({
       visualStyle: "ai_illustration",
-      editingStyle: "story_illustration",
+      editingStyle: "comic_mascot",
+      puppetPreset: "chibi_comic",
+      brandMascot: {
+        channelName: "ilmu lidi",
+        shirtColor: "#2563EB",
+        hairColor: "#111827",
+        accessory: "backpack",
+        viralLetterboxFrame: true,
+        partLabel: "part 4",
+      },
     });
     assert(
       cfg.visualStyle === "ai_illustration" &&
-        cfg.editingStyle === "story_illustration",
-      "normalizeCinematicConfig harus mempertahankan visualStyle & editingStyle",
+        cfg.editingStyle === "comic_mascot" &&
+        cfg.puppetPreset === "chibi_comic" &&
+        cfg.brandMascot?.channelName === "ILMU LIDI" &&
+        cfg.brandMascot?.partLabel === "PART 4" &&
+        cfg.brandMascot?.viralLetterboxFrame === true,
+      "normalizeCinematicConfig harus mempertahankan visualStyle, comic_mascot, chibi_comic & brandMascot",
     );
 
     const cleanViral = resolveEditingStyleBehavior("clean_viral", "pexels_broll");

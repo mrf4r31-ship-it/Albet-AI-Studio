@@ -24,6 +24,7 @@ const DEFAULT_IMAGE_TIMEOUT_MS = 35_000;
 export type AiImageStyleId =
   | "stickman"
   | "cartoon_2d"
+  | "comic_opinion_2d"
   | "editorial_kurzgesagt"
   | "cinematic";
 
@@ -55,6 +56,15 @@ export const AI_IMAGE_STYLE_PRESETS: readonly AiImageStylePreset[] = [
       "Vibrant 2D cartoon storybook animation illustration, warm bright cheerful colors, friendly rounded expressive characters, clean smooth cel-shaded outlines, charming children picture book aesthetic",
   },
   {
+    id: "comic_opinion_2d",
+    label: "Komik Opini 2D (Bold Ink · Gaya Ilmu Lidi)",
+    shortLabel: "Komik Opini 2D",
+    description:
+      "Ilustrasi panel komik 2D garis tinta hitam tebal, cel-shading dramatis & dunia visual seragam antar scene (siap dipadukan dengan 1 Karakter Ciri Khas).",
+    promptDirective:
+      "2D Indonesian editorial comic strip panel illustration, crisp bold black ink outlines, cel-shaded muted warm and dramatic lighting, consistent unified comic book art direction across all scenes, expressive environmental storytelling, clean foreground space on the lower-right side for a narrator mascot overlay",
+  },
+  {
     id: "editorial_kurzgesagt",
     label: "Ilustrasi Editorial / Kurzgesagt",
     shortLabel: "Editorial",
@@ -80,6 +90,7 @@ export function isValidAiImageStyleId(value: unknown): value is AiImageStyleId {
   return (
     value === "stickman" ||
     value === "cartoon_2d" ||
+    value === "comic_opinion_2d" ||
     value === "editorial_kurzgesagt" ||
     value === "cinematic"
   );
@@ -204,9 +215,15 @@ export function buildAiImagePrompt(input: {
     ? `Mood: ${input.scene.voiceEmotion}.`
     : "";
 
+  const continuityRule =
+    style.id === "comic_opinion_2d"
+      ? `Series continuity lock: same 2D comic book universe, same line thickness, same color grading and cel-shading style throughout the entire episode "${topic || "story"}", leave clean standing room on one side of the foreground for the signature host mascot.`
+      : "";
+
   return [
     `${style.promptDirective}.`,
     `Composition: ${framing}, main subject centered in upper-middle safe zone with clean space at bottom 25% for subtitles.`,
+    continuityRule,
     visualCue ? `Visual scene: ${visualCue}.` : "",
     narration ? `Story context: ${narration}.` : "",
     topic ? `Topic: ${topic}.` : "",
@@ -1062,6 +1079,55 @@ export function renderLocalStudioIllustrationSvg(input: {
   const propY = isLandscape ? height * 0.43 : height * 0.39;
   const propScale = isLandscape ? 1.05 : 0.72;
   const charScale = isLandscape ? 1.08 : 0.84;
+
+  if (input.styleId === "comic_opinion_2d") {
+    const comicPalettes = [
+      { wallTop: "#475569", wallBot: "#1e293b", floor: "#5c4033", accent: "#f59e0b", beam: "#fef08a" },
+      { wallTop: "#3f4f5c", wallBot: "#1b2631", floor: "#4a3728", accent: "#ef4444", beam: "#fde68a" },
+      { wallTop: "#4b5563", wallBot: "#1f2937", floor: "#544032", accent: "#38bdf8", beam: "#e0f2fe" },
+      { wallTop: "#52493f", wallBot: "#26211c", floor: "#3f2e22", accent: "#fb923c", beam: "#ffedd5" },
+    ];
+    const pal = comicPalettes[variant];
+    const floorY = Math.round(height * 0.67);
+    const comicPropX = isLandscape ? Math.round(width * 0.42) : Math.round(width * 0.45);
+    const comicPropY = isLandscape ? Math.round(height * 0.45) : Math.round(height * 0.43);
+    const propSvg = renderLocalPropSvg(motif, comicPropX, comicPropY, propScale * 1.08, {
+      primary: pal.accent,
+      secondary: "#60a5fa",
+      accent: "#fde047",
+      stroke: "#0f172a",
+      surface: "#f8fafc",
+    });
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">
+      <defs>
+        <linearGradient id="cwall" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="${pal.wallTop}"/>
+          <stop offset="100%" stop-color="${pal.wallBot}"/>
+        </linearGradient>
+        <linearGradient id="cbeam" x1="0" y1="0" x2="0.4" y2="1">
+          <stop offset="0%" stop-color="${pal.beam}" stop-opacity="0.28"/>
+          <stop offset="100%" stop-color="${pal.beam}" stop-opacity="0"/>
+        </linearGradient>
+      </defs>
+      <rect width="${width}" height="${floorY}" fill="url(#cwall)"/>
+      <rect y="${floorY}" width="${width}" height="${height - floorY}" fill="${pal.floor}"/>
+      <line x1="0" y1="${floorY}" x2="${width}" y2="${floorY}" stroke="#0f172a" stroke-width="6"/>
+      <!-- Garis papan lantai komik 2D -->
+      <line x1="0" y1="${floorY + 34}" x2="${width}" y2="${floorY + 34}" stroke="#0f172a" stroke-opacity="0.32" stroke-width="3"/>
+      <line x1="0" y1="${floorY + 76}" x2="${width}" y2="${floorY + 76}" stroke="#0f172a" stroke-opacity="0.32" stroke-width="3"/>
+      <!-- Jendela / papan latar komik -->
+      <rect x="${Math.round(width * 0.08)}" y="${Math.round(height * 0.14)}" width="${Math.round(width * 0.24)}" height="${Math.round(height * 0.32)}" rx="6" fill="#0f172a" fill-opacity="0.28" stroke="#0f172a" stroke-width="5"/>
+      <line x1="${Math.round(width * 0.20)}" y1="${Math.round(height * 0.14)}" x2="${Math.round(width * 0.20)}" y2="${Math.round(height * 0.46)}" stroke="#0f172a" stroke-width="4"/>
+      <line x1="${Math.round(width * 0.08)}" y1="${Math.round(height * 0.30)}" x2="${Math.round(width * 0.32)}" y2="${Math.round(height * 0.30)}" stroke="#0f172a" stroke-width="4"/>
+      <!-- Sorot cahaya dramatis -->
+      <polygon points="${Math.round(width * 0.08)},${Math.round(height * 0.14)} ${Math.round(width * 0.32)},${Math.round(height * 0.14)} ${Math.round(width * 0.66)},${height} ${Math.round(width * 0.18)},${height}" fill="url(#cbeam)"/>
+      <!-- Meja / panggung prop di sisi tengah-kiri agar ruang kanan bersih untuk Maskot Ciri Khas -->
+      <ellipse cx="${comicPropX}" cy="${floorY + 18}" rx="${Math.round(138 * propScale)}" ry="18" fill="#0f172a" opacity="0.36"/>
+      ${propSvg}
+      <!-- Bingkai tinta komik halus -->
+      <rect x="4" y="4" width="${width - 8}" height="${height - 8}" fill="none" stroke="#0f172a" stroke-width="6"/>
+    </svg>`;
+  }
 
   if (input.styleId === "stickman") {
     const accents = ["#facc15", "#22d3ee", "#f472b6", "#34d399"];

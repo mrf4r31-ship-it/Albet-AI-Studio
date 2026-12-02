@@ -12,7 +12,8 @@ export type EditingStylePreset =
   | "cinematic_doc"
   | "vox_editorial"
   | "paper_cutout_gegara"
-  | "stickman_pop_3d";
+  | "stickman_pop_3d"
+  | "comic_mascot";
 
 export type ColorGradePreset =
   | "kodak_warm"
@@ -62,10 +63,40 @@ export type FoleySfxType =
 
 export type PuppetPresetId =
   | "none"
+  | "chibi_comic"
   | "stickman_sketch"
   | "creator_hoodie"
   | "mentor_glasses"
   | "cute_bot";
+
+export type MascotAccessoryId = "backpack" | "glasses" | "cap" | "none";
+
+export interface BrandMascotConfig {
+  /** Nama channel yang tercetak di kaos maskot & CTA YouTube */
+  channelName: string;
+  /** Warna kaos ciri khas maskot (hex) */
+  shirtColor: string;
+  /** Warna rambut maskot (hex) */
+  hairColor: string;
+  /** Aksesori ciri khas maskot */
+  accessory: MascotAccessoryId;
+  /** Bingkai Letterbox 9:16 (Atas Putih Judul Highlight Merah + Tengah 16:9 + Bawah PART & CTA YouTube) */
+  viralLetterboxFrame: boolean;
+  /** Frasa kunci highlight merah di judul atas (kosong = otomatis) */
+  highlightPhrase?: string;
+  /** Label bagian/episode di kiri bawah (mis. "PART 1") */
+  partLabel?: string;
+}
+
+export const DEFAULT_BRAND_MASCOT_CONFIG: BrandMascotConfig = {
+  channelName: "ALBET STUDIO",
+  shirtColor: "#2563EB",
+  hairColor: "#111827",
+  accessory: "backpack",
+  viralLetterboxFrame: false,
+  highlightPhrase: "",
+  partLabel: "PART 1",
+};
 
 export interface CinematicProductionConfig {
   visualStyle: VisualStyleMode;
@@ -92,6 +123,8 @@ export interface CinematicProductionConfig {
   silenceDropEnabled: boolean;
   /** Pergantian nuansa BGM otomatis antar babak untuk video > 45 detik */
   musicSwitchEnabled: boolean;
+  /** Konfigurasi 1 Karakter Ciri Khas & Bingkai Letterbox Viral (Gaya Komik Opini / Ilmu Lidi) */
+  brandMascot?: BrandMascotConfig;
 }
 
 export interface PresetOption<T extends string> {
@@ -190,6 +223,13 @@ export const EDITING_STYLE_OPTIONS: readonly PresetOption<EditingStylePreset>[] 
       description:
         "Layar penuh panggung 3D Low-Poly + karakter Stickman di tengah, tanpa headline menumpuk, fokus subtitle 1-kata bold outline.",
     },
+    {
+      id: "comic_mascot",
+      label: "Komik Maskot 1 Karakter (Gaya Ilmu Lidi)",
+      shortLabel: "Komik Maskot",
+      description:
+        "1 karakter ciri khas berkaos nama channel + panel ilustrasi komik 2D sinkron emosi & bingkai Letterbox 9:16 highlight merah.",
+    },
   ] as const;
 
 export interface EditingStyleRenderBehavior {
@@ -258,6 +298,17 @@ export function resolveEditingStyleBehavior(
         framelessSubtitle: true,
         suppressParticlesOnMedia: true,
         bottomScrimStrength: 0.32,
+      };
+    case "comic_mascot":
+      return {
+        showTopChapterTag: false,
+        showTimecodeInVideo: false,
+        showWatermarkInVideo: false,
+        framelessHeadline: true,
+        hideMiddleSceneHeadline: false,
+        framelessSubtitle: true,
+        suppressParticlesOnMedia: true,
+        bottomScrimStrength: 0.28,
       };
     case "vox_editorial":
       return {
@@ -527,6 +578,13 @@ export const PUPPET_PRESET_OPTIONS: readonly PresetOption<PuppetPresetId>[] = [
     description: "Fokus penuh pada visual B-Roll, ilustrasi animasi, dan teks.",
   },
   {
+    id: "chibi_comic",
+    label: "Maskot Komik Chibi (1 Karakter Ciri Khas)",
+    shortLabel: "Maskot Komik",
+    description:
+      "1 karakter chibi komik 2D bold outline dengan nama channel di kaos, 6 pose emosi otomatis & lip-sync sinkron suara.",
+  },
+  {
     id: "stickman_sketch",
     label: "Stickman Sketsa (Lip-Sync 2D)",
     shortLabel: "Stickman 2D",
@@ -596,7 +654,8 @@ export function isValidEditingStylePreset(
     value === "cinematic_doc" ||
     value === "vox_editorial" ||
     value === "paper_cutout_gegara" ||
-    value === "stickman_pop_3d"
+    value === "stickman_pop_3d" ||
+    value === "comic_mascot"
   );
 }
 
@@ -666,11 +725,108 @@ export function isValidFoleySfxType(value: unknown): value is FoleySfxType {
 export function isValidPuppetPresetId(value: unknown): value is PuppetPresetId {
   return (
     value === "none" ||
+    value === "chibi_comic" ||
     value === "stickman_sketch" ||
     value === "creator_hoodie" ||
     value === "mentor_glasses" ||
     value === "cute_bot"
   );
+}
+
+export function isValidMascotAccessoryId(
+  value: unknown,
+): value is MascotAccessoryId {
+  return (
+    value === "backpack" ||
+    value === "glasses" ||
+    value === "cap" ||
+    value === "none"
+  );
+}
+
+function sanitizeHexColor(value: unknown, fallback: string): string {
+  if (typeof value === "string" && /^#[0-9a-fA-F]{6}$/.test(value.trim())) {
+    return value.trim();
+  }
+  return fallback;
+}
+
+export function normalizeBrandMascotConfig(
+  raw?: Partial<BrandMascotConfig> | null,
+): BrandMascotConfig {
+  if (!raw || typeof raw !== "object") {
+    return { ...DEFAULT_BRAND_MASCOT_CONFIG };
+  }
+  const channelName =
+    typeof raw.channelName === "string" && raw.channelName.trim().length > 0
+      ? raw.channelName.trim().slice(0, 22).toUpperCase()
+      : DEFAULT_BRAND_MASCOT_CONFIG.channelName;
+  const partLabel =
+    typeof raw.partLabel === "string" && raw.partLabel.trim().length > 0
+      ? raw.partLabel.trim().slice(0, 14).toUpperCase()
+      : DEFAULT_BRAND_MASCOT_CONFIG.partLabel;
+  const highlightPhrase =
+    typeof raw.highlightPhrase === "string"
+      ? raw.highlightPhrase.trim().slice(0, 42)
+      : "";
+  return {
+    channelName,
+    shirtColor: sanitizeHexColor(
+      raw.shirtColor,
+      DEFAULT_BRAND_MASCOT_CONFIG.shirtColor,
+    ),
+    hairColor: sanitizeHexColor(
+      raw.hairColor,
+      DEFAULT_BRAND_MASCOT_CONFIG.hairColor,
+    ),
+    accessory: isValidMascotAccessoryId(raw.accessory)
+      ? raw.accessory
+      : DEFAULT_BRAND_MASCOT_CONFIG.accessory,
+    viralLetterboxFrame:
+      typeof raw.viralLetterboxFrame === "boolean"
+        ? raw.viralLetterboxFrame
+        : DEFAULT_BRAND_MASCOT_CONFIG.viralLetterboxFrame,
+    highlightPhrase,
+    partLabel,
+  };
+}
+
+/**
+ * Memecah judul menjadi [sebelum, highlightMerah, sesudah] untuk header Letterbox 9:16
+ * agar otomatis memberi kotak highlight merah pada frasa kunci yang paling kuat.
+ */
+export function resolveLetterboxHighlightParts(
+  title: string,
+  customHighlight?: string,
+): { before: string; highlight: string; after: string } {
+  const cleanTitle = title.replace(/\s+/g, " ").trim();
+  if (!cleanTitle) {
+    return { before: "", highlight: "", after: "" };
+  }
+  const custom = (customHighlight ?? "").trim();
+  if (custom) {
+    const idx = cleanTitle.toLowerCase().indexOf(custom.toLowerCase());
+    if (idx >= 0) {
+      return {
+        before: cleanTitle.slice(0, idx).trim(),
+        highlight: cleanTitle.slice(idx, idx + custom.length).trim(),
+        after: cleanTitle.slice(idx + custom.length).trim(),
+      };
+    }
+  }
+  const words = cleanTitle.split(" ");
+  if (words.length <= 3) {
+    return { before: "", highlight: cleanTitle, after: "" };
+  }
+  // Highlight 2-3 kata di tengah judul (zona fokus mata paling kuat seperti gaya Ilmu Lidi)
+  const startIdx = Math.min(words.length - 2, Math.max(1, Math.floor(words.length * 0.35)));
+  const span = words.length >= 7 ? 2 : 2;
+  const endIdx = Math.min(words.length, startIdx + span);
+  return {
+    before: words.slice(0, startIdx).join(" "),
+    highlight: words.slice(startIdx, endIdx).join(" "),
+    after: words.slice(endIdx).join(" "),
+  };
 }
 
 function clampUnit(value: unknown, fallback: number): number {
@@ -766,6 +922,9 @@ export function normalizeCinematicConfig(
       typeof raw.musicSwitchEnabled === "boolean"
         ? raw.musicSwitchEnabled
         : DEFAULT_CINEMATIC_CONFIG.musicSwitchEnabled,
+    ...(raw.brandMascot
+      ? { brandMascot: normalizeBrandMascotConfig(raw.brandMascot) }
+      : {}),
   };
 }
 

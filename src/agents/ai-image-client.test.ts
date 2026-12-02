@@ -52,11 +52,11 @@ function createTinyPngBytes(): Uint8Array {
 }
 
 await runCase(
-  "Gaya Ilustrasi AI (Stickman, Kartun 2D, Editorial, Sinematik) memodifikasi prompt dan rasio 9:16 vs 16:9",
+  "Gaya Ilustrasi AI (Stickman, Kartun 2D, Komik Opini 2D, Editorial, Sinematik) memodifikasi prompt dan rasio 9:16 vs 16:9",
   () => {
     assert(
-      AI_IMAGE_STYLE_PRESETS.length === 4,
-      `Harus ada tepat 4 gaya ilustrasi AI, aktual: ${AI_IMAGE_STYLE_PRESETS.length}`,
+      AI_IMAGE_STYLE_PRESETS.length === 5,
+      `Harus ada tepat 5 gaya ilustrasi AI, aktual: ${AI_IMAGE_STYLE_PRESETS.length}`,
     );
 
     const dimsPortrait = resolveAiImageDimensions("9:16");

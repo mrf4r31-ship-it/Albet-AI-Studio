@@ -2609,7 +2609,11 @@ function StoryboardEditorWorkspace({
         mediaConfig.cinematic?.visualStyle === "paper_cutout" ||
         mediaConfig.cinematic?.visualStyle === "stickman_3d_lowpoly";
       const briefStyleCat = record.context?.brief.videoStyleCategory;
+      const isComicMascotMode =
+        mediaConfig.cinematic?.editingStyle === "comic_mascot" ||
+        mediaConfig.cinematic?.puppetPreset === "chibi_comic";
       const explicitlyRequestsIllustration =
+        isComicMascotMode ||
         savedAutoDefaults.rawAssetSource === "ai_illustration" ||
         mediaConfig.cinematic?.visualStyle === "ai_illustration" ||
         briefStyleCat === "cartoon_2d" ||
@@ -2691,12 +2695,17 @@ function StoryboardEditorWorkspace({
         workingScenes = updatedScenes;
         setDraftScenes(workingScenes);
       } else {
-        const targetStyle =
-          aiImageStyle ??
-          resolveDefaultAiImageStyleForPreset(
-            activeContentPreset?.id,
-            record.topic,
-          );
+        const targetStyle = isComicMascotMode
+          ? "comic_opinion_2d"
+          : (aiImageStyle ??
+            resolveDefaultAiImageStyleForPreset(
+              activeContentPreset?.id,
+              record.topic,
+            ));
+        const targetImageAspect =
+          isComicMascotMode && mediaConfig.cinematic?.brandMascot?.viralLetterboxFrame
+            ? "16:9"
+            : mediaConfig.aspectRatio;
         const scenesNeedingArt = workingScenes.filter(
           (s) => !s.media || s.media.source === "gradient",
         );
@@ -2705,7 +2714,7 @@ function StoryboardEditorWorkspace({
             projectId: record.projectId,
             topic: record.topic,
             styleId: targetStyle,
-            aspectRatio: mediaConfig.aspectRatio,
+            aspectRatio: targetImageAspect,
             allowLocalFallback: true,
             onProgress: (ev) => {
               setAutoProduceStatus(
@@ -2958,7 +2967,11 @@ function StoryboardEditorWorkspace({
         latestConfig.cinematic?.visualStyle === "paper_cutout" ||
         latestConfig.cinematic?.visualStyle === "stickman_3d_lowpoly";
       const briefStyleCat = record.context?.brief.videoStyleCategory;
+      const isComicMascotMode =
+        latestConfig.cinematic?.editingStyle === "comic_mascot" ||
+        latestConfig.cinematic?.puppetPreset === "chibi_comic";
       const explicitlyRequestsIllustration =
+        isComicMascotMode ||
         savedAutoDefaults.rawAssetSource === "ai_illustration" ||
         latestConfig.cinematic?.visualStyle === "ai_illustration" ||
         briefStyleCat === "cartoon_2d" ||
@@ -2972,7 +2985,49 @@ function StoryboardEditorWorkspace({
         (s) => !s.media || s.media.source === "gradient",
       );
 
-      if (shouldAutoSearchBroll && scenesMissingMedia.length > 0) {
+      if (isComicMascotMode && scenesMissingMedia.length > 0) {
+        const comicAspect = latestConfig.cinematic?.brandMascot?.viralLetterboxFrame
+          ? "16:9"
+          : latestConfig.aspectRatio;
+        const statusMsg = `Menyusun panel komik 2D seragam untuk ${scenesMissingMedia.length} scene...`;
+        setBatchAiImageStatus(statusMsg);
+        onStatus?.(statusMsg);
+        try {
+          const batchArt = await generateBatchSceneAiImages(scenesMissingMedia, {
+            projectId: record.projectId,
+            topic: record.topic,
+            styleId: "comic_opinion_2d",
+            aspectRatio: comicAspect,
+            allowLocalFallback: true,
+            signal,
+            onProgress: (ev) => {
+              const msg = `Menyusun panel komik 2D Scene ${ev.sceneIndex + 1}/${ev.totalScenes}...`;
+              setBatchAiImageStatus(msg);
+              onStatus?.(msg);
+            },
+          });
+          workingScenes = workingScenes.map((scene) => {
+            const asset = batchArt.assetsByScene[scene.sceneNumber];
+            return asset
+              ? { ...scene, media: aiImageAssetToSceneVisual(asset) }
+              : scene;
+          });
+          visualsUpdated = true;
+          setDraftScenes(workingScenes);
+          try {
+            orchestrator.updateProjectScriptScenes(record.projectId, workingScenes, {
+              selectedHookId,
+              mediaConfig: latestConfig,
+            });
+          } catch {
+            // Biarkan draft lokal tetap terpasang.
+          }
+        } catch {
+          // Lewati bila gagal agar audio & render tetap berjalan.
+        } finally {
+          setBatchAiImageStatus(null);
+        }
+      } else if (shouldAutoSearchBroll && scenesMissingMedia.length > 0) {
         const orientation = resolveActiveOrientation();
         const usedMediaUrls = new Set<string>(
           workingScenes

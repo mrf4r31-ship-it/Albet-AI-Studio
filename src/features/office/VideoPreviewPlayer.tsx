@@ -41,18 +41,23 @@ import {
 import {
   BGM_PRESET_OPTIONS,
   COLOR_GRADE_OPTIONS,
+  DEFAULT_BRAND_MASCOT_CONFIG,
   EDITING_STYLE_OPTIONS,
   PUPPET_PRESET_OPTIONS,
   SUBTITLE_STYLE_OPTIONS,
   VISUAL_STYLE_OPTIONS,
   getFoleySfxLabel,
   getSceneLayoutLabel,
+  normalizeBrandMascotConfig,
   normalizeCinematicConfig,
   resolveEditingStyleBehavior,
+  resolveLetterboxHighlightParts,
   type BgmPresetId,
+  type BrandMascotConfig,
   type CinematicProductionConfig,
   type ColorGradePreset,
   type EditingStylePreset,
+  type MascotAccessoryId,
   type PuppetPresetId,
   type SubtitleStylePreset,
   type VisualStyleMode,
@@ -578,6 +583,31 @@ export function VideoPreviewPlayer({
   const cinematic = useMemo(
     () => normalizeCinematicConfig(mediaConfig.cinematic),
     [mediaConfig.cinematic],
+  );
+  const brandMascot = useMemo(
+    () => normalizeBrandMascotConfig(cinematic.brandMascot ?? DEFAULT_BRAND_MASCOT_CONFIG),
+    [cinematic.brandMascot],
+  );
+  const isComicMascotMode =
+    cinematic.editingStyle === "comic_mascot" ||
+    cinematic.puppetPreset === "chibi_comic";
+  const isViralLetterbox =
+    mediaConfig.aspectRatio === "9:16" && Boolean(brandMascot.viralLetterboxFrame);
+  const letterboxTitleParts = useMemo(
+    () => resolveLetterboxHighlightParts(topic, brandMascot.highlightPhrase),
+    [topic, brandMascot.highlightPhrase],
+  );
+
+  const updateBrandMascot = useCallback(
+    (patch: Partial<BrandMascotConfig>) => {
+      onMediaConfigChange({
+        cinematic: {
+          ...cinematic,
+          brandMascot: normalizeBrandMascotConfig({ ...brandMascot, ...patch }),
+        },
+      });
+    },
+    [cinematic, brandMascot, onMediaConfigChange],
   );
 
   // Ingat preset avatar terakhir saat pengguna mematikan/menyalakan kembali Avatar Lip-Sync
@@ -1380,8 +1410,9 @@ export function VideoPreviewPlayer({
     if (!canvas || !showPreviewArtCanvas || !currentScene) {
       return;
     }
-    const targetW = isPortrait ? 360 : 640;
-    const targetH = isPortrait ? 640 : 360;
+    const stageIsPortrait = isPortrait && !isViralLetterbox;
+    const targetW = stageIsPortrait ? 360 : 640;
+    const targetH = stageIsPortrait ? 640 : 360;
     if (canvas.width !== targetW || canvas.height !== targetH) {
       canvas.width = targetW;
       canvas.height = targetH;
@@ -1407,7 +1438,7 @@ export function VideoPreviewPlayer({
       drawPaperCutoutScene(ctx, {
         width: targetW,
         height: targetH,
-        isPortrait,
+        isPortrait: stageIsPortrait,
         scene: currentScene,
         sceneIndex: safeSceneIndex,
         totalScenes: scenes.length,
@@ -1425,7 +1456,7 @@ export function VideoPreviewPlayer({
       drawStickmanLowPoly3DScene(ctx, {
         width: targetW,
         height: targetH,
-        isPortrait,
+        isPortrait: stageIsPortrait,
         scene: currentScene,
         sceneIndex: safeSceneIndex,
         totalScenes: scenes.length,
@@ -1449,7 +1480,7 @@ export function VideoPreviewPlayer({
           : Math.max(0.65, voiceSyncedProgress),
         sceneElapsedSec: reducedMotion ? 0.5 : sceneElapsedSec,
         accentColor: gradientPreset.accent,
-        isPortrait,
+        isPortrait: stageIsPortrait,
         opacity: 0.9,
       });
     }
@@ -1459,11 +1490,14 @@ export function VideoPreviewPlayer({
         preset: cinematic.puppetPreset,
         width: targetW,
         height: targetH,
-        isPortrait,
+        isPortrait: stageIsPortrait,
         elapsedSec: reducedMotion ? 0 : displayTimeSec,
+        sceneElapsedSec: reducedMotion ? 0.6 : sceneElapsedSec,
+        sceneIndex: safeSceneIndex,
         mouthLevel: previewMouthLevel,
         emotion: resolveSceneVoiceEmotion(currentScene, tone),
         accentColor: gradientPreset.accent,
+        brandMascot,
       });
     }
   }, [
@@ -1475,6 +1509,7 @@ export function VideoPreviewPlayer({
     safeSceneIndex,
     scenes.length,
     isPortrait,
+    isViralLetterbox,
     activeIllustrationTheme,
     isPlaying,
     voiceSyncedProgress,
@@ -1483,6 +1518,7 @@ export function VideoPreviewPlayer({
     reducedMotion,
     gradientPreset.accent,
     cinematic.puppetPreset,
+    brandMascot,
     hideRedundantStickmanPuppet,
     speakingSceneNumber,
     currentScene,
@@ -1940,13 +1976,62 @@ export function VideoPreviewPlayer({
                 : "aspect-[16/9] max-w-[720px]"
             }`}
             style={{
-              background: `linear-gradient(145deg, ${gradientPreset.from}, ${gradientPreset.via} 50%, ${gradientPreset.to})`,
+              background: isViralLetterbox
+                ? "#FFFFFF"
+                : `linear-gradient(145deg, ${gradientPreset.from}, ${gradientPreset.via} 50%, ${gradientPreset.to})`,
             }}
           >
-            {/* Visual Layer: Video B-Roll / Foto / Fallback Gradien dengan Kamera Animator AI */}
+            {/* Header Putih Viral Letterbox 9:16 (Judul Bold Hitam + Highlight Kotak Merah) */}
+            {isViralLetterbox && (
+              <div className="pointer-events-none absolute inset-x-0 top-0 z-20 flex h-[34%] items-center justify-center bg-white px-3 text-center">
+                <p className="text-[14px] font-black leading-[1.22] tracking-tight text-slate-950">
+                  {letterboxTitleParts.before && (
+                    <span>{letterboxTitleParts.before} </span>
+                  )}
+                  {letterboxTitleParts.highlight && (
+                    <span className="inline-block rounded bg-red-600 px-1.5 py-0.5 text-white">
+                      {letterboxTitleParts.highlight}
+                    </span>
+                  )}
+                  {letterboxTitleParts.after && (
+                    <span> {letterboxTitleParts.after}</span>
+                  )}
+                </p>
+              </div>
+            )}
+
+            {/* Footer Putih Viral Letterbox 9:16 (PART X + Tombol Merah FULL VIDEO YOUTUBE) */}
+            {isViralLetterbox && (
+              <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex h-[34%] items-start justify-between gap-2 bg-white px-3 pt-6">
+                <span className="text-[20px] font-black leading-none tracking-tight text-slate-950">
+                  {brandMascot.partLabel || "PART 1"}
+                </span>
+                <div className="rounded-lg border-2 border-slate-950 bg-red-600 px-2.5 py-1.5 text-center text-white shadow-sm ring-1 ring-inset ring-white/80">
+                  <p className="text-[8px] font-black leading-tight tracking-wide">
+                    FULL VIDEO:
+                  </p>
+                  <p className="text-[9px] font-black leading-tight tracking-wide">
+                    YOUTUBE: {brandMascot.channelName}
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {/* Visual Layer: Video B-Roll / Foto / Komik 16:9 di tengah bila Letterbox aktif */}
             <div
-              className="absolute inset-0 overflow-hidden will-change-transform"
-              style={stageTransitionStyle}
+              className={
+                isViralLetterbox
+                  ? "absolute inset-x-0 top-[34.18%] z-10 h-[31.64%] overflow-hidden border-y-2 border-slate-950 will-change-transform"
+                  : "absolute inset-0 overflow-hidden will-change-transform"
+              }
+              style={{
+                ...(isViralLetterbox
+                  ? {
+                      background: `linear-gradient(145deg, ${gradientPreset.from}, ${gradientPreset.via} 50%, ${gradientPreset.to})`,
+                    }
+                  : {}),
+                ...stageTransitionStyle,
+              }}
             >
               {currentScene.media?.url && currentScene.media.kind === "video" ? (
                 <video
@@ -2112,11 +2197,15 @@ export function VideoPreviewPlayer({
 
             {/* Center Content Layer: Judul/Layout di Zona Atas Aman (Simetris Horizontal) */}
             <div
-              className={`relative z-10 flex h-full flex-col items-center justify-start ${
-                isPortrait
-                  ? "px-5 pt-11 pb-[36%]"
-                  : "px-8 pt-8 pb-[26%]"
-              }`}
+              className={
+                isViralLetterbox
+                  ? "pointer-events-none absolute inset-x-0 top-[34.18%] z-10 flex h-[31.64%] flex-col items-center justify-start px-3 pt-1.5 pb-6"
+                  : `relative z-10 flex h-full flex-col items-center justify-start ${
+                      isPortrait
+                        ? "px-5 pt-11 pb-[36%]"
+                        : "px-8 pt-8 pb-[26%]"
+                    }`
+              }
             >
               {activeLayoutType === "infographic_slide" ? (
                 <div
@@ -2284,10 +2373,12 @@ export function VideoPreviewPlayer({
               )}
             </div>
 
-            {/* Viral Karaoke Subtitle Layer — Tepat di Tengah Horizontal pada Zona Aman (68% 9:16, 78% 16:9) */}
+            {/* Viral Karaoke Subtitle Layer — Tepat di Tengah Horizontal pada Zona Aman (68% 9:16, 78% 16:9, atau 59% di dalam panggung Letterbox) */}
             {mediaConfig.showSubtitles && kineticSubtitleLine && (
               <div
-                style={{ top: `${subtitleAnchorTopPct}%` }}
+                style={{
+                  top: `${isViralLetterbox ? 58.8 : subtitleAnchorTopPct}%`,
+                }}
                 className="pointer-events-none absolute inset-x-4 z-20 flex -translate-y-1/2 justify-center text-center"
               >
                 <div
@@ -3085,6 +3176,150 @@ export function VideoPreviewPlayer({
               aria-label="Pengaturan Visual dan Gaya"
               className="space-y-3 rounded-xl border border-cyan-400/20 bg-[#080d18] p-3.5"
             >
+              {/* 0. 1-Klik Mode Komik 1 Karakter Ciri Khas (Gaya Ilmu Lidi) */}
+              <div className="rounded-lg border border-amber-400/30 bg-gradient-to-br from-amber-500/10 via-[#0c1220] to-rose-500/10 p-2.5 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-bold text-amber-100">
+                      1 Karakter Ciri Khas + Bingkai Komik Viral
+                    </p>
+                    <p className="text-[10px] text-slate-400">
+                      Maskot chibi konsisten (nama channel di kaos) + pose emosi otomatis + bingkai Letterbox 9:16
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (isComicMascotMode && brandMascot.viralLetterboxFrame) {
+                        updateCinematicConfig({
+                          editingStyle: "clean_viral",
+                          puppetPreset: "none",
+                          brandMascot: {
+                            ...brandMascot,
+                            viralLetterboxFrame: false,
+                          },
+                        });
+                      } else {
+                        updateCinematicConfig({
+                          visualStyle: "ai_illustration",
+                          editingStyle: "comic_mascot",
+                          puppetPreset: "chibi_comic",
+                          subtitleStyle: "kinetic_marker",
+                          brandMascot: {
+                            ...brandMascot,
+                            viralLetterboxFrame: mediaConfig.aspectRatio === "9:16",
+                          },
+                        });
+                      }
+                    }}
+                    className={`shrink-0 rounded-lg border px-2.5 py-1 text-[10px] font-bold transition ${
+                      isComicMascotMode
+                        ? "border-emerald-400/50 bg-emerald-500/20 text-emerald-100"
+                        : "border-amber-400/50 bg-amber-500/20 text-amber-100 hover:bg-amber-500/30"
+                    }`}
+                  >
+                    {isComicMascotMode ? "Aktif ✓" : "Aktifkan 1-Klik"}
+                  </button>
+                </div>
+
+                {isComicMascotMode && (
+                  <div className="grid grid-cols-2 gap-2 border-t border-white/[0.08] pt-2">
+                    <label className="space-y-0.5 text-[10px] text-slate-300">
+                      <span>Nama Channel (di Kaos &amp; CTA)</span>
+                      <input
+                        type="text"
+                        maxLength={22}
+                        value={brandMascot.channelName}
+                        onChange={(e) =>
+                          updateBrandMascot({ channelName: e.target.value })
+                        }
+                        placeholder="ALBET STUDIO"
+                        className="w-full rounded border border-white/15 bg-[#070b14] px-2 py-1 text-[11px] font-bold uppercase text-white focus:border-amber-400/60 focus:outline-none"
+                      />
+                    </label>
+                    <label className="space-y-0.5 text-[10px] text-slate-300">
+                      <span>Label Episode (Bawah Kiri)</span>
+                      <input
+                        type="text"
+                        maxLength={14}
+                        value={brandMascot.partLabel ?? "PART 1"}
+                        onChange={(e) =>
+                          updateBrandMascot({ partLabel: e.target.value })
+                        }
+                        placeholder="PART 1"
+                        className="w-full rounded border border-white/15 bg-[#070b14] px-2 py-1 text-[11px] font-bold uppercase text-white focus:border-amber-400/60 focus:outline-none"
+                      />
+                    </label>
+                    <label className="space-y-0.5 text-[10px] text-slate-300">
+                      <span>Aksesori Ciri Khas</span>
+                      <select
+                        value={brandMascot.accessory}
+                        onChange={(e) =>
+                          updateBrandMascot({
+                            accessory: e.target.value as MascotAccessoryId,
+                          })
+                        }
+                        className="w-full rounded border border-white/15 bg-[#070b14] px-2 py-1 text-[11px] text-white focus:border-amber-400/60 focus:outline-none"
+                      >
+                        <option value="backpack">Tas Ransel (Chibi)</option>
+                        <option value="glasses">Kacamata Pintar</option>
+                        <option value="cap">Topi Kreator</option>
+                        <option value="none">Polos Tanpa Aksesori</option>
+                      </select>
+                    </label>
+                    <div className="space-y-0.5 text-[10px] text-slate-300">
+                      <span>Warna Kaos Ciri Khas</span>
+                      <div className="flex items-center gap-1.5 pt-0.5">
+                        {["#2563EB", "#DC2626", "#059669", "#7C3AED", "#EA580C", "#0F172A"].map(
+                          (hex) => (
+                            <button
+                              key={hex}
+                              type="button"
+                              aria-label={`Warna kaos ${hex}`}
+                              onClick={() => updateBrandMascot({ shirtColor: hex })}
+                              style={{ backgroundColor: hex }}
+                              className={`size-5 rounded-full border-2 transition ${
+                                brandMascot.shirtColor.toLowerCase() === hex.toLowerCase()
+                                  ? "scale-110 border-white"
+                                  : "border-white/25 hover:scale-105"
+                              }`}
+                            />
+                          ),
+                        )}
+                      </div>
+                    </div>
+                    <label className="col-span-2 space-y-0.5 text-[10px] text-slate-300">
+                      <span>Kata Highlight Merah (opsional — kosongkan untuk otomatis)</span>
+                      <input
+                        type="text"
+                        maxLength={42}
+                        value={brandMascot.highlightPhrase ?? ""}
+                        onChange={(e) =>
+                          updateBrandMascot({ highlightPhrase: e.target.value })
+                        }
+                        placeholder="Otomatis menyorot kata kunci hook di judul"
+                        className="w-full rounded border border-white/15 bg-[#070b14] px-2 py-1 text-[11px] text-white focus:border-amber-400/60 focus:outline-none"
+                      />
+                    </label>
+                    {isPortrait && (
+                      <label className="col-span-2 flex cursor-pointer items-center justify-between rounded border border-white/10 bg-[#070b14] px-2 py-1.5 text-[10px] text-slate-200">
+                        <span>Bingkai Letterbox 9:16 (Atas-Bawah Putih + YouTube CTA)</span>
+                        <input
+                          type="checkbox"
+                          checked={brandMascot.viralLetterboxFrame}
+                          onChange={(e) =>
+                            updateBrandMascot({
+                              viralLetterboxFrame: e.target.checked,
+                            })
+                          }
+                          className="accent-red-500"
+                        />
+                      </label>
+                    )}
+                  </div>
+                )}
+              </div>
+
               {/* 1. Gaya Visual */}
               <div className="space-y-1.5">
                 <p className="text-[10px] font-semibold text-slate-300">
