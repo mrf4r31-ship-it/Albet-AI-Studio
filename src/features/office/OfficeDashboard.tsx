@@ -210,8 +210,9 @@ export interface OfficeDashboardProps {
 }
 
 type WorkspaceView =
-  | "autopilot24h"
   | "studio"
+  | "office"
+  | "autopilot24h"
   | "production"
   | "editor"
   | "autopublish"
@@ -253,20 +254,28 @@ const WORKSPACE_NAVIGATION: readonly {
   icon: LucideIcon;
 }[] = [
   {
-    id: "autopilot24h",
-    group: "PRODUKSI",
-    label: "Auto-Pilot 24 Jam",
-    breadcrumb: "Pabrik Konten Auto-Pilot 24 Jam",
-    subtitle: "Produksi konten, Thumbnail SEO & Auto-Publish otomatis 24/7 sesuai perintah",
-    icon: Rocket,
-  },
-  {
     id: "studio",
     group: "PRODUKSI",
     label: "Buat Video",
     breadcrumb: "Buat Video YouTube & Shorts",
     subtitle: "Tulis topik, pilih format 16:9 / 9:16 & gaya visual AI tanpa batas",
     icon: LayoutDashboard,
+  },
+  {
+    id: "office",
+    group: "PRODUKSI",
+    label: "Kantor & Tim AI",
+    breadcrumb: "Dashboard Karyawan AI · Gedung 5 Lantai 3D",
+    subtitle: "Pantau aktivitas karyawan per lantai, obrolan coaching CEO & Workforce Monitor",
+    icon: UsersRound,
+  },
+  {
+    id: "autopilot24h",
+    group: "PRODUKSI",
+    label: "Auto-Pilot 24 Jam",
+    breadcrumb: "Pabrik Konten Auto-Pilot 24 Jam",
+    subtitle: "Produksi konten, Thumbnail SEO & Auto-Publish otomatis 24/7 sesuai perintah",
+    icon: Rocket,
   },
   {
     id: "editor",
@@ -583,7 +592,7 @@ function OfficeDashboard({
     () => hasCustomAiImageEndpoint(),
     () => false,
   );
-  const [showTeamMonitor, setShowTeamMonitor] = useState<boolean>(false);
+  const [showTeamMonitor, setShowTeamMonitor] = useState<boolean>(true);
   const [inspectedRole, setInspectedRole] =
     useState<EmployeeRole>("scriptwriter");
   const autopilot24hSnap = useSyncExternalStore(
@@ -1031,7 +1040,7 @@ function OfficeDashboard({
     () => getPreferredAiImageStyle(),
   );
   const preferredAiStyleMeta = getAiImageStylePreset(preferredAiStyleId);
-  const [showVirtualOffice, setShowVirtualOffice] = useState(false);
+  const [showVirtualOffice, setShowVirtualOffice] = useState(true);
 
   const snapshot = useSyncExternalStore(
     (listener) => store.subscribe(listener),
@@ -2215,6 +2224,117 @@ function OfficeDashboard({
           id="workspace-main"
           className="mx-auto w-full max-w-[1740px] space-y-4 px-4 py-4 lg:px-5"
         >
+          {activeView === "office" && (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h1 className="text-base font-bold text-white sm:text-lg">
+                    Dashboard Karyawan AI — Gedung Bertingkat 5 Lantai
+                  </h1>
+                  <p className="text-xs text-slate-400">
+                    Pantau seluruh 11 divisi AI di 5 lantai gedung, klik ruangan untuk masuk, atau ajak karyawan ngobrol langsung untuk tingkatkan kinerja.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setActiveView("autopilot24h")}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-violet-400/45 bg-violet-500/20 px-3 py-1.5 text-xs font-bold text-violet-100 hover:bg-violet-500/30"
+                  >
+                    <Rocket size={13} />
+                    Auto-Pilot 24 Jam
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveView("studio")}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-400/40 bg-cyan-500/15 px-3 py-1.5 text-xs font-semibold text-cyan-100 hover:bg-cyan-500/25"
+                  >
+                    <LayoutDashboard size={13} />
+                    Buat Video
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-12">
+                <section
+                  aria-labelledby="office-title"
+                  className="overflow-hidden rounded-2xl border border-[#252D54] bg-[#0F1426] xl:col-span-8"
+                >
+                  <PixelOfficeScene
+                    tasks={snapshot.tasks}
+                    roleSummaries={roleSummaries}
+                    selectedRole={selectedRole}
+                    activePresetId={activePresetId}
+                    reducedMotion={reducedMotion}
+                    isPageVisible={isPageVisible}
+                    onToggleReducedMotion={() =>
+                      setUserReducedMotion(!reducedMotion)
+                    }
+                    onSelectRole={(role, taskId) => openRoleDrawer(role, taskId)}
+                  />
+                </section>
+
+                <aside className="space-y-4 xl:col-span-4">
+                  <section className="rounded-2xl border border-[#252D54] bg-[#13182B] p-4 shadow-xl">
+                    <div className="mb-3 flex items-center justify-between">
+                      <h2 className="flex items-center gap-2 text-sm font-bold text-white">
+                        <Activity size={15} className="text-cyan-400" />
+                        AI Workforce Monitor ({roleSummaries.length})
+                      </h2>
+                      <span className="text-[11px] font-semibold text-emerald-400">
+                        {runningRolesCount} bekerja · {idleRolesCount} standby
+                      </span>
+                    </div>
+                    <div className="office-scrollbar max-h-[340px] space-y-1.5 overflow-y-auto pr-1">
+                      {roleSummaries.map((summary) => {
+                        const meta = AGGREGATE_STATUS_META[summary.status];
+                        const activeTask = summary.activeTaskId
+                          ? snapshot.tasksById[summary.activeTaskId]
+                          : undefined;
+                        const skillMeta = EMPLOYEE_SKILL_PROFILES[summary.role];
+                        return (
+                          <button
+                            key={summary.role}
+                            type="button"
+                            onClick={() =>
+                              openRoleDrawer(summary.role, summary.activeTaskId)
+                            }
+                            className="w-full rounded-xl border border-[#22294D] bg-[#0B0E1A] px-3 py-2 text-left transition hover:border-violet-400/50 hover:bg-[#161C36]"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="truncate text-xs font-bold text-white">
+                                {ROLE_LABELS[summary.role]}
+                              </span>
+                              <span
+                                className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[9.5px] font-medium ${meta.badgeClass}`}
+                              >
+                                {meta.label}
+                              </span>
+                            </div>
+                            <p className="mt-0.5 truncate text-[10px] text-cyan-300/80">
+                              {skillMeta.specialtyTitle}
+                            </p>
+                            <p className="mt-0.5 truncate text-[10.5px] text-slate-400">
+                              {activeTask?.currentStep ??
+                                activeTask?.title ??
+                                "Siaga — siap menerima tugas"}
+                            </p>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </section>
+
+                  <ActivityFeed
+                    eventLog={eventLog}
+                    store={store}
+                    onSelectRole={(role, taskId) => openRoleDrawer(role, taskId)}
+                  />
+                </aside>
+              </div>
+            </div>
+          )}
+
           {activeView === "autopilot24h" && (
             <Autopilot24hPanel
               store={store}
