@@ -43,6 +43,10 @@ import {
   subscribePreferredAiImageStyle,
   type AiImageStyleId,
 } from "../../agents/ai-image-client.ts";
+import {
+  getCustomAiImageStylesSnapshot,
+  subscribeCustomAiImageStyles,
+} from "../../agents/custom-image-style-store.ts";
 import { studioReferenceStore } from "../../agents/reference-style-dna.ts";
 import {
   TaskOrchestrator,
@@ -154,6 +158,11 @@ export function ThumbnailLab({
     (listener) => subscribePreferredAiImageStyle(listener),
     () => getPreferredAiImageStyle(),
     () => getPreferredAiImageStyle(),
+  );
+  const customAiStyles = useSyncExternalStore(
+    (listener) => subscribeCustomAiImageStyles(listener),
+    () => getCustomAiImageStylesSnapshot(),
+    () => getCustomAiImageStylesSnapshot(),
   );
 
   const records = useMemo(
@@ -941,6 +950,15 @@ export function ThumbnailLab({
                     }
                     className="w-full rounded-lg border border-violet-400/35 bg-[#070b14] px-2.5 py-2 text-xs text-white focus:border-violet-400 focus:outline-none"
                   >
+                    {customAiStyles.length > 0 && (
+                      <optgroup label="★ Gaya Referensi Saya (Custom)">
+                        {customAiStyles.map((custom) => (
+                          <option key={custom.id} value={custom.id}>
+                            ★ {custom.label} (Referensi Custom)
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
                     {AI_IMAGE_STYLE_GROUPS.map((group) => (
                       <optgroup key={group.id} label={group.label}>
                         {AI_IMAGE_STYLE_PRESETS.filter(

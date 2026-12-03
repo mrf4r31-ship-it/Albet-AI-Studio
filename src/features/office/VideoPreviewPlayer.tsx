@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import {
   AlertCircle,
   CheckCircle2,
@@ -12,6 +19,7 @@ import {
   Minimize2,
   Pause,
   Play,
+  Plus,
   RotateCcw,
   Send,
   SkipBack,
@@ -109,9 +117,14 @@ import {
   AI_IMAGE_STYLE_GROUPS,
   AI_IMAGE_STYLE_PRESETS,
   countPlannedAiPanels,
+  isBrightAiImageStyle,
   type AiImageDensityMode,
   type AiImageStyleId,
 } from "../../agents/ai-image-client.ts";
+import {
+  getCustomAiImageStylesSnapshot,
+  subscribeCustomAiImageStyles,
+} from "../../agents/custom-image-style-store.ts";
 import {
   resolveActiveSceneMedia,
   type ScriptScene,
@@ -135,6 +148,7 @@ import {
   drawStickmanLowPoly3DScene,
 } from "./procedural-explainer-renderer.ts";
 import { drawProceduralPuppet } from "./puppet-engine.ts";
+import { ReferenceStyleClonerModal } from "./ReferenceStyleClonerModal.tsx";
 import {
   computeSyncedInfographicStep,
   detectSceneIllustrationTheme,
@@ -446,6 +460,12 @@ export function VideoPreviewPlayer({
   const [localAudioDurations, setLocalAudioDurations] = useState<
     Record<string, number>
   >({});
+  const [styleClonerOpen, setStyleClonerOpen] = useState(false);
+  const customAiStyles = useSyncExternalStore(
+    (listener) => subscribeCustomAiImageStyles(listener),
+    () => getCustomAiImageStylesSnapshot(),
+    () => getCustomAiImageStylesSnapshot(),
+  );
 
   // Ukur durasi asli audio scene yang belum memiliki metadata durasi (MP3/WebM/upload)
   useEffect(() => {
@@ -2195,14 +2215,7 @@ export function VideoPreviewPlayer({
               )}
 
               {/* Vignette Sinematik Radial + Scrim keterbacaan teks (ringan agar gaya ilustrasi & referensi tetap jernih) */}
-              {activeDisplayMedia?.aiStyle === "comic_opinion_2d" ||
-              activeDisplayMedia?.aiStyle === "stickman_moody_glow" ||
-              activeDisplayMedia?.aiStyle === "stickman_spotlight" ||
-              activeDisplayMedia?.aiStyle === "pixel_art_cozy" ||
-              activeDisplayMedia?.aiStyle === "stickman" ||
-              activeDisplayMedia?.aiStyle === "anime_ghibli" ||
-              activeDisplayMedia?.aiStyle === "isometric_3d" ||
-              activeDisplayMedia?.aiStyle === "watercolor_book" ||
+              {isBrightAiImageStyle(activeDisplayMedia?.aiStyle) ||
               activeDisplayMedia?.mediaSubType === "illustration" ||
               (cinematic.editingStyle === "comic_mascot" && hasRealVisualMedia) ? (
                 <div
@@ -3365,7 +3378,7 @@ export function VideoPreviewPlayer({
                   >
                     <p className="truncate text-[9.5px] font-bold">3. Gambar AI</p>
                     <p className="truncate text-[8.5px] text-slate-400">
-                      12 gaya terkunci
+                      {AI_IMAGE_STYLE_PRESETS.length + customAiStyles.length} gaya + kloning
                     </p>
                   </button>
                 </div>
@@ -3551,8 +3564,23 @@ export function VideoPreviewPlayer({
                             );
                           })}
                         </div>
+                        <button
+                          type="button"
+                          disabled={isGeneratingAiVisuals}
+                          onClick={() => setStyleClonerOpen(true)}
+                          className="inline-flex w-full items-center justify-center gap-1.5 rounded-md border border-dashed border-fuchsia-400/55 bg-fuchsia-500/10 px-2 py-1.5 text-[10px] font-bold text-fuchsia-100 transition hover:border-fuchsia-300 hover:bg-fuchsia-500/20 disabled:opacity-50"
+                        >
+                          <Plus size={11} aria-hidden="true" />
+                          <span>Kloning Style dari Gambar Referensi</span>
+                        </button>
                         <label className="block space-y-0.5 text-[10px] text-slate-300">
-                          <span>Semua Gaya Gambar AI (3 Kelompok)</span>
+                          <span>
+                            Semua Gaya Gambar AI ({AI_IMAGE_STYLE_PRESETS.length} Bawaan
+                            {customAiStyles.length > 0
+                              ? ` + ${customAiStyles.length} Custom`
+                              : ""}
+                            )
+                          </span>
                           <select
                             aria-label="Pilih gaya gambar AI"
                             value={aiImageStyle}
@@ -3562,6 +3590,15 @@ export function VideoPreviewPlayer({
                             disabled={isGeneratingAiVisuals}
                             className="w-full rounded-md border border-fuchsia-400/35 bg-[#070b14] px-2 py-1 text-[10.5px] text-fuchsia-100 focus:border-fuchsia-400 focus:outline-none"
                           >
+                            {customAiStyles.length > 0 && (
+                              <optgroup label="★ Gaya Referensi Saya (Custom)">
+                                {customAiStyles.map((custom) => (
+                                  <option key={custom.id} value={custom.id}>
+                                    ★ {custom.label} (Referensi Custom)
+                                  </option>
+                                ))}
+                              </optgroup>
+                            )}
                             {AI_IMAGE_STYLE_GROUPS.map((group) => (
                               <optgroup key={group.id} label={group.label}>
                                 {AI_IMAGE_STYLE_PRESETS.filter(
@@ -4453,6 +4490,13 @@ export function VideoPreviewPlayer({
         </div>
         )}
       </div>
+      <ReferenceStyleClonerModal
+        open={styleClonerOpen}
+        onClose={() => setStyleClonerOpen(false)}
+        onStyleSaved={(saved) => {
+          onAiImageStyleChange?.(saved.id);
+        }}
+      />
     </section>
   );
 }

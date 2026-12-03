@@ -1,4 +1,5 @@
 import { ArrayBufferTarget, Muxer } from "webm-muxer";
+import { isBrightAiImageStyle } from "../../agents/ai-image-client.ts";
 import {
   extractInfographicPoints,
   resolveSceneFoleySfx,
@@ -2367,14 +2368,7 @@ export async function renderStoryboardToWebm(
     cinematic.editingStyle === "comic_mascot" ||
     scenes.some(
       (s) =>
-        s.media?.aiStyle === "comic_opinion_2d" ||
-        s.media?.aiStyle === "stickman_moody_glow" ||
-        s.media?.aiStyle === "stickman_spotlight" ||
-        s.media?.aiStyle === "pixel_art_cozy" ||
-        s.media?.aiStyle === "stickman" ||
-        s.media?.aiStyle === "anime_ghibli" ||
-        s.media?.aiStyle === "isometric_3d" ||
-        s.media?.aiStyle === "watercolor_book" ||
+        isBrightAiImageStyle(s.media?.aiStyle) ||
         s.media?.mediaSubType === "illustration",
     );
   const staticOverlayCanvas = createStaticFrameOverlayCanvas(

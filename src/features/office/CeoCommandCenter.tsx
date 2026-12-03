@@ -10,11 +10,13 @@ import {
   Loader2,
   Monitor,
   Palette,
+  Plus,
   Send,
   Settings,
   SlidersHorizontal,
   Smartphone,
   Sparkles,
+  Trash2,
   XCircle,
   Zap,
 } from "lucide-react";
@@ -34,6 +36,11 @@ import {
   type AiImageStyleGroupId,
   type AiImageStyleId,
 } from "../../agents/ai-image-client.ts";
+import {
+  deleteCustomAiImageStyle,
+  getCustomAiImageStylesSnapshot,
+  subscribeCustomAiImageStyles,
+} from "../../agents/custom-image-style-store.ts";
 import {
   getAutoPilotDefaultsSnapshot,
   getRawAssetSourceLabel,
@@ -70,6 +77,7 @@ import {
 } from "../../agents/task-orchestrator.ts";
 import { TaskStore, taskStore } from "../../agents/task-store.ts";
 import { getExpectedSceneCount } from "../../agents/workers/scriptwriter.worker.ts";
+import { ReferenceStyleClonerModal } from "./ReferenceStyleClonerModal.tsx";
 
 export interface CeoCommandCenterProps {
   store?: TaskStore;
@@ -220,12 +228,14 @@ function mapAiStyleToVideoCategory(styleId: AiImageStyleId): VideoStyleCategoryI
     case "stickman":
     case "stickman_moody_glow":
     case "stickman_spotlight":
+    case "chalkboard_sketch":
       return "whiteboard_doodle";
     case "comic_opinion_2d":
     case "pixel_art_cozy":
     case "anime_ghibli":
     case "cartoon_2d":
     case "watercolor_book":
+    case "paper_cutout_craft":
       return "cartoon_2d";
     case "isometric_3d":
       return "illustration_3d";
@@ -256,6 +266,11 @@ export function CeoCommandCenter({
     () => getPreferredAiImageStyle(),
     () => getPreferredAiImageStyle(),
   );
+  const customStyles = useSyncExternalStore(
+    (listener) => subscribeCustomAiImageStyles(listener),
+    () => getCustomAiImageStylesSnapshot(),
+    () => getCustomAiImageStylesSnapshot(),
+  );
   const refState = useSyncExternalStore(
     (listener) => studioReferenceStore.subscribe(listener),
     () => studioReferenceStore.getSnapshot(),
@@ -282,6 +297,7 @@ export function CeoCommandCenter({
     "",
   );
   const [showAdvanced, setShowAdvanced] = useState(false);
+  const [clonerOpen, setClonerOpen] = useState(false);
   const [durationSeconds, setDurationSeconds] = useState<BriefDurationSeconds>(
     () => (refState.aspectRatio === "16:9" ? 180 : savedDefaults.durationSeconds),
   );
@@ -671,14 +687,24 @@ export function CeoCommandCenter({
           </div>
         </div>
 
-        {/* LANGKAH 3: GAYA VISUAL GAMBAR (DIKELOMPOKKAN 3 KATEGORI) */}
+        {/* LANGKAH 3: GAYA VISUAL GAMBAR (3 KELOMPOK BAWAAN + KLONING REFERENSI CUSTOM) */}
         <div className="space-y-2.5 rounded-xl border border-[#252D54] bg-[#0B0E1A] p-3.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5">
-              <Palette size={14} className="text-fuchsia-400" aria-hidden="true" />
-              <p className="text-xs font-bold text-white">
-                3. Pilih Gaya Visual Gambar (Terkunci Konsisten Semua Scene)
-              </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center gap-1.5">
+                <Palette size={14} className="text-fuchsia-400" aria-hidden="true" />
+                <p className="text-xs font-bold text-white">
+                  3. Pilih Gaya Visual Gambar (Terkunci Konsisten Semua Scene)
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setClonerOpen(true)}
+                className="inline-flex items-center gap-1 rounded-lg border border-fuchsia-400/55 bg-gradient-to-r from-fuchsia-600/30 to-violet-600/30 px-2.5 py-1 text-[10.5px] font-bold text-fuchsia-100 transition hover:border-fuchsia-300 hover:from-fuchsia-600/45 hover:to-violet-600/45"
+              >
+                <Plus size={12} aria-hidden="true" />
+                Kloning Style Referensi
+              </button>
             </div>
             <div className="flex flex-wrap gap-1">
               {AI_IMAGE_STYLE_GROUPS.map((group) => {
@@ -701,59 +727,183 @@ export function CeoCommandCenter({
                   </button>
                 );
               })}
+              <button
+                type="button"
+                onClick={() => setSelectedStyleGroup("custom_reference")}
+                className={`rounded-lg border px-2.5 py-1 text-[10.5px] font-semibold transition ${
+                  selectedStyleGroup === "custom_reference"
+                    ? "border-cyan-400/75 bg-cyan-500/20 text-cyan-50"
+                    : "border-[#252D54] bg-[#13182B] text-slate-400 hover:border-cyan-400/40 hover:text-cyan-100"
+                }`}
+              >
+                ★ Referensi Saya ({customStyles.length})
+              </button>
             </div>
           </div>
 
-          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-            {visibleGroupStyles.map((style) => {
-              const selected = preferredStyleId === style.id;
-              return (
+          {selectedStyleGroup === "custom_reference" ? (
+            customStyles.length === 0 ? (
+              <div className="flex flex-col items-center justify-between gap-3 rounded-xl border border-dashed border-fuchsia-400/40 bg-[#13182B]/75 p-4 text-center sm:flex-row sm:text-left">
+                <div className="space-y-1">
+                  <p className="text-xs font-bold text-white">
+                    Belum ada Gaya Referensi Custom — Upload gambar apapun!
+                  </p>
+                  <p className="text-[11px] leading-relaxed text-slate-400">
+                    Upload screenshot channel favorit, komik, ilustrasi, atau tulis deskripsi gaya bebas. Sistem mengekstrak palet warna, goresan &amp; karakter konsisten untuk semua scene.
+                  </p>
+                </div>
                 <button
-                  key={style.id}
                   type="button"
-                  aria-pressed={selected}
-                  onClick={() => handleSelectAiStyle(style.id)}
-                  className={`flex flex-col justify-between gap-1.5 rounded-xl border p-3 text-left transition ${
-                    selected
-                      ? "border-fuchsia-400 bg-gradient-to-br from-fuchsia-500/20 via-violet-500/15 to-[#13182B] text-white shadow-[0_0_16px_rgba(217,70,239,0.22)]"
-                      : "border-[#252D54] bg-[#13182B] text-slate-300 hover:border-slate-500 hover:text-white"
-                  }`}
+                  onClick={() => setClonerOpen(true)}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-gradient-to-r from-fuchsia-600 to-violet-600 px-3.5 py-2 text-xs font-bold text-white shadow transition hover:brightness-110"
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <div
-                      className="flex items-center overflow-hidden rounded-md border border-white/20"
-                      aria-hidden="true"
-                    >
-                      {style.swatches.map((hex) => (
-                        <span
-                          key={hex}
-                          className="h-3.5 w-3.5"
-                          style={{ backgroundColor: hex }}
-                        />
-                      ))}
-                    </div>
-                    {selected ? (
-                      <span className="rounded-full bg-emerald-500/25 px-1.5 py-0.5 font-mono text-[9px] font-bold text-emerald-200">
-                        DIPILIH
-                      </span>
-                    ) : style.isReferenceCore ? (
-                      <span className="rounded-full bg-amber-500/20 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-amber-200">
-                        REFERENSI
-                      </span>
-                    ) : null}
-                  </div>
-                  <div>
-                    <p className="text-xs font-bold leading-snug text-white">
-                      {style.shortLabel}
-                    </p>
-                    <p className="mt-0.5 line-clamp-2 text-[10px] leading-relaxed text-slate-400">
-                      {style.description}
-                    </p>
-                  </div>
+                  <Sparkles size={13} aria-hidden="true" />
+                  Kloning Style Pertama
                 </button>
-              );
-            })}
-          </div>
+              </div>
+            ) : (
+              <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                {customStyles.map((custom) => {
+                  const selected = preferredStyleId === custom.id;
+                  return (
+                    <div
+                      key={custom.id}
+                      className={`group relative flex flex-col justify-between gap-1.5 rounded-xl border p-3 text-left transition ${
+                        selected
+                          ? "border-cyan-400 bg-gradient-to-br from-cyan-500/20 via-violet-500/15 to-[#13182B] text-white shadow-[0_0_16px_rgba(34,211,238,0.22)]"
+                          : "border-[#252D54] bg-[#13182B] text-slate-300 hover:border-slate-500 hover:text-white"
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        aria-pressed={selected}
+                        onClick={() => handleSelectAiStyle(custom.id)}
+                        className="flex flex-1 flex-col justify-between gap-2 text-left"
+                      >
+                        <div className="flex items-center justify-between gap-2 pr-6">
+                          <div className="flex items-center gap-1.5">
+                            {custom.referenceThumbDataUrl ? (
+                              <img
+                                src={custom.referenceThumbDataUrl}
+                                alt=""
+                                className="h-6 w-10 rounded border border-white/20 object-cover"
+                              />
+                            ) : null}
+                            <div
+                              className="flex items-center overflow-hidden rounded-md border border-white/20"
+                              aria-hidden="true"
+                            >
+                              {custom.swatches.map((hex, idx) => (
+                                <span
+                                  key={`${custom.id}-${idx}-${hex}`}
+                                  className="h-3.5 w-3.5"
+                                  style={{ backgroundColor: hex }}
+                                />
+                              ))}
+                            </div>
+                          </div>
+                          {selected ? (
+                            <span className="rounded-full bg-emerald-500/25 px-1.5 py-0.5 font-mono text-[9px] font-bold text-emerald-200">
+                              DIPILIH
+                            </span>
+                          ) : (
+                            <span className="rounded-full bg-cyan-500/20 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-cyan-200">
+                              CUSTOM
+                            </span>
+                          )}
+                        </div>
+                        <div>
+                          <p className="truncate text-xs font-bold leading-snug text-white">
+                            {custom.shortLabel || custom.label}
+                          </p>
+                          <p className="mt-0.5 line-clamp-2 text-[10px] leading-relaxed text-slate-400">
+                            {custom.description}
+                          </p>
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Hapus gaya ${custom.label}`}
+                        title="Hapus gaya custom"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          deleteCustomAiImageStyle(custom.id);
+                          if (preferredStyleId === custom.id) {
+                            savePreferredAiImageStyle("comic_opinion_2d");
+                          }
+                        }}
+                        className="absolute right-2 top-2 rounded-md border border-white/10 bg-[#0B0E1A]/85 p-1 text-slate-400 transition hover:border-rose-400/50 hover:text-rose-300"
+                      >
+                        <Trash2 size={11} aria-hidden="true" />
+                      </button>
+                    </div>
+                  );
+                })}
+                <button
+                  type="button"
+                  onClick={() => setClonerOpen(true)}
+                  className="flex min-h-[92px] flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-fuchsia-400/45 bg-[#13182B]/60 p-3 text-center text-fuchsia-200 transition hover:border-fuchsia-300 hover:bg-fuchsia-500/15"
+                >
+                  <Plus size={16} aria-hidden="true" />
+                  <span className="text-[11px] font-bold">Tambah Referensi Baru</span>
+                  <span className="text-[9.5px] text-slate-400">
+                    Upload gambar / deskripsi
+                  </span>
+                </button>
+              </div>
+            )
+          ) : (
+            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+              {visibleGroupStyles.map((style) => {
+                const selected = preferredStyleId === style.id;
+                return (
+                  <button
+                    key={style.id}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => handleSelectAiStyle(style.id)}
+                    className={`flex flex-col justify-between gap-1.5 rounded-xl border p-3 text-left transition ${
+                      selected
+                        ? "border-fuchsia-400 bg-gradient-to-br from-fuchsia-500/20 via-violet-500/15 to-[#13182B] text-white shadow-[0_0_16px_rgba(217,70,239,0.22)]"
+                        : "border-[#252D54] bg-[#13182B] text-slate-300 hover:border-slate-500 hover:text-white"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div
+                        className="flex items-center overflow-hidden rounded-md border border-white/20"
+                        aria-hidden="true"
+                      >
+                        {style.swatches.map((hex) => (
+                          <span
+                            key={hex}
+                            className="h-3.5 w-3.5"
+                            style={{ backgroundColor: hex }}
+                          />
+                        ))}
+                      </div>
+                      {selected ? (
+                        <span className="rounded-full bg-emerald-500/25 px-1.5 py-0.5 font-mono text-[9px] font-bold text-emerald-200">
+                          DIPILIH
+                        </span>
+                      ) : style.isReferenceCore ? (
+                        <span className="rounded-full bg-amber-500/20 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-amber-200">
+                          REFERENSI
+                        </span>
+                      ) : null}
+                    </div>
+                    <div>
+                      <p className="text-xs font-bold leading-snug text-white">
+                        {style.shortLabel}
+                      </p>
+                      <p className="mt-0.5 line-clamp-2 text-[10px] leading-relaxed text-slate-400">
+                        {style.description}
+                      </p>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         {/* PENGATURAN LANJUTAN (TERLIPAT RAPI AGAR UI RINGKAS) */}
@@ -1084,6 +1234,14 @@ export function CeoCommandCenter({
           )}
         </div>
       )}
+      <ReferenceStyleClonerModal
+        open={clonerOpen}
+        onClose={() => setClonerOpen(false)}
+        onStyleSaved={(saved) => {
+          handleSelectAiStyle(saved.id);
+          setSelectedStyleGroup("custom_reference");
+        }}
+      />
     </section>
   );
 }

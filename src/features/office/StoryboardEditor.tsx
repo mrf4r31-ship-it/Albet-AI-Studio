@@ -98,6 +98,10 @@ import {
   type AiImageStyleId,
 } from "../../agents/ai-image-client.ts";
 import {
+  getCustomAiImageStylesSnapshot,
+  subscribeCustomAiImageStyles,
+} from "../../agents/custom-image-style-store.ts";
+import {
   DEFAULT_GOOGLE_FLOW_STYLE,
   GOOGLE_FLOW_STICKMAN_STYLES,
   GOOGLE_FLOW_STUDIO_URL,
@@ -800,6 +804,11 @@ function StoryboardEditorWorkspace({
     setAiImageStyleState(nextStyle);
     savePreferredAiImageStyle(nextStyle);
   };
+  const customAiStyles = useSyncExternalStore(
+    (listener) => subscribeCustomAiImageStyles(listener),
+    () => getCustomAiImageStylesSnapshot(),
+    () => getCustomAiImageStylesSnapshot(),
+  );
   const autoRunTriggeredRef = useRef<boolean>(false);
   const lastAutoHydratedProjectIdRef = useRef<string | null>(null);
   const autoHydratePromiseRef = useRef<Promise<{
@@ -5753,6 +5762,15 @@ function StoryboardEditorWorkspace({
                         }
                         className="rounded-lg border border-fuchsia-400/35 bg-[#0c1220] px-2.5 py-1.5 text-xs text-fuchsia-100 outline-none focus:border-fuchsia-400"
                       >
+                        {customAiStyles.length > 0 && (
+                          <optgroup label="★ Gaya Referensi Saya (Custom)">
+                            {customAiStyles.map((custom) => (
+                              <option key={custom.id} value={custom.id}>
+                                ★ {custom.label} (Referensi Custom)
+                              </option>
+                            ))}
+                          </optgroup>
+                        )}
                         {AI_IMAGE_STYLE_GROUPS.map((group) => (
                           <optgroup key={group.id} label={group.label}>
                             {AI_IMAGE_STYLE_PRESETS.filter(

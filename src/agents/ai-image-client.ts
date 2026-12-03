@@ -1,6 +1,11 @@
 import type { TaskError } from "./agent-types.ts";
 import type { ContentPresetId } from "./content-presets.ts";
 import {
+  getCustomAiImageStyleById,
+  isCustomAiImageStyleId,
+  type CustomAiImageStyleId,
+} from "./custom-image-style-store.ts";
+import {
   GEMINI_API_BASE_URL,
   getGeminiApiKey,
   type GeminiStorageLike,
@@ -232,24 +237,30 @@ export function hasDedicatedAiImageApiKey(
   );
 }
 
-export type AiImageStyleId =
+export type BuiltinAiImageStyleId =
   | "comic_opinion_2d"
   | "stickman_moody_glow"
   | "stickman_spotlight"
   | "stickman"
+  | "chalkboard_sketch"
   | "pixel_art_cozy"
   | "anime_ghibli"
   | "cartoon_2d"
   | "watercolor_book"
+  | "paper_cutout_craft"
   | "editorial_kurzgesagt"
   | "isometric_3d"
   | "noir_comic"
+  | "cyberpunk_neon"
   | "cinematic";
+
+export type AiImageStyleId = BuiltinAiImageStyleId | CustomAiImageStyleId;
 
 export type AiImageStyleGroupId =
   | "stickman_youtube"
   | "pixel_story"
-  | "editorial_cinematic";
+  | "editorial_cinematic"
+  | "custom_reference";
 
 export interface AiImageStyleGroup {
   id: AiImageStyleGroupId;
@@ -264,21 +275,21 @@ export const AI_IMAGE_STYLE_GROUPS: readonly AiImageStyleGroup[] = [
     label: "Stickman & Komik YouTube (Referensi Utama)",
     shortLabel: "Stickman YouTube",
     description:
-      "Gaya stickman hoodie cerah, stickman bohlam reflektif, stickman spotlight editorial, & sketsa kertas.",
+      "Stickman hoodie cerah, stickman bohlam reflektif, stickman spotlight, sketsa kertas, & papan kapur.",
   },
   {
     id: "pixel_story",
-    label: "Pixel Art & Ilustrasi Cerita",
+    label: "Pixel Art, Craft & Ilustrasi Cerita",
     shortLabel: "Pixel & Cerita",
     description:
-      "Pixel art 16-bit lofi retro, anime Studio Ghibli hangat, kartun 2D cerah, & cat air pastel.",
+      "Pixel art 16-bit lofi, anime Studio Ghibli, kartun 2D, cat air pastel, & kolase paper-cutout.",
   },
   {
     id: "editorial_cinematic",
     label: "Editorial, 3D & Sinematik",
     shortLabel: "Editorial & 3D",
     description:
-      "Infografis Kurzgesagt, diorama 3D Clay/Isometric, komik noir misteri, & sinematik realistis.",
+      "Infografis Kurzgesagt, 3D Clay/Isometric, komik noir, cyberpunk neon, & sinematik 35mm.",
   },
 ] as const;
 
@@ -291,6 +302,8 @@ export interface AiImageStylePreset {
   promptDirective: string;
   swatches: readonly [string, string, string];
   isReferenceCore?: boolean;
+  isCustom?: boolean;
+  referenceThumbDataUrl?: string;
 }
 
 export const AI_IMAGE_STYLE_PRESETS: readonly AiImageStylePreset[] = [
@@ -342,6 +355,17 @@ export const AI_IMAGE_STYLE_PRESETS: readonly AiImageStylePreset[] = [
       "Expressive hand-drawn stickman character illustration, thick bold clean black ink lines on crisp minimalist warm off-white paper with high-contrast dark ink accents, expressive stick figure posture and facial emotion, clean whiteboard sketch explainer aesthetic",
   },
   {
+    id: "chalkboard_sketch",
+    groupId: "stickman_youtube",
+    label: "Sketsa Kapur Papan Tulis (Chalkboard)",
+    shortLabel: "Kapur Papan Tulis",
+    swatches: ["#182924", "#F4F1E8", "#FACC15"],
+    description:
+      "Gambar tangan kapur putih & kuning di papan tulis hijau gelap bertekstur — cocok untuk edukasi, ekonomi, & kuliah singkat.",
+    promptDirective:
+      "Hand-drawn white and warm yellow chalk sketch illustration on a dusty dark slate-green classroom chalkboard, expressive minimalist chalk stick figures and clean visual diagrams, authentic powdery chalk texture, nostalgic educational explainer aesthetic",
+  },
+  {
     id: "pixel_art_cozy",
     groupId: "pixel_story",
     isReferenceCore: true,
@@ -387,6 +411,17 @@ export const AI_IMAGE_STYLE_PRESETS: readonly AiImageStylePreset[] = [
       "Hand-painted soft watercolor storybook illustration on warm textured cream paper, delicate fine ink outlines, gentle translucent pastel washes of sage green, terracotta, sky blue, and warm ochre, poetic editorial book art",
   },
   {
+    id: "paper_cutout_craft",
+    groupId: "pixel_story",
+    label: "Kolase Paper-Cutout (Sobekan Kertas Craft)",
+    shortLabel: "Paper-Cutout",
+    swatches: ["#E9DEC9", "#D97757", "#2B4C7E"],
+    description:
+      "Ilustrasi kolase guntingan kertas berlapis dengan bayangan timbul halus & tekstur kraft — khas explainer YouTube viral ala Vox/Gegara.",
+    promptDirective:
+      "Tactile layered paper-cutout collage illustration on warm textured kraft paper backdrop, crisp hand-cut colored paper shapes with subtle drop shadows, charming handcrafted editorial stop-motion collage aesthetic, rich paper grain",
+  },
+  {
     id: "editorial_kurzgesagt",
     groupId: "editorial_cinematic",
     label: "Ilustrasi Editorial / Kurzgesagt",
@@ -418,6 +453,17 @@ export const AI_IMAGE_STYLE_PRESETS: readonly AiImageStylePreset[] = [
       "Gaya novel grafis noir kontras tinggi dengan bayangan tinta dramatis & aksen merah/amber tajam untuk misteri atau kritik tajam.",
     promptDirective:
       "Dark graphic novel noir 2D comic illustration, dramatic chiaroscuro heavy black ink shadows, moody charcoal-indigo palette with sharp crimson and warm amber rim lighting, subtle rain streaks, tense cinematic storytelling",
+  },
+  {
+    id: "cyberpunk_neon",
+    groupId: "editorial_cinematic",
+    label: "Cyberpunk Neon Futuristik (Sci-Fi Tech)",
+    shortLabel: "Cyberpunk Neon",
+    swatches: ["#0B0F29", "#06B6D4", "#EC4899"],
+    description:
+      "Gaya futuristik gelap penuh cahaya neon cyan & magenta — sangat cocok untuk topik AI, masa depan teknologi, crypto, & sains.",
+    promptDirective:
+      "Stylized futuristic cyberpunk 2D digital illustration, glowing cyan and magenta neon rim lighting against rainy deep midnight cityscapes and holographic tech screens, crisp cel-shaded anime-sci-fi aesthetic, high visual drama",
   },
   {
     id: "cinematic",
@@ -482,18 +528,24 @@ export function getAiImageStylesByGroup(
 }
 
 export function isValidAiImageStyleId(value: unknown): value is AiImageStyleId {
+  if (isCustomAiImageStyleId(value)) {
+    return true;
+  }
   return (
     value === "comic_opinion_2d" ||
     value === "stickman_moody_glow" ||
     value === "stickman_spotlight" ||
     value === "stickman" ||
+    value === "chalkboard_sketch" ||
     value === "pixel_art_cozy" ||
     value === "anime_ghibli" ||
     value === "cartoon_2d" ||
     value === "watercolor_book" ||
+    value === "paper_cutout_craft" ||
     value === "editorial_kurzgesagt" ||
     value === "isometric_3d" ||
     value === "noir_comic" ||
+    value === "cyberpunk_neon" ||
     value === "cinematic"
   );
 }
@@ -501,8 +553,46 @@ export function isValidAiImageStyleId(value: unknown): value is AiImageStyleId {
 export function getAiImageStylePreset(
   styleId?: AiImageStyleId | string | null,
 ): AiImageStylePreset {
+  if (isCustomAiImageStyleId(styleId)) {
+    const custom = getCustomAiImageStyleById(styleId);
+    if (custom) {
+      return {
+        id: custom.id,
+        groupId: "custom_reference",
+        label: custom.label,
+        shortLabel: custom.shortLabel,
+        description: custom.description,
+        promptDirective: custom.promptDirective,
+        swatches: custom.swatches,
+        isCustom: true,
+        referenceThumbDataUrl: custom.referenceThumbDataUrl,
+      };
+    }
+  }
   const matched = AI_IMAGE_STYLE_PRESETS.find((item) => item.id === styleId);
   return matched ?? AI_IMAGE_STYLE_PRESETS[0];
+}
+
+export function isBrightAiImageStyle(
+  styleId?: AiImageStyleId | string | null,
+): boolean {
+  if (!styleId) return false;
+  if (isCustomAiImageStyleId(styleId)) {
+    const custom = getCustomAiImageStyleById(styleId);
+    return Boolean(custom?.isBrightStyle);
+  }
+  return (
+    styleId === "comic_opinion_2d" ||
+    styleId === "stickman_moody_glow" ||
+    styleId === "stickman_spotlight" ||
+    styleId === "pixel_art_cozy" ||
+    styleId === "stickman" ||
+    styleId === "chalkboard_sketch" ||
+    styleId === "anime_ghibli" ||
+    styleId === "isometric_3d" ||
+    styleId === "watercolor_book" ||
+    styleId === "paper_cutout_craft"
+  );
 }
 
 export function resolveDefaultAiImageStyleForPreset(
@@ -940,6 +1030,17 @@ export function buildProjectVisualBible(input: {
   styleId?: AiImageStyleId;
   scenes?: readonly Pick<ScriptScene, "narration" | "visualCue" | "label">[];
 }): ProjectVisualBible {
+  if (isCustomAiImageStyleId(input.styleId)) {
+    const customStyle = getCustomAiImageStyleById(input.styleId);
+    if (customStyle) {
+      return {
+        styleLock: `${customStyle.promptDirective}, strictly identical rendering style, brushwork, line weight, and character design consistency across every single panel of the series`,
+        protagonistAnchor: customStyle.protagonistAnchor,
+        colorPaletteLock: customStyle.colorPaletteLock,
+      };
+    }
+  }
+
   const style = getAiImageStylePreset(input.styleId);
   const fullContext = [
     input.topic ?? "",
@@ -974,6 +1075,15 @@ export function buildProjectVisualBible(input: {
   } else if (style.id === "watercolor_book") {
     protagonistAnchor =
       "EXACT same gentle illustrated storybook character across all panels: hand-inked fine contour lines with soft translucent watercolor washes and warm expressive posture";
+  } else if (style.id === "chalkboard_sketch") {
+    protagonistAnchor =
+      "EXACT same expressive white-chalk stick figure drawn on a dusty dark green classroom chalkboard with subtle yellow chalk highlights across all panels";
+  } else if (style.id === "paper_cutout_craft") {
+    protagonistAnchor =
+      "EXACT same handcrafted layered paper-cutout character made of colored matte cardstock with crisp cut edges and soft drop shadow across all panels";
+  } else if (style.id === "cyberpunk_neon") {
+    protagonistAnchor =
+      "EXACT same stylized futuristic young tech protagonist in dark techwear jacket with glowing cyan collar trim and crisp anime-cyberpunk cel shading across all panels";
   } else if (/(guru|s\.pd|pendidik|honorer|sekolah)/.test(fullContext)) {
     protagonistAnchor =
       "consistent recurring protagonist across all panels: Indonesian teacher wearing a brown batik shirt and black peci with expressive 2D comic face";
@@ -1026,6 +1136,15 @@ export function buildProjectVisualBible(input: {
   } else if (style.id === "watercolor_book") {
     colorPaletteLock =
       "IDENTICAL warm storybook watercolor palette across all panels: cold-press cream paper (#FDF8EF), soft sage green (#8BB08F), muted terracotta (#D98A6C), dusty sky blue (#8FB2CC), and delicate sepia-ink outlines";
+  } else if (style.id === "chalkboard_sketch") {
+    colorPaletteLock =
+      "IDENTICAL classroom chalkboard palette across all panels: dusty dark slate-green board (#182924), powdery chalk white (#F4F1E8), warm chalk yellow accents (#FACC15), and muted chalk coral (#FCA5A5)";
+  } else if (style.id === "paper_cutout_craft") {
+    colorPaletteLock =
+      "IDENTICAL tactile paper-collage palette across all panels: warm textured kraft cream (#E9DEC9), terracotta coral (#D97757), deep editorial navy (#2B4C7E), and mustard ochre (#E5B84B) with realistic paper drop shadows";
+  } else if (style.id === "cyberpunk_neon") {
+    colorPaletteLock =
+      "IDENTICAL neon cyberpunk palette across all panels: deep midnight indigo (#0B0F29), electric cyan glow (#06B6D4), vibrant neon magenta (#EC4899), and sleek dark chrome reflections";
   }
 
   return {
@@ -3072,6 +3191,121 @@ export function renderLocalStudioIllustrationSvg(input: {
         <rect x="-66" y="-16" width="132" height="34" fill="#3b82f6"/>
         <rect x="-20" y="12" width="8" height="44" fill="#e2e8f0"/>
         <rect x="12" y="12" width="8" height="44" fill="#e2e8f0"/>
+      </g>
+    </svg>`;
+  }
+
+  if (input.styleId === "chalkboard_sketch") {
+    const propSvg = renderLocalPropSvg(motif, propX, propY, propScale * 0.94, {
+      primary: "#facc15",
+      secondary: "#93c5fd",
+      accent: "#fca5a5",
+      stroke: "#f4f1e8",
+      surface: "#1f342d",
+    });
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">
+      <rect width="${width}" height="${height}" fill="#172822"/>
+      <rect x="18" y="18" width="${width - 36}" height="${height - 36}" rx="12" fill="none" stroke="#8b5e3c" stroke-width="24"/>
+      <ellipse cx="${Math.round(width * 0.5)}" cy="${Math.round(height * 0.44)}" rx="${Math.round(width * 0.42)}" ry="${Math.round(height * 0.34)}" fill="#ffffff" opacity="0.04"/>
+      ${propSvg}
+      <g transform="translate(${charX}, ${charY}) scale(${charScale})" fill="none" stroke="#f4f1e8" stroke-width="6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="0" cy="-68" r="44"/>
+        <circle cx="-14" cy="-72" r="4" fill="#f4f1e8"/>
+        <circle cx="14" cy="-72" r="4" fill="#f4f1e8"/>
+        <path d="${mouthPath}" transform="translate(0, -68)"/>
+        <line x1="0" y1="-24" x2="0" y2="66"/>
+        <path d="M-54 14 L0 -6 L62 -24"/>
+        <path d="M-38 128 L0 66 L40 128"/>
+      </g>
+    </svg>`;
+  }
+
+  if (input.styleId === "paper_cutout_craft") {
+    const propSvg = renderLocalPropSvg(motif, propX, propY, propScale * 0.96, {
+      primary: "#d97757",
+      secondary: "#2b4c7e",
+      accent: "#e5b84b",
+      stroke: "#f8f4ec",
+      surface: "#fdfaf3",
+    });
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">
+      <rect width="${width}" height="${height}" fill="#e9dec9"/>
+      <path d="M0 ${Math.round(height * 0.62)} L${Math.round(width * 0.25)} ${Math.round(height * 0.56)} L${Math.round(width * 0.55)} ${Math.round(height * 0.65)} L${Math.round(width * 0.85)} ${Math.round(height * 0.58)} L${width} ${Math.round(height * 0.64)} L${width} ${height} L0 ${height} Z" fill="#d9cbb1"/>
+      <circle cx="${Math.round(width * 0.16)}" cy="${Math.round(height * 0.2)}" r="62" fill="#e5b84b" stroke="#fdfaf3" stroke-width="6"/>
+      <polygon points="${Math.round(width * 0.82)},${Math.round(height * 0.14)} ${Math.round(width * 0.92)},${Math.round(height * 0.28)} ${Math.round(width * 0.76)},${Math.round(height * 0.30)}" fill="#d97757" stroke="#fdfaf3" stroke-width="6"/>
+      ${propSvg}
+      <g transform="translate(${charX}, ${charY}) scale(${charScale})">
+        <rect x="-50" y="-12" width="100" height="114" rx="22" fill="#2b4c7e" stroke="#fdfaf3" stroke-width="7"/>
+        <circle cx="0" cy="-64" r="48" fill="#f5d0a9" stroke="#fdfaf3" stroke-width="7"/>
+        <circle cx="-15" cy="-66" r="6" fill="#1f2937"/>
+        <circle cx="15" cy="-66" r="6" fill="#1f2937"/>
+        <path d="${mouthPath}" transform="translate(0, -64)" fill="none" stroke="#1f2937" stroke-width="4.5" stroke-linecap="round"/>
+      </g>
+    </svg>`;
+  }
+
+  if (input.styleId === "cyberpunk_neon") {
+    const propSvg = renderLocalPropSvg(motif, propX, propY, propScale * 0.96, {
+      primary: "#06b6d4",
+      secondary: "#ec4899",
+      accent: "#facc15",
+      stroke: "#e0f2fe",
+      surface: "#111836",
+    });
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">
+      <defs>
+        <linearGradient id="cyberBg" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stop-color="#070a1c"/>
+          <stop offset="55%" stop-color="#141136"/>
+          <stop offset="100%" stop-color="#1f0c2e"/>
+        </linearGradient>
+      </defs>
+      <rect width="${width}" height="${height}" fill="url(#cyberBg)"/>
+      <g stroke="#06b6d4" stroke-width="1.5" opacity="0.22">
+        <line x1="0" y1="${Math.round(height * 0.76)}" x2="${width}" y2="${Math.round(height * 0.76)}"/>
+        <line x1="0" y1="${Math.round(height * 0.84)}" x2="${width}" y2="${Math.round(height * 0.84)}"/>
+        <line x1="0" y1="${Math.round(height * 0.92)}" x2="${width}" y2="${Math.round(height * 0.92)}"/>
+      </g>
+      <circle cx="${Math.round(width * 0.22)}" cy="${Math.round(height * 0.22)}" r="120" fill="#ec4899" opacity="0.16"/>
+      <circle cx="${Math.round(width * 0.78)}" cy="${Math.round(height * 0.28)}" r="140" fill="#06b6d4" opacity="0.18"/>
+      ${propSvg}
+      <g transform="translate(${charX}, ${charY}) scale(${charScale})">
+        <path d="M-56 120 L-44 -14 L44 -14 L56 120 Z" fill="#0f172a" stroke="#06b6d4" stroke-width="4.5"/>
+        <path d="M-24 -12 L0 18 L24 -12" fill="none" stroke="#ec4899" stroke-width="4.5"/>
+        <circle cx="0" cy="-62" r="44" fill="#1e293b" stroke="#06b6d4" stroke-width="4"/>
+        <rect x="-32" y="-72" width="64" height="16" rx="6" fill="#06b6d4" opacity="0.88"/>
+      </g>
+    </svg>`;
+  }
+
+  if (isCustomAiImageStyleId(input.styleId)) {
+    const custom = getCustomAiImageStyleById(input.styleId);
+    const [cBg, cMid, cAcc] = custom?.swatches ?? ["#181e2c", "#6366f1", "#facc15"];
+    const strokeCol = custom?.isBrightStyle ? "#1e293b" : "#f8fafc";
+    const propSvg = renderLocalPropSvg(motif, propX, propY, propScale * 0.96, {
+      primary: cMid,
+      secondary: cAcc,
+      accent: cAcc,
+      stroke: strokeCol,
+      surface: custom?.isBrightStyle ? "#ffffff" : "#111827",
+    });
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">
+      <defs>
+        <linearGradient id="customBg" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stop-color="${cBg}"/>
+          <stop offset="100%" stop-color="${cMid}"/>
+        </linearGradient>
+      </defs>
+      <rect width="${width}" height="${height}" fill="url(#customBg)"/>
+      <circle cx="${Math.round(width * 0.2)}" cy="${Math.round(height * 0.24)}" r="150" fill="${cAcc}" opacity="0.18"/>
+      <circle cx="${Math.round(width * 0.8)}" cy="${Math.round(height * 0.26)}" r="165" fill="${cMid}" opacity="0.22"/>
+      ${propSvg}
+      <g transform="translate(${charX}, ${charY}) scale(${charScale})">
+        <rect x="-44" y="-12" width="88" height="106" rx="30" fill="${cMid}" stroke="${strokeCol}" stroke-width="5"/>
+        <circle cx="0" cy="-64" r="48" fill="${custom?.isBrightStyle ? "#ffffff" : "#f5ebe0"}" stroke="${strokeCol}" stroke-width="5"/>
+        <circle cx="-15" cy="-66" r="6" fill="#111827"/>
+        <circle cx="15" cy="-66" r="6" fill="#111827"/>
+        <path d="${mouthPath}" transform="translate(0, -64)" fill="none" stroke="#111827" stroke-width="4.5" stroke-linecap="round"/>
       </g>
     </svg>`;
   }

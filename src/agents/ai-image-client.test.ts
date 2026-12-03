@@ -7,12 +7,16 @@ import {
   SceneAiImageCacheStore,
   buildAiImagePrompt,
   buildPollinationsImageUrl,
+  buildProjectVisualBible,
   buildSceneVisualBeats,
   computeStableSceneSeed,
   countPlannedAiPanels,
   generateBatchSceneAiImages,
   generateSceneAiImage,
+  getAiImageStylePreset,
   getAiImageStylesByGroup,
+  isBrightAiImageStyle,
+  isValidAiImageStyleId,
   parseGeminiImageHttpError,
   renderLocalStudioIllustrationSvg,
   resolveAiImageDimensions,
@@ -20,6 +24,11 @@ import {
   splitNarrationIntoVisualBeats,
   toAiImageTaskError,
 } from "./ai-image-client.ts";
+import {
+  analyzeStyleReferencePixels,
+  deleteCustomAiImageStyle,
+  saveCustomAiImageStyle,
+} from "./custom-image-style-store.ts";
 import { resolveActiveSceneMedia } from "./workers/scriptwriter.worker.ts";
 import { TaskEventLog } from "./task-event-log.ts";
 import { TaskOrchestrator } from "./task-orchestrator.ts";
@@ -59,11 +68,11 @@ function createTinyPngBytes(): Uint8Array {
 }
 
 await runCase(
-  "12 Gaya Ilustrasi AI terbagi dalam 3 Kelompok (termasuk 4 Referensi Utama YouTube) memodifikasi prompt dan rasio 9:16 vs 16:9",
+  "15 Gaya Ilustrasi AI terbagi dalam 3 Kelompok (termasuk 4 Referensi Utama YouTube + 3 Gaya Ekstra) memodifikasi prompt dan rasio 9:16 vs 16:9",
   () => {
     assert(
-      AI_IMAGE_STYLE_PRESETS.length === 12,
-      `Harus ada tepat 12 gaya ilustrasi AI, aktual: ${AI_IMAGE_STYLE_PRESETS.length}`,
+      AI_IMAGE_STYLE_PRESETS.length === 15,
+      `Harus ada tepat 15 gaya ilustrasi AI, aktual: ${AI_IMAGE_STYLE_PRESETS.length}`,
     );
     assert(
       AI_IMAGE_STYLE_GROUPS.length === 3,
@@ -781,6 +790,168 @@ await runCase(
     );
 
     cache.clearAll();
+  },
+);
+
+await runCase(
+  "3 Gaya Bawaan Baru (Chalkboard, Paper Cutout, Cyberpunk Neon) + Custom Reference Style Cloner bekerja end-to-end tanpa tag <text>",
+  () => {
+    const baseScene = {
+      sceneNumber: 1,
+      label: "Hook",
+      narration: "Strategi investasi sederhana agar tabungan tetap bertumbuh setiap bulan.",
+      onScreenText: "Strategi Tabungan",
+      visualCue: "person reviewing glowing savings chart on desk",
+      voiceEmotion: "curious" as const,
+    };
+
+    for (const styleId of [
+      "chalkboard_sketch",
+      "paper_cutout_craft",
+      "cyberpunk_neon",
+    ] as const) {
+      const prompt = buildAiImagePrompt({
+        scene: baseScene,
+        topic: "Strategi Tabungan",
+        styleId,
+        aspectRatio: "16:9",
+      });
+      assert(
+        prompt.includes("1280x720") && prompt.includes("no text"),
+        `Prompt ${styleId} harus menyertakan 1280x720 dan no text`,
+      );
+      const svg = renderLocalStudioIllustrationSvg({
+        scene: baseScene,
+        topic: "Strategi Tabungan",
+        styleId,
+        aspectRatio: "16:9",
+        seed: 42,
+      });
+      assert(
+        svg.includes("<svg") && !svg.includes("<text"),
+        `SVG lokal untuk ${styleId} wajib valid dan bebas tag <text>`,
+      );
+    }
+
+    // Uji analyzer piksel deterministik (Rp 0) untuk gambar referensi sintetis
+    const w = 12;
+    const h = 8;
+    const rgba = new Uint8ClampedArray(w * h * 4);
+    for (let i = 0; i < w * h; i += 1) {
+      const idx = i * 4;
+      rgba[idx] = i % 2 === 0 ? 245 : 32;
+      rgba[idx + 1] = i % 2 === 0 ? 228 : 148;
+      rgba[idx + 2] = i % 2 === 0 ? 196 : 210;
+      rgba[idx + 3] = 255;
+    }
+    const analysis = analyzeStyleReferencePixels(rgba, w, h);
+    assert(
+      /^#[0-9a-f]{6}$/i.test(analysis.bgHex) &&
+        /^#[0-9a-f]{6}$/i.test(analysis.secondaryHex) &&
+        /^#[0-9a-f]{6}$/i.test(analysis.accentHex) &&
+        analysis.moodDescriptor.length > 10 &&
+        analysis.mediumDescriptor.length > 10,
+      "Analyzer piksel referensi wajib menghasilkan 3 warna hex, mood, dan medium",
+    );
+
+    // Pasang localStorage sementara di Node.js agar store tersinkronisasi end-to-end
+    const memoryMap = new Map<string, string>();
+    const prevStorage = Object.getOwnPropertyDescriptor(
+      globalThis,
+      "localStorage",
+    );
+    Object.defineProperty(globalThis, "localStorage", {
+      configurable: true,
+      value: {
+        getItem: (k: string) => memoryMap.get(k) ?? null,
+        setItem: (k: string, v: string) => {
+          memoryMap.set(k, v);
+        },
+        removeItem: (k: string) => {
+          memoryMap.delete(k);
+        },
+      },
+    });
+
+    try {
+      const saved = saveCustomAiImageStyle({
+        id: "custom:komik_pastel_ref",
+        label: "Gaya Komik Pastel Referensi",
+        shortLabel: "Komik Pastel",
+        description: "Kloning otomatis dari screenshot channel referensi.",
+        promptDirective:
+          "hand-drawn warm pastel editorial comic illustration, crisp dark ink linework, cozy ambient lighting",
+        protagonistAnchor:
+          "expressive round-headed character in cream sweater, consistent proportions across every panel",
+        colorPaletteLock: "warm pastel cream #f5e4c4, sky teal #2094d2, soft ink #1e2430",
+        swatches: [analysis.bgHex, analysis.secondaryHex, analysis.accentHex],
+        isBrightStyle: true,
+        sourceType: "reference_image",
+        analysisMode: "local_analyzer",
+        createdAt: new Date().toISOString(),
+      });
+
+      assert(
+        saved.id.startsWith("custom:") && isValidAiImageStyleId(saved.id),
+        `ID gaya custom harus valid: ${saved.id}`,
+      );
+      assert(
+        isBrightAiImageStyle(saved.id) === true,
+        "isBrightAiImageStyle harus menghormati properti isBrightStyle gaya custom",
+      );
+
+      const preset = getAiImageStylePreset(saved.id);
+      assert(
+        preset.isCustom === true &&
+          preset.groupId === "custom_reference" &&
+          preset.promptDirective.includes("warm pastel editorial comic"),
+        "getAiImageStylePreset wajib mengembalikan preset gaya custom yang tersimpan",
+      );
+
+      const bible = buildProjectVisualBible({
+        topic: "Strategi Tabungan",
+        styleId: saved.id,
+        scenes: [baseScene],
+      });
+      assert(
+        bible.protagonistAnchor.includes("cream sweater") &&
+          bible.colorPaletteLock.includes("#f5e4c4"),
+        "Visual Bible wajib mengunci protagonistAnchor & colorPaletteLock dari gaya custom",
+      );
+
+      const customPrompt = buildAiImagePrompt({
+        scene: baseScene,
+        topic: "Strategi Tabungan",
+        styleId: saved.id,
+        aspectRatio: "16:9",
+        visualBible: bible,
+      });
+      assert(
+        customPrompt.includes("warm pastel editorial comic") &&
+          customPrompt.includes("cream sweater"),
+        `Prompt gaya custom harus menyertakan arahan & karakter dari referensi: ${customPrompt}`,
+      );
+
+      const customSvg = renderLocalStudioIllustrationSvg({
+        scene: baseScene,
+        topic: "Strategi Tabungan",
+        styleId: saved.id,
+        aspectRatio: "16:9",
+        seed: 77,
+      });
+      assert(
+        customSvg.includes("<svg") && !customSvg.includes("<text"),
+        "SVG Studio Lokal untuk gaya custom wajib valid dan bebas tag <text>",
+      );
+
+      deleteCustomAiImageStyle(saved.id);
+    } finally {
+      if (prevStorage) {
+        Object.defineProperty(globalThis, "localStorage", prevStorage);
+      } else {
+        delete (globalThis as Record<string, unknown>).localStorage;
+      }
+    }
   },
 );
 
