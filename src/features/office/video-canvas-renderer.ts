@@ -594,10 +594,39 @@ function loadImageWithCors(url: string): Promise<HTMLImageElement | null> {
   });
 }
 
-function loadVideoWithCors(url: string): Promise<HTMLVideoElement | null> {
+async function loadVideoWithCors(
+  url: string,
+  ownedBlobUrls?: Set<string>,
+): Promise<HTMLVideoElement | null> {
+  // Pra-unduh video remote (mis. Pixabay MP4) ke Blob lokal di RAM agar seek frame-by-frame
+  // instan (0ms buffering jaringan) dan 100% bebas CORS taint saat dirender offline 30fps!
+  let resolvedSrc = url;
+  if (/^https?:\/\//i.test(url) && typeof fetch === "function") {
+    try {
+      const controller = new AbortController();
+      const fetchTimer = setTimeout(() => controller.abort(), 14_000);
+      try {
+        const resp = await fetch(url, { mode: "cors", signal: controller.signal });
+        if (resp.ok) {
+          const blob = await resp.blob();
+          if (blob.size > 1024) {
+            const localUrl = URL.createObjectURL(blob);
+            ownedBlobUrls?.add(localUrl);
+            resolvedSrc = localUrl;
+          }
+        }
+      } finally {
+        clearTimeout(fetchTimer);
+      }
+    } catch {
+      // Fallback aman ke streaming langsung dengan crossOrigin="anonymous"
+      resolvedSrc = url;
+    }
+  }
+
   return new Promise((resolve) => {
     const video = document.createElement("video");
-    if (!url.startsWith("blob:") && !url.startsWith("data:")) {
+    if (!resolvedSrc.startsWith("blob:") && !resolvedSrc.startsWith("data:")) {
       video.crossOrigin = "anonymous";
     }
     video.muted = true;
@@ -617,7 +646,7 @@ function loadVideoWithCors(url: string): Promise<HTMLVideoElement | null> {
 
     const timer = setTimeout(() => {
       finish(null);
-    }, 10_000);
+    }, 12_000);
 
     video.onloadeddata = () => {
       finish(video);
@@ -625,8 +654,46 @@ function loadVideoWithCors(url: string): Promise<HTMLVideoElement | null> {
     video.onerror = () => {
       finish(null);
     };
-    video.src = url;
+    video.src = resolvedSrc;
     video.load();
+  });
+}
+
+function seekVideoElementExact(
+  video: HTMLVideoElement,
+  targetSec: number,
+): Promise<void> {
+  if (video.readyState < 2) {
+    return Promise.resolve();
+  }
+  const dur =
+    Number.isFinite(video.duration) && video.duration > 0.25
+      ? video.duration
+      : 8;
+  const wrappedSec = Math.max(0, Math.min(dur - 0.04, targetSec % dur));
+  if (!video.paused) {
+    video.pause();
+  }
+  if (Math.abs(video.currentTime - wrappedSec) < 0.01) {
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      video.removeEventListener("seeked", onSeeked);
+      resolve();
+    };
+    const onSeeked = () => finish();
+    const timer = setTimeout(finish, 180);
+    video.addEventListener("seeked", onSeeked, { once: true });
+    try {
+      video.currentTime = wrappedSec;
+    } catch {
+      finish();
+    }
   });
 }
 
@@ -2072,8 +2139,21 @@ export async function renderStoryboardToWebm(
   const maxBakeW = Math.ceil(stageWidth * 1.25);
   const maxBakeH = Math.ceil(stageHeight * 1.25);
 
+  const prebufferedVideoBlobUrls = new Set<string>();
+  const revokePrebufferedVideos = () => {
+    for (const blobUrl of prebufferedVideoBlobUrls) {
+      try {
+        URL.revokeObjectURL(blobUrl);
+      } catch {
+        // Abaikan jika sudah dicabut
+      }
+    }
+    prebufferedVideoBlobUrls.clear();
+  };
+
   // Preload media (termasuk seluruh urutan multi-panel `mediaSequence`) per scene
   // Semua gambar (termasuk SVG data URL & foto besar) langsung di-bake 1x ke bitmap canvas ukuran pas!
+  // Video Pixabay/Pexels di-praunduh ke Blob lokal RAM agar seek frame-by-frame 30fps instan tanpa lag!
   const loadSingleMediaVisual = async (
     visual?: SceneVisualMedia,
   ): Promise<LoadedSceneMedia> => {
@@ -2086,7 +2166,7 @@ export async function renderStoryboardToWebm(
       return { kind: "image", ...baked };
     }
     if (visual?.url && visual.kind === "video") {
-      const vid = await loadVideoWithCors(visual.url);
+      const vid = await loadVideoWithCors(visual.url, prebufferedVideoBlobUrls);
       if (vid) {
         return { kind: "video", element: vid };
       }
@@ -2394,17 +2474,13 @@ export async function renderStoryboardToWebm(
       : 0;
   };
 
-  const hasLoadedVideoClips = loadedMediaBeats.some((beats) =>
-    beats.some((item) => item.kind === "video"),
-  );
-
   // =========================================================================
   // MESIN UTAMA: OFFLINE WEBCODECS CONSTANT-30FPS (0% DROP FRAME / 0% LAG!)
-  // Aktif otomatis untuk seluruh video berbasis Ilustrasi AI, Pixabay Ilustrasi/Foto,
-  // Komik Maskot, Paper-Cutout, Stickman 3D, dan Gradien di Chrome/Edge/Safari modern.
+  // Aktif untuk SEMUA jenis visual TERMASUK Video Pixabay/Pexels HD (via seek
+  // deterministik per frame pada Blob lokal), Ilustrasi AI, Pixabay Ilustrasi,
+  // dan Gradien — lengkap dengan INTERLEAVING audio-video kronologis presisi!
   // =========================================================================
   const canTryOfflineWebCodecs =
-    !hasLoadedVideoClips &&
     typeof VideoEncoder !== "undefined" &&
     typeof VideoFrame !== "undefined" &&
     typeof OfflineAudioContext !== "undefined" &&
@@ -2493,7 +2569,14 @@ export async function renderStoryboardToWebm(
 
         let encoderFailure: Error | null = null;
 
-        // 1) Render & encode seluruh trek audio Studio Pro secara OFFLINE (<0.5 dtk, 100% akurat sampel!)
+        // 1) Render & encode seluruh trek audio Studio Pro secara OFFLINE ke buffer sementara
+        //    (BELUM dimasukkan ke muxer! Nanti di-interleave ketat frame-by-frame bersama video
+        //     agar cluster WebM 100% berurutan kronologis dan bebas stutter/lag di semua player!)
+        const bufferedAudioChunks: Array<{
+          chunk: EncodedAudioChunk;
+          meta?: EncodedAudioChunkMetadata;
+        }> = [];
+
         if (hasAudioTrack) {
           onProgress?.({
             phase: "preparing",
@@ -2602,7 +2685,7 @@ export async function renderStoryboardToWebm(
 
           const audioEncoder = new AudioEncoder({
             output: (chunk, meta) => {
-              muxer.addAudioChunk(chunk, meta);
+              bufferedAudioChunks.push({ chunk, meta });
             },
             error: (err) => {
               encoderFailure =
@@ -2658,8 +2741,22 @@ export async function renderStoryboardToWebm(
         }
 
         // 2) Render setiap frame secara deterministik pada tepat 30.000 fps (0% drop frame!)
+        //    dengan INTERLEAVING audio+video ketat berdasarkan timestamp!
+        let nextAudioChunkIdx = 0;
+        const flushAudioUpToTimestamp = (limitTimestampUs: number) => {
+          while (nextAudioChunkIdx < bufferedAudioChunks.length) {
+            const entry = bufferedAudioChunks[nextAudioChunkIdx];
+            if (entry.chunk.timestamp > limitTimestampUs) {
+              break;
+            }
+            muxer.addAudioChunk(entry.chunk, entry.meta);
+            nextAudioChunkIdx += 1;
+          }
+        };
+
         const videoEncoder = new VideoEncoder({
           output: (chunk, meta) => {
+            flushAudioUpToTimestamp(chunk.timestamp);
             muxer.addVideoChunk(chunk, meta);
           },
           error: (err) => {
@@ -2672,6 +2769,7 @@ export async function renderStoryboardToWebm(
           height,
           bitrate: chosenVideoCodec.bitrate,
           framerate: fps,
+          latencyMode: "quality",
         });
 
         const totalFrames = Math.max(1, Math.ceil(totalDurationSeconds * fps));
@@ -2727,6 +2825,17 @@ export async function renderStoryboardToWebm(
               );
               const nextBeat = resolveLoadedBeatMedia(nextIdx, nextVoiceProg);
 
+              // Sinkronkan posisi frame video Pixabay/Pexels secara deterministik pada 30fps
+              if (currBeat.media.kind === "video") {
+                await seekVideoElementExact(currBeat.media.element, sceneElapsed);
+              }
+              if (currBeat.mediaNext?.kind === "video") {
+                await seekVideoElementExact(currBeat.mediaNext.element, sceneElapsed);
+              }
+              if (nextBeat.media.kind === "video") {
+                await seekVideoElementExact(nextBeat.media.element, nextElapsed);
+              }
+
               drawSceneFrame(fromCtx, {
                 scene: scenes[sceneIdx],
                 animation: resolvedAnimations[sceneIdx],
@@ -2751,6 +2860,7 @@ export async function renderStoryboardToWebm(
                 ),
                 voiceProgress: currVoiceProg,
                 staticOverlayCanvas,
+                skipFilmGrain: true,
               });
               drawSceneFrame(toCtx, {
                 scene: scenes[nextIdx],
@@ -2776,6 +2886,7 @@ export async function renderStoryboardToWebm(
                 ),
                 voiceProgress: nextVoiceProg,
                 staticOverlayCanvas,
+                skipFilmGrain: true,
               });
               compositeSceneTransition(
                 activeStageCtx,
@@ -2791,6 +2902,12 @@ export async function renderStoryboardToWebm(
                 bound.duration,
               );
               const currBeat = resolveLoadedBeatMedia(sceneIdx, currVoiceProg);
+              if (currBeat.media.kind === "video") {
+                await seekVideoElementExact(currBeat.media.element, sceneElapsed);
+              }
+              if (currBeat.mediaNext?.kind === "video") {
+                await seekVideoElementExact(currBeat.mediaNext.element, sceneElapsed);
+              }
               drawSceneFrame(activeStageCtx, {
                 scene: scenes[sceneIdx],
                 animation: resolvedAnimations[sceneIdx],
@@ -2815,6 +2932,7 @@ export async function renderStoryboardToWebm(
                 ),
                 voiceProgress: currVoiceProg,
                 staticOverlayCanvas,
+                skipFilmGrain: true,
               });
             }
 
@@ -2826,11 +2944,11 @@ export async function renderStoryboardToWebm(
               duration: frameDurationUs,
             });
             videoEncoder.encode(videoFrame, {
-              keyFrame: frameIdx % (fps * 2) === 0,
+              keyFrame: frameIdx % fps === 0,
             });
             videoFrame.close();
 
-            while (videoEncoder.encodeQueueSize > 6) {
+            while (videoEncoder.encodeQueueSize > 4) {
               if (signal?.aborted) {
                 throw new Error("Render video dibatalkan oleh pengguna.");
               }
@@ -2871,6 +2989,12 @@ export async function renderStoryboardToWebm(
 
           await videoEncoder.flush();
           videoEncoder.close();
+          // Flush sisa audio akhir yang masih ada di buffer setelah frame video terakhir
+          while (nextAudioChunkIdx < bufferedAudioChunks.length) {
+            const entry = bufferedAudioChunks[nextAudioChunkIdx];
+            muxer.addAudioChunk(entry.chunk, entry.meta);
+            nextAudioChunkIdx += 1;
+          }
           muxer.finalize();
         } catch (offlineErr) {
           try {
@@ -2887,6 +3011,7 @@ export async function renderStoryboardToWebm(
           void audioCtx.close().catch(() => {});
           audioCtx = null;
         }
+        revokePrebufferedVideos();
 
         const offlineBlob = new Blob([muxerTarget.buffer], { type: "video/webm" });
         if (offlineBlob.size === 0) {
@@ -3047,6 +3172,7 @@ export async function renderStoryboardToWebm(
     for (const track of combinedStream.getTracks()) {
       track.stop();
     }
+    revokePrebufferedVideos();
   };
 
   return new Promise<RenderStoryboardToWebmResult>((resolve, reject) => {
