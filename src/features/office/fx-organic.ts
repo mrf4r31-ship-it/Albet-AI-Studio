@@ -1199,27 +1199,37 @@ export function drawKineticSubtitle(
   ctx.textBaseline = "middle";
   ctx.textAlign = "center";
 
-  const spaceW = ctx.measureText(" ").width * 1.18;
+  // Kurva pop-scale halus (1.0 -> ~1.08 -> ~1.05) + hitung lebar ter-skala agar kata aktif TIDAK menabrak kata sampingnya!
+  const popPhase = Math.min(1, lineState.activeWordProgress * 2.6);
+  const popEase = Math.sin(popPhase * Math.PI * 0.5);
+  const activePopScale = 1 + popEase * (0.08 - lineState.activeWordProgress * 0.03);
+  const spaceW = Math.max(fontSize * 0.36, ctx.measureText(" ").width * 1.55);
   // Center simetris horizontal di tengah frame (`width / 2`) dengan margin aman kanan-kiri simetris
   const horizontalPad = isPortrait ? Math.round(width * 0.1) : Math.max(padX, 72);
   const safeSpanW = width - horizontalPad * 2;
   const maxRowW = safeSpanW - 28;
 
-  // Susun kata menjadi maksimal 2 baris padat (tetap <= 3–4 kata)
-  type MeasuredWord = TimedSubtitleWord & { width: number; index: number };
+  // Susun kata menjadi maksimal 2 baris padat (tetap <= 3–4 kata) dengan lebar terkompensasi skala + outline
+  type MeasuredWord = TimedSubtitleWord & {
+    width: number;
+    renderWidth: number;
+    index: number;
+  };
   const rows: MeasuredWord[][] = [];
   let currentRow: MeasuredWord[] = [];
   let currentRowW = 0;
 
   lineState.words.forEach((w, index) => {
     const ww = ctx.measureText(w.text).width;
-    const needed = currentRow.length === 0 ? ww : currentRowW + spaceW + ww;
+    const isActive = index === lineState.activeWordIndex;
+    const rw = isActive ? ww * activePopScale + 4 : ww;
+    const needed = currentRow.length === 0 ? rw : currentRowW + spaceW + rw;
     if (needed > maxRowW && currentRow.length > 0 && rows.length < 1) {
       rows.push(currentRow);
-      currentRow = [{ ...w, width: ww, index }];
-      currentRowW = ww;
+      currentRow = [{ ...w, width: ww, renderWidth: rw, index }];
+      currentRowW = rw;
     } else {
-      currentRow.push({ ...w, width: ww, index });
+      currentRow.push({ ...w, width: ww, renderWidth: rw, index });
       currentRowW = needed;
     }
   });
@@ -1232,7 +1242,7 @@ export function drawKineticSubtitle(
   const padBoxY = isKinetic ? 15 : 14;
   const rowWidths = rows.map(
     (row) =>
-      row.reduce((sum, item) => sum + item.width, 0) +
+      row.reduce((sum, item) => sum + item.renderWidth, 0) +
       Math.max(0, row.length - 1) * spaceW,
   );
   const widest = Math.max(...rowWidths);
@@ -1272,11 +1282,6 @@ export function drawKineticSubtitle(
     }
   }
 
-  // Kurva pop-scale ringan (1.0 -> ~1.12 -> ~1.06) saat kata menjadi aktif
-  const popPhase = Math.min(1, lineState.activeWordProgress * 2.6);
-  const popEase = Math.sin(popPhase * Math.PI * 0.5);
-  const activePopScale = 1 + popEase * (0.12 - lineState.activeWordProgress * 0.04);
-
   // Gambar tiap kata terpusat secara presisi dengan karaoke highlight + outline hitam tipis + shadow lembut
   rows.forEach((row, rIdx) => {
     const rowW = rowWidths[rIdx];
@@ -1286,7 +1291,7 @@ export function drawKineticSubtitle(
     for (const item of row) {
       const isActive = item.index === lineState.activeWordIndex;
       const isSpoken = item.index < lineState.activeWordIndex;
-      const wordCenterX = cursorX + item.width / 2;
+      const wordCenterX = cursorX + item.renderWidth / 2;
 
       const activeColor =
         item.highlight === "danger"
@@ -1337,7 +1342,7 @@ export function drawKineticSubtitle(
       ctx.fillText(item.text, 0, 0);
 
       ctx.restore();
-      cursorX += item.width + spaceW;
+      cursorX += item.renderWidth + spaceW;
     }
   });
 

@@ -21,7 +21,6 @@ import {
   Film,
   FolderOpen,
   HelpCircle,
-  History,
   Image as ImageIcon,
   KeyRound,
   LayoutDashboard,
@@ -30,8 +29,8 @@ import {
   Monitor,
   Pause,
   Play,
+  Rocket,
   RotateCcw,
-  Scissors,
   Search,
   Send,
   Settings,
@@ -166,9 +165,14 @@ import {
   type BriefTone,
 } from "../../agents/task-orchestrator.ts";
 import type { DeliveryChannel } from "../../agents/studio-api-client.ts";
+import {
+  autopilot24hStore,
+  executeAutopilot24hCycle,
+} from "../../agents/autopilot-24h-engine.ts";
 import { TaskStore, taskStore } from "../../agents/task-store.ts";
 import ActivityFeed from "./ActivityFeed.tsx";
 import AssetLibrary from "./AssetLibrary.tsx";
+import Autopilot24hPanel from "./Autopilot24hPanel.tsx";
 import AutoPublishHub from "./AutoPublishHub.tsx";
 import CeoCommandCenter from "./CeoCommandCenter.tsx";
 import EmployeeDetailDrawer from "./EmployeeDetailDrawer.tsx";
@@ -206,6 +210,7 @@ export interface OfficeDashboardProps {
 }
 
 type WorkspaceView =
+  | "autopilot24h"
   | "studio"
   | "production"
   | "editor"
@@ -248,11 +253,19 @@ const WORKSPACE_NAVIGATION: readonly {
   icon: LucideIcon;
 }[] = [
   {
+    id: "autopilot24h",
+    group: "PRODUKSI",
+    label: "Auto-Pilot 24 Jam",
+    breadcrumb: "Pabrik Konten Auto-Pilot 24 Jam",
+    subtitle: "Produksi konten, Thumbnail SEO & Auto-Publish otomatis 24/7 sesuai perintah",
+    icon: Rocket,
+  },
+  {
     id: "studio",
     group: "PRODUKSI",
     label: "Buat Video",
     breadcrumb: "Buat Video YouTube & Shorts",
-    subtitle: "Tulis topik, pilih format 16:9 / 9:16 & gaya visual referensi",
+    subtitle: "Tulis topik, pilih format 16:9 / 9:16 & gaya visual AI tanpa batas",
     icon: LayoutDashboard,
   },
   {
@@ -260,55 +273,31 @@ const WORKSPACE_NAVIGATION: readonly {
     group: "PRODUKSI",
     label: "Editor Video",
     breadcrumb: "Editor Video",
-    subtitle: "Preview, suara AI, panel gambar & render .webm mulus",
+    subtitle: "Preview, suara Ardi Edge TTS, panel gambar AI & render .webm anti-kedip",
     icon: Film,
   },
   {
     id: "thumbnail",
     group: "PRODUKSI",
-    label: "Thumbnail & Cloning",
-    breadcrumb: "Thumbnail & Cloning",
-    subtitle: "Kloning referensi gambar & bongkar-edit teks/gambar bebas",
+    label: "Thumbnail SEO",
+    breadcrumb: "Thumbnail Relevan & SEO",
+    subtitle: "3 variasi A/B/C relevan topik, skor SEO 0–100 & nama file keyword",
     icon: ImageIcon,
-  },
-  {
-    id: "production",
-    group: "PRODUKSI",
-    label: "Daftar Proyek",
-    breadcrumb: "Daftar Proyek",
-    subtitle: "Daftar & status seluruh proyek video",
-    icon: Clapperboard,
   },
   {
     id: "autopublish",
     group: "DISTRIBUSI & ASET",
     label: "Auto-Publish Sosmed",
-    breadcrumb: "Auto-Publish & Pipeline v1.1",
-    subtitle: "6 Style Video, Dual Engine, 2-Gate Approval & Jadwal Sosmed WIB",
+    breadcrumb: "Auto-Publish YouTube · TikTok · Reels",
+    subtitle: "Jadwal WIB, ON/OFF platform, caption SEO & publish otomatis",
     icon: Send,
-  },
-  {
-    id: "assets",
-    group: "DISTRIBUSI & ASET",
-    label: "Aset Saya",
-    breadcrumb: "Aset Saya",
-    subtitle: "Video .webm sesi & ekspor .json, .md, .txt",
-    icon: FolderOpen,
-  },
-  {
-    id: "history",
-    group: "SISTEM",
-    label: "Riwayat & Audit",
-    breadcrumb: "Riwayat",
-    subtitle: "Log audit & statistik produksi",
-    icon: History,
   },
   {
     id: "settings",
     group: "SISTEM",
     label: "Pengaturan",
     breadcrumb: "Pengaturan",
-    subtitle: "API Key, suara, B-Roll, aksesibilitas & persistensi",
+    subtitle: "Multi-Provider Gambar AI tanpa batas, Otak AI, Suara Ardi & Sistem",
     icon: Settings,
   },
 ];
@@ -594,8 +583,47 @@ function OfficeDashboard({
     () => hasCustomAiImageEndpoint(),
     () => false,
   );
+  const [showTeamMonitor, setShowTeamMonitor] = useState<boolean>(false);
   const [inspectedRole, setInspectedRole] =
     useState<EmployeeRole>("scriptwriter");
+  const autopilot24hSnap = useSyncExternalStore(
+    (cb) => autopilot24hStore.subscribe(cb),
+    () => autopilot24hStore.getSnapshot(),
+    () => autopilot24hStore.getSnapshot(),
+  );
+
+  // Scheduler global Auto-Pilot 24 Jam (tetap berjalan di tab mana pun selama studio aktif)
+  useEffect(() => {
+    if (typeof window === "undefined" || !autopilot24hSnap.config.enabled) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      const latest = autopilot24hStore.getSnapshot();
+      if (
+        !latest.config.enabled ||
+        latest.isRunningCycle ||
+        !latest.nextRunAtMs
+      ) {
+        return;
+      }
+      const reachedDailyCap =
+        latest.config.maxVideosPerDay > 0 &&
+        latest.producedTodayCount >= latest.config.maxVideosPerDay;
+      if (reachedDailyCap) {
+        return;
+      }
+      if (Date.now() >= latest.nextRunAtMs) {
+        void executeAutopilot24hCycle({
+          storeInstance: autopilot24hStore,
+          taskStoreInstance: store,
+          orchestratorInstance: orchestrator,
+          eventLogInstance: eventLog,
+          onProjectCreated: (projectId) => setLatestProjectId(projectId),
+        });
+      }
+    }, 15_000);
+    return () => window.clearInterval(timer);
+  }, [autopilot24hSnap.config.enabled, store, orchestrator, eventLog]);
   const [pendingAutoProduceProjectId, setPendingAutoProduceProjectId] =
     useState<string | null>(null);
   const [editorAutoRunFlag, setEditorAutoRunFlag] = useState<boolean>(false);
@@ -1687,24 +1715,26 @@ function OfficeDashboard({
                 </span>
               </button>
 
-              {/* Production Mode Toggle */}
+              {/* Prominent Auto-Pilot 24 Jam Live Indicator */}
               <button
                 type="button"
-                onClick={() =>
-                  studioReferenceStore.setProductionMode(
-                    refState.productionMode === "hybrid" ? "full_ai" : "hybrid",
-                  )
-                }
-                title="Beralih antara Hybrid Talking-Head dan Full AI Motion"
-                className={`hidden h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 text-[11px] font-semibold transition xl:inline-flex ${
-                  refState.productionMode === "hybrid"
-                    ? "border-violet-400/50 bg-violet-500/20 text-violet-200"
-                    : "border-amber-400/50 bg-amber-500/15 text-amber-200"
+                onClick={() => setActiveView("autopilot24h")}
+                title="Buka Pabrik Konten Auto-Pilot 24 Jam"
+                className={`inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3 text-[11px] font-bold transition ${
+                  autopilot24hSnap.config.enabled
+                    ? "border-emerald-400/60 bg-emerald-500/20 text-emerald-100"
+                    : activeView === "autopilot24h"
+                      ? "border-violet-300 bg-violet-500/25 text-white"
+                      : "border-violet-400/45 bg-violet-500/15 text-violet-100 hover:bg-violet-500/25"
                 }`}
               >
-                <Scissors size={12} className="shrink-0" />
-                <span>
-                  {refState.productionMode === "hybrid" ? "Hybrid + AI" : "Full AI"}
+                <Rocket size={12} aria-hidden="true" className="shrink-0" />
+                <span className="hidden lg:inline">
+                  {autopilot24hSnap.isRunningCycle
+                    ? "Auto-Pilot Jalan..."
+                    : autopilot24hSnap.config.enabled
+                      ? "24/7 AKTIF"
+                      : "Auto-Pilot 24J"}
                 </span>
               </button>
 
@@ -2185,6 +2215,18 @@ function OfficeDashboard({
           id="workspace-main"
           className="mx-auto w-full max-w-[1740px] space-y-4 px-4 py-4 lg:px-5"
         >
+          {activeView === "autopilot24h" && (
+            <Autopilot24hPanel
+              store={store}
+              orchestrator={orchestrator}
+              eventLog={eventLog}
+              onProjectCreated={(projectId) => setLatestProjectId(projectId)}
+              onOpenEditor={(projectId) => openEditorForProject(projectId, false)}
+              onOpenThumbnail={openThumbnailForProject}
+              onOpenSettings={() => openSettingsTab("ai")}
+            />
+          )}
+
           {activeView === "production" && (
             <ProductionOverview
               store={store}
@@ -4357,11 +4399,19 @@ function OfficeDashboard({
               </div>
 
               {/* ================================================================
-                  MAIN 2-COLUMN HYBRID LAYOUT (CENTER xl:col-span-8 + RIGHT xl:col-span-4)
+                  WORKSPACE PRODUKSI FOKUS (TANPA DISTRAKSI — MONITOR TIM OPSIONAL)
               ================================================================ */}
-              <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-12">
+              <div
+                className={`grid grid-cols-1 items-start gap-4 ${
+                  showTeamMonitor ? "xl:grid-cols-12" : ""
+                }`}
+              >
                 {/* ZONE 2B & ZONE 3: CENTER COLUMN */}
-                <div className="flex flex-col gap-4 xl:col-span-8">
+                <div
+                  className={`flex flex-col gap-4 ${
+                    showTeamMonitor ? "xl:col-span-8" : "w-full"
+                  }`}
+                >
                   <ScriptGenerationErrorBanner
                     tasks={snapshot.tasks}
                     orchestrator={orchestrator}
@@ -4385,10 +4435,68 @@ function OfficeDashboard({
                       }}
                       onOpenEditor={openEditorForProject}
                       onOpenSettings={() => openSettingsTab("ai")}
-                      onOpenAutoPilotSettings={() => openSettingsTab("autopilot")}
+                      onOpenAutoPilotSettings={() => setActiveView("autopilot24h")}
                     />
                   </div>
 
+                  {/* SHORTCUT CEPAT KE 3 FITUR INTI + TOGGLE MONITOR TIM OPSIONAL */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#252D54] bg-[#13182B] px-4 py-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setActiveView("autopilot24h")}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-violet-400/45 bg-violet-500/20 px-3 py-1.5 text-xs font-bold text-violet-100 hover:bg-violet-500/30"
+                      >
+                        <Rocket size={13} />
+                        Auto-Pilot 24 Jam
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setActiveView("thumbnail")}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-amber-400/40 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-100 hover:bg-amber-500/25"
+                      >
+                        <ImageIcon size={13} />
+                        Thumbnail SEO
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setActiveView("autopublish")}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-400/40 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-100 hover:bg-emerald-500/25"
+                      >
+                        <Send size={13} />
+                        Auto-Publish
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setActiveView("production")}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-[#0B0E1A] px-3 py-1.5 text-xs font-medium text-slate-300 hover:border-white/25 hover:text-white"
+                      >
+                        <Clapperboard size={13} />
+                        Semua Proyek ({tasksByProject.size})
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowTeamMonitor((prev) => !prev);
+                        if (!showTeamMonitor) {
+                          setShowVirtualOffice(true);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#0B0E1A] px-2.5 py-1.5 text-[11px] font-medium text-slate-300 hover:border-cyan-400/40 hover:text-cyan-200"
+                    >
+                      <UsersRound size={12} />
+                      <span>
+                        {showTeamMonitor
+                          ? "Sembunyikan Monitor & Gedung 3D"
+                          : "Buka Monitor Tim & Gedung 3D"}
+                      </span>
+                    </button>
+                  </div>
+
+                  {/* KPI & KANTOR VIRTUAL 3D HANYA TAMPIL SAAT USER MEMBUKA MONITOR TIM */}
+                  {showTeamMonitor && (
+                  <>
                   {/* 5-CARD KPI STRIP (REAL TASKSTORE METRICS) */}
                   <section
                     aria-label="Ringkasan KPI operasional"
@@ -4666,11 +4774,14 @@ function OfficeDashboard({
                       </div>
                     )}
                   </div>
+                  </>
+                  )}
                 </div>
 
                 {/* ================================================================
-                    ZONE 4: RIGHT SIDEBAR (WORKFORCE MONITOR + ACTIVITY + LIVE OUTPUT)
+                    ZONE 4: RIGHT SIDEBAR (WORKFORCE MONITOR + ACTIVITY — OPSIONAL)
                 ================================================================ */}
+                {showTeamMonitor && (
                 <aside className="flex flex-col gap-4 xl:col-span-4">
                   {/* 4A. AI WORKFORCE MONITOR */}
                   <section
@@ -5006,6 +5117,7 @@ function OfficeDashboard({
                     )}
                   </section>
                 </aside>
+                )}
               </div>
             </>
           )}

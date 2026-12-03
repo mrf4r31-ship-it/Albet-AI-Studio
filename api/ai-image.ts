@@ -19,7 +19,7 @@ export const DEFAULT_CLOUDFLARE_IMAGE_MODELS: readonly string[] = [
 
 const MAX_BODY_BYTES = 32 * 1024;
 const UPSTREAM_TIMEOUT_MS = 38_000;
-const AI_HORDE_MAX_WAIT_MS = 42_000;
+const AI_HORDE_MAX_WAIT_MS = 48_000;
 const AI_HORDE_POLL_INTERVAL_MS = 2_000;
 const SAFE_MODEL_ID_PATTERN = /^[a-zA-Z0-9._/-]{2,120}$/;
 const SAFE_CF_MODEL_ID_PATTERN = /^@cf\/[a-zA-Z0-9._/-]{3,120}$/;
@@ -687,6 +687,26 @@ async function proxyCloudflareWorkersAiImage(params: {
 }
 
 /**
+ * Menghitung dimensi aman kelipatan 64 untuk AI Horde.
+ * Akun anonim gratis (`0000000000`, 0 kudos) wajib berada di <= 512x512 (262.144 px)
+ * seperti 576x384 / 384x576 agar TIDAK ditolak HTTP 403 KudosValidationError!
+ */
+export function resolveAiHordeDimensions(
+  width: number,
+  height: number,
+  isAnonymous: boolean,
+): { width: number; height: number } {
+  if (width === height) {
+    return { width: 512, height: 512 };
+  }
+  const isLandscape = width > height;
+  if (isAnonymous) {
+    return isLandscape ? { width: 576, height: 384 } : { width: 384, height: 576 };
+  }
+  return isLandscape ? { width: 768, height: 512 } : { width: 512, height: 768 };
+}
+
+/**
  * AI Horde / Stable Horde (https://aihorde.net/api/v2):
  * Jaringan GPU komunitas open-source 100% gratis tanpa kuota harian (anonymous key resmi 0000000000).
  */
@@ -699,57 +719,96 @@ async function proxyAiHordeImage(params: {
 }): Promise<{ bytes: Buffer; contentType: string; modelUsed: string }> {
   const keys = rotatePool(splitKeyPool(params.apiKey), params.seed);
   const activeKey = keys[0] || AI_HORDE_ANONYMOUS_KEY;
-  // AI Horde mewajibkan dimensi kelipatan 64 & ideal <= 768 untuk kecepatan antrean gratis (tanpa kudos)
-  const isLandscape = params.width >= params.height;
-  const hordeWidth = isLandscape ? 768 : 512;
-  const hordeHeight = isLandscape ? 512 : 768;
+  const isAnonymous = activeKey === AI_HORDE_ANONYMOUS_KEY;
+  const primaryDim = resolveAiHordeDimensions(params.width, params.height, isAnonymous);
+  const safePrompt = params.prompt.trim().slice(0, 820);
 
-  const submitRes = await fetchWithTimeout(
-    `${AI_HORDE_API_BASE_URL}/generate/async`,
-    {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "application/json",
-        apikey: activeKey,
-        "Client-Agent": "AlbetAIStudio:5.0:https://albet-ai-studio.vercel.app",
-      },
-      body: JSON.stringify({
-        prompt: `${params.prompt} ### text, words, letters, watermark, signature, blurry, low quality, deformed`,
-        params: {
-          width: hordeWidth,
-          height: hordeHeight,
-          steps: 20,
-          cfg_scale: 7,
-          sampler_name: "k_euler_a",
-          karras: true,
-          seed: String(params.seed),
-          n: 1,
+  const dimensionAttempts: Array<{ width: number; height: number; steps: number }> = [
+    { ...primaryDim, steps: isAnonymous ? 20 : 22 },
+  ];
+  // Jika pakai key pribadi dengan saldo kudos rendah (403 KudosValidationError),
+  // otomatis turun ke ukuran 0-kudos (576x384 / 384x576) agar tetap dapat gambar AI nyata!
+  if (!isAnonymous) {
+    dimensionAttempts.push({
+      ...resolveAiHordeDimensions(params.width, params.height, true),
+      steps: 20,
+    });
+  }
+
+  let submitRes: Response | null = null;
+  let lastSubmitErrText = "";
+  for (let i = 0; i < dimensionAttempts.length; i += 1) {
+    const dim = dimensionAttempts[i];
+    const res = await fetchWithTimeout(
+      `${AI_HORDE_API_BASE_URL}/generate/async`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+          apikey: activeKey,
+          "Client-Agent": "AlbetAIStudio:5.0:https://albet-ai-studio.vercel.app",
         },
-        nsfw: false,
-        censor_nsfw: true,
-        trusted_workers: false,
-        slow_workers: true,
-        r2: true,
-      }),
-    },
-    15_000,
-  );
+        body: JSON.stringify({
+          prompt: `${safePrompt} ### text, words, letters, watermark, signature, blurry, low quality, deformed`,
+          params: {
+            width: dim.width,
+            height: dim.height,
+            steps: dim.steps,
+            cfg_scale: 7,
+            sampler_name: "k_euler_a",
+            karras: true,
+            seed: String(params.seed),
+            n: 1,
+          },
+          nsfw: false,
+          censor_nsfw: true,
+          trusted_workers: false,
+          slow_workers: true,
+          r2: true,
+        }),
+      },
+      15_000,
+    );
+    if (res.ok) {
+      submitRes = res;
+      break;
+    }
+    lastSubmitErrText = await res.text().catch(() => "");
+    submitRes = res;
+    const isKudosErr =
+      res.status === 403 && /kudos/i.test(lastSubmitErrText);
+    if (isKudosErr && i + 1 < dimensionAttempts.length) {
+      continue;
+    }
+    break;
+  }
 
-  if (!submitRes.ok) {
-    const errText = await submitRes.text().catch(() => "");
-    if (submitRes.status === 401 || submitRes.status === 403) {
+  if (!submitRes || !submitRes.ok) {
+    const status = submitRes?.status ?? 502;
+    if (status === 401) {
       throw new Error(
-        `AIHORDE_AUTH:${submitRes.status}:API Key AI Horde tidak valid. Kosongkan untuk memakai mode gratis anonim (0000000000).`,
+        `AIHORDE_AUTH:401:API Key AI Horde tidak valid. Kosongkan untuk memakai mode gratis anonim (0000000000).`,
       );
     }
-    if (submitRes.status === 429) {
+    if (status === 403) {
+      const isKudos = /kudos/i.test(lastSubmitErrText);
+      if (isKudos) {
+        throw new Error(
+          `AIHORDE_KUDOS:403:Antrean AI Horde sedang meminta kudos sementara (${lastSubmitErrText.slice(0, 100)}).`,
+        );
+      }
+      throw new Error(
+        `AIHORDE_AUTH:403:Akses AI Horde ditolak (${lastSubmitErrText.slice(0, 100) || "HTTP 403"}).`,
+      );
+    }
+    if (status === 429) {
       throw new Error(
         "AIHORDE_RATE_LIMIT:429:Antrean AI Horde sedang padat sementara (HTTP 429).",
       );
     }
     throw new Error(
-      `AIHORDE_HTTP:${submitRes.status}:AI Horde gagal menerima permintaan (HTTP ${submitRes.status}${errText ? ` · ${errText.slice(0, 120)}` : ""}).`,
+      `AIHORDE_HTTP:${status}:AI Horde gagal menerima permintaan (HTTP ${status}${lastSubmitErrText ? ` · ${lastSubmitErrText.slice(0, 120)}` : ""}).`,
     );
   }
 

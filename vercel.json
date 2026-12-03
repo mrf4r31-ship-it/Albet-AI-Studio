@@ -6,6 +6,9 @@
     },
     "api/ai-image.ts": {
       "maxDuration": 60
+    },
+    "api/autopilot-cron.ts": {
+      "maxDuration": 60
     }
   }
 }

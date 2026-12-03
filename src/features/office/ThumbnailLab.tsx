@@ -11,6 +11,7 @@ import {
 import {
   ArrowDown,
   ArrowUp,
+  CheckCircle2,
   Circle,
   Copy,
   Download,
@@ -24,10 +25,10 @@ import {
   MoveRight,
   Palette,
   Plus,
+  Search,
   Send,
   ShieldAlert,
   Smartphone,
-  Sparkles,
   Square,
   Trash2,
   Type,
@@ -58,7 +59,13 @@ import {
   generateAiThumbnailBackgroundFromReference,
   type ReferenceThumbnailAnalysis,
 } from "../../agents/thumbnail-reference-client.ts";
-import { buildExportSlug, deriveProjectRecords } from "./office-utils.ts";
+import { deriveProjectRecords } from "./office-utils.ts";
+import {
+  buildSeoThumbnailFilename,
+  buildSeoThumbnailPackage,
+  evaluateThumbnailSeoScore,
+  type ThumbnailSeoVariation,
+} from "./thumbnail-seo.ts";
 import { triggerUrlDownload } from "./session-video-store.ts";
 import {
   THUMBNAIL_ACCENT_PALETTE,
@@ -90,7 +97,7 @@ export interface ThumbnailLabProps {
   onOpenAutoPublish?: (projectId: string) => void;
 }
 
-type LabLeftTab = "clone" | "layers" | "templates";
+type LabLeftTab = "seo" | "layers" | "clone";
 
 const FONT_STYLE_OPTIONS: readonly { id: ThumbnailFontStyle; label: string }[] = [
   { id: "impact", label: "Impact (YouTube Bold)" },
@@ -193,23 +200,61 @@ export function ThumbnailLab({
     return list;
   }, [activeRecord]);
 
+  const activeTopic =
+    activeRecord?.topic ?? "Cara Mengatur Waktu Belajar 45 Menit Anti Burnout";
+  const activeNarrationSummary = useMemo(
+    () =>
+      (activeRecord?.context?.artifacts.script?.scenes ?? [])
+        .map((s) => `${s.onScreenText} ${s.narration}`)
+        .join(" ")
+        .slice(0, 1400),
+    [activeRecord],
+  );
+
+  const [selectedSeoVarId, setSelectedSeoVarId] = useState<"A" | "B" | "C">("A");
+
   const [doc, setDoc] = useState<ThumbnailDocument>(() => {
     const initialAspect: ThumbnailAspect =
       studioRefState.aspectRatio === "9:16" ? "9:16" : "16:9";
-    const initialSpec = buildAntiAiThumbnailSpecFromTopic(
-      activeRecord?.topic ?? "Hidup Tanpa Sosmed 1 Tahun",
-      initialAspect,
-    );
-    return createThumbnailDocumentFromSpec(initialSpec, {
+    const initialSeo = buildSeoThumbnailPackage({
+      topic: activeTopic,
+      narration: activeNarrationSummary,
+      aspect: initialAspect,
+      backgroundImageUrl: sceneCandidateImages[0]?.url,
+    });
+    return createThumbnailDocumentFromSpec(initialSeo.variations[0].spec, {
       backgroundImageUrl: sceneCandidateImages[0]?.url,
     });
   });
+
+  const seoPackage = useMemo(
+    () =>
+      buildSeoThumbnailPackage({
+        topic: activeTopic,
+        narration: activeNarrationSummary,
+        aspect: doc.aspect,
+        backgroundImageUrl: doc.background.imageUrl ?? sceneCandidateImages[0]?.url,
+      }),
+    [activeTopic, activeNarrationSummary, doc.aspect, doc.background.imageUrl, sceneCandidateImages],
+  );
+  const activeSeoVariation =
+    seoPackage.variations.find((v) => v.id === selectedSeoVarId) ??
+    seoPackage.variations[0];
+  const seoAudit = useMemo(
+    () =>
+      evaluateThumbnailSeoScore(
+        doc,
+        activeTopic,
+        activeSeoVariation.companionTitle,
+      ),
+    [doc, activeTopic, activeSeoVariation.companionTitle],
+  );
 
   const [undoStack, setUndoStack] = useState<ThumbnailDocument[]>([]);
   const [selectedLayerId, setSelectedLayerId] = useState<string | null>(
     () => doc.layers[1]?.id ?? doc.layers[0]?.id ?? null,
   );
-  const [leftTab, setLeftTab] = useState<LabLeftTab>("clone");
+  const [leftTab, setLeftTab] = useState<LabLeftTab>("seo");
   const [mobilePreview, setMobilePreview] = useState(false);
   const [refThumbAnalysis, setRefThumbAnalysis] =
     useState<ReferenceThumbnailAnalysis | null>(null);
@@ -653,6 +698,33 @@ export function ThumbnailLab({
     }
   };
 
+  const handleApplySeoVariation = (variation: ThumbnailSeoVariation) => {
+    setSelectedSeoVarId(variation.id);
+    const existingSubject = doc.layers.find(
+      (l): l is ThumbnailImageLayer => l.kind === "image" && Boolean(l.imageUrl),
+    );
+    const nextDoc = createThumbnailDocumentFromSpec(variation.spec, {
+      backgroundImageUrl: doc.background.imageUrl ?? sceneCandidateImages[0]?.url,
+      subjectImageUrl: existingSubject?.imageUrl,
+      referencePrompt: doc.referencePrompt,
+      referenceAnalysisMode: doc.referenceAnalysisMode,
+    });
+    commitDocUpdate(() => nextDoc);
+    setSelectedLayerId(nextDoc.layers[1]?.id ?? nextDoc.layers[0]?.id ?? null);
+    setFeedback(
+      `Variasi SEO ${variation.id} diterapkan (${variation.spec.headlineTop} · ${variation.spec.headlineAccent}).`,
+    );
+  };
+
+  const handleCopySeoText = (label: string, text: string) => {
+    if (typeof navigator !== "undefined" && navigator.clipboard) {
+      void navigator.clipboard.writeText(text).then(
+        () => setFeedback(`${label} berhasil disalin ke clipboard.`),
+        () => setFeedback(`Gagal menyalin ${label}.`),
+      );
+    }
+  };
+
   const handleLoadFromProject = (projectId: string) => {
     setSelectedProjectId(projectId);
     const found = records.find((r) => r.projectId === projectId);
@@ -660,13 +732,23 @@ export function ThumbnailLab({
     const firstImg = found.context?.artifacts.script?.scenes
       .map((s) => (s.media?.kind === "image" ? s.media.url : s.media?.previewImageUrl))
       .find(Boolean);
-    const spec = buildAntiAiThumbnailSpecFromTopic(found.topic, doc.aspect);
-    const nextDoc = createThumbnailDocumentFromSpec(spec, {
+    const narrSummary = (found.context?.artifacts.script?.scenes ?? [])
+      .map((s) => `${s.onScreenText} ${s.narration}`)
+      .join(" ")
+      .slice(0, 1400);
+    const pkg = buildSeoThumbnailPackage({
+      topic: found.topic,
+      narration: narrSummary,
+      aspect: doc.aspect,
+      backgroundImageUrl: firstImg ?? doc.background.imageUrl,
+    });
+    setSelectedSeoVarId("A");
+    const nextDoc = createThumbnailDocumentFromSpec(pkg.variations[0].spec, {
       backgroundImageUrl: firstImg ?? doc.background.imageUrl,
     });
     commitDocUpdate(() => nextDoc);
     setSelectedLayerId(nextDoc.layers[1]?.id ?? nextDoc.layers[0]?.id ?? null);
-    setFeedback(`Teks & visual proyek "${found.topic}" dimuat ke editor layer.`);
+    setFeedback(`Thumbnail SEO & visual proyek "${found.topic}" otomatis dimuat.`);
   };
 
   const handleApplyArchetypeTemplate = (archetype: ThumbnailArchetype) => {
@@ -733,13 +815,13 @@ export function ThumbnailLab({
             return;
           }
           const url = URL.createObjectURL(blob);
-          const slug = buildExportSlug(
-            activeRecord?.topic ?? "thumbnail",
-            activeRecord?.projectId ?? "albet",
+          const seoPngName = buildSeoThumbnailFilename(
+            activeTopic,
+            selectedSeoVarId,
+            doc.aspect,
           );
-          const ratioTag = doc.aspect === "9:16" ? "9x16-shorts" : "16x9-youtube";
-          const ext = format === "png" ? "png" : "jpg";
-          const fileName = `${slug}-${ratioTag}.${ext}`;
+          const fileName =
+            format === "png" ? seoPngName : seoPngName.replace(/\.png$/i, ".jpg");
           triggerUrlDownload(url, fileName);
           setTimeout(() => URL.revokeObjectURL(url), 4_000);
           const sizeKb = Math.round(blob.size / 1024);
@@ -763,13 +845,13 @@ export function ThumbnailLab({
       <section className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <p className="text-[10px] font-bold tracking-[0.18em] text-amber-300">
-            CLONING &amp; BONGKAR THUMBNAIL STUDIO
+            THUMBNAIL SEO &amp; CTR STUDIO
           </p>
           <h1 className="text-lg font-bold tracking-tight text-white sm:text-xl">
-            Cloning Referensi &amp; Edit Bebas Teks + Gambar
+            Thumbnail Relevan Topik + Skor &amp; Metadata SEO
           </h1>
           <p className="mt-0.5 text-xs text-slate-400">
-            Upload contoh thumbnail → bongkar jadi layer terpisah → seret &amp; ubah teks, gambar, atau latar sesuka hati.
+            Otomatis menyusun 3 variasi A/B/C yang relevan dengan topik &amp; naskah, lengkap dengan skor SEO 0–100, nama file keyword, alt-text, &amp; judul pendamping anti-duplikat.
           </p>
         </div>
 
@@ -842,14 +924,14 @@ export function ThumbnailLab({
       />
 
       <div className="grid items-start gap-4 xl:grid-cols-[380px_minmax(0,1fr)]">
-        {/* PANEL KIRI: 3 TAB RAPI (CLONE REFERENSI | BONGKAR LAYER | TEMPLATE) */}
+        {/* PANEL KIRI: 3 TAB RAPI (SEO & TOPIK | EDIT LAYER | CLONE REFERENSI) */}
         <section className="space-y-3.5 rounded-2xl border border-white/[0.08] bg-[#0c1220] p-4">
           <div className="grid grid-cols-3 gap-1 rounded-xl border border-white/[0.08] bg-[#070b14] p-1 text-[11px]">
             {(
               [
-                { id: "clone", label: "1. Clone Ref", icon: Palette },
-                { id: "layers", label: "2. Bongkar", icon: Layers },
-                { id: "templates", label: "3. Template", icon: Sparkles },
+                { id: "seo", label: "1. SEO & A/B/C", icon: Search },
+                { id: "layers", label: "2. Edit Layer", icon: Layers },
+                { id: "clone", label: "3. Clone Ref", icon: Palette },
               ] as const
             ).map(({ id, label, icon: Icon }) => (
               <button
@@ -868,7 +950,205 @@ export function ThumbnailLab({
             ))}
           </div>
 
-          {/* TAB 1: CLONING REFERENSI & KONTROL LATAR */}
+          {/* TAB 1: THUMBNAIL RELEVAN TOPIK + AUDIT SEO & 3 VARIASI A/B/C */}
+          {leftTab === "seo" && (
+            <div className="space-y-3">
+              {/* Skor Audit SEO & CTR Real-Time */}
+              <div className="rounded-xl border border-emerald-400/30 bg-emerald-500/[0.07] p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <p className="text-[10px] font-bold tracking-wider text-emerald-300">
+                      SKOR SEO &amp; CTR THUMBNAIL
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-slate-300">
+                      Keyword utama:{" "}
+                      <span className="font-semibold text-white">
+                        {seoPackage.primaryKeyword}
+                      </span>
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1.5 rounded-xl border border-emerald-400/40 bg-[#070b14] px-2.5 py-1.5">
+                    <span className="font-mono text-base font-black text-emerald-300">
+                      {seoAudit.score}
+                    </span>
+                    <span className="text-[10px] text-slate-400">/100</span>
+                    <span className="rounded bg-emerald-500/25 px-1.5 py-0.5 font-mono text-[10px] font-bold text-emerald-200">
+                      {seoAudit.grade}
+                    </span>
+                  </div>
+                </div>
+                <div className="mt-2 space-y-1">
+                  {seoAudit.checks.map((chk) => (
+                    <div
+                      key={chk.id}
+                      className="flex items-start gap-1.5 text-[10.5px]"
+                    >
+                      <CheckCircle2
+                        size={12}
+                        className={`mt-0.5 shrink-0 ${
+                          chk.passed ? "text-emerald-400" : "text-amber-400"
+                        }`}
+                      />
+                      <span className={chk.passed ? "text-slate-200" : "text-amber-200"}>
+                        <strong className="font-semibold">{chk.label}:</strong>{" "}
+                        {chk.detail}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* 3 Variasi Relevan Topik (A / B / C) */}
+              <div className="space-y-1.5">
+                <p className="text-[10.5px] font-bold uppercase tracking-wider text-slate-400">
+                  Pilih Variasi Hook Relevan Topik (A/B/C)
+                </p>
+                {seoPackage.variations.map((v) => {
+                  const isActiveVar = selectedSeoVarId === v.id;
+                  return (
+                    <button
+                      key={v.id}
+                      type="button"
+                      onClick={() => handleApplySeoVariation(v)}
+                      className={`w-full rounded-xl border p-2.5 text-left transition ${
+                        isActiveVar
+                          ? "border-amber-400/60 bg-amber-500/15"
+                          : "border-white/[0.08] bg-[#070b14] hover:border-white/20"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-bold text-white">
+                          {v.angleLabel}
+                        </span>
+                        <span
+                          className="rounded px-1.5 py-0.5 font-mono text-[9.5px] font-bold text-slate-950"
+                          style={{ backgroundColor: v.spec.accentColor }}
+                        >
+                          {v.spec.headlineTop} · {v.spec.headlineAccent}
+                        </span>
+                      </div>
+                      <p className="mt-1 text-[10px] text-slate-400">
+                        {v.ctrTrigger}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* 1-Klik Generate Latar AI Relevan Topik */}
+              <button
+                type="button"
+                disabled={Boolean(busyLabel)}
+                onClick={() => void handleCloneCleanAiBackground()}
+                className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-violet-400/50 bg-violet-500/20 px-3 py-2.5 text-xs font-bold text-violet-100 transition hover:bg-violet-500/30 disabled:opacity-50"
+              >
+                {busyLabel ? (
+                  <Loader2 size={14} className="animate-spin" />
+                ) : (
+                  <Wand2 size={14} />
+                )}
+                <span>Generate Latar AI Relevan Topik (Tanpa Teks)</span>
+              </button>
+
+              {/* Paket Metadata SEO Siap Upload */}
+              <div className="space-y-2 rounded-xl border border-white/[0.08] bg-[#070b14] p-3 text-[10.5px]">
+                <p className="font-bold uppercase tracking-wider text-cyan-300">
+                  Metadata SEO Thumbnail (Siap YouTube)
+                </p>
+                <div>
+                  <div className="flex items-center justify-between text-slate-400">
+                    <span>Nama File PNG SEO (Otomatis saat Unduh)</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleCopySeoText(
+                          "Nama File SEO",
+                          buildSeoThumbnailFilename(
+                            activeTopic,
+                            selectedSeoVarId,
+                            doc.aspect,
+                          ),
+                        )
+                      }
+                      className="text-cyan-300 hover:text-cyan-200"
+                    >
+                      Salin
+                    </button>
+                  </div>
+                  <p className="mt-0.5 truncate rounded bg-white/[0.04] px-2 py-1 font-mono text-[10px] text-emerald-200">
+                    {buildSeoThumbnailFilename(
+                      activeTopic,
+                      selectedSeoVarId,
+                      doc.aspect,
+                    )}
+                  </p>
+                </div>
+                <div>
+                  <div className="flex items-center justify-between text-slate-400">
+                    <span>Judul Pendamping SEO (Anti-Duplikat)</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleCopySeoText(
+                          "Judul Pendamping SEO",
+                          activeSeoVariation.companionTitle,
+                        )
+                      }
+                      className="text-cyan-300 hover:text-cyan-200"
+                    >
+                      Salin
+                    </button>
+                  </div>
+                  <p className="mt-0.5 rounded bg-white/[0.04] px-2 py-1 text-slate-200">
+                    {activeSeoVariation.companionTitle}
+                  </p>
+                </div>
+                <div>
+                  <div className="flex items-center justify-between text-slate-400">
+                    <span>Alt-Text &amp; Tag SEO ({seoPackage.seoTags.length} keyword)</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleCopySeoText("Tag SEO", seoPackage.seoTags.join(", "))
+                      }
+                      className="text-cyan-300 hover:text-cyan-200"
+                    >
+                      Salin Tag
+                    </button>
+                  </div>
+                  <p className="mt-0.5 line-clamp-2 text-[10px] text-slate-400">
+                    {seoPackage.altText}
+                  </p>
+                  <div className="mt-1.5 flex flex-wrap gap-1">
+                    {seoPackage.seoTags.slice(0, 6).map((tag) => (
+                      <span
+                        key={tag}
+                        className="rounded border border-white/10 bg-white/[0.04] px-1.5 py-0.5 text-[9.5px] text-slate-300"
+                      >
+                        #{tag}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {/* Pilihan Tata Letak Arketipe Cepat */}
+              <div className="grid grid-cols-2 gap-1.5">
+                {THUMBNAIL_ARCHETYPE_OPTIONS.map((arch) => (
+                  <button
+                    key={arch.id}
+                    type="button"
+                    onClick={() => handleApplyArchetypeTemplate(arch.id)}
+                    className="rounded-lg border border-white/[0.08] bg-[#070b14] px-2 py-1.5 text-left text-[10px] font-medium text-slate-300 hover:border-amber-400/40 hover:text-white"
+                  >
+                    {arch.label.split("(")[0].trim()}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* TAB 3: CLONING REFERENSI & KONTROL LATAR */}
           {leftTab === "clone" && (
             <div className="space-y-3.5">
               <div className="space-y-2.5 rounded-xl border border-amber-400/30 bg-amber-500/[0.06] p-3">
@@ -1737,28 +2017,6 @@ export function ThumbnailLab({
                   Klik salah satu teks atau gambar di kanvas (atau dari daftar layer di atas) untuk mengedit warna, ukuran, font, dan posisi.
                 </p>
               )}
-            </div>
-          )}
-
-          {/* TAB 3: TEMPLATE CEPAT */}
-          {leftTab === "templates" && (
-            <div className="space-y-2">
-              <p className="text-[11px] text-slate-300">
-                Pilih susunan awal siap pakai — seluruh elemennya tetap terpisah dan bisa Anda bongkar &amp; geser bebas.
-              </p>
-              {THUMBNAIL_ARCHETYPE_OPTIONS.map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => handleApplyArchetypeTemplate(opt.id)}
-                  className="w-full rounded-xl border border-white/10 bg-[#070b14] p-3 text-left transition hover:border-amber-400/50 hover:bg-amber-500/[0.06]"
-                >
-                  <p className="text-xs font-bold text-white">{opt.label}</p>
-                  <p className="mt-0.5 text-[10.5px] text-slate-400">
-                    {opt.description}
-                  </p>
-                </button>
-              ))}
             </div>
           )}
         </section>

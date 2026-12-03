@@ -527,6 +527,55 @@ export interface RenderStoryboardToWebmResult {
   hasAudioTrack: boolean;
 }
 
+export type VideoRenderSourceChoice =
+  | "live_video"
+  | "cached_frame"
+  | "fallback_image"
+  | "none";
+
+/**
+ * Menentukan sumber gambar paling aman untuk klip video Pixabay/Pexels pada tiap frame render.
+ * Jika decoder browser sedang seek (`seeking === true` atau `readyState < 2`), otomatis bertahan
+ * di `cached_frame` (Hold-Last-Good-Frame) atau `fallback_image` agar video TIDAK PERNAH
+ * berkedip atau hilang kembali ke latar gradien biru!
+ */
+export function resolveVideoRenderSourceState(input: {
+  readyState: number;
+  seeking: boolean;
+  videoWidth: number;
+  videoHeight: number;
+  hasCachedFrame: boolean;
+  hasFallbackImage: boolean;
+}): VideoRenderSourceChoice {
+  if (
+    input.readyState >= 2 &&
+    !input.seeking &&
+    input.videoWidth > 0 &&
+    input.videoHeight > 0
+  ) {
+    return "live_video";
+  }
+  if (input.hasCachedFrame) {
+    return "cached_frame";
+  }
+  if (input.hasFallbackImage) {
+    return "fallback_image";
+  }
+  return "none";
+}
+
+type LoadedVideoMedia = {
+  kind: "video";
+  element: HTMLVideoElement;
+  lastFrameCanvas?: HTMLCanvasElement;
+  lastFrameWidth?: number;
+  lastFrameHeight?: number;
+  hasValidFrame?: boolean;
+  fallbackImage?: HTMLCanvasElement | HTMLImageElement;
+  fallbackWidth?: number;
+  fallbackHeight?: number;
+};
+
 type LoadedSceneMedia =
   | {
       kind: "image";
@@ -534,7 +583,7 @@ type LoadedSceneMedia =
       width: number;
       height: number;
     }
-  | { kind: "video"; element: HTMLVideoElement }
+  | LoadedVideoMedia
   | { kind: "gradient" };
 
 /**
@@ -598,30 +647,37 @@ function loadImageWithCors(url: string): Promise<HTMLImageElement | null> {
 async function loadVideoWithCors(
   url: string,
   ownedBlobUrls?: Set<string>,
+  remoteBlobCache?: Map<string, string>,
 ): Promise<HTMLVideoElement | null> {
   // Pra-unduh video remote (mis. Pixabay MP4) ke Blob lokal di RAM agar seek frame-by-frame
   // instan (0ms buffering jaringan) dan 100% bebas CORS taint saat dirender offline 30fps!
   let resolvedSrc = url;
   if (/^https?:\/\//i.test(url) && typeof fetch === "function") {
-    try {
-      const controller = new AbortController();
-      const fetchTimer = setTimeout(() => controller.abort(), 14_000);
+    const cachedBlob = remoteBlobCache?.get(url);
+    if (cachedBlob) {
+      resolvedSrc = cachedBlob;
+    } else {
       try {
-        const resp = await fetch(url, { mode: "cors", signal: controller.signal });
-        if (resp.ok) {
-          const blob = await resp.blob();
-          if (blob.size > 1024) {
-            const localUrl = URL.createObjectURL(blob);
-            ownedBlobUrls?.add(localUrl);
-            resolvedSrc = localUrl;
+        const controller = new AbortController();
+        const fetchTimer = setTimeout(() => controller.abort(), 20_000);
+        try {
+          const resp = await fetch(url, { mode: "cors", signal: controller.signal });
+          if (resp.ok) {
+            const blob = await resp.blob();
+            if (blob.size > 1024) {
+              const localUrl = URL.createObjectURL(blob);
+              ownedBlobUrls?.add(localUrl);
+              remoteBlobCache?.set(url, localUrl);
+              resolvedSrc = localUrl;
+            }
           }
+        } finally {
+          clearTimeout(fetchTimer);
         }
-      } finally {
-        clearTimeout(fetchTimer);
+      } catch {
+        // Fallback aman ke streaming langsung dengan crossOrigin="anonymous"
+        resolvedSrc = url;
       }
-    } catch {
-      // Fallback aman ke streaming langsung dengan crossOrigin="anonymous"
-      resolvedSrc = url;
     }
   }
 
@@ -642,41 +698,81 @@ async function loadVideoWithCors(
       }
       settled = true;
       clearTimeout(timer);
+      video.removeEventListener("loadeddata", onReady);
+      video.removeEventListener("canplay", onReady);
+      video.removeEventListener("error", onError);
       resolve(result);
     };
 
-    const timer = setTimeout(() => {
+    const onReady = () => {
+      if (video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0) {
+        finish(video);
+      }
+    };
+    const onError = () => {
       finish(null);
-    }, 12_000);
+    };
 
-    video.onloadeddata = () => {
-      finish(video);
-    };
-    video.onerror = () => {
-      finish(null);
-    };
+    const timer = setTimeout(() => {
+      finish(
+        video.readyState >= 2 && video.videoWidth > 0 ? video : null,
+      );
+    }, 15_000);
+
+    video.addEventListener("loadeddata", onReady);
+    video.addEventListener("canplay", onReady);
+    video.addEventListener("error", onError);
     video.src = resolvedSrc;
     video.load();
   });
 }
 
-function seekVideoElementExact(
+function captureVideoFrameToCache(
+  media: LoadedVideoMedia,
+  maxWidth: number,
+  maxHeight: number,
+): boolean {
+  const video = media.element;
+  if (
+    video.readyState < 2 ||
+    video.seeking ||
+    video.videoWidth <= 0 ||
+    video.videoHeight <= 0 ||
+    typeof document === "undefined"
+  ) {
+    return false;
+  }
+  const scale = Math.min(1, maxWidth / video.videoWidth, maxHeight / video.videoHeight);
+  const targetW = Math.max(1, Math.round(video.videoWidth * scale));
+  const targetH = Math.max(1, Math.round(video.videoHeight * scale));
+  try {
+    let buf = media.lastFrameCanvas;
+    if (!buf || buf.width !== targetW || buf.height !== targetH) {
+      buf = document.createElement("canvas");
+      buf.width = targetW;
+      buf.height = targetH;
+      media.lastFrameCanvas = buf;
+    }
+    const bctx = buf.getContext("2d", { alpha: false }) ?? buf.getContext("2d");
+    if (!bctx) {
+      return false;
+    }
+    bctx.drawImage(video, 0, 0, targetW, targetH);
+    media.lastFrameWidth = targetW;
+    media.lastFrameHeight = targetH;
+    media.hasValidFrame = true;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function waitForVideoPlayableFrame(
   video: HTMLVideoElement,
-  targetSec: number,
-): Promise<void> {
-  if (video.readyState < 2) {
-    return Promise.resolve();
-  }
-  const dur =
-    Number.isFinite(video.duration) && video.duration > 0.25
-      ? video.duration
-      : 8;
-  const wrappedSec = Math.max(0, Math.min(dur - 0.04, targetSec % dur));
-  if (!video.paused) {
-    video.pause();
-  }
-  if (Math.abs(video.currentTime - wrappedSec) < 0.01) {
-    return Promise.resolve();
+  timeoutMs = 900,
+): Promise<boolean> {
+  if (video.readyState >= 2 && !video.seeking) {
+    return Promise.resolve(true);
   }
   return new Promise((resolve) => {
     let done = false;
@@ -684,12 +780,75 @@ function seekVideoElementExact(
       if (done) return;
       done = true;
       clearTimeout(timer);
+      video.removeEventListener("canplay", onCheck);
+      video.removeEventListener("loadeddata", onCheck);
+      video.removeEventListener("seeked", onCheck);
+      resolve(video.readyState >= 2 && !video.seeking);
+    };
+    const onCheck = () => {
+      if (video.readyState >= 2 && !video.seeking) {
+        finish();
+      }
+    };
+    const timer = setTimeout(finish, timeoutMs);
+    video.addEventListener("canplay", onCheck);
+    video.addEventListener("loadeddata", onCheck);
+    video.addEventListener("seeked", onCheck);
+  });
+}
+
+async function seekVideoElementExact(
+  video: HTMLVideoElement,
+  targetSec: number,
+  timeoutMs = 900,
+): Promise<void> {
+  if (video.readyState < 1) {
+    await waitForVideoPlayableFrame(video, timeoutMs);
+    if (video.readyState < 1) {
+      return;
+    }
+  }
+  const dur =
+    Number.isFinite(video.duration) && video.duration > 0.25
+      ? video.duration
+      : 8;
+  // Hindari tepat 0.000s atau ujung akhir durasi agar decoder MP4 tidak menghasilkan frame hitam
+  const safeMax = Math.max(0.04, dur - 0.06);
+  const rawWrapped = targetSec % dur;
+  const wrappedSec = Math.max(0.02, Math.min(safeMax, rawWrapped));
+  if (!video.paused) {
+    video.pause();
+  }
+  if (
+    Math.abs(video.currentTime - wrappedSec) < 0.015 &&
+    video.readyState >= 2 &&
+    !video.seeking
+  ) {
+    return;
+  }
+  await new Promise<void>((resolve) => {
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
       video.removeEventListener("seeked", onSeeked);
+      video.removeEventListener("canplay", onCanPlay);
       resolve();
     };
-    const onSeeked = () => finish();
-    const timer = setTimeout(finish, 180);
-    video.addEventListener("seeked", onSeeked, { once: true });
+    const onCanPlay = () => {
+      if (!video.seeking && video.readyState >= 2) {
+        finish();
+      }
+    };
+    const onSeeked = () => {
+      if (video.readyState >= 2) {
+        finish();
+      }
+    };
+    const timer = setTimeout(finish, timeoutMs);
+    video.addEventListener("seeked", onSeeked);
+    video.addEventListener("canplay", onCanPlay);
     try {
       video.currentTime = wrappedSec;
     } catch {
@@ -1244,78 +1403,170 @@ function drawSceneFrame(
     patternInterruptBoost;
 
   // 1. Visual background: gambar media penuh langsung jika siap (hemat 1x fill gradient layar penuh/frame),
-  //    dan hanya gambar fallback gradient bila media belum siap / gagal / memang mode gradient.
-  let drewOpaqueMedia = false;
-  if (media.kind === "video") {
-    try {
-      if (
-        media.element.readyState >= 2 &&
-        media.element.videoWidth > 0 &&
-        media.element.videoHeight > 0
-      ) {
-        drawMediaCover(
-          ctx,
-          media.element,
-          media.element.videoWidth,
-          media.element.videoHeight,
-          width,
-          height,
-          Math.max(1.03, combinedScale),
-          combinedPanX,
-          combinedPanY,
-        );
-        drewOpaqueMedia = true;
-      }
-    } catch {
-      // Tetap gunakan fallback gradien bila canvas terkena CORS taint.
-    }
-  } else if (media.kind === "image") {
-    try {
-      if (media.width > 0 && media.height > 0) {
-        drawMediaCover(
-          ctx,
-          media.element,
-          media.width,
-          media.height,
-          width,
-          height,
-          combinedScale,
-          combinedPanX,
-          combinedPanY,
-        );
-        drewOpaqueMedia = true;
-      }
-    } catch {
-      // Tetap gunakan fallback gradien bila gagal menggambar gambar.
-    }
-  }
+  //    dan tahan frame video valid terakhir (Hold-Last-Good-Frame) agar video Pixabay TIDAK PERNAH berkedip
+  //    kembali ke latar gradien saat decoder sedang seek!
+  const drawLoadedVisualSafe = (
+    targetMedia: LoadedSceneMedia,
+    scaleFactor: number,
+    panX: number,
+    panY: number,
+  ): boolean => {
+    if (targetMedia.kind === "video") {
+      const choice = resolveVideoRenderSourceState({
+        readyState: targetMedia.element.readyState,
+        seeking: targetMedia.element.seeking,
+        videoWidth: targetMedia.element.videoWidth,
+        videoHeight: targetMedia.element.videoHeight,
+        hasCachedFrame: Boolean(
+          targetMedia.hasValidFrame &&
+            targetMedia.lastFrameCanvas &&
+            (targetMedia.lastFrameWidth ?? 0) > 0 &&
+            (targetMedia.lastFrameHeight ?? 0) > 0,
+        ),
+        hasFallbackImage: Boolean(
+          targetMedia.fallbackImage &&
+            (targetMedia.fallbackWidth ?? 0) > 0 &&
+            (targetMedia.fallbackHeight ?? 0) > 0,
+        ),
+      });
 
-  // Transisi crossfade halus antar-panel multi-shot di dalam scene yang sama
-  if (
-    mediaBlendAlpha > 0.01 &&
-    mediaNext &&
-    mediaNext.kind === "image" &&
-    mediaNext.width > 0 &&
-    mediaNext.height > 0
-  ) {
-    try {
-      ctx.save();
-      ctx.globalAlpha = Math.max(0, Math.min(1, mediaBlendAlpha));
-      drawMediaCover(
-        ctx,
-        mediaNext.element,
-        mediaNext.width,
-        mediaNext.height,
-        width,
-        height,
-        combinedScale * (1.015 - mediaBlendAlpha * 0.015),
-        combinedPanX * 0.85,
-        combinedPanY * 0.85,
-      );
-      ctx.restore();
+      if (choice === "live_video") {
+        // Perbarui cache frame terakhir valid sebelum digambar agar frame berikutnya aman 100%
+        const captured = captureVideoFrameToCache(
+          targetMedia,
+          Math.ceil(width * 1.25),
+          Math.ceil(height * 1.25),
+        );
+        try {
+          if (
+            captured &&
+            targetMedia.lastFrameCanvas &&
+            targetMedia.lastFrameWidth &&
+            targetMedia.lastFrameHeight
+          ) {
+            drawMediaCover(
+              ctx,
+              targetMedia.lastFrameCanvas,
+              targetMedia.lastFrameWidth,
+              targetMedia.lastFrameHeight,
+              width,
+              height,
+              Math.max(1.03, scaleFactor),
+              panX,
+              panY,
+            );
+            return true;
+          }
+          drawMediaCover(
+            ctx,
+            targetMedia.element,
+            targetMedia.element.videoWidth,
+            targetMedia.element.videoHeight,
+            width,
+            height,
+            Math.max(1.03, scaleFactor),
+            panX,
+            panY,
+          );
+          return true;
+        } catch {
+          // Jatuh ke cached_frame / fallback_image jika live draw gagal
+        }
+      }
+
+      if (
+        (choice === "cached_frame" || choice === "live_video") &&
+        targetMedia.hasValidFrame &&
+        targetMedia.lastFrameCanvas &&
+        targetMedia.lastFrameWidth &&
+        targetMedia.lastFrameHeight
+      ) {
+        try {
+          drawMediaCover(
+            ctx,
+            targetMedia.lastFrameCanvas,
+            targetMedia.lastFrameWidth,
+            targetMedia.lastFrameHeight,
+            width,
+            height,
+            Math.max(1.03, scaleFactor),
+            panX,
+            panY,
+          );
+          return true;
+        } catch {
+          // Lanjut ke fallback_image
+        }
+      }
+
+      if (
+        targetMedia.fallbackImage &&
+        targetMedia.fallbackWidth &&
+        targetMedia.fallbackHeight
+      ) {
+        try {
+          drawMediaCover(
+            ctx,
+            targetMedia.fallbackImage,
+            targetMedia.fallbackWidth,
+            targetMedia.fallbackHeight,
+            width,
+            height,
+            Math.max(1.03, scaleFactor),
+            panX,
+            panY,
+          );
+          return true;
+        } catch {
+          return false;
+        }
+      }
+      return false;
+    }
+
+    if (targetMedia.kind === "image") {
+      try {
+        if (targetMedia.width > 0 && targetMedia.height > 0) {
+          drawMediaCover(
+            ctx,
+            targetMedia.element,
+            targetMedia.width,
+            targetMedia.height,
+            width,
+            height,
+            scaleFactor,
+            panX,
+            panY,
+          );
+          return true;
+        }
+      } catch {
+        return false;
+      }
+    }
+    return false;
+  };
+
+  let drewOpaqueMedia = drawLoadedVisualSafe(
+    media,
+    combinedScale,
+    combinedPanX,
+    combinedPanY,
+  );
+
+  // Transisi crossfade halus antar-panel multi-shot (mendukung gambar MAUPUN video Pixabay!)
+  if (mediaBlendAlpha > 0.01 && mediaNext && mediaNext.kind !== "gradient") {
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, Math.min(1, mediaBlendAlpha));
+    const drewNext = drawLoadedVisualSafe(
+      mediaNext,
+      combinedScale * (1.015 - mediaBlendAlpha * 0.015),
+      combinedPanX * 0.85,
+      combinedPanY * 0.85,
+    );
+    ctx.restore();
+    if (drewNext) {
       drewOpaqueMedia = true;
-    } catch {
-      // Abaikan bila panel berikut gagal digambar.
     }
   }
 
@@ -1665,14 +1916,21 @@ function drawSceneFrame(
         ctx.font = `800 ${subFontSize}px Inter, system-ui, sans-serif`;
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
-        const spaceW = ctx.measureText(" ").width * 1.15;
-        const measuredWords = lineState.words.map((w, idx) => ({
-          ...w,
-          index: idx,
-          width: ctx.measureText(w.text).width,
-        }));
+        const popPhase = Math.min(1, lineState.activeWordProgress * 2.5);
+        const activeScale = 1 + Math.sin(popPhase * Math.PI * 0.5) * 0.08;
+        const spaceW = Math.max(subFontSize * 0.36, ctx.measureText(" ").width * 1.55);
+        const measuredWords = lineState.words.map((w, idx) => {
+          const baseWidth = ctx.measureText(w.text).width;
+          const isActive = idx === lineState.activeWordIndex;
+          return {
+            ...w,
+            index: idx,
+            width: baseWidth,
+            renderWidth: isActive ? baseWidth * activeScale + 4 : baseWidth,
+          };
+        });
         const rowW =
-          measuredWords.reduce((sum, w) => sum + w.width, 0) +
+          measuredWords.reduce((sum, w) => sum + w.renderWidth, 0) +
           Math.max(0, measuredWords.length - 1) * spaceW;
         const pillPadX = 28;
         const pillPadY = 16;
@@ -1690,13 +1948,10 @@ function drawSceneFrame(
         ctx.lineWidth = 1.4;
         ctx.stroke();
 
-        const popPhase = Math.min(1, lineState.activeWordProgress * 2.5);
-        const activeScale = 1 + Math.sin(popPhase * Math.PI * 0.5) * 0.1;
-
         let cursorX = centerX - rowW / 2;
         for (const item of measuredWords) {
           const isActive = item.index === lineState.activeWordIndex;
-          const wordCenterX = cursorX + item.width / 2;
+          const wordCenterX = cursorX + item.renderWidth / 2;
           ctx.save();
           ctx.translate(wordCenterX, centerY);
           if (isActive) {
@@ -1715,7 +1970,7 @@ function drawSceneFrame(
             : "#f8fafc";
           ctx.fillText(item.text, 0, 0);
           ctx.restore();
-          cursorX += item.width + spaceW;
+          cursorX += item.renderWidth + spaceW;
         }
         ctx.restore();
       }
@@ -2141,6 +2396,7 @@ export async function renderStoryboardToWebm(
   const maxBakeH = Math.ceil(stageHeight * 1.25);
 
   const prebufferedVideoBlobUrls = new Set<string>();
+  const remoteVideoBlobCache = new Map<string, string>();
   const revokePrebufferedVideos = () => {
     for (const blobUrl of prebufferedVideoBlobUrls) {
       try {
@@ -2150,11 +2406,13 @@ export async function renderStoryboardToWebm(
       }
     }
     prebufferedVideoBlobUrls.clear();
+    remoteVideoBlobCache.clear();
   };
 
   // Preload media (termasuk seluruh urutan multi-panel `mediaSequence`) per scene
   // Semua gambar (termasuk SVG data URL & foto besar) langsung di-bake 1x ke bitmap canvas ukuran pas!
-  // Video Pixabay/Pexels di-praunduh ke Blob lokal RAM agar seek frame-by-frame 30fps instan tanpa lag!
+  // Video Pixabay/Pexels di-praunduh ke Blob lokal RAM + pre-seed frame 0 ke `lastFrameCanvas`
+  // agar seek frame-by-frame 30fps instan dan 0% kedip ke latar gradien!
   const loadSingleMediaVisual = async (
     visual?: SceneVisualMedia,
   ): Promise<LoadedSceneMedia> => {
@@ -2167,16 +2425,38 @@ export async function renderStoryboardToWebm(
       return { kind: "image", ...baked };
     }
     if (visual?.url && visual.kind === "video") {
-      const vid = await loadVideoWithCors(visual.url, prebufferedVideoBlobUrls);
+      const [vid, previewImg] = await Promise.all([
+        loadVideoWithCors(
+          visual.url,
+          prebufferedVideoBlobUrls,
+          remoteVideoBlobCache,
+        ),
+        visual.previewImageUrl
+          ? loadImageWithCors(visual.previewImageUrl)
+          : Promise.resolve(null),
+      ]);
+      const bakedPreview = previewImg
+        ? bakeImageToBitmapCanvas(previewImg, maxBakeW, maxBakeH)
+        : null;
       if (vid) {
-        return { kind: "video", element: vid };
+        const videoMedia: LoadedVideoMedia = {
+          kind: "video",
+          element: vid,
+          ...(bakedPreview
+            ? {
+                fallbackImage: bakedPreview.element,
+                fallbackWidth: bakedPreview.width,
+                fallbackHeight: bakedPreview.height,
+              }
+            : {}),
+        };
+        // Pre-warm frame awal ke `lastFrameCanvas` agar tidak pernah kosong pada frame 0
+        await seekVideoElementExact(vid, 0.05, 1_400);
+        captureVideoFrameToCache(videoMedia, maxBakeW, maxBakeH);
+        return videoMedia;
       }
-      if (visual.previewImageUrl) {
-        const previewImg = await loadImageWithCors(visual.previewImageUrl);
-        if (previewImg) {
-          const baked = bakeImageToBitmapCanvas(previewImg, maxBakeW, maxBakeH);
-          return { kind: "image", ...baked };
-        }
+      if (bakedPreview) {
+        return { kind: "image", ...bakedPreview };
       }
     }
     return { kind: "gradient" };
@@ -2204,6 +2484,20 @@ export async function renderStoryboardToWebm(
     }
     if (beats.length === 0) {
       beats.push({ kind: "gradient" });
+    } else if (beats.length > 1) {
+      // Jika salah satu klip di urutan multi-shot gagal dimuat ke gradien,
+      // pertahankan klip valid lain pada scene ini agar background tidak mendadak hilang ke gradien!
+      const firstValid = beats.find((b) => b.kind !== "gradient");
+      if (firstValid) {
+        let lastValid: LoadedSceneMedia = firstValid;
+        for (let b = 0; b < beats.length; b += 1) {
+          if (beats[b].kind === "gradient") {
+            beats[b] = lastValid;
+          } else {
+            lastValid = beats[b];
+          }
+        }
+      }
     }
     loadedMediaBeats.push(beats);
     loadedMedia.push(beats[0]);
@@ -2228,7 +2522,8 @@ export async function renderStoryboardToWebm(
     const scaled = clamped * beats.length;
     const beatIdx = Math.min(beats.length - 1, Math.floor(scaled));
     const beatProgress = Math.max(0, Math.min(1, scaled - beatIdx));
-    const hasNextBeat = beatIdx + 1 < beats.length;
+    const hasNextBeat =
+      beatIdx + 1 < beats.length && beats[beatIdx + 1] !== beats[beatIdx];
     const fadeWindowStart = 0.86;
     const mediaBlendAlpha =
       hasNextBeat && beatProgress > fadeWindowStart
@@ -3082,29 +3377,38 @@ export async function renderStoryboardToWebm(
 
   const playingVideoIndices = new Set<number>();
   const ensureVideoPlaying = (sceneIdx: number, resetTime = false) => {
-    if (sceneIdx < 0 || sceneIdx >= loadedMedia.length) {
+    if (sceneIdx < 0 || sceneIdx >= loadedMediaBeats.length) {
       return;
     }
-    const item = loadedMedia[sceneIdx];
-    if (item?.kind !== "video") {
+    const beats = loadedMediaBeats[sceneIdx] ?? [];
+    const videoItems = beats.filter(
+      (item): item is LoadedVideoMedia => item.kind === "video",
+    );
+    if (videoItems.length === 0) {
       return;
     }
     if (!playingVideoIndices.has(sceneIdx)) {
-      if (resetTime) {
-        try {
-          item.element.currentTime = 0;
-        } catch {
-          // Abaikan bila media belum siap seek.
+      playingVideoIndices.add(sceneIdx);
+      for (const item of videoItems) {
+        if (resetTime) {
+          try {
+            item.element.currentTime = 0.02;
+          } catch {
+            // Abaikan bila media belum siap seek.
+          }
+        }
+        void item.element.play().catch(() => {
+          // Abaikan jika browser menolak autoplay offscreen.
+        });
+      }
+    } else {
+      for (const item of videoItems) {
+        if (item.element.paused) {
+          void item.element.play().catch(() => {
+            // Abaikan jika browser menolak autoplay offscreen.
+          });
         }
       }
-      playingVideoIndices.add(sceneIdx);
-      void item.element.play().catch(() => {
-        // Abaikan jika browser menolak autoplay offscreen.
-      });
-    } else if (item.element.paused) {
-      void item.element.play().catch(() => {
-        // Abaikan jika browser menolak autoplay offscreen.
-      });
     }
   };
   const syncActiveVideos = (primaryIdx: number, prewarmNextIdx: number | null) => {
@@ -3114,9 +3418,11 @@ export async function renderStoryboardToWebm(
     }
     for (const activeIdx of Array.from(playingVideoIndices)) {
       if (activeIdx !== primaryIdx && activeIdx !== prewarmNextIdx) {
-        const mediaItem = loadedMedia[activeIdx];
-        if (mediaItem?.kind === "video") {
-          mediaItem.element.pause();
+        const beats = loadedMediaBeats[activeIdx] ?? [];
+        for (const mediaItem of beats) {
+          if (mediaItem.kind === "video") {
+            mediaItem.element.pause();
+          }
         }
         playingVideoIndices.delete(activeIdx);
       }

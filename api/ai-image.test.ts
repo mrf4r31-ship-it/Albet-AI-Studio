@@ -1,5 +1,6 @@
 import {
   parseCloudflareCredentialPool,
+  resolveAiHordeDimensions,
   splitKeyPool,
 } from "./ai-image.ts";
 
@@ -55,6 +56,32 @@ runCase("parseCloudflareCredentialPool mendukung pasangan accountId:token multi-
       parallelPairs[1].accountId === "acc22222222" &&
       parallelPairs[1].apiToken === "tok_beta",
     `Parallel Cloudflare pool gagal: ${JSON.stringify(parallelPairs)}`,
+  );
+});
+
+runCase("resolveAiHordeDimensions menjaga resolusi 0-kudos (<= 262.144 px & kelipatan 64) untuk mode gratis anonim", () => {
+  const landAnon = resolveAiHordeDimensions(1024, 576, true);
+  assert(
+    landAnon.width % 64 === 0 &&
+      landAnon.height % 64 === 0 &&
+      landAnon.width * landAnon.height <= 512 * 512 &&
+      landAnon.width > landAnon.height,
+    `Dimensi landscape anonim harus 0-kudos (<=262144px): ${JSON.stringify(landAnon)}`,
+  );
+
+  const portAnon = resolveAiHordeDimensions(576, 1024, true);
+  assert(
+    portAnon.width % 64 === 0 &&
+      portAnon.height % 64 === 0 &&
+      portAnon.width * portAnon.height <= 512 * 512 &&
+      portAnon.height > portAnon.width,
+    `Dimensi portrait anonim harus 0-kudos (<=262144px): ${JSON.stringify(portAnon)}`,
+  );
+
+  const landKey = resolveAiHordeDimensions(1024, 576, false);
+  assert(
+    landKey.width === 768 && landKey.height === 512,
+    `Dimensi dengan API Key pribadi harus 768x512: ${JSON.stringify(landKey)}`,
   );
 });
 

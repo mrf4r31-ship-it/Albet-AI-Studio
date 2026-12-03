@@ -39,7 +39,7 @@ export const DEFAULT_CLOUDFLARE_IMAGE_MODEL = "@cf/black-forest-labs/flux-1-schn
 export const DEFAULT_CUSTOM_IMAGE_MODEL = "black-forest-labs/FLUX.1-schnell-Free";
 export const AI_IMAGE_BATCH_DELAY_MS = 450;
 const DEFAULT_IMAGE_TIMEOUT_MS = 38_000;
-const AI_HORDE_TIMEOUT_MS = 52_000;
+const AI_HORDE_TIMEOUT_MS = 56_000;
 
 export function splitAiImageKeyPool(raw: string | null | undefined): string[] {
   if (!raw) return [];
@@ -4419,15 +4419,22 @@ export async function generateSceneAiImage(
     };
     const reportedError = primaryDedicatedError ?? lastError;
     if (reportedError) {
-      externalError = toAiImageTaskError(
-        reportedError,
-        geminiKey || pollinationsKey || huggingFaceToken || customApiKey || aiHordeApiKey,
-      );
+      const secretForMask =
+        geminiKey || pollinationsKey || huggingFaceToken || customApiKey || aiHordeApiKey;
+      externalError = toAiImageTaskError(reportedError, secretForMask);
+      const secondaryErr =
+        primaryDedicatedError && lastError && lastError !== primaryDedicatedError
+          ? toAiImageTaskError(lastError, secretForMask)
+          : null;
+      const secondaryDetail =
+        secondaryErr && secondaryErr.message !== externalError.message
+          ? ` | Cadangan terakhir: ${secondaryErr.message}`
+          : "";
       const hintSuffix =
         !cloudflareApiToken && !huggingFaceToken && !customEndpointUrl
-          ? " — Tips Hampir Tanpa Batas: buka Pengaturan > Otak AI & LLM lalu aktifkan Cloudflare Workers AI (10.000 neurons gratis/hari, bisa multi-akun) + Hugging Face / Together AI FLUX Free."
+          ? " — Tips Instan Tanpa Batas: buka Pengaturan > Otak AI & LLM lalu pasang Cloudflare Workers AI (gratis 10.000 neurons/hari) atau Hugging Face Token (hf_...)."
           : "";
-      fallbackReason = `${externalError.message}${hintSuffix}`;
+      fallbackReason = `${externalError.message}${secondaryDetail}${hintSuffix}`;
     }
   }
 
