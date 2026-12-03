@@ -1,18 +1,23 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import {
   AlertCircle,
+  BatteryCharging,
+  Building2,
   CheckCircle2,
   Clock3,
   FileCode2,
   Film,
   History,
   Loader2,
+  MessageSquare,
   RotateCcw,
+  Send,
   ShieldCheck,
   Sparkles,
   Wand2,
   X,
   XCircle,
+  Zap,
 } from "lucide-react";
 import type {
   EmployeeRole,
@@ -43,6 +48,13 @@ import {
   getTransitionOutLabel,
 } from "../../agents/workers/animator.worker.ts";
 import { formatDurationDetailed } from "./office-utils.ts";
+import {
+  BUILDING_ROOMS,
+  employeeCoachingStore,
+  getBuildingRoomById,
+  type BuildingRoomId,
+} from "./office-building.ts";
+import { resolveEmployeeBuildingRoom } from "./office-simulation.ts";
 
 export interface EmployeeDetailDrawerProps {
   role: EmployeeRole | null;
@@ -528,6 +540,13 @@ function EmployeeDetailDrawerContent({
 }: EmployeeDetailDrawerContentProps) {
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(initialTaskId);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [drawerChatInput, setDrawerChatInput] = useState<string>("");
+
+  const coachingSnapshot = useSyncExternalStore(
+    (listener) => employeeCoachingStore.subscribe(listener),
+    () => employeeCoachingStore.getSnapshot(),
+    () => employeeCoachingStore.getSnapshot(),
+  );
 
   const snapshot = useSyncExternalStore(
     (listener) => store.subscribe(listener),
@@ -668,6 +687,142 @@ function EmployeeDetailDrawerContent({
         </div>
 
         <div className="flex-1 space-y-5 overflow-y-auto px-5 py-4">
+          {(() => {
+            const perf = coachingSnapshot[role];
+            const roleStatus = roleSummary?.status ?? "idle";
+            const currentRoomId = resolveEmployeeBuildingRoom(
+              role,
+              roleStatus,
+              perf.preferredRoom,
+            );
+            const currentRoom = getBuildingRoomById(currentRoomId);
+            const handleDrawerChatSubmit = (
+              event: React.FormEvent<HTMLFormElement>,
+            ) => {
+              event.preventDefault();
+              if (!drawerChatInput.trim()) return;
+              const res = employeeCoachingStore.sendMessageToEmployee(
+                role,
+                drawerChatInput,
+                {
+                  status: roleStatus,
+                  activeTask: resolvedTask,
+                  currentRoom: currentRoomId,
+                  activePresetId,
+                },
+              );
+              setDrawerChatInput("");
+              eventLog.appendEvent({
+                taskId: resolvedTask?.id ?? `coaching_${role}`,
+                type: "approval",
+                message: `Coaching CEO → ${ROLE_LABELS[role]}: ${res.effectTag}`,
+              });
+            };
+
+            return (
+              <section className="space-y-3 rounded-xl border border-violet-400/25 bg-[#0c1220] p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <Building2 size={14} className="text-violet-300" />
+                    <h3 className="text-xs font-semibold text-white">
+                      Lokasi Gedung &amp; Coaching Kinerja CEO
+                    </h3>
+                  </div>
+                  <span
+                    className={`rounded-full border px-2 py-0.5 font-mono text-[10px] font-semibold ${currentRoom.badgeClass}`}
+                  >
+                    {currentRoom.floorLabel} · {currentRoom.shortName}
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap gap-1.5 text-[10px]">
+                  <span className="inline-flex items-center gap-1 rounded-full border border-amber-400/30 bg-amber-500/10 px-2 py-0.5 font-mono text-amber-200">
+                    <BatteryCharging size={11} />
+                    Energi {perf.energy}%
+                  </span>
+                  <span className="inline-flex items-center gap-1 rounded-full border border-cyan-400/30 bg-cyan-500/10 px-2 py-0.5 font-mono text-cyan-200">
+                    <Sparkles size={11} />
+                    Fokus {perf.morale}%
+                  </span>
+                  <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/35 bg-emerald-500/15 px-2 py-0.5 font-mono font-bold text-emerald-200">
+                    <Zap size={11} />
+                    Boost +{perf.performanceBoostPct}%
+                  </span>
+                </div>
+
+                {perf.activeDirective && (
+                  <p className="rounded-lg border border-violet-400/20 bg-violet-500/[0.08] px-2.5 py-1.5 text-[11px] text-violet-100">
+                    <strong>Arahan CEO Aktif:</strong> {perf.activeDirective}
+                  </p>
+                )}
+
+                <div className="flex flex-wrap gap-1">
+                  {BUILDING_ROOMS.map((room) => (
+                    <button
+                      key={room.id}
+                      type="button"
+                      disabled={roleStatus === "running" && room.id !== "workspace"}
+                      onClick={() =>
+                        employeeCoachingStore.assignRoom(
+                          role,
+                          room.id as BuildingRoomId,
+                        )
+                      }
+                      className={`rounded-md border px-2 py-1 text-[10px] font-medium transition-colors disabled:opacity-40 ${
+                        currentRoomId === room.id
+                          ? "border-cyan-400/50 bg-cyan-500/20 text-cyan-100"
+                          : "border-white/10 bg-[#080d18] text-slate-300 hover:text-white"
+                      }`}
+                    >
+                      {room.floorLabel} {room.shortName}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="max-h-[120px] space-y-1.5 overflow-y-auto rounded-lg border border-white/[0.06] bg-[#080d18] p-2.5">
+                  {perf.messages.slice(-4).map((msg) => (
+                    <div
+                      key={msg.id}
+                      className={`text-[11px] ${
+                        msg.sender === "ceo"
+                          ? "text-right text-violet-200"
+                          : "text-left text-slate-200"
+                      }`}
+                    >
+                      <span className="font-semibold">
+                        {msg.sender === "ceo" ? "CEO: " : `${ROLE_LABELS[role]}: `}
+                      </span>
+                      <span>{msg.text}</span>
+                      {msg.effectTag && (
+                        <span className="ml-1.5 font-mono text-[9.5px] text-emerald-300">
+                          ({msg.effectTag})
+                        </span>
+                      )}
+                    </div>
+                  ))}
+                </div>
+
+                <form onSubmit={handleDrawerChatSubmit} className="flex gap-1.5">
+                  <input
+                    type="text"
+                    value={drawerChatInput}
+                    onChange={(e) => setDrawerChatInput(e.target.value)}
+                    placeholder={`Beri arahan / ajak ngobrol ${ROLE_LABELS[role]}...`}
+                    className="min-w-0 flex-1 rounded-lg border border-white/10 bg-[#080d18] px-2.5 py-1.5 text-xs text-white placeholder:text-slate-500 focus:border-violet-400 focus:outline-none"
+                  />
+                  <button
+                    type="submit"
+                    disabled={!drawerChatInput.trim()}
+                    className="inline-flex items-center gap-1 rounded-lg bg-violet-500 px-3 py-1.5 text-xs font-semibold text-white hover:bg-violet-400 disabled:opacity-40"
+                  >
+                    <MessageSquare size={11} />
+                    <Send size={11} />
+                  </button>
+                </form>
+              </section>
+            );
+          })()}
+
           {(() => {
             const skillProfile = getEmployeeSkillProfile(role);
             const activePreset = getContentPresetById(activePresetId);

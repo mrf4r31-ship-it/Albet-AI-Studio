@@ -1,5 +1,10 @@
 import type { EmployeeRole, TaskError, WorkTask } from "./agent-types.ts";
 import {
+  getAiImageStylePreset,
+  isValidAiImageStyleId,
+  type AiImageStyleId,
+} from "./ai-image-client.ts";
+import {
   sanitizeNarration,
   sanitizeOnScreenText,
 } from "./anti-ai-rules.ts";
@@ -105,6 +110,7 @@ export interface ProductionBrief {
   format: BriefFormat;
   contentPresetId?: ContentPresetId;
   videoStyleCategory?: VideoStyleCategoryId;
+  aiImageStyle?: AiImageStyleId;
   productionMode?: StudioProductionMode;
   aspectRatio?: VideoAspectRatio;
   referenceStyleDna?: ReferenceStyleDna;
@@ -120,6 +126,7 @@ export interface NormalizedProductionBrief {
   format: BriefFormat;
   contentPresetId?: ContentPresetId;
   videoStyleCategory?: VideoStyleCategoryId;
+  aiImageStyle?: AiImageStyleId;
   productionMode?: StudioProductionMode;
   aspectRatio?: VideoAspectRatio;
   referenceStyleDna?: ReferenceStyleDna;
@@ -283,6 +290,9 @@ export function validateProductionBrief(
       ...(isValidVideoStyleCategoryId(brief.videoStyleCategory)
         ? { videoStyleCategory: brief.videoStyleCategory }
         : {}),
+      ...(isValidAiImageStyleId(brief.aiImageStyle)
+        ? { aiImageStyle: brief.aiImageStyle }
+        : {}),
       ...(brief.productionMode === "hybrid" || brief.productionMode === "full_ai"
         ? { productionMode: brief.productionMode }
         : {}),
@@ -323,7 +333,11 @@ function runManagerCoordinator(
   };
 
   const durationLabel = formatDurationShort(brief.durationSeconds);
-  const presetTag = preset ? ` · Preset ${preset.shortLabel}` : "";
+  const aiStyleTag = brief.aiImageStyle
+    ? ` · Gaya ${getAiImageStylePreset(brief.aiImageStyle).shortLabel}`
+    : "";
+  const presetTag =
+    aiStyleTag || (preset ? ` · Preset ${preset.shortLabel}` : "");
 
   return {
     nextStatus: "completed",
@@ -533,14 +547,25 @@ export class TaskOrchestrator {
       preset?.recommendedAspectRatio ??
       (normalized.durationSeconds >= 180 ? "16:9" : "9:16");
 
+    const hasExplicitAiImageStyle = Boolean(normalized.aiImageStyle);
+    const isPaperCutoutPreset =
+      preset?.id === "paper_cutout_explainer" ||
+      refDna?.id === "paper_cutout_gegara";
+    const isStickmanLowPolyPreset =
+      preset?.id === "stickman_lowpoly_story" ||
+      refDna?.id === "stickman_lowpoly_sejarah";
+
     const initialArtifacts: ProjectArtifacts =
-      preset || styleCat || refDna || normalized.aspectRatio
+      preset || styleCat || refDna || normalized.aspectRatio || hasExplicitAiImageStyle
         ? {
             mediaConfig: {
               aspectRatio: resolvedAspectRatio,
-              ttsRate: preset?.recommendedTtsRate ?? 1.0,
+              ttsRate: hasExplicitAiImageStyle
+                ? 1.0
+                : (preset?.recommendedTtsRate ?? 1.0),
               ttsEnabled: normalized.format === "voice",
               showSubtitles: true,
+              voiceEngine: "edge_neural",
               ...(preset?.recommendedGeminiVoice
                 ? { geminiVoiceName: preset.recommendedGeminiVoice }
                 : {}),
@@ -548,13 +573,12 @@ export class TaskOrchestrator {
               neuralVoiceId: DEFAULT_NEURAL_VOICE_ID,
               cinematic: {
                 ...DEFAULT_CINEMATIC_CONFIG,
-                visualStyle:
-                  preset?.id === "paper_cutout_explainer" ||
-                  refDna?.id === "paper_cutout_gegara"
-                    ? "paper_cutout"
-                    : preset?.id === "stickman_lowpoly_story" ||
-                        refDna?.id === "stickman_lowpoly_sejarah"
-                      ? "stickman_3d_lowpoly"
+                visualStyle: isPaperCutoutPreset
+                  ? "paper_cutout"
+                  : isStickmanLowPolyPreset
+                    ? "stickman_3d_lowpoly"
+                    : hasExplicitAiImageStyle
+                      ? "ai_illustration"
                       : (styleCat?.visualStyle ??
                         (preset?.id === "stickman_ai" ||
                         preset?.id === "dongeng_anak" ||
@@ -563,13 +587,12 @@ export class TaskOrchestrator {
                           : preset?.preferredLayout === "infographic_slide"
                             ? "motion_editorial"
                             : "pexels_broll")),
-                editingStyle:
-                  preset?.id === "paper_cutout_explainer" ||
-                  refDna?.id === "paper_cutout_gegara"
-                    ? "paper_cutout_gegara"
-                    : preset?.id === "stickman_lowpoly_story" ||
-                        refDna?.id === "stickman_lowpoly_sejarah"
-                      ? "stickman_pop_3d"
+                editingStyle: isPaperCutoutPreset
+                  ? "paper_cutout_gegara"
+                  : isStickmanLowPolyPreset
+                    ? "stickman_pop_3d"
+                    : hasExplicitAiImageStyle
+                      ? "story_illustration"
                       : (styleCat?.editingStyle ??
                         refDna?.editingStyle ??
                         (preset?.id === "stickman_ai" || preset?.id === "dongeng_anak"
@@ -593,17 +616,17 @@ export class TaskOrchestrator {
                   refDna?.colorGrade ??
                   styleCat?.colorGrade ??
                   DEFAULT_CINEMATIC_CONFIG.colorGrade,
-                subtitleStyle:
-                  preset?.id === "stickman_lowpoly_story" ||
-                  refDna?.id === "stickman_lowpoly_sejarah"
-                    ? "word_pop_outline"
-                    : (preset?.recommendedSubtitleStyle ??
-                      refDna?.subtitleStyle ??
-                      styleCat?.subtitleStyle ??
-                      DEFAULT_CINEMATIC_CONFIG.subtitleStyle),
-                ...(preset?.puppetPreset
-                  ? { puppetPreset: preset.puppetPreset }
-                  : {}),
+                subtitleStyle: isStickmanLowPolyPreset
+                  ? "word_pop_outline"
+                  : (preset?.recommendedSubtitleStyle ??
+                    refDna?.subtitleStyle ??
+                    styleCat?.subtitleStyle ??
+                    DEFAULT_CINEMATIC_CONFIG.subtitleStyle),
+                ...(hasExplicitAiImageStyle
+                  ? { puppetPreset: "none" as const }
+                  : preset?.puppetPreset
+                    ? { puppetPreset: preset.puppetPreset }
+                    : {}),
                 ...(preset?.visualFxProfile
                   ? {
                       handheldStrength: preset.visualFxProfile.handheldStrength,

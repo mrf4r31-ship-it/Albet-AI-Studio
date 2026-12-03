@@ -14,9 +14,10 @@ import {
 export { buildEdgeSsmlBody, buildEdgeSsmlDocument, resolveEdgeEmotionProsody };
 export type { ResolvedEdgeProsody };
 
-export const DEFAULT_EDGE_TTS_VOICE = "id-ID-GadisNeural";
+export const DEFAULT_EDGE_TTS_VOICE = "id-ID-ArdiNeural";
 export const MAX_TTS_TEXT_LENGTH = 2000;
 export const EDGE_TTS_INTERNAL_TIMEOUT_MS = 18_000;
+const EDGE_TTS_SSML_BREAK_TIMEOUT_MS = 7_500;
 const EDGE_TTS_CONNECTION_TIMEOUT_MS = 10_000;
 const MAX_BODY_BYTES = 32 * 1024;
 const MIN_RATE = 0.8;
@@ -370,6 +371,13 @@ export async function synthesizeEdgeTtsBuffer(input: {
       : {}),
   };
 
+  const ssmlAttemptOptions: EdgeTtsStreamOptions = {
+    ...streamOptions,
+    ...(input.timeoutMs === undefined && /<break\b/i.test(ssmlWithBreaks)
+      ? { timeoutMs: EDGE_TTS_SSML_BREAK_TIMEOUT_MS }
+      : {}),
+  };
+
   try {
     return await streamEdgeTtsAudio(
       voice,
@@ -378,7 +386,7 @@ export async function synthesizeEdgeTtsBuffer(input: {
         pitch: prosody.pitch,
         rate: prosody.rate,
       },
-      streamOptions,
+      ssmlAttemptOptions,
     );
   } catch (error) {
     // Jika percobaan SSML bertag <break> mengalami hang/timeout atau ditolak upstream,

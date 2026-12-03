@@ -246,6 +246,33 @@ function mapAiStyleToVideoCategory(styleId: AiImageStyleId): VideoStyleCategoryI
   }
 }
 
+function mapAiStyleToDefaultContentPreset(styleId: AiImageStyleId): ContentPresetId {
+  switch (styleId) {
+    case "comic_opinion_2d":
+    case "stickman_moody_glow":
+    case "stickman_spotlight":
+    case "stickman":
+    case "chalkboard_sketch":
+      return "stickman_ai";
+    case "paper_cutout_craft":
+      return "paper_cutout_explainer";
+    case "noir_comic":
+      return "bedah_kasus";
+    case "cyberpunk_neon":
+      return "berita_tech";
+    case "cinematic":
+      return "motivasi_filosofi";
+    case "cartoon_2d":
+    case "anime_ghibli":
+    case "watercolor_book":
+    case "pixel_art_cozy":
+    case "editorial_kurzgesagt":
+    case "isometric_3d":
+    default:
+      return "animasi_edukasi";
+  }
+}
+
 export function CeoCommandCenter({
   store = taskStore,
   orchestrator = taskOrchestrator,
@@ -405,8 +432,11 @@ export function CeoCommandCenter({
       durationSeconds: chosenDuration,
       tone,
       format,
-      contentPresetId: (contentPresetId || undefined) ?? "stickman_ai",
+      contentPresetId:
+        (contentPresetId || undefined) ??
+        mapAiStyleToDefaultContentPreset(chosenAiStyle),
       videoStyleCategory: mappedCategory,
+      aiImageStyle: chosenAiStyle,
       productionMode: "full_ai",
       aspectRatio: chosenAspect,
       referenceStyleDna: studioReferenceStore.getSnapshot().activeReferenceDna,

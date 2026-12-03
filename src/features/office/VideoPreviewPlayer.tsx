@@ -643,6 +643,7 @@ export function VideoPreviewPlayer({
   const audioPreRollPendingRef = useRef(false);
   const renderAbortRef = useRef<AbortController | null>(null);
   const lastSpokenSceneRef = useRef<number | null>(null);
+  const autoAudioRequestedScenesRef = useRef<Set<number>>(new Set());
   const playbackAnchorRef = useRef<{ wallMs: number; videoSec: number } | null>(
     null,
   );
@@ -1054,6 +1055,7 @@ export function VideoPreviewPlayer({
   useEffect(() => {
     stopAllVoiceover();
     lastSpokenSceneRef.current = null;
+    autoAudioRequestedScenesRef.current.clear();
   }, [voiceConfigSignature, stopAllVoiceover]);
 
   const handleVoiceConfigChange = useCallback(
@@ -1085,7 +1087,10 @@ export function VideoPreviewPlayer({
       playNeuralAudioAsset(currentNeuralAudio, {
         targetRate: mediaConfig.ttsRate,
         offsetSec: offsetInScene,
-        onStart: () => setSpeakingSceneNumber(currentScene.sceneNumber),
+        onStart: () => {
+          setTtsNotice(null);
+          setSpeakingSceneNumber(currentScene.sceneNumber);
+        },
         onEnd: () =>
           setSpeakingSceneNumber((prev) =>
             prev === currentScene.sceneNumber ? null : prev,
@@ -1099,6 +1104,41 @@ export function VideoPreviewPlayer({
     }
 
     stopNeuralAudio();
+    // Jika mesin suara aktif adalah Edge Neural TTS (Ardi) / Gemini / ElevenLabs, JANGAN diam-diam jatuh ke
+    // suara robot Web Speech API browser — tunggu atau picu generate audio MP3 asli untuk scene ini!
+    if (safeEngineResolution.engine !== "web_speech") {
+      lastSpokenSceneRef.current = null;
+      const expectedVoiceName =
+        safeEngineResolution.engine === "edge_neural"
+          ? `${getNeuralVoiceLabel(activeNeuralVoiceId)} (Edge TTS)`
+          : getVoiceEngineLabel(safeEngineResolution.engine);
+      if (isBatchGeneratingAudio || generatingAudioScene === currentScene.sceneNumber) {
+        queueMicrotask(() => {
+          setTtsNotice(
+            `Suara ${expectedVoiceName} untuk Scene ${currentScene.sceneNumber} sedang disiapkan — audio otomatis diputar begitu siap.`,
+          );
+        });
+      } else if (
+        onGenerateSceneAudio &&
+        !autoAudioRequestedScenesRef.current.has(currentScene.sceneNumber)
+      ) {
+        autoAudioRequestedScenesRef.current.add(currentScene.sceneNumber);
+        queueMicrotask(() => {
+          setTtsNotice(
+            `Menyiapkan suara ${expectedVoiceName} untuk Scene ${currentScene.sceneNumber}...`,
+          );
+        });
+        onGenerateSceneAudio(safeSceneIndex);
+      } else {
+        queueMicrotask(() => {
+          setTtsNotice(
+            `Suara ${expectedVoiceName} untuk Scene ${currentScene.sceneNumber} belum siap. Klik "Generate Semua" untuk mengisi suara Edge TTS Ardi.`,
+          );
+        });
+      }
+      return;
+    }
+
     if (!ttsSupported) {
       return;
     }
@@ -1140,6 +1180,12 @@ export function VideoPreviewPlayer({
     mediaConfig.ttsRate,
     mediaConfig.ttsVoiceURI,
     activeVoiceGender,
+    activeNeuralVoiceId,
+    safeEngineResolution.engine,
+    isBatchGeneratingAudio,
+    generatingAudioScene,
+    onGenerateSceneAudio,
+    safeSceneIndex,
     currentScene,
     currentRange,
     currentNeuralAudio,
@@ -1253,6 +1299,24 @@ export function VideoPreviewPlayer({
       return;
     }
 
+    if (safeEngineResolution.engine !== "web_speech") {
+      const expectedVoiceName =
+        safeEngineResolution.engine === "edge_neural"
+          ? `${getNeuralVoiceLabel(activeNeuralVoiceId)} (Edge TTS)`
+          : getVoiceEngineLabel(safeEngineResolution.engine);
+      if (onGenerateSceneAudio) {
+        setTtsNotice(
+          `Menyiapkan suara ${expectedVoiceName} untuk Scene ${currentScene.sceneNumber}...`,
+        );
+        onGenerateSceneAudio(safeSceneIndex);
+      } else {
+        setTtsNotice(
+          `Audio ${expectedVoiceName} Scene ${currentScene.sceneNumber} belum dibuat. Klik "Generate Semua" terlebih dahulu.`,
+        );
+      }
+      return;
+    }
+
     const sceneEmotion = resolveSceneVoiceEmotion(currentScene, tone);
     speakText(currentScene.narration, {
       rate: mediaConfig.ttsRate,
@@ -1297,7 +1361,7 @@ export function VideoPreviewPlayer({
           elapsedSeconds: 0,
           totalSeconds: totalDurationSeconds,
           percent: 0,
-          label: "Menyiapkan visual Pexels/Pixabay & suara Ardi otomatis...",
+          label: "Menyiapkan ilustrasi & suara Ardi (Edge TTS)...",
         });
         const prepared = await onPrepareBeforeRender({
           signal: controller.signal,
@@ -1318,6 +1382,20 @@ export function VideoPreviewPlayer({
 
       if (controller.signal.aborted) {
         throw new Error("Render video dibatalkan oleh pengguna.");
+      }
+
+      if (mediaConfig.ttsEnabled && safeEngineResolution.engine !== "web_speech") {
+        const spokenScenes = renderScenes.filter(
+          (s) => s.narration.trim().length > 0,
+        );
+        const missingAudioCount = spokenScenes.filter(
+          (s) => !renderAudioMap[s.sceneNumber],
+        ).length;
+        if (missingAudioCount > 0) {
+          setTtsNotice(
+            `${missingAudioCount}/${spokenScenes.length} scene belum memiliki berkas audio Ardi Edge TTS saat render. Jika masih ada bagian tanpa suara, klik "Generate Semua" lalu render ulang.`,
+          );
+        }
       }
 
       const sceneAudioBlobs: Record<number, Blob> = {};
@@ -2537,7 +2615,7 @@ export function VideoPreviewPlayer({
                   }
                 >
                   <p
-                    className={`flex flex-wrap items-center justify-center gap-x-1.5 gap-y-0.5 leading-tight tracking-tight ${
+                    className={`flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 leading-tight tracking-normal ${
                       cinematic.subtitleStyle === "word_pop_outline"
                         ? isPortrait
                           ? "text-xl font-black"
@@ -2599,7 +2677,7 @@ export function VideoPreviewPlayer({
                             }}
                             className={`inline-block transition-transform duration-100 ${
                               isActive
-                                ? `${activeColorClass} ${reducedMotion ? "" : "scale-110"}`
+                                ? `${activeColorClass} ${reducedMotion ? "" : "scale-105 px-0.5"}`
                                 : isSpoken
                                   ? "text-white"
                                   : "text-slate-100/85"

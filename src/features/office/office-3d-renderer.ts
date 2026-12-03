@@ -5,6 +5,10 @@ import {
 } from "../../agents/agent-types.ts";
 import { EMPLOYEE_SKILL_PROFILES } from "../../agents/employee-skills.ts";
 import {
+  getBuildingRoomById,
+  type BuildingRoomId,
+} from "./office-building.ts";
+import {
   OFFICE_WAYPOINTS,
   type OfficeSimulationState,
   type SimulatedEmployeeAgent,
@@ -961,6 +965,7 @@ export function renderOffice3DScene(
     hoveredRole: EmployeeRole | null;
     timeSec: number;
     animate: boolean;
+    activeRoom?: BuildingRoomId;
   },
 ): Office3DHitTarget[] {
   const {
@@ -972,11 +977,84 @@ export function renderOffice3DScene(
     hoveredRole,
     timeSec,
     animate,
+    activeRoom = "workspace",
   } = params;
 
   const hitTargets: Office3DHitTarget[] = [];
+  const roomDef = getBuildingRoomById(activeRoom);
+  const roomTheme: Record<
+    BuildingRoomId,
+    {
+      bgTop: string;
+      floorTop: string;
+      tileA: string;
+      tileB: string;
+      ledLeft: string;
+      ledRight: string;
+      signTitle: string;
+      signSub: string;
+      glowColor: string;
+    }
+  > = {
+    workspace: {
+      bgTop: "#1a1e3e",
+      floorTop: "#1a1d36",
+      tileA: "rgba(40,45,82,0.34)",
+      tileB: "rgba(22,25,48,0.22)",
+      ledLeft: "#8b5cf6",
+      ledRight: "#c084fc",
+      signTitle: "ALBET AI",
+      signSub: "LT.1 · RUANG KERJA",
+      glowColor: "rgba(34,211,238,0.32)",
+    },
+    meeting_room: {
+      bgTop: "#1d1842",
+      floorTop: "#1b1938",
+      tileA: "rgba(67,56,120,0.32)",
+      tileB: "rgba(25,24,56,0.24)",
+      ledLeft: "#818cf8",
+      ledRight: "#a78bfa",
+      signTitle: "ALBET HQ",
+      signSub: "LT.2 · RUANG RAPAT",
+      glowColor: "rgba(167,139,250,0.3)",
+    },
+    break_room: {
+      bgTop: "#261c2e",
+      floorTop: "#282030",
+      tileA: "rgba(120,76,42,0.28)",
+      tileB: "rgba(74,48,34,0.22)",
+      ledLeft: "#f59e0b",
+      ledRight: "#fbbf24",
+      signTitle: "ALBET CAFE",
+      signSub: "LT.3 · ISTIRAHAT & KOPI",
+      glowColor: "rgba(245,158,11,0.26)",
+    },
+    refreshing_zone: {
+      bgTop: "#24143a",
+      floorTop: "#1f1535",
+      tileA: "rgba(192,38,211,0.2)",
+      tileB: "rgba(30,27,75,0.26)",
+      ledLeft: "#ec4899",
+      ledRight: "#22d3ee",
+      signTitle: "PLAY ZONE",
+      signSub: "LT.4 · REFRESHING",
+      glowColor: "rgba(236,72,153,0.28)",
+    },
+    research_lab: {
+      bgTop: "#102835",
+      floorTop: "#122334",
+      tileA: "rgba(16,185,129,0.2)",
+      tileB: "rgba(15,35,54,0.26)",
+      ledLeft: "#10b981",
+      ledRight: "#38bdf8",
+      signTitle: "IDEATION",
+      signSub: "LT.5 · LAB RISET",
+      glowColor: "rgba(52,211,153,0.28)",
+    },
+  };
+  const theme = roomTheme[activeRoom];
 
-  // 1. Latar studio malam neon dalam
+  // 1. Latar studio malam neon dalam sesuai lantai gedung
   const bgGrad = ctx.createRadialGradient(
     width * 0.5,
     height * 0.45,
@@ -985,13 +1063,13 @@ export function renderOffice3DScene(
     height * 0.5,
     width * 0.72,
   );
-  bgGrad.addColorStop(0, "#1a1e3e");
+  bgGrad.addColorStop(0, theme.bgTop);
   bgGrad.addColorStop(0.55, "#0d1126");
   bgGrad.addColorStop(1, "#060814");
   ctx.fillStyle = bgGrad;
   ctx.fillRect(0, 0, width, height);
 
-  // 2. Plinth & Lantai Granit 3D
+  // 2. Plinth & Lantai Granit/Parket 3D
   drawBox3D(
     ctx,
     camera,
@@ -1004,7 +1082,7 @@ export function renderOffice3DScene(
     WORLD_HALF_SPAN * 2,
     0.68,
     {
-      top: "#1a1d36",
+      top: theme.floorTop,
       front: "#0f1124",
       side: "#14162c",
       stroke: "rgba(99,102,241,0.24)",
@@ -1026,14 +1104,14 @@ export function renderOffice3DScene(
       drawPolygon(
         ctx,
         [p0, p1, p2, p3],
-        isAlt ? "rgba(40,45,82,0.34)" : "rgba(22,25,48,0.22)",
+        isAlt ? theme.tileA : theme.tileB,
         "rgba(129,140,248,0.08)",
         0.65,
       );
     }
   }
 
-  // Cahaya pantulan radial biru-ungu di tengah ruangan dari Central Holo Hub
+  // Cahaya pantulan radial di tengah ruangan
   const hubWorld = simPercentToWorld(
     OFFICE_WAYPOINTS.central_hub.x,
     OFFICE_WAYPOINTS.central_hub.y,
@@ -1048,8 +1126,8 @@ export function renderOffice3DScene(
     hubFloor.y,
     floorGlowR,
   );
-  floorGlow.addColorStop(0, "rgba(34,211,238,0.32)");
-  floorGlow.addColorStop(0.45, "rgba(139,92,246,0.14)");
+  floorGlow.addColorStop(0, theme.glowColor);
+  floorGlow.addColorStop(0.45, "rgba(139,92,246,0.12)");
   floorGlow.addColorStop(1, "rgba(139,92,246,0)");
   ctx.fillStyle = floorGlow;
   ctx.beginPath();
@@ -1081,12 +1159,12 @@ export function renderOffice3DScene(
       },
     );
 
-    // Strip LED neon ungu atas dinding kiri
+    // Strip LED neon atas dinding kiri sesuai lantai gedung
     const ledA = project3DPoint(-WORLD_HALF_SPAN + 0.02, -WORLD_HALF_SPAN, wallH - 0.14, camera, width, height);
     const ledB = project3DPoint(-WORLD_HALF_SPAN + 0.02, WORLD_HALF_SPAN, wallH - 0.14, camera, width, height);
     ctx.save();
-    ctx.strokeStyle = "#8b5cf6";
-    ctx.shadowColor = "#a78bfa";
+    ctx.strokeStyle = theme.ledLeft;
+    ctx.shadowColor = theme.ledLeft;
     ctx.shadowBlur = 14;
     ctx.lineWidth = 2.6;
     ctx.beginPath();
@@ -1195,12 +1273,12 @@ export function renderOffice3DScene(
       },
     );
 
-    // Strip LED neon ungu-cyan atas dinding kanan
+    // Strip LED neon atas dinding kanan sesuai lantai gedung
     const ledC = project3DPoint(-WORLD_HALF_SPAN, -WORLD_HALF_SPAN + 0.02, wallH - 0.14, camera, width, height);
     const ledD = project3DPoint(WORLD_HALF_SPAN, -WORLD_HALF_SPAN + 0.02, wallH - 0.14, camera, width, height);
     ctx.save();
-    ctx.strokeStyle = "#c084fc";
-    ctx.shadowColor = "#a855f7";
+    ctx.strokeStyle = theme.ledRight;
+    ctx.shadowColor = theme.ledRight;
     ctx.shadowBlur = 15;
     ctx.lineWidth = 2.6;
     ctx.beginPath();
@@ -1260,11 +1338,11 @@ export function renderOffice3DScene(
     ctx.font = "900 15px Inter, system-ui, sans-serif";
     ctx.textAlign = "left";
     ctx.textBaseline = "middle";
-    ctx.fillText("ALBET AI", 5, -7);
+    ctx.fillText(theme.signTitle, 5, -7);
     ctx.fillStyle = "#67e8f9";
     ctx.shadowColor = "#22d3ee";
-    ctx.font = "800 13px Inter, system-ui, sans-serif";
-    ctx.fillText("STUDIO 3D", 5, 9);
+    ctx.font = "800 11px Inter, system-ui, sans-serif";
+    ctx.fillText(theme.signSub, 5, 9);
     ctx.restore();
 
     // Galeri 6 Frame Karya Warna-Warni + Pintu Studio Neon Ungu di kanan Creative Studio
@@ -1315,225 +1393,454 @@ export function renderOffice3DScene(
     );
   }
 
-  // 4. Kumpulkan seluruh objek 3D untuk Painter's Depth Sort!
+  // 4. Kumpulkan seluruh objek 3D sesuai ruangan gedung aktif untuk Painter's Depth Sort!
   const drawables: Drawable3DItem[] = [];
 
-  // 4a. Rak Buku 3D di dinding kiri & kanan
-  drawables.push({
-    depth: project3DPoint(-9.3, -8.1, 0.8, camera, width, height).depth,
-    draw: () => drawBookshelf3D(ctx, camera, width, height, -9.2, -8.0, true),
-  });
-  drawables.push({
-    depth: project3DPoint(0.4, -9.2, 0.8, camera, width, height).depth,
-    draw: () => drawBookshelf3D(ctx, camera, width, height, 0.5, -9.2, false),
-  });
-
-  // 4b. Sofa Lounge 3D ber-armrest + 2 bantal + meja kopi di pojok kanan
-  const sofaPos = { wx: 8.2, wy: -4.2 };
-  drawables.push({
-    depth: project3DPoint(sofaPos.wx, sofaPos.wy, 0.5, camera, width, height).depth,
-    draw: () => {
-      // Dudukan sofa
-      drawBox3D(ctx, camera, width, height, sofaPos.wx, sofaPos.wy, 0, 1.3, 2.5, 0.55, {
-        top: "#7c68a6",
-        front: "#4a3d66",
-        side: "#5c4c80",
-        stroke: "rgba(196,181,253,0.22)",
-      });
-      // Sandaran + 2 armrest
-      drawBox3D(ctx, camera, width, height, sofaPos.wx + 0.48, sofaPos.wy, 0.55, 0.36, 2.5, 0.72, {
-        top: "#8b74ba",
-        front: "#4a3d66",
-        side: "#5c4c80",
-      });
-      drawBox3D(ctx, camera, width, height, sofaPos.wx, sofaPos.wy - 1.15, 0.55, 1.25, 0.25, 0.32, {
-        top: "#8b74ba",
-        front: "#4a3d66",
-        side: "#5c4c80",
-      });
-      drawBox3D(ctx, camera, width, height, sofaPos.wx, sofaPos.wy + 1.15, 0.55, 1.25, 0.25, 0.32, {
-        top: "#8b74ba",
-        front: "#4a3d66",
-        side: "#5c4c80",
-      });
-      // 2 bantal sofa aksen neon lembut
-      drawBox3D(ctx, camera, width, height, sofaPos.wx + 0.1, sofaPos.wy - 0.55, 0.55, 0.32, 0.55, 0.35, {
-        top: "#f472b6",
-        front: "#db2777",
-        side: "#be185d",
-      });
-      drawBox3D(ctx, camera, width, height, sofaPos.wx + 0.1, sofaPos.wy + 0.55, 0.55, 0.32, 0.55, 0.35, {
-        top: "#38bdf8",
-        front: "#0284c7",
-        side: "#0369a1",
-      });
-      // Meja kopi di depan sofa
-      drawBox3D(ctx, camera, width, height, sofaPos.wx - 1.35, sofaPos.wy, 0, 0.85, 1.45, 0.44, {
-        top: "#8c5636",
-        front: "#4d2d1d",
-        side: "#613a25",
-      });
-    },
-  });
-
-  // 4c. Tanaman Hias 3D Berdaun Bertingkat di sudut ruangan
-  const plants = [
-    { wx: -8.6, wy: -8.6 },
-    { wx: -8.6, wy: 8.6 },
-    { wx: 8.6, wy: 8.6 },
-    { wx: -2.2, wy: -8.7 },
-  ];
-  for (const pl of plants) {
+  if (activeRoom === "workspace") {
+    // 4a. Rak Buku 3D di dinding kiri & kanan
     drawables.push({
-      depth: project3DPoint(pl.wx, pl.wy, 0.6, camera, width, height).depth,
-      draw: () => drawDetailedPlant3D(ctx, camera, width, height, pl.wx, pl.wy),
+      depth: project3DPoint(-9.3, -8.1, 0.8, camera, width, height).depth,
+      draw: () => drawBookshelf3D(ctx, camera, width, height, -9.2, -8.0, true),
     });
-  }
+    drawables.push({
+      depth: project3DPoint(0.4, -9.2, 0.8, camera, width, height).depth,
+      draw: () => drawBookshelf3D(ctx, camera, width, height, 0.5, -9.2, false),
+    });
 
-  // 4d. Kucing Oranye Lucu (bertelinga & berekor) tidur di bantal sebelah Visual Design!
-  const catPos = { wx: -8.1, wy: 2.8 };
-  drawables.push({
-    depth: project3DPoint(catPos.wx, catPos.wy, 0.2, camera, width, height).depth,
-    draw: () => {
-      const cp = project3DPoint(catPos.wx, catPos.wy, 0.12, camera, width, height);
-      const s = camera.zoom;
-      ctx.save();
-      ctx.beginPath();
-      ctx.ellipse(cp.x, cp.y, 14 * s, 8.5 * s, 0, 0, Math.PI * 2);
-      ctx.fillStyle = "#5b3b2c";
-      ctx.fill();
-      ctx.strokeStyle = "#b45309";
-      ctx.lineWidth = 1.4;
-      ctx.stroke();
-      // Tubuh kucing melingkar
-      ctx.beginPath();
-      ctx.ellipse(cp.x, cp.y - 2 * s, 9 * s, 5.5 * s, 0, 0, Math.PI * 2);
-      ctx.fillStyle = "#fb923c";
-      ctx.fill();
-      // Kepala + 2 telinga segitiga
-      ctx.beginPath();
-      ctx.arc(cp.x + 5 * s, cp.y - 4 * s, 4.2 * s, 0, Math.PI * 2);
-      ctx.fillStyle = "#fdba74";
-      ctx.fill();
-      ctx.beginPath();
-      ctx.moveTo(cp.x + 2.5 * s, cp.y - 6.5 * s);
-      ctx.lineTo(cp.x + 4 * s, cp.y - 10 * s);
-      ctx.lineTo(cp.x + 6 * s, cp.y - 7 * s);
-      ctx.fillStyle = "#ea580c";
-      ctx.fill();
-      ctx.restore();
-    },
-  });
+    // 4b. Sofa Lounge 3D ber-armrest + 2 bantal + meja kopi di pojok kanan
+    const sofaPos = { wx: 8.2, wy: -4.2 };
+    drawables.push({
+      depth: project3DPoint(sofaPos.wx, sofaPos.wy, 0.5, camera, width, height).depth,
+      draw: () => {
+        drawBox3D(ctx, camera, width, height, sofaPos.wx, sofaPos.wy, 0, 1.3, 2.5, 0.55, {
+          top: "#7c68a6",
+          front: "#4a3d66",
+          side: "#5c4c80",
+          stroke: "rgba(196,181,253,0.22)",
+        });
+        drawBox3D(ctx, camera, width, height, sofaPos.wx + 0.48, sofaPos.wy, 0.55, 0.36, 2.5, 0.72, {
+          top: "#8b74ba",
+          front: "#4a3d66",
+          side: "#5c4c80",
+        });
+        drawBox3D(ctx, camera, width, height, sofaPos.wx, sofaPos.wy - 1.15, 0.55, 1.25, 0.25, 0.32, {
+          top: "#8b74ba",
+          front: "#4a3d66",
+          side: "#5c4c80",
+        });
+        drawBox3D(ctx, camera, width, height, sofaPos.wx, sofaPos.wy + 1.15, 0.55, 1.25, 0.25, 0.32, {
+          top: "#8b74ba",
+          front: "#4a3d66",
+          side: "#5c4c80",
+        });
+        drawBox3D(ctx, camera, width, height, sofaPos.wx + 0.1, sofaPos.wy - 0.55, 0.55, 0.32, 0.55, 0.35, {
+          top: "#f472b6",
+          front: "#db2777",
+          side: "#be185d",
+        });
+        drawBox3D(ctx, camera, width, height, sofaPos.wx + 0.1, sofaPos.wy + 0.55, 0.55, 0.32, 0.55, 0.35, {
+          top: "#38bdf8",
+          front: "#0284c7",
+          side: "#0369a1",
+        });
+        drawBox3D(ctx, camera, width, height, sofaPos.wx - 1.35, sofaPos.wy, 0, 0.85, 1.45, 0.44, {
+          top: "#8c5636",
+          front: "#4d2d1d",
+          side: "#613a25",
+        });
+      },
+    });
 
-  // 4e. Central Holo Hub 3D Mewah (2 undakan + 4 pilar lampu + cincin partikel + Play Prisma 3D)
-  drawables.push({
-    depth: project3DPoint(hubWorld.wx, hubWorld.wy, 1.0, camera, width, height).depth,
-    draw: () => {
-      const baseP = project3DPoint(hubWorld.wx, hubWorld.wy, 0.08, camera, width, height);
-      const topP = project3DPoint(hubWorld.wx, hubWorld.wy, 0.48, camera, width, height);
-      const s = camera.zoom;
-      const rOuter = 48 * s;
-      const rInner = 36 * s;
-      const ryScale = Math.sin(camera.pitchRad) * 0.9;
+    // 4c. Tanaman Hias 3D Berdaun Bertingkat di sudut ruangan
+    const plants = [
+      { wx: -8.6, wy: -8.6 },
+      { wx: -8.6, wy: 8.6 },
+      { wx: 8.6, wy: 8.6 },
+      { wx: -2.2, wy: -8.7 },
+    ];
+    for (const pl of plants) {
+      drawables.push({
+        depth: project3DPoint(pl.wx, pl.wy, 0.6, camera, width, height).depth,
+        draw: () => drawDetailedPlant3D(ctx, camera, width, height, pl.wx, pl.wy),
+      });
+    }
 
-      // Podium bawah
-      ctx.beginPath();
-      ctx.ellipse(baseP.x, baseP.y + 4 * s, rOuter, rOuter * ryScale, 0, 0, Math.PI * 2);
-      ctx.fillStyle = "#162040";
-      ctx.fill();
-      ctx.strokeStyle = "#38bdf8";
-      ctx.lineWidth = 2.2;
-      ctx.stroke();
-
-      // Podium atas
-      ctx.beginPath();
-      ctx.ellipse(topP.x, topP.y, rInner, rInner * ryScale, 0, 0, Math.PI * 2);
-      ctx.fillStyle = "#1d3163";
-      ctx.fill();
-      ctx.strokeStyle = "#67e8f9";
-      ctx.lineWidth = 2.4;
-      ctx.stroke();
-
-      // 4 pilar lampu kuning hangat di sekeliling podium
-      const lampAngles = [0.4, 2.05, 3.7, 5.3];
-      for (const a of lampAngles) {
-        const lx = topP.x + Math.cos(a) * rOuter * 0.85;
-        const ly = topP.y + Math.sin(a) * rOuter * ryScale * 0.85;
-        ctx.fillStyle = "#475569";
-        ctx.fillRect(lx - 1.5 * s, ly - 8 * s, 3 * s, 8 * s);
+    // 4d. Kucing Oranye Lucu tidur di bantal sebelah Visual Design
+    const catPos = { wx: -8.1, wy: 2.8 };
+    drawables.push({
+      depth: project3DPoint(catPos.wx, catPos.wy, 0.2, camera, width, height).depth,
+      draw: () => {
+        const cp = project3DPoint(catPos.wx, catPos.wy, 0.12, camera, width, height);
+        const s = camera.zoom;
+        ctx.save();
         ctx.beginPath();
-        ctx.arc(lx, ly - 9 * s, 3.4 * s, 0, Math.PI * 2);
-        ctx.fillStyle = "#fde047";
+        ctx.ellipse(cp.x, cp.y, 14 * s, 8.5 * s, 0, 0, Math.PI * 2);
+        ctx.fillStyle = "#5b3b2c";
         ctx.fill();
-      }
-
-      // Kolom sinar hologram + cincin orbit partikel
-      const beamH = 82 * s;
-      const beamGrad = ctx.createLinearGradient(topP.x, topP.y, topP.x, topP.y - beamH);
-      beamGrad.addColorStop(0, "rgba(34,211,238,0.44)");
-      beamGrad.addColorStop(0.55, "rgba(56,189,248,0.16)");
-      beamGrad.addColorStop(1, "rgba(139,92,246,0)");
-      ctx.fillStyle = beamGrad;
-      ctx.fillRect(topP.x - rInner * 0.62, topP.y - beamH, rInner * 1.24, beamH);
-
-      // Ikon Play Prisma 3D berputar & mengambang
-      const floatY = animate ? Math.sin(timeSec * 2.4) * 5 * s : 0;
-      const spinScale = animate ? Math.max(0.32, Math.abs(Math.cos(timeSec * 1.1))) : 0.9;
-      const triY = topP.y - 38 * s + floatY;
-      const triSize = 20 * s;
-      ctx.save();
-      ctx.translate(topP.x, triY);
-      ctx.shadowColor = "#22d3ee";
-      ctx.shadowBlur = 20;
-      ctx.beginPath();
-      ctx.moveTo(-triSize * 0.65 * spinScale + 4.5, -triSize * 0.85);
-      ctx.lineTo(-triSize * 0.65 * spinScale + 4.5, triSize * 0.85);
-      ctx.lineTo(triSize * 0.92 * spinScale + 4.5, 0);
-      ctx.closePath();
-      ctx.fillStyle = "rgba(14,165,233,0.58)";
-      ctx.fill();
-      ctx.beginPath();
-      ctx.moveTo(-triSize * 0.65 * spinScale, -triSize * 0.85);
-      ctx.lineTo(-triSize * 0.65 * spinScale, triSize * 0.85);
-      ctx.lineTo(triSize * 0.92 * spinScale, 0);
-      ctx.closePath();
-      ctx.fillStyle = "rgba(103,232,249,0.92)";
-      ctx.strokeStyle = "#e0f2fe";
-      ctx.lineWidth = 2;
-      ctx.fill();
-      ctx.stroke();
-      ctx.restore();
-    },
-  });
-
-  // 4f. 10 Workstation 3D Detail
-  for (const role of EMPLOYEE_ROLES) {
-    const wp = OFFICE_WAYPOINTS[role];
-    const { wx, wy } = simPercentToWorld(wp.x, wp.y);
-    const agent = simState.agents[role];
-    const glow = getStatusGlowColor(agent.status);
-    drawables.push({
-      depth: project3DPoint(wx, wy - 0.85, 0.5, camera, width, height).depth,
-      draw: () =>
-        drawWorkstation3D(ctx, camera, width, height, {
-          role,
-          wx,
-          wy,
-          agent,
-          glowColor: glow.main,
-          glowSoft: glow.soft,
-          isSelected: selectedRole === role,
-          isHovered: hoveredRole === role,
-          timeSec,
-          animate,
-        }),
+        ctx.strokeStyle = "#b45309";
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.ellipse(cp.x, cp.y - 2 * s, 9 * s, 5.5 * s, 0, 0, Math.PI * 2);
+        ctx.fillStyle = "#fb923c";
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(cp.x + 5 * s, cp.y - 4 * s, 4.2 * s, 0, Math.PI * 2);
+        ctx.fillStyle = "#fdba74";
+        ctx.fill();
+        ctx.beginPath();
+        ctx.moveTo(cp.x + 2.5 * s, cp.y - 6.5 * s);
+        ctx.lineTo(cp.x + 4 * s, cp.y - 10 * s);
+        ctx.lineTo(cp.x + 6 * s, cp.y - 7 * s);
+        ctx.fillStyle = "#ea580c";
+        ctx.fill();
+        ctx.restore();
+      },
     });
+
+    // 4e. Central Holo Hub 3D Mewah
+    drawables.push({
+      depth: project3DPoint(hubWorld.wx, hubWorld.wy, 1.0, camera, width, height).depth,
+      draw: () => {
+        const baseP = project3DPoint(hubWorld.wx, hubWorld.wy, 0.08, camera, width, height);
+        const topP = project3DPoint(hubWorld.wx, hubWorld.wy, 0.48, camera, width, height);
+        const s = camera.zoom;
+        const rOuter = 48 * s;
+        const rInner = 36 * s;
+        const ryScale = Math.sin(camera.pitchRad) * 0.9;
+
+        ctx.beginPath();
+        ctx.ellipse(baseP.x, baseP.y + 4 * s, rOuter, rOuter * ryScale, 0, 0, Math.PI * 2);
+        ctx.fillStyle = "#162040";
+        ctx.fill();
+        ctx.strokeStyle = "#38bdf8";
+        ctx.lineWidth = 2.2;
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.ellipse(topP.x, topP.y, rInner, rInner * ryScale, 0, 0, Math.PI * 2);
+        ctx.fillStyle = "#1d3163";
+        ctx.fill();
+        ctx.strokeStyle = "#67e8f9";
+        ctx.lineWidth = 2.4;
+        ctx.stroke();
+
+        const lampAngles = [0.4, 2.05, 3.7, 5.3];
+        for (const a of lampAngles) {
+          const lx = topP.x + Math.cos(a) * rOuter * 0.85;
+          const ly = topP.y + Math.sin(a) * rOuter * ryScale * 0.85;
+          ctx.fillStyle = "#475569";
+          ctx.fillRect(lx - 1.5 * s, ly - 8 * s, 3 * s, 8 * s);
+          ctx.beginPath();
+          ctx.arc(lx, ly - 9 * s, 3.4 * s, 0, Math.PI * 2);
+          ctx.fillStyle = "#fde047";
+          ctx.fill();
+        }
+
+        const beamH = 82 * s;
+        const beamGrad = ctx.createLinearGradient(topP.x, topP.y, topP.x, topP.y - beamH);
+        beamGrad.addColorStop(0, "rgba(34,211,238,0.44)");
+        beamGrad.addColorStop(0.55, "rgba(56,189,248,0.16)");
+        beamGrad.addColorStop(1, "rgba(139,92,246,0)");
+        ctx.fillStyle = beamGrad;
+        ctx.fillRect(topP.x - rInner * 0.62, topP.y - beamH, rInner * 1.24, beamH);
+
+        const floatY = animate ? Math.sin(timeSec * 2.4) * 5 * s : 0;
+        const spinScale = animate ? Math.max(0.32, Math.abs(Math.cos(timeSec * 1.1))) : 0.9;
+        const triY = topP.y - 38 * s + floatY;
+        const triSize = 20 * s;
+        ctx.save();
+        ctx.translate(topP.x, triY);
+        ctx.shadowColor = "#22d3ee";
+        ctx.shadowBlur = 20;
+        ctx.beginPath();
+        ctx.moveTo(-triSize * 0.65 * spinScale + 4.5, -triSize * 0.85);
+        ctx.lineTo(-triSize * 0.65 * spinScale + 4.5, triSize * 0.85);
+        ctx.lineTo(triSize * 0.92 * spinScale + 4.5, 0);
+        ctx.closePath();
+        ctx.fillStyle = "rgba(14,165,233,0.58)";
+        ctx.fill();
+        ctx.beginPath();
+        ctx.moveTo(-triSize * 0.65 * spinScale, -triSize * 0.85);
+        ctx.lineTo(-triSize * 0.65 * spinScale, triSize * 0.85);
+        ctx.lineTo(triSize * 0.92 * spinScale, 0);
+        ctx.closePath();
+        ctx.fillStyle = "rgba(103,232,249,0.92)";
+        ctx.strokeStyle = "#e0f2fe";
+        ctx.lineWidth = 2;
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      },
+    });
+
+    // 4f. 11 Workstation 3D Detail
+    for (const role of EMPLOYEE_ROLES) {
+      const wp = OFFICE_WAYPOINTS[role];
+      const { wx, wy } = simPercentToWorld(wp.x, wp.y);
+      const agent = simState.agents[role];
+      const glow = getStatusGlowColor(agent.status);
+      drawables.push({
+        depth: project3DPoint(wx, wy - 0.85, 0.5, camera, width, height).depth,
+        draw: () =>
+          drawWorkstation3D(ctx, camera, width, height, {
+            role,
+            wx,
+            wy,
+            agent,
+            glowColor: glow.main,
+            glowSoft: glow.soft,
+            isSelected: selectedRole === role,
+            isHovered: hoveredRole === role,
+            timeSec,
+            animate,
+          }),
+      });
+    }
+  } else if (activeRoom === "meeting_room") {
+    // Furnitur 3D Ruang Rapat & Briefing CEO (Lt. 2)
+    drawables.push({
+      depth: project3DPoint(0, 0.4, 0.6, camera, width, height).depth,
+      draw: () => {
+        // Meja konferensi besar + kaca tengah neon
+        drawBox3D(ctx, camera, width, height, 0, 0.4, 0, 6.2, 3.2, 0.95, {
+          top: "#312e66",
+          front: "#1c1a3e",
+          side: "#242152",
+          stroke: "rgba(167,139,250,0.45)",
+        });
+        drawBox3D(ctx, camera, width, height, 0, 0.4, 0.96, 4.4, 1.3, 0.08, {
+          top: "#38bdf8",
+          front: "#0284c7",
+          side: "#0369a1",
+        });
+        // 4 laptop rapat di atas meja
+        for (const lx of [-2.1, -0.7, 0.7, 2.1]) {
+          drawBox3D(ctx, camera, width, height, lx, -0.5, 0.96, 0.65, 0.48, 0.07, {
+            top: "#94a3b8",
+            front: "#475569",
+            side: "#334155",
+          });
+          drawBox3D(ctx, camera, width, height, lx, 1.3, 0.96, 0.65, 0.48, 0.07, {
+            top: "#94a3b8",
+            front: "#475569",
+            side: "#334155",
+          });
+        }
+      },
+    });
+    // Podium presentasi depan layar
+    drawables.push({
+      depth: project3DPoint(0, -5.6, 0.7, camera, width, height).depth,
+      draw: () => {
+        drawBox3D(ctx, camera, width, height, 0, -5.8, 0, 1.5, 0.9, 1.35, {
+          top: "#6366f1",
+          front: "#312e81",
+          side: "#3730a3",
+          stroke: "rgba(165,180,252,0.4)",
+        });
+      },
+    });
+    for (const pl of [{ wx: -8.2, wy: -8.0 }, { wx: 8.2, wy: 7.8 }]) {
+      drawables.push({
+        depth: project3DPoint(pl.wx, pl.wy, 0.6, camera, width, height).depth,
+        draw: () => drawDetailedPlant3D(ctx, camera, width, height, pl.wx, pl.wy),
+      });
+    }
+  } else if (activeRoom === "break_room") {
+    // Furnitur 3D Ruang Istirahat & Pantry Kopi (Lt. 3)
+    drawables.push({
+      depth: project3DPoint(-4.6, -5.6, 0.8, camera, width, height).depth,
+      draw: () => {
+        // Konter Bar Kopi Kayu Hangat
+        drawBox3D(ctx, camera, width, height, -4.4, -5.8, 0, 5.4, 1.5, 1.15, {
+          top: "#b45309",
+          front: "#78350f",
+          side: "#92400e",
+          stroke: "rgba(251,191,36,0.35)",
+        });
+        // Mesin Espresso Stainless + Cangkir Kopi
+        drawBox3D(ctx, camera, width, height, -5.6, -5.8, 1.15, 1.1, 0.9, 0.95, {
+          top: "#e2e8f0",
+          front: "#64748b",
+          side: "#94a3b8",
+        });
+        drawBox3D(ctx, camera, width, height, -3.2, -5.8, 1.15, 0.7, 0.7, 0.45, {
+          top: "#f59e0b",
+          front: "#b45309",
+          side: "#d97706",
+        });
+        // Kulkas Minuman Kaca
+        drawBox3D(ctx, camera, width, height, -8.1, -5.2, 0, 1.35, 1.35, 2.7, {
+          top: "#cbd5e1",
+          front: "#38bdf8",
+          side: "#475569",
+          stroke: "rgba(186,230,253,0.45)",
+        });
+      },
+    });
+    // 2 Sofa Santai + Meja Kopi Tengah
+    drawables.push({
+      depth: project3DPoint(4.8, -1.8, 0.6, camera, width, height).depth,
+      draw: () => {
+        drawBox3D(ctx, camera, width, height, 5.2, -2.2, 0, 1.8, 3.6, 0.65, {
+          top: "#d97706",
+          front: "#78350f",
+          side: "#92400e",
+          stroke: "rgba(253,230,138,0.3)",
+        });
+        drawBox3D(ctx, camera, width, height, 5.8, -2.2, 0.65, 0.45, 3.6, 0.85, {
+          top: "#f59e0b",
+          front: "#92400e",
+          side: "#b45309",
+        });
+        drawBox3D(ctx, camera, width, height, 2.6, -2.2, 0, 1.4, 2.2, 0.55, {
+          top: "#a16207",
+          front: "#451a03",
+          side: "#713f12",
+        });
+      },
+    });
+    // Meja Bundar Kafe Bawah
+    drawables.push({
+      depth: project3DPoint(-2.8, 3.8, 0.5, camera, width, height).depth,
+      draw: () => {
+        drawBox3D(ctx, camera, width, height, -2.8, 3.8, 0, 2.2, 2.2, 0.85, {
+          top: "#ca8a04",
+          front: "#713f12",
+          side: "#854d0e",
+          stroke: "rgba(254,240,138,0.28)",
+        });
+      },
+    });
+    for (const pl of [{ wx: 8.2, wy: -7.8 }, { wx: -8.2, wy: 7.8 }, { wx: 8.0, wy: 7.8 }]) {
+      drawables.push({
+        depth: project3DPoint(pl.wx, pl.wy, 0.6, camera, width, height).depth,
+        draw: () => drawDetailedPlant3D(ctx, camera, width, height, pl.wx, pl.wy),
+      });
+    }
+  } else if (activeRoom === "refreshing_zone") {
+    // Furnitur 3D Zona Refreshing & Arcade (Lt. 4)
+    // 2 Mesin Arcade Neon
+    for (const [idx, ax] of [-6.0, -3.6].entries()) {
+      drawables.push({
+        depth: project3DPoint(ax, -6.2, 1.0, camera, width, height).depth,
+        draw: () => {
+          drawBox3D(ctx, camera, width, height, ax, -6.2, 0, 1.4, 1.4, 2.6, {
+            top: idx === 0 ? "#ec4899" : "#22d3ee",
+            front: "#1e1b4b",
+            side: "#312e81",
+            stroke: idx === 0 ? "#f472b6" : "#67e8f9",
+          });
+          drawBox3D(ctx, camera, width, height, ax, -5.5, 1.3, 1.1, 0.25, 0.9, {
+            top: "#fde047",
+            front: idx === 0 ? "#f472b6" : "#38bdf8",
+            side: "#a855f7",
+          });
+        },
+      });
+    }
+    // Meja Pingpong 3D di tengah ruangan
+    drawables.push({
+      depth: project3DPoint(0.2, 0.2, 0.7, camera, width, height).depth,
+      draw: () => {
+        drawBox3D(ctx, camera, width, height, 0.2, 0.2, 0, 4.6, 2.8, 0.92, {
+          top: "#0284c7",
+          front: "#0f172a",
+          side: "#1e293b",
+          stroke: "#e0f2fe",
+        });
+        // Net pingpong tengah
+        drawBox3D(ctx, camera, width, height, 0.2, 0.2, 0.92, 0.14, 2.85, 0.32, {
+          top: "#f8fafc",
+          front: "#cbd5e1",
+          side: "#94a3b8",
+        });
+      },
+    });
+    // 3 Beanbag warna-warni & sudut santai
+    const beanbags = [
+      { wx: 5.8, wy: -4.4, col: "#ec4899" },
+      { wx: 6.2, wy: 3.4, col: "#8b5cf6" },
+      { wx: -5.8, wy: 4.4, col: "#22d3ee" },
+    ];
+    for (const bb of beanbags) {
+      drawables.push({
+        depth: project3DPoint(bb.wx, bb.wy, 0.4, camera, width, height).depth,
+        draw: () => {
+          drawBox3D(ctx, camera, width, height, bb.wx, bb.wy, 0, 1.6, 1.6, 0.62, {
+            top: bb.col,
+            front: shadeHex(bb.col, 0.65),
+            side: shadeHex(bb.col, 0.8),
+            stroke: "rgba(255,255,255,0.22)",
+          });
+        },
+      });
+    }
+    for (const pl of [{ wx: -8.2, wy: 7.8 }, { wx: 8.2, wy: 7.8 }]) {
+      drawables.push({
+        depth: project3DPoint(pl.wx, pl.wy, 0.6, camera, width, height).depth,
+        draw: () => drawDetailedPlant3D(ctx, camera, width, height, pl.wx, pl.wy),
+      });
+    }
+  } else {
+    // Furnitur 3D Lab Riset & Ruang Ide (Lt. 5)
+    drawables.push({
+      depth: project3DPoint(-8.8, -5.5, 1.0, camera, width, height).depth,
+      draw: () => drawBookshelf3D(ctx, camera, width, height, -8.8, -5.5, true),
+    });
+    drawables.push({
+      depth: project3DPoint(-8.8, 1.5, 1.0, camera, width, height).depth,
+      draw: () => drawBookshelf3D(ctx, camera, width, height, -8.8, 1.5, true),
+    });
+    // Server Analitik & Meja Riset Data
+    drawables.push({
+      depth: project3DPoint(5.6, -6.2, 1.1, camera, width, height).depth,
+      draw: () => {
+        drawBox3D(ctx, camera, width, height, 5.6, -6.2, 0, 1.6, 1.4, 2.9, {
+          top: "#10b981",
+          front: "#064e3b",
+          side: "#065f46",
+          stroke: "#34d399",
+        });
+      },
+    });
+    drawables.push({
+      depth: project3DPoint(0.2, 0.4, 0.6, camera, width, height).depth,
+      draw: () => {
+        drawBox3D(ctx, camera, width, height, 0.2, 0.4, 0, 5.0, 2.6, 0.9, {
+          top: "#0f766e",
+          front: "#134e4a",
+          side: "#115e59",
+          stroke: "rgba(52,211,153,0.45)",
+        });
+      },
+    });
+    for (const pl of [{ wx: 8.2, wy: 7.8 }, { wx: -8.2, wy: 7.8 }]) {
+      drawables.push({
+        depth: project3DPoint(pl.wx, pl.wy, 0.6, camera, width, height).depth,
+        draw: () => drawDetailedPlant3D(ctx, camera, width, height, pl.wx, pl.wy),
+      });
+    }
   }
 
-  // 4g. 10 Karakter 3D Artikulasi
-  for (const role of EMPLOYEE_ROLES) {
+  // 4g. Karakter 3D Artikulasi yang sedang berada di ruangan gedung aktif
+  const visibleRoles = EMPLOYEE_ROLES.filter(
+    (role) => simState.agents[role].currentRoom === activeRoom,
+  );
+  const visiblePosMap = new Map<EmployeeRole, { wx: number; wy: number }>();
+
+  for (const role of visibleRoles) {
     const agent = simState.agents[role];
-    const { wx, wy } = simPercentToWorld(agent.x, agent.y);
+    let simX = agent.x;
+    let simY = agent.y;
+    if (activeRoom !== "workspace") {
+      const spot = roomDef.spots[agent.roomSpotIndex % roomDef.spots.length];
+      simX = spot.x;
+      simY = spot.y;
+    }
+    const { wx, wy } = simPercentToWorld(simX, simY);
+    visiblePosMap.set(role, { wx, wy });
     const profile = EMPLOYEE_SKILL_PROFILES[role];
     const glow = getStatusGlowColor(agent.status);
 
@@ -1601,12 +1908,11 @@ export function renderOffice3DScene(
   }
   ctx.restore();
 
-  // 6. Busur Sinar Kolaborasi 3D di Udara saat Handoff / Interaksi
+  // 6. Busur Sinar Kolaborasi 3D di Udara saat Handoff / Interaksi (hanya jika keduanya berada di lantai aktif)
   for (const link of simState.activeLinks) {
-    const a1 = simState.agents[link.fromRole];
-    const a2 = simState.agents[link.toRole];
-    const w1 = simPercentToWorld(a1.x, a1.y);
-    const w2 = simPercentToWorld(a2.x, a2.y);
+    const w1 = visiblePosMap.get(link.fromRole);
+    const w2 = visiblePosMap.get(link.toRole);
+    if (!w1 || !w2) continue;
     const p1 = project3DPoint(w1.wx, w1.wy, 2.0, camera, width, height);
     const p2 = project3DPoint(w2.wx, w2.wy, 2.0, camera, width, height);
     const mid = project3DPoint(
@@ -1639,16 +1945,18 @@ export function renderOffice3DScene(
     ctx.restore();
   }
 
-  // 7. Maksimal 2 Speech Bubble paling prioritas & anti-tumpang-tindih!
-  const speakingAgents = EMPLOYEE_ROLES.map((r) => simState.agents[r])
+  // 7. Maksimal 2 Speech Bubble paling prioritas & anti-tumpang-tindih di lantai aktif!
+  const speakingAgents = visibleRoles
+    .map((r) => simState.agents[r])
     .filter((a) => Boolean(a.speechBubble))
     .sort((a, b) => (b.speechExpiresAt ?? 0) - (a.speechExpiresAt ?? 0))
     .slice(0, 2);
 
   const placedBoxes: Array<{ x: number; y: number; w: number; h: number }> = [];
   for (const agent of speakingAgents) {
-    const { wx, wy } = simPercentToWorld(agent.x, agent.y);
-    const anchor = project3DPoint(wx, wy, 2.7, camera, width, height);
+    const pos = visiblePosMap.get(agent.role);
+    if (!pos) continue;
+    const anchor = project3DPoint(pos.wx, pos.wy, 2.7, camera, width, height);
     drawNonOverlappingSpeechBubble(ctx, anchor.x, anchor.y, agent, width, placedBoxes);
   }
 

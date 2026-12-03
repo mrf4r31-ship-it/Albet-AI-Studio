@@ -10,6 +10,10 @@ import {
   type ContentPresetId,
 } from "../../agents/content-presets.ts";
 import { EMPLOYEE_SKILL_PROFILES } from "../../agents/employee-skills.ts";
+import {
+  getBuildingRoomById,
+  type BuildingRoomId,
+} from "./office-building.ts";
 
 export type OfficeWaypointId =
   | EmployeeRole
@@ -76,7 +80,11 @@ export type SimulatedAgentActivity =
   | "walking_home"
   | "presenting_hub"
   | "reviewing_alert"
-  | "idle_chat";
+  | "idle_chat"
+  | "resting"
+  | "refreshing"
+  | "researching"
+  | "in_meeting";
 
 export interface SimulatedEmployeeAgent {
   role: EmployeeRole;
@@ -86,6 +94,8 @@ export interface SimulatedEmployeeAgent {
   walkCycle: number;
   activity: SimulatedAgentActivity;
   status: RoleAggregateStatus;
+  currentRoom: BuildingRoomId;
+  roomSpotIndex: number;
   path: OfficePoint[];
   targetPeer?: EmployeeRole;
   carryingLabel?: string;
@@ -100,7 +110,7 @@ export interface OfficeInteractionLogEntry {
   timestampMs: number;
   fromRole: EmployeeRole;
   toRole?: EmployeeRole;
-  kind: "handoff" | "briefing" | "review" | "alert" | "peer_chat";
+  kind: "handoff" | "briefing" | "review" | "alert" | "peer_chat" | "ceo_chat";
   message: string;
 }
 
@@ -294,23 +304,176 @@ const AMBIENT_PAIRS: readonly [EmployeeRole, EmployeeRole][] = [
   ["manager", "quality_control"],
 ];
 
+/**
+ * Menentukan ruangan gedung yang paling selaras dengan status tugas nyata karyawan
+ * dan arahan ruangan opsional dari CEO.
+ */
+export function resolveEmployeeBuildingRoom(
+  role: EmployeeRole,
+  status: RoleAggregateStatus,
+  preferredRoom?: BuildingRoomId,
+  isInActiveHandoff = false,
+): BuildingRoomId {
+  // Tugas aktif (running), kendala (failed/blocked), atau sedang handoff WAJIB berada di Ruang Kerja!
+  if (
+    status === "running" ||
+    status === "failed" ||
+    status === "blocked" ||
+    isInActiveHandoff
+  ) {
+    return "workspace";
+  }
+
+  // Menunggu persetujuan CEO -> presentasi draf di Ruang Rapat (kecuali CEO baru memindahkan manual)
+  if (status === "waiting_user") {
+    return preferredRoom ?? "meeting_room";
+  }
+
+  // Hormati ruangan pilihan CEO bila tidak sedang mengerjakan tugas aktif
+  if (preferredRoom) {
+    return preferredRoom;
+  }
+
+  // Baru selesai tugas -> istirahat / refreshing / riset lanjutan secara alami
+  if (status === "completed") {
+    if (role === "researcher") return "research_lab";
+    if (
+      role === "animator" ||
+      role === "visual_designer" ||
+      role === "thumbnail_designer" ||
+      role === "creative_director"
+    ) {
+      return "refreshing_zone";
+    }
+    return "break_room";
+  }
+
+  // Mode siaga / antrean: distribusi realistis di tiap ruangan gedung
+  switch (role) {
+    case "researcher":
+    case "scriptwriter":
+    case "creative_director":
+      return "research_lab";
+    case "visual_designer":
+    case "thumbnail_designer":
+      return "refreshing_zone";
+    case "animator":
+    case "voice_artist":
+      return "break_room";
+    case "manager":
+    case "video_editor":
+    case "quality_control":
+    case "social_publisher":
+    default:
+      return "workspace";
+  }
+}
+
+function buildAlignedRoomActivityNote(
+  role: EmployeeRole,
+  room: BuildingRoomId,
+  status: RoleAggregateStatus,
+  spotIndex: number,
+  activeTask?: WorkTask,
+): { activity: SimulatedAgentActivity; note: string } {
+  const roomDef = getBuildingRoomById(room);
+  const spot = roomDef.spots[spotIndex % roomDef.spots.length];
+  if (status === "running") {
+    return {
+      activity: "working",
+      note:
+        activeTask?.currentStep ??
+        activeTask?.title ??
+        `Aktif bekerja di ${roomDef.shortName}`,
+    };
+  }
+  if (status === "waiting_user") {
+    return {
+      activity: "in_meeting",
+      note: `Menunggu ACC CEO di ${roomDef.shortName} (${activeTask?.title ?? "draf siap"})`,
+    };
+  }
+  if (status === "failed" || status === "blocked") {
+    return {
+      activity: "reviewing_alert",
+      note:
+        activeTask?.error?.message ??
+        `Perlu perhatian CEO / QC di ${roomDef.shortName}`,
+    };
+  }
+  if (room === "break_room") {
+    return {
+      activity: "resting",
+      note:
+        status === "completed"
+          ? `Baru selesai tugas · ${spot.activityLabel}`
+          : `Rehat sejenak · ${spot.activityLabel}`,
+    };
+  }
+  if (room === "refreshing_zone") {
+    return {
+      activity: "refreshing",
+      note:
+        status === "completed"
+          ? `Selesai sprint · ${spot.activityLabel}`
+          : `Recharge kreativitas · ${spot.activityLabel}`,
+    };
+  }
+  if (room === "research_lab") {
+    return {
+      activity: "researching",
+      note: `${spot.activityLabel} (${EMPLOYEE_SKILL_PROFILES[role].codename})`,
+    };
+  }
+  if (room === "meeting_room") {
+    return {
+      activity: "in_meeting",
+      note: spot.activityLabel,
+    };
+  }
+  return {
+    activity: "at_desk",
+    note:
+      status === "completed"
+        ? "Tugas selesai — siaga di workstation"
+        : status === "queued"
+          ? "Menunggu antrean tugas di workstation"
+          : "Siaga di workstation Ruang Kerja",
+  };
+}
+
 export function createInitialOfficeSimulation(
   nowMs = Date.now(),
 ): OfficeSimulationState {
   const agents = {} as Record<EmployeeRole, SimulatedEmployeeAgent>;
+  const roomCounters: Record<BuildingRoomId, number> = {
+    workspace: 0,
+    meeting_room: 0,
+    break_room: 0,
+    refreshing_zone: 0,
+    research_lab: 0,
+  };
+
   for (const role of EMPLOYEE_ROLES) {
     const home = OFFICE_WAYPOINTS[role];
+    const initialRoom = resolveEmployeeBuildingRoom(role, "idle");
+    const spotIdx = roomCounters[initialRoom];
+    roomCounters[initialRoom] += 1;
+    const aligned = buildAlignedRoomActivityNote(role, initialRoom, "idle", spotIdx);
+
     agents[role] = {
       role,
       x: home.x,
       y: home.y,
       facing: home.x > 50 ? "left" : "right",
       walkCycle: 0,
-      activity: "at_desk",
+      activity: aligned.activity,
       status: "idle",
+      currentRoom: initialRoom,
+      roomSpotIndex: spotIdx,
       path: [],
       activityTimerSec: 0,
-      activityNote: "Siaga di workstation",
+      activityNote: aligned.note,
     };
   }
 
@@ -323,7 +486,7 @@ export function createInitialOfficeSimulation(
         fromRole: "manager",
         kind: "briefing",
         message:
-          "Tim 11 divisi Albet AI Studio (termasuk Social Publisher & Thumbnail Cloner) siap menerima brief.",
+          "Gedung 5 lantai Albet AI Studio HQ aktif — pantau tiap ruangan & ajak ngobrol 11 divisi untuk tingkatkan kinerja.",
       },
     ],
     activeLinks: [],
@@ -387,6 +550,7 @@ export function triggerPeerInteraction(
 
   const nextFrom: SimulatedEmployeeAgent = {
     ...fromAgent,
+    currentRoom: "workspace",
     activity: kind === "alert" ? "reviewing_alert" : "walking_to_peer",
     path,
     targetPeer: toRole,
@@ -404,6 +568,7 @@ export function triggerPeerInteraction(
 
   const nextTo: SimulatedEmployeeAgent = {
     ...toAgent,
+    currentRoom: kind === "handoff" || kind === "alert" ? "workspace" : toAgent.currentRoom,
     speechBubble: dialogue.toLine,
     speechExpiresAt: nowMs + 7500,
     activityNote:
@@ -481,6 +646,7 @@ export function triggerTeamBriefing(
     const stand = offsetNearPoint(hub, ringOffsets[idx].x, ringOffsets[idx].y);
     nextAgents[role] = {
       ...current,
+      currentRoom: "workspace",
       activity: "presenting_hub",
       path: [...basePath.slice(0, -1), stand],
       targetPeer: "manager",
@@ -511,20 +677,78 @@ export function triggerTeamBriefing(
   };
 }
 
+export function applyCeoChatToSimulation(
+  state: OfficeSimulationState,
+  role: EmployeeRole,
+  replyText: string,
+  nextRoom: BuildingRoomId | undefined,
+  nowMs = Date.now(),
+): OfficeSimulationState {
+  const prev = state.agents[role];
+  if (!prev) return state;
+  const targetRoom =
+    prev.status === "running" ? "workspace" : (nextRoom ?? prev.currentRoom);
+  const profile = EMPLOYEE_SKILL_PROFILES[role];
+  const roomDef = getBuildingRoomById(targetRoom);
+  const aligned = buildAlignedRoomActivityNote(
+    role,
+    targetRoom,
+    prev.status,
+    prev.roomSpotIndex,
+  );
+
+  const nextAgent: SimulatedEmployeeAgent = {
+    ...prev,
+    currentRoom: targetRoom,
+    activity: prev.status === "running" ? "working" : aligned.activity,
+    speechBubble: replyText.length > 60 ? `${replyText.slice(0, 58)}…` : replyText,
+    speechExpiresAt: nowMs + 8500,
+    activityNote:
+      nextRoom && prev.status !== "running"
+        ? `Arahan CEO · ${roomDef.shortName}: ${aligned.note}`
+        : `Habis coaching CEO · ${aligned.note}`,
+  };
+
+  const logEntry: OfficeInteractionLogEntry = {
+    id: `ceo_chat_${nowMs}_${role}`,
+    timestampMs: nowMs,
+    fromRole: role,
+    kind: "ceo_chat",
+    message: `CEO ↔ ${profile.displayName} (${roomDef.shortName}): "${replyText.slice(0, 88)}${replyText.length > 88 ? "…" : ""}"`,
+  };
+
+  return {
+    ...state,
+    agents: {
+      ...state.agents,
+      [role]: nextAgent,
+    },
+    interactions: appendInteraction(state.interactions, logEntry),
+  };
+}
+
 export function syncOfficeSimulationWithTasks(
   state: OfficeSimulationState,
   tasks: readonly WorkTask[],
   roleSummaries: readonly RoleStatusSummary[],
   activePresetId: ContentPresetId | null | undefined,
   nowMs: number,
+  preferredRooms?: Partial<Record<EmployeeRole, BuildingRoomId>>,
 ): OfficeSimulationState {
   let nextState = state;
   const summaryMap = new Map(roleSummaries.map((s) => [s.role, s]));
   const tasksById = new Map(tasks.map((t) => [t.id, t]));
   const nextSeen = { ...state.seenTaskStates };
   const updatedAgents = { ...state.agents };
+  const roomSpotCounter: Record<BuildingRoomId, number> = {
+    workspace: 0,
+    meeting_room: 0,
+    break_room: 0,
+    refreshing_zone: 0,
+    research_lab: 0,
+  };
 
-  // 1. Sinkron status nyata & kondisi kerja di workstation
+  // 1. Sinkron status nyata, ruangan gedung, & aktivitas kerja selaras TaskStore
   for (const role of EMPLOYEE_ROLES) {
     const summary = summaryMap.get(role);
     const status: RoleAggregateStatus = summary?.status ?? "idle";
@@ -532,6 +756,20 @@ export function syncOfficeSimulationWithTasks(
       ? tasksById.get(summary.activeTaskId)
       : undefined;
     const prevAgent = updatedAgents[role];
+    const isMovingInWorkspace =
+      prevAgent.path.length > 0 ||
+      prevAgent.activity === "walking_to_peer" ||
+      prevAgent.activity === "interacting" ||
+      prevAgent.activity === "presenting_hub";
+
+    const nextRoom = resolveEmployeeBuildingRoom(
+      role,
+      status,
+      preferredRooms?.[role],
+      isMovingInWorkspace,
+    );
+    const spotIdx = roomSpotCounter[nextRoom];
+    roomSpotCounter[nextRoom] += 1;
 
     if (status === "running") {
       const home = OFFICE_WAYPOINTS[role];
@@ -540,13 +778,15 @@ export function syncOfficeSimulationWithTasks(
       updatedAgents[role] = {
         ...prevAgent,
         status,
+        currentRoom: "workspace",
+        roomSpotIndex: spotIdx,
         activity: distHome > 2.5 ? "walking_home" : "working",
         path: distHome > 2.5 ? findOfficePath(startNode, role) : [],
         targetPeer: undefined,
         carryingLabel: undefined,
         speechBubble: activeTask?.currentStep ?? activeTask?.title ?? "Sedang bekerja...",
         speechExpiresAt: nowMs + 5000,
-        activityNote: activeTask?.currentStep ?? activeTask?.title ?? "Aktif di meja",
+        activityNote: activeTask?.currentStep ?? activeTask?.title ?? "Aktif di meja kerja",
       };
     } else if (status === "waiting_user") {
       const hub = OFFICE_WAYPOINTS.central_hub;
@@ -556,31 +796,43 @@ export function syncOfficeSimulationWithTasks(
       updatedAgents[role] = {
         ...prevAgent,
         status,
-        activity: "presenting_hub",
+        currentRoom: nextRoom,
+        roomSpotIndex: spotIdx,
+        activity: nextRoom === "meeting_room" ? "in_meeting" : "presenting_hub",
         path:
-          distStand > 3 && prevAgent.path.length === 0
+          nextRoom === "workspace" && distStand > 3 && prevAgent.path.length === 0
             ? [...findOfficePath(startNode, "central_hub").slice(0, -1), stand]
             : prevAgent.path,
         speechBubble: "CEO, draf siap ditinjau & disetujui!",
         speechExpiresAt: nowMs + 6000,
         activityTimerSec: 6,
-        activityNote: "Menunggu persetujuan CEO di Holo Hub",
+        activityNote:
+          nextRoom === "meeting_room"
+            ? "Menunggu persetujuan CEO di Ruang Rapat (Lt. 2)"
+            : "Menunggu persetujuan CEO di Holo Hub",
       };
-    } else {
+    } else if (isMovingInWorkspace && nextRoom === "workspace") {
       updatedAgents[role] = {
         ...prevAgent,
         status,
-        ...(prevAgent.activity === "working"
-          ? {
-              activity: "at_desk",
-              activityNote:
-                status === "completed"
-                  ? "Tugas selesai — siap tahap lanjut"
-                  : status === "failed" || status === "blocked"
-                    ? "Membutuhkan perhatian CEO / QC"
-                    : "Siaga di workstation",
-            }
-          : {}),
+        currentRoom: nextRoom,
+        roomSpotIndex: spotIdx,
+      };
+    } else {
+      const aligned = buildAlignedRoomActivityNote(
+        role,
+        nextRoom,
+        status,
+        spotIdx,
+        activeTask,
+      );
+      updatedAgents[role] = {
+        ...prevAgent,
+        status,
+        currentRoom: nextRoom,
+        roomSpotIndex: spotIdx,
+        activity: aligned.activity,
+        activityNote: aligned.note,
       };
     }
   }

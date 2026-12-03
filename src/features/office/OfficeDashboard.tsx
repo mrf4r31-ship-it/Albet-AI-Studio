@@ -118,13 +118,24 @@ import {
   subscribePixabayApiKey,
 } from "../../agents/pixabay-client.ts";
 import {
+  countAiImageKeyPool,
+  getAiHordeApiKey,
   getAiImageStylePreset,
+  getCloudflareApiToken,
+  getCustomAiImageConfig,
+  getHuggingFaceToken,
+  getPollinationsApiKey,
   getPreferredAiImageStyle,
   hasCloudflareWorkersAiCredentials,
+  hasCustomAiImageEndpoint,
   hasHuggingFaceToken,
   hasPollinationsApiKey,
+  isAiHordeEnabled,
+  setAiHordeApiKey,
+  setAiHordeEnabled,
   setCloudflareAccountId,
   setCloudflareApiToken,
+  setCustomAiImageConfig,
   setHuggingFaceToken,
   setPollinationsApiKey,
   subscribeAiImageApiKeys,
@@ -527,6 +538,14 @@ function OfficeDashboard({
   const [cloudflareTokenInput, setCloudflareTokenInput] = useState<string>("");
   const [pollinationsKeyInput, setPollinationsKeyInput] = useState<string>("");
   const [huggingFaceTokenInput, setHuggingFaceTokenInput] = useState<string>("");
+  const [aiHordeKeyInput, setAiHordeKeyInput] = useState<string>("");
+  const [customImageUrlInput, setCustomImageUrlInput] = useState<string>(
+    () => getCustomAiImageConfig()?.endpointUrl ?? "",
+  );
+  const [customImageModelInput, setCustomImageModelInput] = useState<string>(
+    () => getCustomAiImageConfig()?.model ?? "black-forest-labs/FLUX.1-schnell-Free",
+  );
+  const [customImageKeyInput, setCustomImageKeyInput] = useState<string>("");
   const [aiImageKeyFeedback, setAiImageKeyFeedback] = useState<string | null>(
     null,
   );
@@ -535,14 +554,44 @@ function OfficeDashboard({
     () => hasCloudflareWorkersAiCredentials(),
     () => false,
   );
+  const cloudflarePoolCount = useSyncExternalStore(
+    (listener) => subscribeAiImageApiKeys(listener),
+    () => countAiImageKeyPool(getCloudflareApiToken()),
+    () => 0,
+  );
   const isPollinationsKeyActive = useSyncExternalStore(
     (listener) => subscribeAiImageApiKeys(listener),
     () => hasPollinationsApiKey(),
     () => false,
   );
+  const pollinationsPoolCount = useSyncExternalStore(
+    (listener) => subscribeAiImageApiKeys(listener),
+    () => countAiImageKeyPool(getPollinationsApiKey()),
+    () => 0,
+  );
   const isHuggingFaceTokenActive = useSyncExternalStore(
     (listener) => subscribeAiImageApiKeys(listener),
     () => hasHuggingFaceToken(),
+    () => false,
+  );
+  const huggingFacePoolCount = useSyncExternalStore(
+    (listener) => subscribeAiImageApiKeys(listener),
+    () => countAiImageKeyPool(getHuggingFaceToken()),
+    () => 0,
+  );
+  const aiHordeActive = useSyncExternalStore(
+    (listener) => subscribeAiImageApiKeys(listener),
+    () => isAiHordeEnabled(),
+    () => true,
+  );
+  const hasAiHordeCustomKey = useSyncExternalStore(
+    (listener) => subscribeAiImageApiKeys(listener),
+    () => Boolean(getAiHordeApiKey()),
+    () => false,
+  );
+  const isCustomImageActive = useSyncExternalStore(
+    (listener) => subscribeAiImageApiKeys(listener),
+    () => hasCustomAiImageEndpoint(),
     () => false,
   );
   const [inspectedRole, setInspectedRole] =
@@ -3323,18 +3372,27 @@ function OfficeDashboard({
                   )}
                 </section>
 
-                {/* Generator Gambar AI Gratis: Pollinations (gen.pollinations.ai) & Hugging Face FLUX */}
+                {/* Generator Gambar AI Hampir Tanpa Batas: 5-Layer Auto-Failover + Multi-Key Rotation */}
                 <section className="rounded-xl border border-fuchsia-400/30 bg-[#0c1220] p-5 lg:col-span-2">
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div>
                       <h2 className="text-sm font-bold text-white">
-                        Generator Ilustrasi Gambar AI Gratis (Komik 2D / FLUX)
+                        Generator Ilustrasi Gambar AI Hampir Tanpa Batas (5-Layer Auto-Failover)
                       </h2>
                       <p className="mt-1 text-xs text-slate-400">
-                        Gemini API Key Free Tier hanya mengizinkan naskah (kuota gambar API = 0). Untuk menghasilkan <strong>ilustrasi komik 2D AI nyata</strong> secara otomatis di Vercel, isi salah satu API Key gratis di bawah (berjalan via proxy <code className="text-cyan-300">/api/ai-image</code> tanpa blokir CORS).
+                        Sistem otomatis merotasi banyak kunci (pisahkan dengan koma atau baris baru), memberi jeda cooldown saat kena 429, menyimpan cache gambar persisten di browser, dan otomatis failover ke <strong>Custom/Local GPU → Cloudflare (10rb neurons/hari/akun) → Pollinations → Hugging Face FLUX → AI Horde (Gratis Tanpa Batas Harian)</strong>.
                       </p>
                     </div>
                     <div className="flex flex-wrap gap-1.5">
+                      <span
+                        className={`rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-bold ${
+                          isCustomImageActive
+                            ? "border-emerald-400/40 bg-emerald-500/15 text-emerald-200"
+                            : "border-white/10 bg-white/[0.04] text-slate-400"
+                        }`}
+                      >
+                        Custom/Local: {isCustomImageActive ? "AKTIF" : "OPSIONAL"}
+                      </span>
                       <span
                         className={`rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-bold ${
                           isCloudflareAiActive
@@ -3342,7 +3400,7 @@ function OfficeDashboard({
                             : "border-white/10 bg-white/[0.04] text-slate-400"
                         }`}
                       >
-                        Cloudflare AI: {isCloudflareAiActive ? "AKTIF" : "BELUM DIISI"}
+                        Cloudflare AI: {isCloudflareAiActive ? `AKTIF (${Math.max(1, cloudflarePoolCount)} pool)` : "BELUM DIISI"}
                       </span>
                       <span
                         className={`rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-bold ${
@@ -3351,7 +3409,7 @@ function OfficeDashboard({
                             : "border-white/10 bg-white/[0.04] text-slate-400"
                         }`}
                       >
-                        Pollinations: {isPollinationsKeyActive ? "AKTIF" : "BELUM DIISI"}
+                        Pollinations: {isPollinationsKeyActive ? `AKTIF (${Math.max(1, pollinationsPoolCount)} key)` : "GRATIS PUBLIK"}
                       </span>
                       <span
                         className={`rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-bold ${
@@ -3360,30 +3418,41 @@ function OfficeDashboard({
                             : "border-white/10 bg-white/[0.04] text-slate-400"
                         }`}
                       >
-                        HF FLUX: {isHuggingFaceTokenActive ? "AKTIF" : "BELUM DIISI"}
+                        HF FLUX: {isHuggingFaceTokenActive ? `AKTIF (${Math.max(1, huggingFacePoolCount)} token)` : "BELUM DIISI"}
+                      </span>
+                      <span
+                        className={`rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-bold ${
+                          aiHordeActive
+                            ? "border-emerald-400/40 bg-emerald-500/15 text-emerald-200"
+                            : "border-white/10 bg-white/[0.04] text-slate-400"
+                        }`}
+                      >
+                        AI Horde: {aiHordeActive ? (hasAiHordeCustomKey ? "UNLIMITED · PRIORITAS" : "UNLIMITED · AUTO") : "NONAKTIF"}
                       </span>
                     </div>
                   </div>
 
-                  {/* Cloudflare Workers AI (Gratis 10.000 Neurons/Hari · Prioritas Utama) */}
+                  {/* Cloudflare Workers AI (Gratis 10.000 Neurons/Hari/Akun · Multi-Akun Pool) */}
                   <form
                     onSubmit={(event) => {
                       event.preventDefault();
                       const trimmedAcc = cloudflareAccountIdInput.trim();
                       const trimmedTok = cloudflareTokenInput.trim();
-                      if (!trimmedAcc || !trimmedTok) {
+                      const hasInlinePairs = trimmedTok.includes(":");
+                      if (!trimmedTok || (!trimmedAcc && !hasInlinePairs)) {
                         setAiImageKeyFeedback(
-                          "Masukkan Cloudflare Account ID dan Workers AI API Token keduanya.",
+                          "Masukkan Cloudflare Account ID + API Token, atau tempel daftar accountId:token (pisahkan koma) di kolom Token untuk rotasi multi-akun.",
                         );
                         return;
                       }
-                      const okAcc = setCloudflareAccountId(trimmedAcc);
+                      const okAcc = trimmedAcc ? setCloudflareAccountId(trimmedAcc) : true;
                       const okTok = setCloudflareApiToken(trimmedTok);
                       if (okAcc && okTok) {
+                        const poolTotal = countAiImageKeyPool(trimmedTok);
                         setCloudflareAccountIdInput("");
                         setCloudflareTokenInput("");
                         setAiImageKeyFeedback(
-                          "Cloudflare Workers AI tersimpan lokal! Generator FLUX.1-schnell (10.000 neurons gratis/hari) sekarang jadi prioritas utama.",
+                          `Cloudflare Workers AI tersimpan (${poolTotal} pool aktif · ~${poolTotal * 10}.000 neurons gratis/hari)!`,
                         );
                       }
                     }}
@@ -3392,10 +3461,10 @@ function OfficeDashboard({
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
                         <p className="text-xs font-bold text-amber-100">
-                          1. Cloudflare Workers AI (Terbaik · 10.000 Neurons Gratis Tiap Hari · FLUX.1-schnell)
+                          1. Cloudflare Workers AI (Terbaik · 10.000 Neurons Gratis/Hari/Akun · Dukung Multi-Akun)
                         </p>
                         <p className="mt-0.5 text-[11px] text-slate-300">
-                          Reset kuota otomatis tiap 24 jam (~50–100 gambar FLUX tajam/hari gratis). Buat API Token dengan template <strong>Workers AI</strong> lalu salin <strong>Account ID</strong> dari dashboard Cloudflare.
+                          Reset kuota otomatis tiap 24 jam (~100–250 gambar FLUX tajam/hari per akun). Ingin kapasitas berlipat? Pisahkan banyak pasangan dengan koma (<code className="text-amber-200">accountId1:token1, accountId2:token2</code>) di kolom Token untuk rotasi otomatis!
                         </p>
                       </div>
                       <a
@@ -3416,8 +3485,8 @@ function OfficeDashboard({
                         onChange={(e) => setCloudflareAccountIdInput(e.target.value)}
                         placeholder={
                           isCloudflareAiActive
-                            ? "Account ID tersimpan — isi ulang untuk mengganti"
-                            : "Tempel Cloudflare Account ID (32 karakter hex)"
+                            ? "Account ID tersimpan (opsional jika pakai format accountId:token)"
+                            : "Tempel Cloudflare Account ID (bisa pisah koma utk multi-akun)"
                         }
                         className="w-full rounded-lg border border-white/10 bg-[#0d1424] px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-amber-400 focus:outline-none"
                       />
@@ -3429,8 +3498,8 @@ function OfficeDashboard({
                         onChange={(e) => setCloudflareTokenInput(e.target.value)}
                         placeholder={
                           isCloudflareAiActive
-                            ? "API Token tersimpan — isi ulang untuk mengganti"
-                            : "Tempel Cloudflare Workers AI API Token"
+                            ? "API Token tersimpan — isi ulang / pisah koma untuk tambah pool"
+                            : "Tempel API Token atau daftar accountId:token (pisah koma)"
                         }
                         className="w-full rounded-lg border border-white/10 bg-[#0d1424] px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-amber-400 focus:outline-none"
                       />
@@ -3467,13 +3536,14 @@ function OfficeDashboard({
                         event.preventDefault();
                         const trimmed = pollinationsKeyInput.trim();
                         if (!trimmed) {
-                          setAiImageKeyFeedback("Masukkan API Key Pollinations.ai (pk_... atau sk_...).");
+                          setAiImageKeyFeedback("Masukkan API Key Pollinations.ai (pk_... atau sk_...). Bisa banyak key dipisah koma.");
                           return;
                         }
                         if (setPollinationsApiKey(trimmed)) {
+                          const totalKeys = countAiImageKeyPool(trimmed);
                           setPollinationsKeyInput("");
                           setAiImageKeyFeedback(
-                            "Pollinations API Key tersimpan lokal! Generator ilustrasi AI (gen.pollinations.ai) sekarang aktif.",
+                            `Pollinations API Key tersimpan (${totalKeys} key di pool rotasi otomatis)!`,
                           );
                         }
                       }}
@@ -3484,7 +3554,7 @@ function OfficeDashboard({
                           htmlFor="settings-pollinations-key"
                           className="text-xs font-semibold text-white"
                         >
-                          2. Pollinations.ai API Key (Cadangan · Gratis)
+                          2. Pollinations.ai Pool (Multi-Key · Gratis)
                         </label>
                         <a
                           href="https://enter.pollinations.ai"
@@ -3503,8 +3573,8 @@ function OfficeDashboard({
                         onChange={(e) => setPollinationsKeyInput(e.target.value)}
                         placeholder={
                           isPollinationsKeyActive
-                            ? "Key tersimpan — isi ulang untuk mengganti"
-                            : "Tempel pk_... atau sk_... dari enter.pollinations.ai"
+                            ? `${pollinationsPoolCount} key tersimpan — isi ulang / pisah koma`
+                            : "Tempel pk_.../sk_... (bisa banyak key dipisah koma)"
                         }
                         className="w-full rounded-lg border border-white/10 bg-[#0d1424] px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-fuchsia-400 focus:outline-none"
                       />
@@ -3537,13 +3607,14 @@ function OfficeDashboard({
                         event.preventDefault();
                         const trimmed = huggingFaceTokenInput.trim();
                         if (!trimmed) {
-                          setAiImageKeyFeedback("Masukkan Hugging Face Access Token (hf_...).");
+                          setAiImageKeyFeedback("Masukkan Hugging Face Access Token (hf_...). Bisa banyak token dipisah koma.");
                           return;
                         }
                         if (setHuggingFaceToken(trimmed)) {
+                          const totalTok = countAiImageKeyPool(trimmed);
                           setHuggingFaceTokenInput("");
                           setAiImageKeyFeedback(
-                            "Hugging Face Token tersimpan lokal! Generator ilustrasi FLUX.1-schnell sekarang aktif.",
+                            `Hugging Face Token tersimpan (${totalTok} token di pool rotasi otomatis FLUX.1-schnell)!`,
                           );
                         }
                       }}
@@ -3554,7 +3625,7 @@ function OfficeDashboard({
                           htmlFor="settings-hf-token"
                           className="text-xs font-semibold text-white"
                         >
-                          3. Hugging Face Token (FLUX.1-schnell · Cadangan Gratis)
+                          3. Hugging Face Pool (Multi-Token FLUX · Gratis)
                         </label>
                         <a
                           href="https://huggingface.co/settings/tokens"
@@ -3573,8 +3644,8 @@ function OfficeDashboard({
                         onChange={(e) => setHuggingFaceTokenInput(e.target.value)}
                         placeholder={
                           isHuggingFaceTokenActive
-                            ? "Token tersimpan — isi ulang untuk mengganti"
-                            : "Tempel hf_... (Read / Inference token)"
+                            ? `${huggingFacePoolCount} token tersimpan — isi ulang / pisah koma`
+                            : "Tempel hf_... (bisa banyak token dipisah koma)"
                         }
                         className="w-full rounded-lg border border-white/10 bg-[#0d1424] px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-cyan-400 focus:outline-none"
                       />
@@ -3592,6 +3663,183 @@ function OfficeDashboard({
                             setHuggingFaceToken("");
                             setHuggingFaceTokenInput("");
                             setAiImageKeyFeedback("Hugging Face Token dihapus.");
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg border border-rose-400/30 bg-rose-500/10 px-3 py-1.5 text-xs font-medium text-rose-200 transition hover:bg-rose-500/20 disabled:cursor-not-allowed disabled:opacity-40"
+                        >
+                          <Trash2 size={12} aria-hidden="true" />
+                          Hapus
+                        </button>
+                      </div>
+                    </form>
+
+                    {/* 4. AI Horde Community GPU (Gratis Tanpa Batas Harian · Aktif Otomatis) */}
+                    <form
+                      onSubmit={(event) => {
+                        event.preventDefault();
+                        const trimmed = aiHordeKeyInput.trim();
+                        if (setAiHordeApiKey(trimmed)) {
+                          setAiHordeKeyInput("");
+                          setAiImageKeyFeedback(
+                            trimmed
+                              ? "API Key AI Horde tersimpan! Antrean gambar AI gratis tanpa batas harian kini lebih cepat."
+                              : "Kembali ke mode gratis anonim AI Horde (0000000000 · tanpa batas harian).",
+                          );
+                        }
+                      }}
+                      className="space-y-2.5 rounded-xl border border-emerald-400/25 bg-emerald-500/[0.04] p-4"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <label
+                          htmlFor="settings-aihorde-key"
+                          className="text-xs font-semibold text-emerald-100"
+                        >
+                          4. AI Horde (Gratis Tanpa Batas Harian · Auto-Fallback)
+                        </label>
+                        <a
+                          href="https://aihorde.net/register"
+                          target="_blank"
+                          rel="noreferrer"
+                          className="text-[11px] font-medium text-emerald-300 underline hover:text-emerald-200"
+                        >
+                          Key Prioritas Gratis ↗
+                        </a>
+                      </div>
+                      <p className="text-[11px] text-slate-300">
+                        Sudah <strong>aktif otomatis tanpa API Key</strong> (jaringan GPU relawan open-source, 0 batas harian) sebagai jaring pengaman gambar AI nyata saat Cloudflare/Pollinations/HF kena limit. Isi key gratis di bawah hanya jika ingin antrean lebih cepat.
+                      </p>
+                      <input
+                        id="settings-aihorde-key"
+                        type="password"
+                        autoComplete="off"
+                        value={aiHordeKeyInput}
+                        onChange={(e) => setAiHordeKeyInput(e.target.value)}
+                        placeholder={
+                          hasAiHordeCustomKey
+                            ? "Key prioritas AI Horde tersimpan — isi ulang untuk ganti"
+                            : "Opsional: tempel AI Horde API Key (kosong = mode gratis otomatis)"
+                        }
+                        className="w-full rounded-lg border border-white/10 bg-[#0d1424] px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-emerald-400 focus:outline-none"
+                      />
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="submit"
+                          className="rounded-lg bg-emerald-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 transition hover:bg-emerald-400"
+                        >
+                          Simpan Key AI Horde
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAiHordeEnabled(!aiHordeActive);
+                            setAiImageKeyFeedback(
+                              !aiHordeActive
+                                ? "Auto-fallback AI Horde (Gratis Tanpa Batas Harian) diaktifkan."
+                                : "Auto-fallback AI Horde dinonaktifkan.",
+                            );
+                          }}
+                          className="rounded-lg border border-white/15 bg-white/[0.05] px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-white/10"
+                        >
+                          {aiHordeActive ? "Nonaktifkan Auto-Fallback" : "Aktifkan Auto-Fallback"}
+                        </button>
+                      </div>
+                    </form>
+
+                    {/* 5. Custom / Together AI FLUX Free / Local GPU (100% Unlimited) */}
+                    <form
+                      onSubmit={(event) => {
+                        event.preventDefault();
+                        const trimmedUrl = customImageUrlInput.trim();
+                        if (!trimmedUrl) {
+                          setAiImageKeyFeedback("Masukkan URL endpoint (mis. Together AI atau http://127.0.0.1:7860/sdapi/v1/txt2img).");
+                          return;
+                        }
+                        const existingKey = getCustomAiImageConfig()?.apiKey ?? "";
+                        if (
+                          setCustomAiImageConfig({
+                            endpointUrl: trimmedUrl,
+                            apiKey: customImageKeyInput.trim() || existingKey,
+                            model: customImageModelInput.trim(),
+                          })
+                        ) {
+                          setCustomImageKeyInput("");
+                          setAiImageKeyFeedback(
+                            "Endpoint Custom / Local GPU tersimpan & menjadi prioritas #1 gambar AI!",
+                          );
+                        }
+                      }}
+                      className="space-y-2.5 rounded-xl border border-violet-400/25 bg-violet-500/[0.04] p-4"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-violet-100">
+                          5. Custom / Together AI / Local GPU (100% Unlimited)
+                        </span>
+                        <div className="flex gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setCustomImageUrlInput("https://api.together.xyz/v1/images/generations");
+                              setCustomImageModelInput("black-forest-labs/FLUX.1-schnell-Free");
+                            }}
+                            className="rounded border border-violet-400/35 bg-violet-500/15 px-2 py-0.5 text-[10px] font-medium text-violet-200 hover:bg-violet-500/25"
+                          >
+                            Preset Together Free
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setCustomImageUrlInput("http://127.0.0.1:7860/sdapi/v1/txt2img");
+                              setCustomImageModelInput("local-sd");
+                            }}
+                            className="rounded border border-cyan-400/35 bg-cyan-500/15 px-2 py-0.5 text-[10px] font-medium text-cyan-200 hover:bg-cyan-500/25"
+                          >
+                            Preset Local GPU (A1111/Forge)
+                          </button>
+                        </div>
+                      </div>
+                      <input
+                        id="settings-custom-img-url"
+                        type="text"
+                        autoComplete="off"
+                        value={customImageUrlInput}
+                        onChange={(e) => setCustomImageUrlInput(e.target.value)}
+                        placeholder="https://api.together.xyz/v1/images/generations atau http://127.0.0.1:7860/sdapi/v1/txt2img"
+                        className="w-full rounded-lg border border-white/10 bg-[#0d1424] px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-violet-400 focus:outline-none"
+                      />
+                      <div className="grid gap-2 sm:grid-cols-2">
+                        <input
+                          id="settings-custom-img-model"
+                          type="text"
+                          autoComplete="off"
+                          value={customImageModelInput}
+                          onChange={(e) => setCustomImageModelInput(e.target.value)}
+                          placeholder="Model (mis. black-forest-labs/FLUX.1-schnell-Free)"
+                          className="w-full rounded-lg border border-white/10 bg-[#0d1424] px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-violet-400 focus:outline-none"
+                        />
+                        <input
+                          id="settings-custom-img-key"
+                          type="password"
+                          autoComplete="off"
+                          value={customImageKeyInput}
+                          onChange={(e) => setCustomImageKeyInput(e.target.value)}
+                          placeholder="API Key (kosongkan untuk Local GPU, pisah koma utk multi-key)"
+                          className="w-full rounded-lg border border-white/10 bg-[#0d1424] px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-violet-400 focus:outline-none"
+                        />
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="submit"
+                          className="rounded-lg bg-violet-500 px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-violet-400"
+                        >
+                          Simpan Custom / Local GPU
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!isCustomImageActive}
+                          onClick={() => {
+                            setCustomAiImageConfig(null);
+                            setCustomImageUrlInput("");
+                            setCustomImageKeyInput("");
+                            setAiImageKeyFeedback("Endpoint Custom / Local GPU dihapus.");
                           }}
                           className="inline-flex items-center gap-1 rounded-lg border border-rose-400/30 bg-rose-500/10 px-3 py-1.5 text-xs font-medium text-rose-200 transition hover:bg-rose-500/20 disabled:cursor-not-allowed disabled:opacity-40"
                         >

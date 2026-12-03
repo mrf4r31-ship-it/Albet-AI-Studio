@@ -955,6 +955,189 @@ await runCase(
   },
 );
 
+await runCase(
+  "onSceneReady progresif & brief aiImageStyle=cartoon_2d sinkron di TaskOrchestrator dengan Ardi Edge TTS (tanpa stickman)",
+  async () => {
+    const { TaskEventLog } = await import("./task-event-log.ts");
+    const { TaskStore } = await import("./task-store.ts");
+    const { TaskOrchestrator } = await import("./task-orchestrator.ts");
+
+    const log = new TaskEventLog();
+    const store = new TaskStore(log);
+    const orchestrator = new TaskOrchestrator(store);
+    const plan = orchestrator.createProductionPlan({
+      topic: "3 fakta pahit pendidikan di indonesia",
+      durationSeconds: 180,
+      tone: "edukatif",
+      format: "voice",
+      contentPresetId: "animasi_edukasi",
+      videoStyleCategory: "cartoon_2d",
+      aiImageStyle: "cartoon_2d",
+      productionMode: "full_ai",
+      aspectRatio: "16:9",
+    });
+
+    const initialMedia = orchestrator.getProjectArtifacts(plan.projectId)?.mediaConfig;
+    assert(
+      plan.brief.aiImageStyle === "cartoon_2d" &&
+        initialMedia?.voiceEngine === "edge_neural" &&
+        initialMedia?.neuralVoiceId === "id-ID-ArdiNeural" &&
+        initialMedia?.ttsRate === 1.0 &&
+        initialMedia?.cinematic?.visualStyle === "ai_illustration" &&
+        initialMedia?.cinematic?.puppetPreset === "none",
+      `Brief cartoon_2d harus sinkron ke ai_illustration + puppet none + Ardi Edge TTS, aktual: ${JSON.stringify(initialMedia)}`,
+    );
+
+    const readySceneNumbers: number[] = [];
+    const batchRes = await generateBatchSceneAiImages(
+      [
+        {
+          sceneNumber: 1,
+          label: "Hook",
+          durationSeconds: 6,
+          narration: "Ijazah tak jamin masa depan di sekolah.",
+          onScreenText: "Ijazah Tak Jamin",
+          visualCue: "student holding diploma classroom",
+        },
+        {
+          sceneNumber: 2,
+          label: "Fakta 1",
+          durationSeconds: 6,
+          narration: "Kurikulum sering tertinggal dari dunia kerja.",
+          onScreenText: "Kurikulum Tertinggal",
+          visualCue: "teacher chalkboard books",
+        },
+      ],
+      {
+        projectId: plan.projectId,
+        topic: plan.brief.topic,
+        styleId: "cartoon_2d",
+        aspectRatio: "16:9",
+        allowLocalFallback: true,
+        skipCloudflare: true,
+        skipPollinations: true,
+        skipHuggingFace: true,
+        skipGemini: true,
+        batchDelayMs: 0,
+        cache: new SceneAiImageCacheStore(),
+        onSceneReady: ({ sceneNumber }) => {
+          readySceneNumbers.push(sceneNumber);
+        },
+      },
+    );
+
+    assert(
+      readySceneNumbers.length === 2 &&
+        readySceneNumbers[0] === 1 &&
+        readySceneNumbers[1] === 2 &&
+        batchRes.assetsByScene[1]?.styleId === "cartoon_2d",
+      `onSceneReady harus dipanggil progresif untuk setiap scene dengan gaya cartoon_2d, aktual: ${JSON.stringify(readySceneNumbers)}`,
+    );
+  },
+);
+
+await runCase(
+  "Multi-key pool rotation, failover AI Horde gratis, Custom endpoint, & smart cooldown 429 tanpa blokir permanen",
+  async () => {
+    const { splitAiImageKeyPool } = await import("./ai-image-client.ts");
+
+    const pool = splitAiImageKeyPool("keyA, keyB\nkeyC; keyA");
+    assert(
+      pool.length === 3 && pool[0] === "keyA" && pool[2] === "keyC",
+      `splitAiImageKeyPool harus memecah dan mendeduplikasi multi-key, aktual: ${JSON.stringify(pool)}`,
+    );
+
+    // Uji failover otomatis ke AI Horde ketika Pollinations gagal 429
+    const pngBytes = createTinyPngBytes();
+    const calledProviders: string[] = [];
+    const hordeFailoverFetch: typeof fetch = async (input, init) => {
+      const url = String(input);
+      if (url === "/api/ai-image") {
+        const body = JSON.parse(String(init?.body ?? "{}")) as {
+          provider?: string;
+        };
+        calledProviders.push(String(body.provider));
+        if (body.provider === "aihorde") {
+          return new Response(new Blob([new Uint8Array(pngBytes)], { type: "image/png" }), {
+            status: 200,
+            headers: {
+              "Content-Type": "image/png",
+              "X-Albet-Image-Model": "aihorde/community-sd",
+            },
+          });
+        }
+        return new Response(
+          JSON.stringify({ code: "POLLINATIONS_RATE_LIMIT", error: "Rate limit" }),
+          { status: 429, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response("Too Many Requests", { status: 429 });
+    };
+
+    const hordeRes = await generateSceneAiImage(
+      {
+        sceneNumber: 1,
+        label: "Hook",
+        narration: "Tes failover AI Horde",
+        onScreenText: "AI Horde",
+        visualCue: "cozy pixel desk lamp",
+      },
+      {
+        projectId: "proj_horde_failover",
+        styleId: "pixel_art_cozy",
+        aspectRatio: "16:9",
+        enableAiHorde: true,
+        fetchImpl: hordeFailoverFetch,
+        cache: new SceneAiImageCacheStore(),
+      },
+    );
+    assert(
+      hordeRes.asset.provider === "aihorde" && calledProviders.includes("aihorde"),
+      `Saat Pollinations 429, sistem harus failover otomatis ke AI Horde, aktual provider=${hordeRes.asset.provider}`,
+    );
+
+    // Uji Custom endpoint menjadi prioritas tertinggi (#1)
+    let customCalled = false;
+    const customRes = await generateSceneAiImage(
+      {
+        sceneNumber: 1,
+        label: "Custom",
+        narration: "Tes custom unlimited",
+        onScreenText: "Custom",
+        visualCue: "cartoon classroom",
+      },
+      {
+        projectId: "proj_custom_unlimited",
+        styleId: "cartoon_2d",
+        aspectRatio: "16:9",
+        customEndpointUrl: "https://api.together.xyz/v1/images/generations",
+        customApiKey: "tgp_v1_fake_key",
+        customModel: "black-forest-labs/FLUX.1-schnell-Free",
+        fetchImpl: async (input, init) => {
+          const url = String(input);
+          const body = JSON.parse(String(init?.body ?? "{}")) as { provider?: string };
+          if (url === "/api/ai-image" && body.provider === "custom") {
+            customCalled = true;
+            return new Response(new Blob([new Uint8Array(pngBytes)], { type: "image/png" }), {
+              status: 200,
+              headers: {
+                "Content-Type": "image/png",
+                "X-Albet-Image-Model": "custom/black-forest-labs/FLUX.1-schnell-Free",
+              },
+            });
+          }
+          throw new Error(`Unexpected call: ${url}`);
+        },
+        cache: new SceneAiImageCacheStore(),
+      },
+    );
+    assert(
+      customCalled && customRes.asset.provider === "custom",
+      "Endpoint Custom/Together AI harus menjadi prioritas #1 sebelum provider lain",
+    );
+  },
+);
+
 console.log(
   `\nRingkasan verifikasi AI Image Client: ${passed} lulus, ${failed} gagal.`,
 );

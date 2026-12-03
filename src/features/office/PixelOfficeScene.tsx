@@ -2,20 +2,29 @@ import {
   useEffect,
   useRef,
   useState,
+  useSyncExternalStore,
+  type FormEvent,
   type KeyboardEvent,
   type PointerEvent,
 } from "react";
 import {
-  Box,
+  BatteryCharging,
+  Building2,
+  Coffee,
   Compass,
+  Gamepad2,
+  Laptop,
   Maximize2,
   MessageSquare,
+  Microscope,
   Pause,
   Play,
   RotateCcw,
   RotateCw,
+  Send,
   Sparkles,
   Users,
+  Zap,
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
@@ -30,6 +39,7 @@ import {
   type ContentPresetId,
 } from "../../agents/content-presets.ts";
 import { EMPLOYEE_SKILL_PROFILES } from "../../agents/employee-skills.ts";
+import { taskEventLog } from "../../agents/task-event-log.ts";
 import {
   DEFAULT_OFFICE_3D_CAMERA,
   renderOffice3DScene,
@@ -37,6 +47,14 @@ import {
   type Office3DHitTarget,
 } from "./office-3d-renderer.ts";
 import {
+  BUILDING_ROOMS,
+  employeeCoachingStore,
+  getBuildingRoomById,
+  type BuildingRoomId,
+  type CoachingQuickAction,
+} from "./office-building.ts";
+import {
+  applyCeoChatToSimulation,
   createInitialOfficeSimulation,
   stepOfficeSimulation,
   syncOfficeSimulationWithTasks,
@@ -70,6 +88,21 @@ const CAMERA_PRESETS: Record<
 const MIN_ZOOM = 0.75;
 const MAX_ZOOM = 2.0;
 
+function renderRoomIcon(roomId: BuildingRoomId, size = 12) {
+  switch (roomId) {
+    case "workspace":
+      return <Laptop size={size} aria-hidden="true" />;
+    case "meeting_room":
+      return <Users size={size} aria-hidden="true" />;
+    case "break_room":
+      return <Coffee size={size} aria-hidden="true" />;
+    case "refreshing_zone":
+      return <Gamepad2 size={size} aria-hidden="true" />;
+    case "research_lab":
+      return <Microscope size={size} aria-hidden="true" />;
+  }
+}
+
 export function PixelOfficeScene({
   tasks,
   roleSummaries,
@@ -80,9 +113,18 @@ export function PixelOfficeScene({
   onToggleReducedMotion,
   onSelectRole,
 }: PixelOfficeSceneProps) {
+  const coachingSnapshot = useSyncExternalStore(
+    (listener) => employeeCoachingStore.subscribe(listener),
+    () => employeeCoachingStore.getSnapshot(),
+    () => employeeCoachingStore.getSnapshot(),
+  );
+
   const [simState, setSimState] = useState<OfficeSimulationState>(() =>
     createInitialOfficeSimulation(),
   );
+  const [activeRoom, setActiveRoom] = useState<BuildingRoomId>("workspace");
+  const [chatTargetRole, setChatTargetRole] = useState<EmployeeRole>("manager");
+  const [chatInput, setChatInput] = useState<string>("");
   const [simPaused, setSimPaused] = useState(false);
   const [camera, setCamera] = useState<Office3DCamera>(DEFAULT_OFFICE_3D_CAMERA);
   const [anglePreset, setAnglePreset] = useState<CameraAnglePreset>("isometric");
@@ -94,6 +136,8 @@ export function PixelOfficeScene({
   const hitTargetsRef = useRef<Office3DHitTarget[]>([]);
   const simStateRef = useRef<OfficeSimulationState>(simState);
   const cameraRef = useRef<Office3DCamera>(camera);
+  const activeRoomRef = useRef<BuildingRoomId>(activeRoom);
+  const coachingRef = useRef(coachingSnapshot);
   const selectedRoleRef = useRef(selectedRole);
   const hoveredRoleRef = useRef(hoveredRole);
   const tasksRef = useRef(tasks);
@@ -119,7 +163,18 @@ export function PixelOfficeScene({
     selectedRoleRef.current = selectedRole;
     hoveredRoleRef.current = hoveredRole;
     cameraRef.current = camera;
-  }, [tasks, roleSummaries, activePresetId, selectedRole, hoveredRole, camera]);
+    activeRoomRef.current = activeRoom;
+    coachingRef.current = coachingSnapshot;
+  }, [
+    tasks,
+    roleSummaries,
+    activePresetId,
+    selectedRole,
+    hoveredRole,
+    camera,
+    activeRoom,
+    coachingSnapshot,
+  ]);
 
   const animationsActive = !reducedMotion && isPageVisible && !simPaused;
 
@@ -138,12 +193,21 @@ export function PixelOfficeScene({
       lastFrameMs = nowPerf;
       const nowWall = Date.now();
 
+      const preferredRooms: Partial<Record<EmployeeRole, BuildingRoomId>> = {};
+      for (const r of EMPLOYEE_ROLES) {
+        const pref = coachingRef.current[r]?.preferredRoom;
+        if (pref) {
+          preferredRooms[r] = pref;
+        }
+      }
+
       let nextSim = syncOfficeSimulationWithTasks(
         simStateRef.current,
         tasksRef.current,
         roleSummariesRef.current,
         activePresetRef.current,
         nowWall,
+        preferredRooms,
       );
 
       if (animationsActive) {
@@ -188,6 +252,7 @@ export function PixelOfficeScene({
             hoveredRole: hoveredRoleRef.current,
             timeSec: nowPerf / 1000,
             animate: animationsActive,
+            activeRoom: activeRoomRef.current,
           });
           ctx.restore();
         }
@@ -284,6 +349,7 @@ export function PixelOfficeScene({
     if (!drag.moved) {
       const picked = pickRoleAtClientPos(event.clientX, event.clientY);
       if (picked) {
+        setChatTargetRole(picked);
         const summary = roleSummariesRef.current.find((s) => s.role === picked);
         onSelectRole(picked, summary?.activeTaskId);
       }
@@ -362,6 +428,7 @@ export function PixelOfficeScene({
   };
 
   const summaryMap = new Map(roleSummaries.map((item) => [item.role, item]));
+  const tasksById = new Map(tasks.map((t) => [t.id, t]));
   const runningRolesCount = roleSummaries.filter((s) => s.status === "running").length;
   const movingRolesCount = EMPLOYEE_ROLES.filter(
     (r) => simState.agents[r].path.length > 0,
@@ -371,10 +438,101 @@ export function PixelOfficeScene({
   const hoveredProfile = hoveredRole ? EMPLOYEE_SKILL_PROFILES[hoveredRole] : null;
   const hoveredAgent = hoveredRole ? simState.agents[hoveredRole] : null;
   const zoomPercent = Math.round(camera.zoom * 100);
+  const activeRoomDef = getBuildingRoomById(activeRoom);
+  const rolesInActiveRoom = EMPLOYEE_ROLES.filter(
+    (role) => simState.agents[role].currentRoom === activeRoom,
+  );
+  const chatAgent = simState.agents[chatTargetRole];
+  const chatProfile = EMPLOYEE_SKILL_PROFILES[chatTargetRole];
+  const chatPerf = coachingSnapshot[chatTargetRole];
+  const chatSummary = summaryMap.get(chatTargetRole);
+  const chatActiveTask = chatSummary?.activeTaskId
+    ? tasksById.get(chatSummary.activeTaskId)
+    : undefined;
+
+  const dispatchCeoChat = (
+    role: EmployeeRole,
+    text: string,
+    quickAction?: CoachingQuickAction,
+  ) => {
+    const clean = text.trim();
+    if (!clean) return;
+    const summary = summaryMap.get(role);
+    const activeTask = summary?.activeTaskId
+      ? tasksById.get(summary.activeTaskId)
+      : undefined;
+    const currentAgent = simStateRef.current.agents[role];
+    const res = employeeCoachingStore.sendMessageToEmployee(
+      role,
+      clean,
+      {
+        status: summary?.status ?? "idle",
+        activeTask,
+        currentRoom: currentAgent.currentRoom,
+        activePresetId,
+      },
+      quickAction,
+    );
+    const nextSim = applyCeoChatToSimulation(
+      simStateRef.current,
+      role,
+      res.replyText,
+      res.nextRoom,
+    );
+    simStateRef.current = nextSim;
+    setSimState(nextSim);
+    if (res.nextRoom) {
+      setActiveRoom(res.nextRoom);
+    }
+    taskEventLog.appendEvent({
+      taskId: activeTask?.id ?? `coaching_${role}`,
+      type: "approval",
+      message: `Coaching CEO → ${EMPLOYEE_SKILL_PROFILES[role].displayName}: ${res.effectTag}`,
+      metadata: {
+        role,
+        room: res.nextRoom ?? currentAgent.currentRoom,
+        boostPct: res.employeeState.performanceBoostPct,
+      },
+    });
+  };
+
+  const handleSubmitCeoChat = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!chatInput.trim()) return;
+    dispatchCeoChat(chatTargetRole, chatInput);
+    setChatInput("");
+  };
+
+  const handleMoveEmployeeRoom = (role: EmployeeRole, targetRoom: BuildingRoomId) => {
+    const status = summaryMap.get(role)?.status ?? "idle";
+    if (status === "running" && targetRoom !== "workspace") {
+      dispatchCeoChat(
+        role,
+        `Nanti setelah tugas selesai, istirahat sebentar di ${getBuildingRoomById(targetRoom).shortName} ya!`,
+        targetRoom === "break_room"
+          ? "send_break"
+          : targetRoom === "refreshing_zone"
+            ? "send_refreshing"
+            : undefined,
+      );
+      return;
+    }
+    employeeCoachingStore.assignRoom(role, targetRoom);
+    const roomName = getBuildingRoomById(targetRoom).shortName;
+    const nextSim = applyCeoChatToSimulation(
+      simStateRef.current,
+      role,
+      `Siap CEO! Saya pindah ke ${roomName} sekarang.`,
+      targetRoom,
+    );
+    simStateRef.current = nextSim;
+    setSimState(nextSim);
+    setActiveRoom(targetRoom);
+  };
 
   return (
     <div className="flex flex-col">
-      {/* Header Kantor 3D + Kontrol Orbit & Simulasi */}
+      {/* Header Gedung Kantor 3D + Kontrol Orbit & Simulasi */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.06] px-4 py-3.5 sm:px-5">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
@@ -382,11 +540,11 @@ export function PixelOfficeScene({
               id="office-title"
               className="flex items-center gap-1.5 text-sm font-semibold text-white"
             >
-              <Box size={15} className="text-cyan-300" aria-hidden="true" />
-              Albet AI Studio — Kantor 3D Interaktif
+              <Building2 size={15} className="text-cyan-300" aria-hidden="true" />
+              Albet AI Studio HQ — Gedung 5 Lantai Interaktif
             </h2>
             <span className="rounded border border-cyan-400/35 bg-cyan-500/15 px-1.5 py-0.5 text-[9px] font-bold tracking-[0.12em] text-cyan-200">
-              3D ENGINE · Rp 0
+              {activeRoomDef.floorLabel} · {activeRoomDef.shortName.toUpperCase()}
             </span>
             {activePreset && (
               <span className="rounded border border-violet-400/35 bg-violet-500/15 px-1.5 py-0.5 text-[9px] font-medium text-violet-200">
@@ -395,7 +553,7 @@ export function PixelOfficeScene({
             )}
           </div>
           <p className="mt-1 text-[11px] text-slate-400">
-            Seret kanvas untuk memutar kamera 3D (Shift+Seret untuk geser). Klik karyawan 3D untuk membuka kartu Skill Rp 0 &amp; detail tugas.
+            Pilih lantai gedung di bawah untuk melihat aktivitas karyawan di tiap ruangan &amp; ajak ngobrol untuk meningkatkan kinerja mereka.
           </p>
         </div>
 
@@ -539,6 +697,78 @@ export function PixelOfficeScene({
         </div>
       </div>
 
+      {/* Navigator Lantai Gedung Albet AI Studio HQ (5 Ruangan Fungsional) */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] bg-[#080d18]/90 px-4 py-2.5 sm:px-5">
+        <div
+          role="tablist"
+          aria-label="Pilih lantai ruangan gedung Albet AI Studio HQ"
+          className="flex flex-wrap items-center gap-1.5"
+        >
+          {BUILDING_ROOMS.map((room) => {
+            const count = EMPLOYEE_ROLES.filter(
+              (r) => simState.agents[r].currentRoom === room.id,
+            ).length;
+            const hasRunning = EMPLOYEE_ROLES.some(
+              (r) =>
+                simState.agents[r].currentRoom === room.id &&
+                simState.agents[r].status === "running",
+            );
+            const hasWaiting = EMPLOYEE_ROLES.some(
+              (r) =>
+                simState.agents[r].currentRoom === room.id &&
+                simState.agents[r].status === "waiting_user",
+            );
+            const isSelected = activeRoom === room.id;
+            return (
+              <button
+                key={room.id}
+                type="button"
+                role="tab"
+                aria-selected={isSelected}
+                onClick={() => setActiveRoom(room.id)}
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium transition-all ${
+                  isSelected
+                    ? "border-cyan-400/55 bg-cyan-500/20 text-white shadow-[0_0_12px_rgba(34,211,238,0.18)]"
+                    : "border-white/[0.08] bg-[#0d1324] text-slate-300 hover:border-white/20 hover:text-white"
+                }`}
+              >
+                <span style={{ color: room.accentColor }}>
+                  {renderRoomIcon(room.id, 13)}
+                </span>
+                <span className="font-mono text-[10px] text-slate-400">
+                  {room.floorLabel}
+                </span>
+                <span>{room.shortName}</span>
+                <span
+                  className={`rounded-full px-1.5 py-0.2 font-mono text-[10px] font-bold ${
+                    count > 0
+                      ? "bg-white/10 text-white"
+                      : "bg-white/[0.04] text-slate-500"
+                  }`}
+                >
+                  {count}
+                </span>
+                {hasRunning && (
+                  <span
+                    className="size-1.5 rounded-full bg-emerald-400"
+                    title="Ada tugas produksi sedang berjalan"
+                  />
+                )}
+                {!hasRunning && hasWaiting && (
+                  <span
+                    className="size-1.5 rounded-full bg-amber-300"
+                    title="Menunggu persetujuan CEO"
+                  />
+                )}
+              </button>
+            );
+          })}
+        </div>
+        <p className="text-[10.5px] text-slate-400">
+          {activeRoomDef.purposeSummary}
+        </p>
+      </div>
+
       {/* Viewport Kanvas Kantor 3D */}
       <div
         ref={viewportRef}
@@ -588,11 +818,315 @@ export function PixelOfficeScene({
         {/* Indikator Status & Orbit Kiri Bawah */}
         <div className="pointer-events-none absolute bottom-2 left-2 flex flex-wrap items-center gap-1.5 rounded-md border border-white/10 bg-[#080d18]/88 px-2.5 py-1 text-[9px] text-slate-300 backdrop-blur-sm sm:bottom-3 sm:left-3 sm:text-[10px]">
           <Compass size={11} className="text-cyan-300" aria-hidden="true" />
-          <span>Kantor 3D · 10 karyawan Rp 0</span>
+          <span>
+            {activeRoomDef.floorLabel} {activeRoomDef.name} · {rolesInActiveRoom.length} karyawan di sini
+          </span>
           <span className="text-slate-600">·</span>
-          <span className="text-emerald-200">{runningRolesCount} aktif</span>
+          <span className="text-emerald-200">{runningRolesCount} kerja aktif</span>
           <span className="text-slate-600">·</span>
           <span className="text-cyan-200">{movingRolesCount} bergerak</span>
+        </div>
+      </div>
+
+      {/* Panel Aktivitas Penghuni Ruangan + Obrolan 1-on-1 Coaching CEO */}
+      <div className="grid gap-3 border-t border-white/[0.06] bg-[#0a0f1f] p-4 lg:grid-cols-12 sm:px-5">
+        {/* Kiri: Daftar Karyawan & Aktivitas Nyata di Lantai Aktif */}
+        <div className="space-y-2.5 lg:col-span-6">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span style={{ color: activeRoomDef.accentColor }}>
+                {renderRoomIcon(activeRoomDef.id, 14)}
+              </span>
+              <h3 className="text-xs font-semibold text-white">
+                Aktivitas di {activeRoomDef.name} ({rolesInActiveRoom.length})
+              </h3>
+            </div>
+            <span className="text-[10px] text-slate-400">
+              Total 11 divisi tersebar di 5 lantai
+            </span>
+          </div>
+
+          {rolesInActiveRoom.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-white/10 bg-[#080d18] p-4 text-center">
+              <p className="text-xs text-slate-300">
+                Belum ada karyawan di {activeRoomDef.name} saat ini.
+              </p>
+              <p className="mt-1 text-[11px] text-slate-500">
+                Pilih karyawan di lantai lain atau ajak ngobrol di sebelah kanan lalu arahkan ke ruangan ini.
+              </p>
+            </div>
+          ) : (
+            <div className="grid gap-2 sm:grid-cols-2">
+              {rolesInActiveRoom.map((role) => {
+                const ag = simState.agents[role];
+                const prof = EMPLOYEE_SKILL_PROFILES[role];
+                const perf = coachingSnapshot[role];
+                const isTalking = chatTargetRole === role;
+                return (
+                  <div
+                    key={role}
+                    className={`rounded-xl border p-2.5 transition-colors ${
+                      isTalking
+                        ? "border-cyan-400/50 bg-cyan-500/[0.08]"
+                        : "border-white/[0.07] bg-[#080d18] hover:border-white/15"
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-1.5">
+                      <div className="min-w-0">
+                        <p className="truncate text-xs font-semibold text-white">
+                          {prof.displayName}
+                        </p>
+                        <p className="mt-0.5 line-clamp-2 text-[10.5px] leading-snug text-slate-300">
+                          {ag.activityNote}
+                        </p>
+                      </div>
+                      {perf.performanceBoostPct > 0 && (
+                        <span className="shrink-0 rounded border border-emerald-400/35 bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[9px] font-bold text-emerald-200">
+                          +{perf.performanceBoostPct}%
+                        </span>
+                      )}
+                    </div>
+
+                    {/* Bar Energi & Fokus */}
+                    <div className="mt-2 grid grid-cols-2 gap-2 text-[9.5px] text-slate-400">
+                      <div>
+                        <div className="flex justify-between">
+                          <span>Energi</span>
+                          <span className="font-mono text-amber-200">
+                            {perf.energy}%
+                          </span>
+                        </div>
+                        <div className="mt-0.5 h-1 w-full overflow-hidden rounded-full bg-white/10">
+                          <div
+                            className="h-full rounded-full bg-amber-400"
+                            style={{ width: `${perf.energy}%` }}
+                          />
+                        </div>
+                      </div>
+                      <div>
+                        <div className="flex justify-between">
+                          <span>Fokus</span>
+                          <span className="font-mono text-cyan-200">
+                            {perf.morale}%
+                          </span>
+                        </div>
+                        <div className="mt-0.5 h-1 w-full overflow-hidden rounded-full bg-white/10">
+                          <div
+                            className="h-full rounded-full bg-cyan-400"
+                            style={{ width: `${perf.morale}%` }}
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="mt-2 flex flex-wrap items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => setChatTargetRole(role)}
+                        className="inline-flex items-center gap-1 rounded-md border border-cyan-400/35 bg-cyan-500/15 px-2 py-0.5 text-[10px] font-medium text-cyan-100 hover:bg-cyan-500/25"
+                      >
+                        <MessageSquare size={10} />
+                        Ngobrol
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onSelectRole(role, summaryMap.get(role)?.activeTaskId)
+                        }
+                        className="rounded-md border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[10px] text-slate-300 hover:text-white"
+                      >
+                        Detail
+                      </button>
+                      {activeRoom !== "break_room" && ag.status !== "running" && (
+                        <button
+                          type="button"
+                          onClick={() => handleMoveEmployeeRoom(role, "break_room")}
+                          title="Kirim ke Ruang Istirahat (Lt. 3)"
+                          className="rounded-md border border-amber-400/25 bg-amber-500/10 px-1.5 py-0.5 text-[10px] text-amber-200 hover:bg-amber-500/20"
+                        >
+                          Istirahat
+                        </button>
+                      )}
+                      {activeRoom !== "workspace" && (
+                        <button
+                          type="button"
+                          onClick={() => handleMoveEmployeeRoom(role, "workspace")}
+                          title="Panggil kembali ke Ruang Kerja (Lt. 1)"
+                          className="rounded-md border border-emerald-400/25 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] text-emerald-200 hover:bg-emerald-500/20"
+                        >
+                          Kerja
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* Kanan: Kotak Obrolan 1-on-1 CEO ↔ Karyawan untuk Tingkatkan Kinerja */}
+        <div className="flex flex-col rounded-xl border border-violet-400/25 bg-[#080d18] p-3.5 lg:col-span-6">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] pb-2.5">
+            <div className="flex items-center gap-2">
+              <MessageSquare size={14} className="text-violet-300" />
+              <div>
+                <p className="text-xs font-semibold text-white">
+                  Obrolan Coaching CEO ↔ {chatProfile.displayName}
+                </p>
+                <p className="text-[10px] text-slate-400">
+                  Lokasi: {getBuildingRoomById(chatAgent.currentRoom).floorLabel}{" "}
+                  {getBuildingRoomById(chatAgent.currentRoom).shortName} ·{" "}
+                  {chatActiveTask
+                    ? `Tugas: ${chatActiveTask.currentStep ?? chatActiveTask.title}`
+                    : chatAgent.activityNote}
+                </p>
+              </div>
+            </div>
+            <select
+              aria-label="Pilih karyawan untuk diajak ngobrol"
+              value={chatTargetRole}
+              onChange={(e) => {
+                const nextRole = e.target.value as EmployeeRole;
+                setChatTargetRole(nextRole);
+                setActiveRoom(simState.agents[nextRole].currentRoom);
+              }}
+              className="rounded-lg border border-white/10 bg-[#0d1424] px-2 py-1 text-[11px] text-slate-100 focus:border-violet-400 focus:outline-none"
+            >
+              {EMPLOYEE_ROLES.map((r) => (
+                <option key={r} value={r}>
+                  {EMPLOYEE_SKILL_PROFILES[r].displayName} (
+                  {getBuildingRoomById(simState.agents[r].currentRoom).floorLabel})
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {/* Metrik Kinerja Live & Arahan Aktif */}
+          <div className="mt-2 flex flex-wrap items-center gap-2 text-[10px]">
+            <span className="inline-flex items-center gap-1 rounded-full border border-amber-400/30 bg-amber-500/10 px-2 py-0.5 font-mono text-amber-200">
+              <BatteryCharging size={11} />
+              Energi {chatPerf.energy}%
+            </span>
+            <span className="inline-flex items-center gap-1 rounded-full border border-cyan-400/30 bg-cyan-500/10 px-2 py-0.5 font-mono text-cyan-200">
+              <Sparkles size={11} />
+              Fokus {chatPerf.morale}%
+            </span>
+            <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/35 bg-emerald-500/15 px-2 py-0.5 font-mono font-bold text-emerald-200">
+              <Zap size={11} />
+              Boost Kinerja +{chatPerf.performanceBoostPct}%
+            </span>
+            {chatPerf.activeDirective && (
+              <span
+                title={chatPerf.activeDirective}
+                className="truncate rounded-full border border-violet-400/30 bg-violet-500/10 px-2 py-0.5 text-violet-200"
+              >
+                Arahan: {chatPerf.activeDirective}
+              </span>
+            )}
+          </div>
+
+          {/* Riwayat Pesan Obrolan */}
+          <div className="mt-2.5 max-h-[150px] flex-1 space-y-2 overflow-y-auto pr-1">
+            {chatPerf.messages.slice(-6).map((msg) => (
+              <div
+                key={msg.id}
+                className={`flex flex-col ${
+                  msg.sender === "ceo" ? "items-end" : "items-start"
+                }`}
+              >
+                <div
+                  className={`max-w-[90%] rounded-xl px-2.5 py-1.5 text-[11px] leading-relaxed ${
+                    msg.sender === "ceo"
+                      ? "bg-violet-600/35 text-violet-50"
+                      : "border border-white/[0.07] bg-[#0f172a] text-slate-200"
+                  }`}
+                >
+                  <p>{msg.text}</p>
+                  {msg.effectTag && (
+                    <p className="mt-1 font-mono text-[9.5px] font-semibold text-emerald-300">
+                      ✓ {msg.effectTag}
+                    </p>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {/* Tombol Aksi Coaching Cepat 1-Klik */}
+          <div className="mt-2.5 flex flex-wrap gap-1.5">
+            <button
+              type="button"
+              onClick={() =>
+                dispatchCeoChat(
+                  chatTargetRole,
+                  "Kerja bagus tim! Pertahankan kualitas terbaik di proyek ini.",
+                  "motivate",
+                )
+              }
+              className="rounded-md border border-emerald-400/30 bg-emerald-500/10 px-2 py-1 text-[10px] font-medium text-emerald-200 hover:bg-emerald-500/20"
+            >
+              Apresiasi (+Semangat)
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                dispatchCeoChat(
+                  chatTargetRole,
+                  "Istirahat dulu ke pantry kopi biar tenaga pulih 100%.",
+                  "send_break",
+                )
+              }
+              className="rounded-md border border-amber-400/30 bg-amber-500/10 px-2 py-1 text-[10px] font-medium text-amber-200 hover:bg-amber-500/20"
+            >
+              Suruh Istirahat (Lt.3)
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                dispatchCeoChat(
+                  chatTargetRole,
+                  "Refreshing dulu ke zona arcade & musik lofi biar ide segar!",
+                  "send_refreshing",
+                )
+              }
+              className="rounded-md border border-fuchsia-400/30 bg-fuchsia-500/10 px-2 py-1 text-[10px] font-medium text-fuchsia-200 hover:bg-fuchsia-500/20"
+            >
+              Ajak Refreshing (Lt.4)
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                dispatchCeoChat(
+                  chatTargetRole,
+                  "Ayo kembali ke Ruang Kerja, kita fokus kejar target produksi!",
+                  "call_to_work",
+                )
+              }
+              className="rounded-md border border-cyan-400/30 bg-cyan-500/10 px-2 py-1 text-[10px] font-medium text-cyan-200 hover:bg-cyan-500/20"
+            >
+              Panggil Kerja (Lt.1)
+            </button>
+          </div>
+
+          {/* Input Obrolan Bebas CEO */}
+          <form onSubmit={handleSubmitCeoChat} className="mt-2.5 flex gap-1.5">
+            <input
+              type="text"
+              value={chatInput}
+              onChange={(e) => setChatInput(e.target.value)}
+              placeholder={`Ngobrol / beri arahan ke ${chatProfile.displayName} (mis. buat hook lebih tajam)...`}
+              className="min-w-0 flex-1 rounded-lg border border-white/10 bg-[#0d1424] px-3 py-1.5 text-xs text-white placeholder:text-slate-500 focus:border-violet-400 focus:outline-none"
+            />
+            <button
+              type="submit"
+              disabled={!chatInput.trim()}
+              className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-violet-500 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-violet-400 disabled:opacity-40"
+            >
+              <Send size={12} />
+              <span>Kirim</span>
+            </button>
+          </form>
         </div>
       </div>
 

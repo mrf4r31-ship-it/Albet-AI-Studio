@@ -1,5 +1,6 @@
 import { Readable } from "node:stream";
 import {
+  DEFAULT_EDGE_TTS_VOICE,
   EDGE_TTS_INTERNAL_TIMEOUT_MS,
   streamEdgeTtsAudio,
   synthesizeEdgeTtsBuffer,
@@ -171,6 +172,37 @@ test("streamEdgeTtsAudio menutup socket & menolak dengan pesan batas waktu bila 
       !errorInputs[1].includes("<break") &&
       errorCloseCount === 2,
     `Error stream pada SSML harus menutup socket dan fallback ke teks polos tanpa <break>, aktual len=${recoveredBuffer.byteLength}, closeCount=${errorCloseCount}`,
+  );
+});
+
+test("DEFAULT_EDGE_TTS_VOICE dan fallback voice default memakai Ardi (id-ID-ArdiNeural)", async () => {
+  assert(
+    DEFAULT_EDGE_TTS_VOICE === "id-ID-ArdiNeural",
+    `DEFAULT_EDGE_TTS_VOICE harus id-ID-ArdiNeural, aktual: ${DEFAULT_EDGE_TTS_VOICE}`,
+  );
+  let capturedVoice = "";
+  const audioBuffer = await synthesizeEdgeTtsBuffer({
+    text: "Tes suara default Ardi Edge TTS.",
+    timeoutMs: 100,
+    createTtsClient: () => ({
+      async setMetadata(voiceName: string) {
+        capturedVoice = voiceName;
+      },
+      toStream() {
+        const okStream = new Readable({
+          read() {
+            this.push(Buffer.from([0x49, 0x44, 0x33, 0x02]));
+            this.push(null);
+          },
+        });
+        return { audioStream: okStream, metadataStream: null };
+      },
+      close() {},
+    }),
+  });
+  assert(
+    capturedVoice === "id-ID-ArdiNeural" && audioBuffer.byteLength === 4,
+    `Synthesize tanpa parameter voice harus memakai id-ID-ArdiNeural, aktual: ${capturedVoice}`,
   );
 });
 

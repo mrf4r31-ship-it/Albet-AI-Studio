@@ -526,7 +526,7 @@ export function buildEdgeSsmlDocument(input: {
   includeBreaks?: boolean;
 }): string {
   const voice =
-    input.voice === "id-ID-ArdiNeural" ? "id-ID-ArdiNeural" : "id-ID-GadisNeural";
+    input.voice === "id-ID-GadisNeural" ? "id-ID-GadisNeural" : "id-ID-ArdiNeural";
   const prosody = resolveEdgeEmotionProsody(
     input.emotion,
     input.rate,

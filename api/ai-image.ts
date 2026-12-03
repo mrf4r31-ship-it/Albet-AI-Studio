@@ -4,6 +4,8 @@ export const POLLINATIONS_GEN_IMAGE_BASE_URL = "https://gen.pollinations.ai/imag
 export const POLLINATIONS_PUBLIC_IMAGE_BASE_URL = "https://image.pollinations.ai/prompt";
 export const HUGGINGFACE_ROUTER_BASE_URL = "https://router.huggingface.co/hf-inference/models";
 export const CLOUDFLARE_AI_API_BASE_URL = "https://api.cloudflare.com/client/v4/accounts";
+export const AI_HORDE_API_BASE_URL = "https://aihorde.net/api/v2";
+export const AI_HORDE_ANONYMOUS_KEY = "0000000000";
 
 export const DEFAULT_HF_IMAGE_MODELS: readonly string[] = [
   "black-forest-labs/FLUX.1-schnell",
@@ -17,11 +19,18 @@ export const DEFAULT_CLOUDFLARE_IMAGE_MODELS: readonly string[] = [
 
 const MAX_BODY_BYTES = 32 * 1024;
 const UPSTREAM_TIMEOUT_MS = 38_000;
+const AI_HORDE_MAX_WAIT_MS = 42_000;
+const AI_HORDE_POLL_INTERVAL_MS = 2_000;
 const SAFE_MODEL_ID_PATTERN = /^[a-zA-Z0-9._/-]{2,120}$/;
 const SAFE_CF_MODEL_ID_PATTERN = /^@cf\/[a-zA-Z0-9._/-]{3,120}$/;
 const SAFE_CF_ACCOUNT_ID_PATTERN = /^[a-zA-Z0-9_-]{8,64}$/;
 
-type AiImageProxyProvider = "pollinations" | "huggingface" | "cloudflare";
+type AiImageProxyProvider =
+  | "pollinations"
+  | "huggingface"
+  | "cloudflare"
+  | "aihorde"
+  | "custom";
 
 interface AiImageProxyPayload {
   provider?: unknown;
@@ -32,6 +41,118 @@ interface AiImageProxyPayload {
   model?: unknown;
   apiKey?: unknown;
   accountId?: unknown;
+  endpointUrl?: unknown;
+}
+
+export function splitKeyPool(raw: string): string[] {
+  const seen = new Set<string>();
+  const keys: string[] = [];
+  for (const part of raw.split(/[\n,;]+/)) {
+    const trimmed = part.trim();
+    if (trimmed && !seen.has(trimmed)) {
+      seen.add(trimmed);
+      keys.push(trimmed);
+    }
+  }
+  return keys;
+}
+
+function rotatePool<T>(items: readonly T[], seed: number): T[] {
+  if (items.length <= 1) {
+    return [...items];
+  }
+  const offset = Math.abs(Math.floor(seed)) % items.length;
+  return [...items.slice(offset), ...items.slice(0, offset)];
+}
+
+export function parseCloudflareCredentialPool(
+  rawAccountIds: string,
+  rawTokens: string,
+): Array<{ accountId: string; apiToken: string }> {
+  const pairs: Array<{ accountId: string; apiToken: string }> = [];
+  const seen = new Set<string>();
+  const addPair = (accountId: string, apiToken: string) => {
+    const acc = accountId.trim();
+    const tok = apiToken.trim();
+    if (!acc || !tok || !SAFE_CF_ACCOUNT_ID_PATTERN.test(acc)) {
+      return;
+    }
+    const sig = `${acc}::${tok}`;
+    if (!seen.has(sig)) {
+      seen.add(sig);
+      pairs.push({ accountId: acc, apiToken: tok });
+    }
+  };
+
+  // Dukung format "accountId:token" pada input token atau accountId
+  const tokenLines = splitKeyPool(rawTokens);
+  const inlineAccountLines = splitKeyPool(rawAccountIds);
+  const standaloneTokens: string[] = [];
+  const standaloneAccounts: string[] = [];
+
+  for (const item of tokenLines) {
+    const colonIdx = item.indexOf(":");
+    if (colonIdx > 4 && colonIdx < item.length - 4) {
+      addPair(item.slice(0, colonIdx), item.slice(colonIdx + 1));
+    } else {
+      standaloneTokens.push(item);
+    }
+  }
+
+  for (const item of inlineAccountLines) {
+    const colonIdx = item.indexOf(":");
+    if (colonIdx > 4 && colonIdx < item.length - 4) {
+      addPair(item.slice(0, colonIdx), item.slice(colonIdx + 1));
+    } else {
+      standaloneAccounts.push(item);
+    }
+  }
+
+  if (standaloneAccounts.length > 0 && standaloneTokens.length > 0) {
+    const maxLen = Math.max(standaloneAccounts.length, standaloneTokens.length);
+    for (let i = 0; i < maxLen; i += 1) {
+      const acc = standaloneAccounts[i] ?? standaloneAccounts[0];
+      const tok = standaloneTokens[i] ?? standaloneTokens[0];
+      addPair(acc, tok);
+    }
+  }
+
+  return pairs;
+}
+
+function isBlockedSsrfHostname(hostname: string): boolean {
+  const lower = hostname.trim().toLowerCase();
+  if (
+    !lower ||
+    lower === "localhost" ||
+    lower.endsWith(".localhost") ||
+    lower.endsWith(".local") ||
+    lower.endsWith(".internal") ||
+    lower === "::1" ||
+    lower === "[::1]" ||
+    lower.startsWith("fc") ||
+    lower.startsWith("fd") ||
+    lower.startsWith("fe80")
+  ) {
+    return true;
+  }
+  const ipv4Match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(lower);
+  if (ipv4Match) {
+    const a = Number(ipv4Match[1]);
+    const b = Number(ipv4Match[2]);
+    if (
+      a === 0 ||
+      a === 10 ||
+      a === 127 ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) ||
+      (a === 100 && b >= 64 && b <= 127)
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 type NodeRequestWithOptionalBody = IncomingMessage & {
@@ -165,36 +286,30 @@ async function proxyPollinationsImage(params: {
     : "flux";
   const safePrompt = compactPollinationsPrompt(params.prompt, 680);
   const encodedPrompt = encodeURIComponent(safePrompt);
+  const keyPool = rotatePool(splitKeyPool(params.apiKey), params.seed);
 
-  // Coba berurutan: 1) gen.pollinations.ai (model diminta -> fallback zimage/turbo bila 402/429),
-  // 2) image.pollinations.ai publik gratis (tanpa saldo Pollen) bila gen.pollinations.ai kehabisan kuota/402.
+  // Coba berurutan:
+  // 1) Rotasi seluruh API Key di gen.pollinations.ai (model diminta -> turbo)
+  // 2) Jalur publik gratis image.pollinations.ai (flux -> turbo) tanpa saldo Pollen
   const attempts: Array<{
     baseUrl: string;
     model: string;
-    useKey: boolean;
+    key?: string;
     label: string;
   }> = [];
 
-  if (params.apiKey) {
+  for (const key of keyPool) {
     attempts.push({
       baseUrl: POLLINATIONS_GEN_IMAGE_BASE_URL,
       model: safeModel,
-      useKey: true,
+      key,
       label: `pollinations/${safeModel}`,
     });
-    if (safeModel !== "zimage") {
-      attempts.push({
-        baseUrl: POLLINATIONS_GEN_IMAGE_BASE_URL,
-        model: "zimage",
-        useKey: true,
-        label: "pollinations/zimage",
-      });
-    }
     if (safeModel !== "turbo") {
       attempts.push({
         baseUrl: POLLINATIONS_GEN_IMAGE_BASE_URL,
         model: "turbo",
-        useKey: true,
+        key,
         label: "pollinations/turbo",
       });
     }
@@ -204,9 +319,15 @@ async function proxyPollinationsImage(params: {
   attempts.push({
     baseUrl: POLLINATIONS_PUBLIC_IMAGE_BASE_URL,
     model: safeModel,
-    useKey: false,
     label: `pollinations-free/${safeModel}`,
   });
+  if (safeModel !== "turbo") {
+    attempts.push({
+      baseUrl: POLLINATIONS_PUBLIC_IMAGE_BASE_URL,
+      model: "turbo",
+      label: "pollinations-free/turbo",
+    });
+  }
 
   let lastError: Error | null = null;
 
@@ -222,8 +343,8 @@ async function proxyPollinationsImage(params: {
     const headers: Record<string, string> = {
       Accept: "image/*,*/*;q=0.8",
     };
-    if (attempt.useKey && params.apiKey) {
-      headers.Authorization = `Bearer ${params.apiKey}`;
+    if (attempt.key) {
+      headers.Authorization = `Bearer ${attempt.key}`;
     }
 
     try {
@@ -233,13 +354,19 @@ async function proxyPollinationsImage(params: {
         const status = upstream.status;
         if (status === 401 || status === 403) {
           lastError = new Error(
-            `POLLINATIONS_AUTH:${status}:API Key Pollinations.ai tidak valid atau belum diisi. Buat key gratis di enter.pollinations.ai atau pakai Hugging Face Token gratis.`,
+            `POLLINATIONS_AUTH:${status}:API Key Pollinations.ai tidak valid atau belum diisi. Buat key gratis di enter.pollinations.ai atau pakai Cloudflare/HuggingFace/AI Horde.`,
           );
           continue;
         }
-        if (status === 402 || status === 429) {
+        if (status === 402) {
           lastError = new Error(
-            `POLLINATIONS_QUOTA:${status}:Saldo Pollen/kuota harian Pollinations.ai sedang habis atau terkena rate limit. Tambahkan Hugging Face Token gratis (hf_...) di Pengaturan sebagai cadangan FLUX.`,
+            `POLLINATIONS_QUOTA:402:Saldo Pollen Pollinations.ai habis. Sistem akan lanjut otomatis ke Cloudflare / HuggingFace / AI Horde.`,
+          );
+          continue;
+        }
+        if (status === 429) {
+          lastError = new Error(
+            `POLLINATIONS_RATE_LIMIT:429:Pollinations.ai terkena batas kecepatan sementara (HTTP 429). Sistem akan jeda sebentar atau rotasi provider.`,
           );
           continue;
         }
@@ -282,7 +409,7 @@ async function proxyPollinationsImage(params: {
   throw (
     lastError ??
     new Error(
-      "POLLINATIONS_QUOTA:429:Layanan Pollinations.ai sedang sibuk/habis kuota. Tambahkan Hugging Face Token gratis (hf_...) di Pengaturan.",
+      "POLLINATIONS_RATE_LIMIT:429:Layanan Pollinations.ai sedang sibuk. Sistem otomatis beralih ke provider cadangan.",
     )
   );
 }
@@ -291,10 +418,12 @@ async function proxyHuggingFaceImage(params: {
   prompt: string;
   width: number;
   height: number;
+  seed: number;
   model?: string;
   apiKey: string;
 }): Promise<{ bytes: Buffer; contentType: string; modelUsed: string }> {
-  if (!params.apiKey) {
+  const tokenPool = rotatePool(splitKeyPool(params.apiKey), params.seed);
+  if (tokenPool.length === 0) {
     throw new Error(
       "HF_AUTH:401:Hugging Face Access Token (hf_...) belum diisi. Buat token gratis di huggingface.co/settings/tokens.",
     );
@@ -310,80 +439,83 @@ async function proxyHuggingFaceImage(params: {
 
   let lastError: Error | null = null;
 
-  for (const modelId of candidates) {
-    const url = `${HUGGINGFACE_ROUTER_BASE_URL}/${modelId}`;
-    try {
-      const upstream = await fetchWithTimeout(url, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${params.apiKey}`,
-          "Content-Type": "application/json",
-          Accept: "image/jpeg,image/png,*/*;q=0.8",
-        },
-        body: JSON.stringify({
-          inputs: params.prompt,
-          parameters: {
-            width: params.width,
-            height: params.height,
+  for (const token of tokenPool) {
+    for (const modelId of candidates) {
+      const url = `${HUGGINGFACE_ROUTER_BASE_URL}/${modelId}`;
+      try {
+        const upstream = await fetchWithTimeout(url, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${token}`,
+            "Content-Type": "application/json",
+            Accept: "image/jpeg,image/png,*/*;q=0.8",
           },
-        }),
-      });
+          body: JSON.stringify({
+            inputs: params.prompt,
+            parameters: {
+              width: params.width,
+              height: params.height,
+            },
+          }),
+        });
 
-      if (!upstream.ok) {
-        const errText = await upstream.text().catch(() => "");
-        const status = upstream.status;
-        if (status === 401) {
-          throw new Error(
-            "HF_AUTH:401:Hugging Face Token tidak valid. Pastikan memakai token Read/Inference (hf_...).",
+        if (!upstream.ok) {
+          const errText = await upstream.text().catch(() => "");
+          const status = upstream.status;
+          if (status === 401) {
+            lastError = new Error(
+              "HF_AUTH:401:Hugging Face Token tidak valid. Pastikan memakai token Read/Inference (hf_...).",
+            );
+            break; // Coba token berikutnya di pool
+          }
+          if (status === 402) {
+            lastError = new Error(
+              "HF_QUOTA:402:Kuota gratis Hugging Face Inference pada token ini telah habis.",
+            );
+            break; // Coba token berikutnya di pool
+          }
+          if (status === 429) {
+            lastError = new Error(
+              "HF_RATE_LIMIT:429:Hugging Face Inference terkena rate-limit sementara (HTTP 429).",
+            );
+            break; // Coba token berikutnya di pool
+          }
+          lastError = new Error(
+            `HF_HTTP:${status}:Model ${modelId} gagal (HTTP ${status}${errText ? ` · ${errText.slice(0, 120)}` : ""}).`,
           );
+          continue;
         }
-        if (status === 402 || status === 429) {
-          throw new Error(
-            "HF_QUOTA:429:Kuota gratis Hugging Face Inference sementara habis atau rate-limit.",
+
+        const contentType =
+          upstream.headers.get("content-type")?.split(";")[0]?.trim() ||
+          "image/jpeg";
+        if (
+          !contentType.toLowerCase().startsWith("image/") &&
+          !contentType.toLowerCase().includes("octet-stream")
+        ) {
+          lastError = new Error(
+            `HF_NON_IMAGE:502:Model ${modelId} mengembalikan tipe non-gambar (${contentType}).`,
           );
+          continue;
         }
-        lastError = new Error(
-          `HF_HTTP:${status}:Model ${modelId} gagal (HTTP ${status}${errText ? ` · ${errText.slice(0, 120)}` : ""}).`,
-        );
-        continue;
-      }
 
-      const contentType =
-        upstream.headers.get("content-type")?.split(";")[0]?.trim() ||
-        "image/jpeg";
-      if (
-        !contentType.toLowerCase().startsWith("image/") &&
-        !contentType.toLowerCase().includes("octet-stream")
-      ) {
-        lastError = new Error(
-          `HF_NON_IMAGE:502:Model ${modelId} mengembalikan tipe non-gambar (${contentType}).`,
-        );
-        continue;
-      }
+        const arr = await upstream.arrayBuffer();
+        if (arr.byteLength === 0) {
+          lastError = new Error(
+            `HF_EMPTY:502:Model ${modelId} mengembalikan gambar kosong.`,
+          );
+          continue;
+        }
 
-      const arr = await upstream.arrayBuffer();
-      if (arr.byteLength === 0) {
-        lastError = new Error(
-          `HF_EMPTY:502:Model ${modelId} mengembalikan gambar kosong.`,
-        );
-        continue;
+        return {
+          bytes: Buffer.from(arr),
+          contentType: contentType.startsWith("image/") ? contentType : "image/jpeg",
+          modelUsed: `hf/${modelId}`,
+        };
+      } catch (error) {
+        lastError =
+          error instanceof Error ? error : new Error("Gagal menghubungi Hugging Face.");
       }
-
-      return {
-        bytes: Buffer.from(arr),
-        contentType: contentType.startsWith("image/") ? contentType : "image/jpeg",
-        modelUsed: `hf/${modelId}`,
-      };
-    } catch (error) {
-      const errObj =
-        error instanceof Error ? error : new Error("Gagal menghubungi Hugging Face.");
-      if (
-        errObj.message.startsWith("HF_AUTH:") ||
-        errObj.message.startsWith("HF_QUOTA:")
-      ) {
-        throw errObj;
-      }
-      lastError = errObj;
     }
   }
 
@@ -402,14 +534,13 @@ async function proxyCloudflareWorkersAiImage(params: {
   accountId: string;
   apiToken: string;
 }): Promise<{ bytes: Buffer; contentType: string; modelUsed: string }> {
-  if (!params.accountId || !SAFE_CF_ACCOUNT_ID_PATTERN.test(params.accountId)) {
+  const credentialPool = rotatePool(
+    parseCloudflareCredentialPool(params.accountId, params.apiToken),
+    params.seed,
+  );
+  if (credentialPool.length === 0) {
     throw new Error(
-      "CF_AUTH:401:Cloudflare Account ID belum diisi atau tidak valid. Salin Account ID dari dash.cloudflare.com.",
-    );
-  }
-  if (!params.apiToken) {
-    throw new Error(
-      "CF_AUTH:401:Cloudflare Workers AI API Token belum diisi. Buat token gratis (izin Workers AI: Read/Edit) di dash.cloudflare.com.",
+      "CF_AUTH:401:Cloudflare Account ID atau Workers AI API Token belum diisi / tidak valid. Salin dari dash.cloudflare.com.",
     );
   }
 
@@ -423,134 +554,462 @@ async function proxyCloudflareWorkersAiImage(params: {
 
   let lastError: Error | null = null;
 
-  for (const modelId of candidates) {
-    const url = `${CLOUDFLARE_AI_API_BASE_URL}/${encodeURIComponent(params.accountId)}/ai/run/${modelId}`;
-    const isFlux = modelId.includes("flux-1-schnell");
-    const requestPayload = isFlux
-      ? {
-          prompt: params.prompt,
-          steps: 4,
-        }
-      : {
-          prompt: params.prompt,
-          negative_prompt: "text, words, letters, watermark, blurry, low quality",
-          width: params.width,
-          height: params.height,
-          num_steps: 20,
-          seed: params.seed,
-        };
+  for (const cred of credentialPool) {
+    for (const modelId of candidates) {
+      const url = `${CLOUDFLARE_AI_API_BASE_URL}/${encodeURIComponent(cred.accountId)}/ai/run/${modelId}`;
+      const isFlux = modelId.includes("flux-1-schnell");
+      const requestPayload = isFlux
+        ? {
+            prompt: params.prompt,
+            steps: 4,
+          }
+        : {
+            prompt: params.prompt,
+            negative_prompt: "text, words, letters, watermark, blurry, low quality",
+            width: params.width,
+            height: params.height,
+            num_steps: 20,
+            seed: params.seed,
+          };
 
-    try {
-      const upstream = await fetchWithTimeout(url, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${params.apiToken}`,
-          "Content-Type": "application/json",
-          Accept: "application/json,image/png,image/jpeg,*/*;q=0.8",
-        },
-        body: JSON.stringify(requestPayload),
-      });
+      try {
+        const upstream = await fetchWithTimeout(url, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${cred.apiToken}`,
+            "Content-Type": "application/json",
+            Accept: "application/json,image/png,image/jpeg,*/*;q=0.8",
+          },
+          body: JSON.stringify(requestPayload),
+        });
 
-      if (!upstream.ok) {
-        const errText = await upstream.text().catch(() => "");
-        const status = upstream.status;
-        if (status === 401 || status === 403) {
-          throw new Error(
-            "CF_AUTH:401:Cloudflare Account ID atau API Token tidak valid (pastikan izin Workers AI aktif).",
-          );
-        }
-        if (status === 402 || status === 429) {
-          throw new Error(
-            "CF_QUOTA:429:Kuota harian Cloudflare Workers AI (10.000 neurons/hari) tercapai. Akan reset otomatis tiap 24 jam.",
-          );
-        }
-        lastError = new Error(
-          `CF_HTTP:${status}:Model ${modelId} gagal (HTTP ${status}${errText ? ` · ${errText.slice(0, 120)}` : ""}).`,
-        );
-        continue;
-      }
-
-      const contentType =
-        upstream.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() ||
-        "application/json";
-
-      // flux-1-schnell mengembalikan JSON { success: true, result: { image: "<base64>" } }
-      if (contentType.includes("json")) {
-        const parsed = (await upstream.json().catch(() => null)) as
-          | {
-              success?: boolean;
-              image?: string;
-              result?: { image?: string };
-              errors?: Array<{ message?: string }>;
-            }
-          | null;
-        const b64 =
-          typeof parsed?.result?.image === "string"
-            ? parsed.result.image
-            : typeof parsed?.image === "string"
-              ? parsed.image
-              : "";
-        if (!b64) {
-          const cfErr = parsed?.errors?.[0]?.message;
+        if (!upstream.ok) {
+          const errText = await upstream.text().catch(() => "");
+          const status = upstream.status;
+          if (status === 401 || status === 403) {
+            lastError = new Error(
+              "CF_AUTH:401:Cloudflare Account ID atau API Token tidak valid (pastikan izin Workers AI aktif).",
+            );
+            break; // Coba akun/token berikutnya
+          }
+          if (status === 402) {
+            lastError = new Error(
+              "CF_QUOTA:402:Kuota harian Cloudflare Workers AI (10.000 neurons/hari) akun ini tercapai.",
+            );
+            break; // Coba akun/token berikutnya
+          }
+          if (status === 429) {
+            lastError = new Error(
+              "CF_RATE_LIMIT:429:Cloudflare Workers AI terkena batas kecepatan sementara (HTTP 429).",
+            );
+            break; // Coba akun/token berikutnya
+          }
           lastError = new Error(
-            `CF_EMPTY:502:Cloudflare (${modelId}) tidak mengembalikan data gambar${cfErr ? ` (${cfErr.slice(0, 100)})` : ""}.`,
+            `CF_HTTP:${status}:Model ${modelId} gagal (HTTP ${status}${errText ? ` · ${errText.slice(0, 120)}` : ""}).`,
           );
           continue;
         }
-        const bytes = Buffer.from(b64, "base64");
-        if (bytes.byteLength === 0) {
-          lastError = new Error(`CF_EMPTY:502:Gambar dari ${modelId} kosong.`);
-          continue;
-        }
-        return {
-          bytes,
-          contentType: "image/jpeg",
-          modelUsed: `cloudflare/${modelId.split("/").pop() ?? "flux"}`,
-        };
-      }
 
-      // stable-diffusion-xl-base-1.0 mengembalikan binary image/png langsung
-      if (
-        contentType.startsWith("image/") ||
-        contentType.includes("octet-stream")
-      ) {
-        const arr = await upstream.arrayBuffer();
-        if (arr.byteLength === 0) {
-          lastError = new Error(`CF_EMPTY:502:Gambar dari ${modelId} 0 byte.`);
-          continue;
-        }
-        return {
-          bytes: Buffer.from(arr),
-          contentType: contentType.startsWith("image/")
-            ? contentType
-            : "image/png",
-          modelUsed: `cloudflare/${modelId.split("/").pop() ?? "sdxl"}`,
-        };
-      }
+        const contentType =
+          upstream.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() ||
+          "application/json";
 
-      lastError = new Error(
-        `CF_NON_IMAGE:502:Cloudflare mengembalikan tipe non-gambar (${contentType}).`,
-      );
-    } catch (error) {
-      const errObj =
-        error instanceof Error
-          ? error
-          : new Error("Gagal menghubungi Cloudflare Workers AI.");
-      if (
-        errObj.message.startsWith("CF_AUTH:") ||
-        errObj.message.startsWith("CF_QUOTA:")
-      ) {
-        throw errObj;
+        if (contentType.includes("json")) {
+          const parsed = (await upstream.json().catch(() => null)) as
+            | {
+                success?: boolean;
+                image?: string;
+                result?: { image?: string };
+                errors?: Array<{ message?: string }>;
+              }
+            | null;
+          const b64 =
+            typeof parsed?.result?.image === "string"
+              ? parsed.result.image
+              : typeof parsed?.image === "string"
+                ? parsed.image
+                : "";
+          if (!b64) {
+            const cfErr = parsed?.errors?.[0]?.message;
+            lastError = new Error(
+              `CF_EMPTY:502:Cloudflare (${modelId}) tidak mengembalikan data gambar${cfErr ? ` (${cfErr.slice(0, 100)})` : ""}.`,
+            );
+            continue;
+          }
+          const bytes = Buffer.from(b64, "base64");
+          if (bytes.byteLength === 0) {
+            lastError = new Error(`CF_EMPTY:502:Gambar dari ${modelId} kosong.`);
+            continue;
+          }
+          return {
+            bytes,
+            contentType: "image/jpeg",
+            modelUsed: `cloudflare/${modelId.split("/").pop() ?? "flux"}`,
+          };
+        }
+
+        if (
+          contentType.startsWith("image/") ||
+          contentType.includes("octet-stream")
+        ) {
+          const arr = await upstream.arrayBuffer();
+          if (arr.byteLength === 0) {
+            lastError = new Error(`CF_EMPTY:502:Gambar dari ${modelId} 0 byte.`);
+            continue;
+          }
+          return {
+            bytes: Buffer.from(arr),
+            contentType: contentType.startsWith("image/")
+              ? contentType
+              : "image/png",
+            modelUsed: `cloudflare/${modelId.split("/").pop() ?? "sdxl"}`,
+          };
+        }
+
+        lastError = new Error(
+          `CF_NON_IMAGE:502:Cloudflare mengembalikan tipe non-gambar (${contentType}).`,
+        );
+      } catch (error) {
+        lastError =
+          error instanceof Error
+            ? error
+            : new Error("Gagal menghubungi Cloudflare Workers AI.");
       }
-      lastError = errObj;
     }
   }
 
   throw (
     lastError ??
     new Error(
-      "CF_FAILED:502:Seluruh model kandidat Cloudflare Workers AI gagal merespons.",
+      "CF_FAILED:502:Seluruh akun/model kandidat Cloudflare Workers AI gagal merespons.",
     )
+  );
+}
+
+/**
+ * AI Horde / Stable Horde (https://aihorde.net/api/v2):
+ * Jaringan GPU komunitas open-source 100% gratis tanpa kuota harian (anonymous key resmi 0000000000).
+ */
+async function proxyAiHordeImage(params: {
+  prompt: string;
+  width: number;
+  height: number;
+  seed: number;
+  apiKey: string;
+}): Promise<{ bytes: Buffer; contentType: string; modelUsed: string }> {
+  const keys = rotatePool(splitKeyPool(params.apiKey), params.seed);
+  const activeKey = keys[0] || AI_HORDE_ANONYMOUS_KEY;
+  // AI Horde mewajibkan dimensi kelipatan 64 & ideal <= 768 untuk kecepatan antrean gratis (tanpa kudos)
+  const isLandscape = params.width >= params.height;
+  const hordeWidth = isLandscape ? 768 : 512;
+  const hordeHeight = isLandscape ? 512 : 768;
+
+  const submitRes = await fetchWithTimeout(
+    `${AI_HORDE_API_BASE_URL}/generate/async`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+        apikey: activeKey,
+        "Client-Agent": "AlbetAIStudio:5.0:https://albet-ai-studio.vercel.app",
+      },
+      body: JSON.stringify({
+        prompt: `${params.prompt} ### text, words, letters, watermark, signature, blurry, low quality, deformed`,
+        params: {
+          width: hordeWidth,
+          height: hordeHeight,
+          steps: 20,
+          cfg_scale: 7,
+          sampler_name: "k_euler_a",
+          karras: true,
+          seed: String(params.seed),
+          n: 1,
+        },
+        nsfw: false,
+        censor_nsfw: true,
+        trusted_workers: false,
+        slow_workers: true,
+        r2: true,
+      }),
+    },
+    15_000,
+  );
+
+  if (!submitRes.ok) {
+    const errText = await submitRes.text().catch(() => "");
+    if (submitRes.status === 401 || submitRes.status === 403) {
+      throw new Error(
+        `AIHORDE_AUTH:${submitRes.status}:API Key AI Horde tidak valid. Kosongkan untuk memakai mode gratis anonim (0000000000).`,
+      );
+    }
+    if (submitRes.status === 429) {
+      throw new Error(
+        "AIHORDE_RATE_LIMIT:429:Antrean AI Horde sedang padat sementara (HTTP 429).",
+      );
+    }
+    throw new Error(
+      `AIHORDE_HTTP:${submitRes.status}:AI Horde gagal menerima permintaan (HTTP ${submitRes.status}${errText ? ` · ${errText.slice(0, 120)}` : ""}).`,
+    );
+  }
+
+  const submitted = (await submitRes.json().catch(() => null)) as
+    | { id?: string; message?: string }
+    | null;
+  const jobId = submitted?.id?.trim();
+  if (!jobId) {
+    throw new Error(
+      `AIHORDE_EMPTY:502:AI Horde tidak mengembalikan ID antrean (${submitted?.message ?? "kosong"}).`,
+    );
+  }
+
+  const deadline = Date.now() + AI_HORDE_MAX_WAIT_MS;
+  while (Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, AI_HORDE_POLL_INTERVAL_MS));
+    const checkRes = await fetchWithTimeout(
+      `${AI_HORDE_API_BASE_URL}/generate/check/${encodeURIComponent(jobId)}`,
+      {
+        method: "GET",
+        headers: {
+          Accept: "application/json",
+          "Client-Agent": "AlbetAIStudio:5.0:https://albet-ai-studio.vercel.app",
+        },
+      },
+      10_000,
+    );
+    if (!checkRes.ok) {
+      continue;
+    }
+    const checkJson = (await checkRes.json().catch(() => null)) as
+      | { done?: boolean; faulted?: boolean; is_possible?: boolean }
+      | null;
+    if (checkJson?.faulted || checkJson?.is_possible === false) {
+      throw new Error("AIHORDE_FAULTED:502:Worker AI Horde gagal memproses gambar ini.");
+    }
+    if (checkJson?.done) {
+      const statusRes = await fetchWithTimeout(
+        `${AI_HORDE_API_BASE_URL}/generate/status/${encodeURIComponent(jobId)}`,
+        {
+          method: "GET",
+          headers: {
+            Accept: "application/json",
+            "Client-Agent": "AlbetAIStudio:5.0:https://albet-ai-studio.vercel.app",
+          },
+        },
+        12_000,
+      );
+      if (!statusRes.ok) {
+        throw new Error(
+          `AIHORDE_STATUS:502:Gagal mengambil hasil AI Horde (HTTP ${statusRes.status}).`,
+        );
+      }
+      const statusJson = (await statusRes.json().catch(() => null)) as
+        | {
+            generations?: Array<{
+              img?: string;
+              model?: string;
+              censored?: boolean;
+            }>;
+          }
+        | null;
+      const gen = statusJson?.generations?.[0];
+      const imgRef = gen?.img?.trim();
+      if (!imgRef) {
+        throw new Error("AIHORDE_EMPTY:502:AI Horde selesai tetapi hasil gambar kosong.");
+      }
+
+      if (/^https?:\/\//i.test(imgRef)) {
+        const imgRes = await fetchWithTimeout(imgRef, { method: "GET" }, 15_000);
+        if (!imgRes.ok) {
+          throw new Error(
+            `AIHORDE_DOWNLOAD:502:Gagal mengunduh berkas gambar AI Horde (HTTP ${imgRes.status}).`,
+          );
+        }
+        const ct =
+          imgRes.headers.get("content-type")?.split(";")[0]?.trim() || "image/webp";
+        const arr = await imgRes.arrayBuffer();
+        if (arr.byteLength === 0) {
+          throw new Error("AIHORDE_EMPTY:502:Berkas gambar AI Horde 0 byte.");
+        }
+        return {
+          bytes: Buffer.from(arr),
+          contentType: ct.startsWith("image/") ? ct : "image/webp",
+          modelUsed: `aihorde/${gen?.model || "community-sd"}`,
+        };
+      }
+
+      const bytes = Buffer.from(imgRef, "base64");
+      if (bytes.byteLength === 0) {
+        throw new Error("AIHORDE_EMPTY:502:Base64 gambar AI Horde kosong.");
+      }
+      return {
+        bytes,
+        contentType: "image/webp",
+        modelUsed: `aihorde/${gen?.model || "community-sd"}`,
+      };
+    }
+  }
+
+  throw new Error(
+    "AIHORDE_TIMEOUT:504:Antrean gratis AI Horde melebihi batas tunggu (42 detik). Tambahkan API Key gratis aihorde.net atau Cloudflare Workers AI untuk hasil instan.",
+  );
+}
+
+/**
+ * Provider Custom OpenAI-Compatible Images API (mis. Together AI FLUX.1-schnell-Free,
+ * SiliconFlow, DeepInfra, Fireworks, atau server GPU HTTPS milik pengguna).
+ */
+async function proxyCustomOpenAiCompatibleImage(params: {
+  endpointUrl: string;
+  prompt: string;
+  width: number;
+  height: number;
+  seed: number;
+  model: string;
+  apiKey: string;
+}): Promise<{ bytes: Buffer; contentType: string; modelUsed: string }> {
+  let parsedUrl: URL;
+  try {
+    parsedUrl = new URL(params.endpointUrl);
+  } catch {
+    throw new Error(
+      "CUSTOM_URL:400:URL Endpoint Gambar AI kustom tidak valid (harus diawali https://).",
+    );
+  }
+  if (parsedUrl.protocol !== "https:" || isBlockedSsrfHostname(parsedUrl.hostname)) {
+    throw new Error(
+      "CUSTOM_URL:403:Proxy server hanya mengizinkan endpoint HTTPS publik. Untuk server lokal (127.0.0.1/localhost), sistem akan memanggil langsung dari browser.",
+    );
+  }
+
+  const keys = rotatePool(splitKeyPool(params.apiKey), params.seed);
+  const keyCandidates = keys.length > 0 ? keys : [""];
+  const modelName = params.model.trim() || "black-forest-labs/FLUX.1-schnell-Free";
+  let lastError: Error | null = null;
+
+  for (const key of keyCandidates) {
+    try {
+      const headers: Record<string, string> = {
+        "Content-Type": "application/json",
+        Accept: "application/json,image/*;q=0.8",
+      };
+      if (key) {
+        headers.Authorization = `Bearer ${key}`;
+      }
+      const upstream = await fetchWithTimeout(parsedUrl.toString(), {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          model: modelName,
+          prompt: params.prompt,
+          width: params.width,
+          height: params.height,
+          size: `${params.width}x${params.height}`,
+          n: 1,
+          response_format: "b64_json",
+          seed: params.seed,
+        }),
+      });
+
+      if (!upstream.ok) {
+        const errText = await upstream.text().catch(() => "");
+        const status = upstream.status;
+        if (status === 401 || status === 403) {
+          lastError = new Error(
+            `CUSTOM_AUTH:${status}:API Key endpoint kustom tidak valid (HTTP ${status}).`,
+          );
+          continue;
+        }
+        if (status === 429) {
+          lastError = new Error(
+            "CUSTOM_RATE_LIMIT:429:Endpoint kustom terkena batas kecepatan sementara (HTTP 429).",
+          );
+          continue;
+        }
+        if (status === 402) {
+          lastError = new Error(
+            "CUSTOM_QUOTA:402:Kuota/kredit endpoint gambar AI kustom habis.",
+          );
+          continue;
+        }
+        lastError = new Error(
+          `CUSTOM_HTTP:${status}:Endpoint kustom gagal (HTTP ${status}${errText ? ` · ${errText.slice(0, 120)}` : ""}).`,
+        );
+        continue;
+      }
+
+      const ct =
+        upstream.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() ||
+        "application/json";
+      if (ct.startsWith("image/")) {
+        const arr = await upstream.arrayBuffer();
+        if (arr.byteLength > 0) {
+          return {
+            bytes: Buffer.from(arr),
+            contentType: ct,
+            modelUsed: `custom/${modelName}`,
+          };
+        }
+      }
+
+      const parsed = (await upstream.json().catch(() => null)) as
+        | {
+            data?: Array<{ b64_json?: string; url?: string }>;
+            images?: string[];
+            image?: string;
+          }
+        | null;
+      const b64 =
+        parsed?.data?.[0]?.b64_json ??
+        parsed?.images?.[0] ??
+        parsed?.image ??
+        "";
+      if (b64) {
+        const cleanB64 = b64.includes(",") ? b64.split(",").pop() ?? "" : b64;
+        const bytes = Buffer.from(cleanB64, "base64");
+        if (bytes.byteLength > 0) {
+          return {
+            bytes,
+            contentType: "image/png",
+            modelUsed: `custom/${modelName}`,
+          };
+        }
+      }
+
+      const remoteUrl = parsed?.data?.[0]?.url?.trim();
+      if (remoteUrl && /^https:\/\//i.test(remoteUrl)) {
+        const remoteHost = new URL(remoteUrl).hostname;
+        if (!isBlockedSsrfHostname(remoteHost)) {
+          const dl = await fetchWithTimeout(remoteUrl, { method: "GET" }, 15_000);
+          if (dl.ok) {
+            const arr = await dl.arrayBuffer();
+            const dlCt =
+              dl.headers.get("content-type")?.split(";")[0]?.trim() || "image/png";
+            if (arr.byteLength > 0) {
+              return {
+                bytes: Buffer.from(arr),
+                contentType: dlCt.startsWith("image/") ? dlCt : "image/png",
+                modelUsed: `custom/${modelName}`,
+              };
+            }
+          }
+        }
+      }
+
+      lastError = new Error(
+        "CUSTOM_EMPTY:502:Endpoint gambar kustom tidak mengembalikan data gambar valid.",
+      );
+    } catch (error) {
+      lastError =
+        error instanceof Error
+          ? error
+          : new Error("Gagal menghubungi endpoint gambar AI kustom.");
+    }
+  }
+
+  throw (
+    lastError ??
+    new Error("CUSTOM_FAILED:502:Endpoint gambar AI kustom gagal merespons.")
   );
 }
 
@@ -561,6 +1020,30 @@ export async function handleAiImageNodeRequest(
   if (req.method === "OPTIONS") {
     res.statusCode = 204;
     res.end();
+    return;
+  }
+
+  if (req.method === "GET") {
+    const cfPool = parseCloudflareCredentialPool(
+      process.env.CLOUDFLARE_ACCOUNT_ID ?? "",
+      process.env.CLOUDFLARE_API_TOKEN ?? "",
+    );
+    const hfPool = splitKeyPool(
+      process.env.HF_TOKEN ?? process.env.HUGGINGFACE_TOKEN ?? "",
+    );
+    const pollPool = splitKeyPool(process.env.POLLINATIONS_API_KEY ?? "");
+    const hordePool = splitKeyPool(process.env.AIHORDE_API_KEY ?? "");
+    sendJson(res, 200, {
+      cloudflare: cfPool.length > 0,
+      cloudflareCount: cfPool.length,
+      huggingface: hfPool.length > 0,
+      huggingfaceCount: hfPool.length,
+      pollinations: pollPool.length > 0,
+      pollinationsCount: pollPool.length,
+      aihorde: true,
+      aihordeCustomKey: hordePool.length > 0,
+      custom: Boolean((process.env.CUSTOM_IMAGE_API_URL ?? "").trim()),
+    });
     return;
   }
 
@@ -601,13 +1084,16 @@ export async function handleAiImageNodeRequest(
   const provider: AiImageProxyProvider | null =
     body.provider === "pollinations" ||
     body.provider === "huggingface" ||
-    body.provider === "cloudflare"
+    body.provider === "cloudflare" ||
+    body.provider === "aihorde" ||
+    body.provider === "custom"
       ? body.provider
       : null;
   if (!provider) {
     sendJson(res, 400, {
       code: "INVALID_PROVIDER",
-      error: 'Provider wajib "pollinations", "huggingface", atau "cloudflare".',
+      error:
+        'Provider wajib "pollinations", "huggingface", "cloudflare", "aihorde", atau "custom".',
     });
     return;
   }
@@ -631,6 +1117,8 @@ export async function handleAiImageNodeRequest(
   const clientKey = typeof body.apiKey === "string" ? body.apiKey.trim() : "";
   const clientAccountId =
     typeof body.accountId === "string" ? body.accountId.trim() : "";
+  const clientEndpointUrl =
+    typeof body.endpointUrl === "string" ? body.endpointUrl.trim() : "";
 
   try {
     if (provider === "pollinations") {
@@ -676,6 +1164,50 @@ export async function handleAiImageNodeRequest(
       return;
     }
 
+    if (provider === "aihorde") {
+      const hordeKey =
+        clientKey || (process.env.AIHORDE_API_KEY ?? "").trim();
+      const result = await proxyAiHordeImage({
+        prompt,
+        width,
+        height,
+        seed,
+        apiKey: hordeKey,
+      });
+      res.statusCode = 200;
+      res.setHeader("Content-Type", result.contentType);
+      res.setHeader("Content-Length", String(result.bytes.byteLength));
+      res.setHeader("X-Albet-Image-Model", result.modelUsed);
+      res.setHeader("Cache-Control", "private, max-age=3600");
+      res.end(result.bytes);
+      return;
+    }
+
+    if (provider === "custom") {
+      const endpointUrl =
+        clientEndpointUrl || (process.env.CUSTOM_IMAGE_API_URL ?? "").trim();
+      const customKey =
+        clientKey || (process.env.CUSTOM_IMAGE_API_KEY ?? "").trim();
+      const customModel =
+        requestedModel || (process.env.CUSTOM_IMAGE_MODEL ?? "").trim();
+      const result = await proxyCustomOpenAiCompatibleImage({
+        endpointUrl,
+        prompt,
+        width,
+        height,
+        seed,
+        model: customModel,
+        apiKey: customKey,
+      });
+      res.statusCode = 200;
+      res.setHeader("Content-Type", result.contentType);
+      res.setHeader("Content-Length", String(result.bytes.byteLength));
+      res.setHeader("X-Albet-Image-Model", result.modelUsed);
+      res.setHeader("Cache-Control", "private, max-age=3600");
+      res.end(result.bytes);
+      return;
+    }
+
     const hfToken =
       clientKey ||
       (process.env.HF_TOKEN ?? process.env.HUGGINGFACE_TOKEN ?? "").trim();
@@ -683,6 +1215,7 @@ export async function handleAiImageNodeRequest(
       prompt,
       width,
       height,
+      seed,
       model: requestedModel || undefined,
       apiKey: hfToken,
     });

@@ -1,0 +1,11 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "functions": {
+    "api/tts.ts": {
+      "maxDuration": 60
+    },
+    "api/ai-image.ts": {
+      "maxDuration": 60
+    }
+  }
+}
