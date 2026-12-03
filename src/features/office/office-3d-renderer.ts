@@ -5,6 +5,7 @@ import {
 } from "../../agents/agent-types.ts";
 import { EMPLOYEE_SKILL_PROFILES } from "../../agents/employee-skills.ts";
 import {
+  BUILDING_ROOMS,
   getBuildingRoomById,
   type BuildingRoomId,
 } from "./office-building.ts";
@@ -34,11 +35,36 @@ export const DEFAULT_OFFICE_3D_CAMERA: Office3DCamera = {
   panY: 0,
 };
 
+export const DEFAULT_TOWER_3D_CAMERA: Office3DCamera = {
+  yawRad: -0.74,
+  pitchRad: 0.42,
+  zoom: 1,
+  panX: 28,
+  panY: 0,
+};
+
 export interface Office3DHitTarget {
   role: EmployeeRole;
   screenX: number;
   screenY: number;
   radius: number;
+}
+
+export interface Office3DFloorHitTarget {
+  roomId: BuildingRoomId;
+  floorNumber: number;
+  /** Bounding box klik untuk badge penanda lantai di samping gedung */
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  /** Polygon 4 sudut lantai untuk klik langsung pada badan lantai gedung */
+  polygon: readonly { x: number; y: number }[];
+}
+
+export interface Office3DTowerRenderResult {
+  employeeTargets: Office3DHitTarget[];
+  floorTargets: Office3DFloorHitTarget[];
 }
 
 export interface ProjectedPoint {
@@ -2021,4 +2047,1047 @@ function drawNonOverlappingSpeechBubble(
   ctx.textBaseline = "middle";
   ctx.fillText(clipped, bx + boxW / 2, by + boxH / 2 + 0.5, boxW - padX * 1.5);
   ctx.restore();
+}
+
+const TOWER_HALF_SPAN = 6.2;
+const TOWER_FLOOR_HEIGHT = 3.75;
+const TOWER_CENTER_Z = 9.4;
+
+/**
+ * Uji titik berada di dalam poligon 2D (ray-casting) untuk deteksi klik slab lantai gedung 3D.
+ */
+export function isPointInPolygon(
+  px: number,
+  py: number,
+  polygon: readonly { x: number; y: number }[],
+): boolean {
+  if (polygon.length < 3) return false;
+  let inside = false;
+  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i, i += 1) {
+    const xi = polygon[i].x;
+    const yi = polygon[i].y;
+    const xj = polygon[j].x;
+    const yj = polygon[j].y;
+    const intersect =
+      yi > py !== yj > py &&
+      px < ((xj - xi) * (py - yi)) / (yj - yi + 1e-9) + xi;
+    if (intersect) {
+      inside = !inside;
+    }
+  }
+  return inside;
+}
+
+/**
+ * Proyeksi 3D khusus Gedung Bertingkat 5 Lantai Albet AI Studio HQ
+ * agar seluruh tinggi menara (Lt. 1 sampai Atap) tampil proporsional di tengah kanvas.
+ */
+export function projectTower3DPoint(
+  wx: number,
+  wy: number,
+  wz: number,
+  camera: Office3DCamera,
+  width: number,
+  height: number,
+): ProjectedPoint {
+  const cosY = Math.cos(camera.yawRad);
+  const sinY = Math.sin(camera.yawRad);
+  const cosP = Math.cos(camera.pitchRad);
+  const sinP = Math.sin(camera.pitchRad);
+
+  const rx = wx * cosY - wy * sinY;
+  const ry = wx * sinY + wy * cosY;
+  const wzRel = wz - TOWER_CENTER_Z;
+
+  const scale = Math.min(width / 35.0, height / 30.5) * camera.zoom;
+  const sx = width * 0.52 + camera.panX + rx * scale;
+  const sy =
+    height * 0.55 +
+    camera.panY +
+    ry * sinP * scale -
+    wzRel * cosP * scale;
+
+  return {
+    x: sx,
+    y: sy,
+    depth: ry + wz * 0.04,
+  };
+}
+
+function simPercentToTowerWorld(simX: number, simY: number): {
+  wx: number;
+  wy: number;
+} {
+  return {
+    wx: ((simX - 50) / 50) * (TOWER_HALF_SPAN - 1.15),
+    wy: ((simY - 50) / 50) * (TOWER_HALF_SPAN - 1.15),
+  };
+}
+
+function drawTowerBox3D(
+  ctx: CanvasRenderingContext2D,
+  camera: Office3DCamera,
+  w: number,
+  h: number,
+  cx: number,
+  cy: number,
+  cz: number,
+  sx: number,
+  sy: number,
+  sz: number,
+  colors: Box3DColors,
+) {
+  const hx = sx / 2;
+  const hy = sy / 2;
+  const x0 = cx - hx;
+  const x1 = cx + hx;
+  const y0 = cy - hy;
+  const y1 = cy + hy;
+  const z0 = cz;
+  const z1 = cz + sz;
+
+  const p000 = projectTower3DPoint(x0, y0, z0, camera, w, h);
+  const p100 = projectTower3DPoint(x1, y0, z0, camera, w, h);
+  const p110 = projectTower3DPoint(x1, y1, z0, camera, w, h);
+  const p010 = projectTower3DPoint(x0, y1, z0, camera, w, h);
+
+  const p001 = projectTower3DPoint(x0, y0, z1, camera, w, h);
+  const p101 = projectTower3DPoint(x1, y0, z1, camera, w, h);
+  const p111 = projectTower3DPoint(x1, y1, z1, camera, w, h);
+  const p011 = projectTower3DPoint(x0, y1, z1, camera, w, h);
+
+  const viewX = Math.sin(camera.yawRad);
+  const viewY = Math.cos(camera.yawRad);
+
+  if (viewY >= 0) {
+    drawPolygon(ctx, [p010, p110, p111, p011], colors.front, colors.stroke);
+  } else {
+    drawPolygon(ctx, [p000, p100, p101, p001], colors.front, colors.stroke);
+  }
+
+  if (viewX >= 0) {
+    drawPolygon(ctx, [p100, p110, p111, p101], colors.side, colors.stroke);
+  } else {
+    drawPolygon(ctx, [p000, p010, p011, p001], colors.side, colors.stroke);
+  }
+
+  drawPolygon(ctx, [p001, p101, p111, p011], colors.top, colors.stroke);
+}
+
+function drawTowerCharacter3D(
+  ctx: CanvasRenderingContext2D,
+  params: {
+    agent: SimulatedEmployeeAgent;
+    wx: number;
+    wy: number;
+    zBase: number;
+    camera: Office3DCamera;
+    width: number;
+    height: number;
+    palette: {
+      skin: string;
+      hair: string;
+      shirt: string;
+      accent: string;
+      accessory: string;
+    };
+    shortLabel: string;
+    glowColor: string;
+    isSelected: boolean;
+    isHovered: boolean;
+    animate: boolean;
+    timeSec: number;
+  },
+): { screenX: number; screenY: number } {
+  const {
+    agent,
+    wx,
+    wy,
+    zBase,
+    camera,
+    width,
+    height,
+    palette,
+    shortLabel,
+    glowColor,
+    isSelected,
+    isHovered,
+    animate,
+    timeSec,
+  } = params;
+
+  const s = camera.zoom * 0.72;
+  const isWalking = agent.path.length > 0;
+  const isWorking = agent.activity === "working";
+  const bobZ = animate
+    ? isWalking
+      ? Math.abs(Math.sin(agent.walkCycle * 1.4)) * 0.14
+      : isWorking
+        ? Math.sin(timeSec * 5.2 + wx) * 0.05
+        : Math.sin(timeSec * 1.8 + wy) * 0.025
+    : 0;
+
+  const foot = projectTower3DPoint(wx, wy, zBase + 0.03, camera, width, height);
+  // Bayangan & aura status
+  ctx.save();
+  ctx.beginPath();
+  ctx.ellipse(foot.x, foot.y, 10 * s, 5.2 * s, 0, 0, Math.PI * 2);
+  ctx.fillStyle = "rgba(2,6,23,0.65)";
+  ctx.fill();
+
+  if (isSelected || isHovered || agent.status === "running" || agent.status === "waiting_user") {
+    const pulse = animate ? 1 + Math.sin(timeSec * 4.5 + wx) * 0.12 : 1;
+    ctx.beginPath();
+    ctx.ellipse(foot.x, foot.y, 14 * s * pulse, 7.5 * s * pulse, 0, 0, Math.PI * 2);
+    ctx.strokeStyle = isSelected ? "#c4b5fd" : glowColor;
+    ctx.lineWidth = isSelected ? 2 : 1.3;
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // Badan 3D mini
+  drawTowerBox3D(ctx, camera, width, height, wx, wy, zBase + 0.1 + bobZ, 0.72, 0.52, 0.95, {
+    top: shadeHex(palette.shirt, 1.18),
+    front: palette.shirt,
+    side: shadeHex(palette.shirt, 0.74),
+    stroke: "rgba(15,23,42,0.5)",
+  });
+  drawTowerBox3D(ctx, camera, width, height, wx, wy + 0.18, zBase + 0.25 + bobZ, 0.18, 0.14, 0.65, {
+    top: palette.accent,
+    front: palette.accent,
+    side: shadeHex(palette.accent, 0.8),
+  });
+
+  // Kepala Chibi
+  const head = projectTower3DPoint(wx, wy, zBase + 1.52 + bobZ, camera, width, height);
+  const headR = Math.max(5.5, 9.2 * s);
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(head.x, head.y, headR, 0, Math.PI * 2);
+  ctx.fillStyle = palette.skin;
+  ctx.fill();
+  ctx.strokeStyle = "rgba(15,23,42,0.55)";
+  ctx.lineWidth = 0.9;
+  ctx.stroke();
+
+  // Rambut
+  ctx.beginPath();
+  ctx.arc(head.x, head.y - headR * 0.12, headR * 1.04, Math.PI * 0.95, Math.PI * 2.05);
+  ctx.closePath();
+  ctx.fillStyle = palette.hair;
+  ctx.fill();
+
+  // Mata titik ekspresif
+  const eyeY = head.y + 1.1 * s;
+  ctx.fillStyle = "#0f172a";
+  ctx.beginPath();
+  ctx.arc(head.x - 2.3 * s, eyeY, Math.max(1, 1.4 * s), 0, Math.PI * 2);
+  ctx.arc(head.x + 2.3 * s, eyeY, Math.max(1, 1.4 * s), 0, Math.PI * 2);
+  ctx.fill();
+
+  if (isSelected || isHovered) {
+    ctx.font = "700 8.5px Inter, system-ui, sans-serif";
+    const tw = ctx.measureText(shortLabel).width + 10;
+    drawRoundedRectPath(ctx, head.x - tw / 2, head.y - headR - 15, tw, 13, 4);
+    ctx.fillStyle = "rgba(8,13,26,0.94)";
+    ctx.fill();
+    ctx.strokeStyle = isSelected ? "#c4b5fd" : glowColor;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = "#f8fafc";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(shortLabel, head.x, head.y - headR - 8.5);
+  }
+  ctx.restore();
+
+  const center = projectTower3DPoint(wx, wy, zBase + 1.0, camera, width, height);
+  return { screenX: center.x, screenY: center.y };
+}
+
+function drawTowerFloorInterior(
+  ctx: CanvasRenderingContext2D,
+  roomId: BuildingRoomId,
+  zBase: number,
+  camera: Office3DCamera,
+  width: number,
+  height: number,
+  animate: boolean,
+  timeSec: number,
+) {
+  if (roomId === "workspace") {
+    // Lt. 1: Central Holo Hub + 6 Workstation Neon
+    const hubP = projectTower3DPoint(0, 0.2, zBase + 0.12, camera, width, height);
+    const r = 20 * camera.zoom;
+    ctx.save();
+    ctx.beginPath();
+    ctx.ellipse(hubP.x, hubP.y, r, r * Math.sin(camera.pitchRad) * 0.9, 0, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(34,211,238,0.22)";
+    ctx.fill();
+    ctx.strokeStyle = "#38bdf8";
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+    // Sinar hologram mini
+    const floatY = animate ? Math.sin(timeSec * 2.5) * 3 : 0;
+    ctx.beginPath();
+    ctx.moveTo(hubP.x - 5 * camera.zoom, hubP.y - 16 * camera.zoom + floatY);
+    ctx.lineTo(hubP.x - 5 * camera.zoom, hubP.y - 6 * camera.zoom + floatY);
+    ctx.lineTo(hubP.x + 6 * camera.zoom, hubP.y - 11 * camera.zoom + floatY);
+    ctx.closePath();
+    ctx.fillStyle = "rgba(103,232,249,0.9)";
+    ctx.fill();
+    ctx.restore();
+
+    const desks = [
+      { wx: -3.6, wy: -3.4 },
+      { wx: 0.4, wy: -3.4 },
+      { wx: 3.6, wy: -3.0 },
+      { wx: -3.6, wy: 2.2 },
+      { wx: 3.4, wy: 2.4 },
+    ];
+    for (const d of desks) {
+      drawTowerBox3D(ctx, camera, width, height, d.wx, d.wy, zBase, 1.8, 0.9, 0.72, {
+        top: "#475569",
+        front: "#1e293b",
+        side: "#0f172a",
+        stroke: "rgba(56,189,248,0.28)",
+      });
+      // Monitor bercahaya
+      drawTowerBox3D(ctx, camera, width, height, d.wx, d.wy - 0.18, zBase + 0.74, 1.05, 0.16, 0.62, {
+        top: "#38bdf8",
+        front: "#22d3ee",
+        side: "#0284c7",
+      });
+    }
+  } else if (roomId === "meeting_room") {
+    // Lt. 2: Meja Konferensi Besar + Layar Presentasi + Podium
+    drawTowerBox3D(ctx, camera, width, height, 0, 0.4, zBase, 4.4, 2.2, 0.78, {
+      top: "#312e66",
+      front: "#1c1a3e",
+      side: "#242152",
+      stroke: "rgba(167,139,250,0.5)",
+    });
+    drawTowerBox3D(ctx, camera, width, height, 0, 0.4, zBase + 0.79, 2.9, 0.85, 0.08, {
+      top: "#38bdf8",
+      front: "#0284c7",
+      side: "#0369a1",
+    });
+    drawTowerBox3D(ctx, camera, width, height, 0, -3.9, zBase, 1.2, 0.7, 1.15, {
+      top: "#6366f1",
+      front: "#312e81",
+      side: "#3730a3",
+    });
+  } else if (roomId === "break_room") {
+    // Lt. 3: Bar Kopi Espresso + Kulkas Kaca + Sofa Lounge Hangat
+    drawTowerBox3D(ctx, camera, width, height, -2.5, -3.7, zBase, 3.8, 1.1, 0.95, {
+      top: "#b45309",
+      front: "#78350f",
+      side: "#92400e",
+      stroke: "rgba(251,191,36,0.4)",
+    });
+    drawTowerBox3D(ctx, camera, width, height, -3.4, -3.7, zBase + 0.95, 0.85, 0.7, 0.75, {
+      top: "#e2e8f0",
+      front: "#64748b",
+      side: "#94a3b8",
+    });
+    drawTowerBox3D(ctx, camera, width, height, -5.0, -3.2, zBase, 1.0, 1.0, 2.05, {
+      top: "#cbd5e1",
+      front: "#38bdf8",
+      side: "#475569",
+    });
+    drawTowerBox3D(ctx, camera, width, height, 3.4, -1.0, zBase, 1.35, 2.6, 0.56, {
+      top: "#d97706",
+      front: "#78350f",
+      side: "#92400e",
+    });
+    drawTowerBox3D(ctx, camera, width, height, 3.85, -1.0, zBase + 0.56, 0.35, 2.6, 0.68, {
+      top: "#f59e0b",
+      front: "#92400e",
+      side: "#b45309",
+    });
+    drawTowerBox3D(ctx, camera, width, height, 1.6, -1.0, zBase, 1.05, 1.5, 0.45, {
+      top: "#a16207",
+      front: "#451a03",
+      side: "#713f12",
+    });
+  } else if (roomId === "refreshing_zone") {
+    // Lt. 4: 2 Mesin Arcade Neon + Meja Pingpong + Beanbags
+    for (const [idx, ax] of [-3.9, -2.1].entries()) {
+      drawTowerBox3D(ctx, camera, width, height, ax, -4.1, zBase, 1.05, 1.05, 2.05, {
+        top: idx === 0 ? "#ec4899" : "#22d3ee",
+        front: "#1e1b4b",
+        side: "#312e81",
+        stroke: idx === 0 ? "#f472b6" : "#67e8f9",
+      });
+      drawTowerBox3D(ctx, camera, width, height, ax, -3.55, zBase + 1.0, 0.82, 0.18, 0.72, {
+        top: "#fde047",
+        front: idx === 0 ? "#f472b6" : "#38bdf8",
+        side: "#a855f7",
+      });
+    }
+    drawTowerBox3D(ctx, camera, width, height, 0.2, 0.2, zBase, 3.4, 2.0, 0.74, {
+      top: "#0284c7",
+      front: "#0f172a",
+      side: "#1e293b",
+      stroke: "#e0f2fe",
+    });
+    drawTowerBox3D(ctx, camera, width, height, 0.2, 0.2, zBase + 0.74, 0.12, 2.04, 0.26, {
+      top: "#f8fafc",
+      front: "#cbd5e1",
+      side: "#94a3b8",
+    });
+    drawTowerBox3D(ctx, camera, width, height, 3.8, -2.4, zBase, 1.25, 1.25, 0.5, {
+      top: "#ec4899",
+      front: "#9d174d",
+      side: "#be185d",
+    });
+    drawTowerBox3D(ctx, camera, width, height, -3.5, 2.8, zBase, 1.25, 1.25, 0.5, {
+      top: "#22d3ee",
+      front: "#0e7490",
+      side: "#0891b2",
+    });
+  } else {
+    // Lt. 5: Lab Riset — Rak Buku, Server Analitik Emerald, Meja Riset
+    drawTowerBox3D(ctx, camera, width, height, -5.2, -2.2, zBase, 0.65, 2.6, 2.0, {
+      top: "#7c4a2d",
+      front: "#4a2a19",
+      side: "#5c3520",
+      stroke: "rgba(52,211,153,0.3)",
+    });
+    drawTowerBox3D(ctx, camera, width, height, 3.7, -4.0, zBase, 1.25, 1.1, 2.25, {
+      top: "#10b981",
+      front: "#064e3b",
+      side: "#065f46",
+      stroke: "#34d399",
+    });
+    drawTowerBox3D(ctx, camera, width, height, 0.2, 0.4, zBase, 3.6, 1.9, 0.75, {
+      top: "#0f766e",
+      front: "#134e4a",
+      side: "#115e59",
+      stroke: "rgba(52,211,153,0.45)",
+    });
+  }
+}
+
+/**
+ * Menggambar Gedung Bertingkat 5 Lantai Albet AI Studio HQ secara utuh (isometric cutaway tower)
+ * dari Plaza Lobby & Lt. 1 hingga Lt. 5 + Lift Kaca Neon + Atap Rooftop Billboard.
+ * Seluruh karyawan aktif tampil langsung di lantainya masing-masing dan setiap lantai dapat diklik.
+ */
+export function renderBuildingTower3DScene(
+  ctx: CanvasRenderingContext2D,
+  params: {
+    width: number;
+    height: number;
+    camera: Office3DCamera;
+    simState: OfficeSimulationState;
+    selectedRole: EmployeeRole | null;
+    hoveredRole: EmployeeRole | null;
+    hoveredRoom: BuildingRoomId | null;
+    activeRoom: BuildingRoomId;
+    timeSec: number;
+    animate: boolean;
+  },
+): Office3DTowerRenderResult {
+  const {
+    width,
+    height,
+    camera,
+    simState,
+    selectedRole,
+    hoveredRole,
+    hoveredRoom,
+    activeRoom,
+    timeSec,
+    animate,
+  } = params;
+
+  const employeeTargets: Office3DHitTarget[] = [];
+  const floorTargets: Office3DFloorHitTarget[] = [];
+
+  // 1. Langit malam kota neon + siluet gedung pencakar langit latar
+  const skyGrad = ctx.createLinearGradient(0, 0, 0, height);
+  skyGrad.addColorStop(0, "#0b1029");
+  skyGrad.addColorStop(0.55, "#0d122c");
+  skyGrad.addColorStop(1, "#060814");
+  ctx.fillStyle = skyGrad;
+  ctx.fillRect(0, 0, width, height);
+
+  // Bintang halus
+  const stars = [
+    [0.08, 0.1], [0.16, 0.18], [0.24, 0.08], [0.35, 0.14],
+    [0.68, 0.09], [0.78, 0.16], [0.87, 0.11], [0.93, 0.22],
+    [0.12, 0.3], [0.84, 0.31], [0.91, 0.07],
+  ];
+  ctx.save();
+  for (let i = 0; i < stars.length; i += 1) {
+    const [sx, sy] = stars[i];
+    const twinkle = animate ? 0.35 + 0.45 * Math.abs(Math.sin(timeSec * 1.4 + i * 1.7)) : 0.55;
+    ctx.fillStyle = `rgba(186,230,253,${twinkle.toFixed(2)})`;
+    ctx.beginPath();
+    ctx.arc(width * sx, height * sy, i % 3 === 0 ? 1.5 : 1.0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Siluet gedung kota di sisi kiri & kanan cakrawala
+  const skyline = [
+    { x: 0.02, w: 0.06, h: 0.32 },
+    { x: 0.09, w: 0.05, h: 0.24 },
+    { x: 0.15, w: 0.045, h: 0.18 },
+    { x: 0.81, w: 0.05, h: 0.23 },
+    { x: 0.87, w: 0.06, h: 0.34 },
+    { x: 0.94, w: 0.05, h: 0.21 },
+  ];
+  for (const b of skyline) {
+    const bx = width * b.x;
+    const bw = width * b.w;
+    const bh = height * b.h;
+    const by = height - bh;
+    ctx.fillStyle = "rgba(15,23,49,0.72)";
+    ctx.fillRect(bx, by, bw, bh);
+    ctx.strokeStyle = "rgba(99,102,241,0.16)";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(bx, by, bw, bh);
+    // Jendela kota kecil menyala
+    ctx.fillStyle = "rgba(56,189,248,0.22)";
+    for (let wy = by + 10; wy < height - 12; wy += 14) {
+      for (let wx = bx + 6; wx < bx + bw - 8; wx += 11) {
+        if (((Math.round(wx + wy) % 3) !== 0)) {
+          ctx.fillRect(wx, wy, 5, 6);
+        }
+      }
+    }
+  }
+  ctx.restore();
+
+  // 2. Plaza Dasar & Gerbang Lobby Gedung (di bawah Lt. 1)
+  drawTowerBox3D(
+    ctx,
+    camera,
+    width,
+    height,
+    0,
+    0,
+    -0.85,
+    (TOWER_HALF_SPAN + 2.4) * 2,
+    (TOWER_HALF_SPAN + 2.4) * 2,
+    0.85,
+    {
+      top: "#11162e",
+      front: "#090c1c",
+      side: "#0c1024",
+      stroke: "rgba(56,189,248,0.3)",
+    },
+  );
+  // Karpet jalan masuk lobby neon di depan gedung
+  drawTowerBox3D(ctx, camera, width, height, 0, TOWER_HALF_SPAN + 1.2, 0.01, 2.8, 2.2, 0.08, {
+    top: "#312e81",
+    front: "#1e1b4b",
+    side: "#1e1b4b",
+    stroke: "#38bdf8",
+  });
+  // Kanopi Pintu Masuk Lobby HQ
+  drawTowerBox3D(ctx, camera, width, height, 0, TOWER_HALF_SPAN + 0.55, 1.85, 3.2, 1.1, 0.22, {
+    top: "#6366f1",
+    front: "#38bdf8",
+    side: "#4f46e5",
+    stroke: "#bae6fd",
+  });
+
+  // 3. Lift Kaca Eksterior Neon di Samping Kanan-Belakang (menghubungkan Lt. 1..Lt. 5)
+  const totalBuildingH = BUILDING_ROOMS.length * TOWER_FLOOR_HEIGHT;
+  const elevX = TOWER_HALF_SPAN + 0.95;
+  const elevY = -TOWER_HALF_SPAN + 1.5;
+  drawTowerBox3D(ctx, camera, width, height, elevX, elevY, 0, 1.35, 1.35, totalBuildingH, {
+    top: "rgba(56,189,248,0.35)",
+    front: "rgba(15,23,52,0.52)",
+    side: "rgba(30,41,82,0.58)",
+    stroke: "rgba(56,189,248,0.5)",
+  });
+  // Kabin Lift Kaca Bergerak Halus di Dalam Shaft
+  const elevProgress = animate
+    ? (Math.sin(timeSec * 0.55) + 1) * 0.5
+    : 0.35;
+  const elevCabinZ = 0.25 + elevProgress * (totalBuildingH - 2.3);
+  drawTowerBox3D(ctx, camera, width, height, elevX, elevY, elevCabinZ, 1.05, 1.05, 1.85, {
+    top: "#67e8f9",
+    front: "rgba(56,189,248,0.82)",
+    side: "rgba(129,140,248,0.75)",
+    stroke: "#e0f2fe",
+  });
+
+  const floorTintMap: Record<
+    BuildingRoomId,
+    { floorTop: string; wallFront: string; wallSide: string; accent: string }
+  > = {
+    workspace: {
+      floorTop: "#1a2242",
+      wallFront: "#151a36",
+      wallSide: "#1b2042",
+      accent: "#38bdf8",
+    },
+    meeting_room: {
+      floorTop: "#1e1b42",
+      wallFront: "#191638",
+      wallSide: "#221d48",
+      accent: "#a78bfa",
+    },
+    break_room: {
+      floorTop: "#2b2033",
+      wallFront: "#231a2c",
+      wallSide: "#2d2236",
+      accent: "#f59e0b",
+    },
+    refreshing_zone: {
+      floorTop: "#24163b",
+      wallFront: "#1e1233",
+      wallSide: "#291742",
+      accent: "#ec4899",
+    },
+    research_lab: {
+      floorTop: "#122738",
+      wallFront: "#0e1f2f",
+      wallSide: "#13293d",
+      accent: "#34d399",
+    },
+  };
+
+  const employeeWorldPosMap = new Map<
+    EmployeeRole,
+    { wx: number; wy: number; zBase: number }
+  >();
+
+  // 4. Render 5 Lantai Bertingkat dari Bawah (Lt. 1) ke Atas (Lt. 5)
+  const orderedRooms = [...BUILDING_ROOMS].sort(
+    (a, b) => a.floorNumber - b.floorNumber,
+  );
+  const viewX = Math.sin(camera.yawRad);
+  const viewY = Math.cos(camera.yawRad);
+
+  for (const room of orderedRooms) {
+    const floorIdx = room.floorNumber - 1;
+    const zBase = floorIdx * TOWER_FLOOR_HEIGHT;
+    const tint = floorTintMap[room.id];
+    const isHoveredFloor = hoveredRoom === room.id;
+    const isActiveFloor = activeRoom === room.id;
+    const floorRoles = EMPLOYEE_ROLES.filter(
+      (role) => simState.agents[role].currentRoom === room.id,
+    );
+    const hasRunning = floorRoles.some(
+      (role) => simState.agents[role].status === "running",
+    );
+    const hasWaiting = floorRoles.some(
+      (role) => simState.agents[role].status === "waiting_user",
+    );
+
+    // 4a. Slab Lantai + Trim Neon
+    drawTowerBox3D(
+      ctx,
+      camera,
+      width,
+      height,
+      0,
+      0,
+      zBase - 0.34,
+      TOWER_HALF_SPAN * 2,
+      TOWER_HALF_SPAN * 2,
+      0.34,
+      {
+        top: tint.floorTop,
+        front: "#0e1328",
+        side: "#141a36",
+        stroke: isHoveredFloor
+          ? "#ffffff"
+          : isActiveFloor
+            ? tint.accent
+            : `${tint.accent}77`,
+      },
+    );
+
+    // Polygon 4 sudut permukaan lantai untuk deteksi klik langsung
+    const slabPoly = [
+      projectTower3DPoint(-TOWER_HALF_SPAN, -TOWER_HALF_SPAN, zBase, camera, width, height),
+      projectTower3DPoint(TOWER_HALF_SPAN, -TOWER_HALF_SPAN, zBase, camera, width, height),
+      projectTower3DPoint(TOWER_HALF_SPAN, TOWER_HALF_SPAN, zBase, camera, width, height),
+      projectTower3DPoint(-TOWER_HALF_SPAN, TOWER_HALF_SPAN, zBase, camera, width, height),
+    ];
+
+    if (isHoveredFloor || isActiveFloor) {
+      ctx.save();
+      ctx.strokeStyle = isHoveredFloor ? "#ffffff" : tint.accent;
+      ctx.shadowColor = tint.accent;
+      ctx.shadowBlur = isHoveredFloor ? 16 : 9;
+      ctx.lineWidth = isHoveredFloor ? 2.4 : 1.5;
+      ctx.beginPath();
+      ctx.moveTo(slabPoly[0].x, slabPoly[0].y);
+      ctx.lineTo(slabPoly[1].x, slabPoly[1].y);
+      ctx.lineTo(slabPoly[2].x, slabPoly[2].y);
+      ctx.lineTo(slabPoly[3].x, slabPoly[3].y);
+      ctx.closePath();
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 4b. Dinding Belakang Cutaway (Kiri & Kanan) + Strip LED Neon Lantai
+    const wallH = TOWER_FLOOR_HEIGHT - 0.34;
+    if (viewX <= 0.65) {
+      drawTowerBox3D(
+        ctx,
+        camera,
+        width,
+        height,
+        -TOWER_HALF_SPAN - 0.22,
+        0,
+        zBase,
+        0.44,
+        TOWER_HALF_SPAN * 2,
+        wallH,
+        {
+          top: tint.wallSide,
+          front: tint.wallFront,
+          side: tint.wallSide,
+          stroke: `${tint.accent}44`,
+        },
+      );
+      const ledL0 = projectTower3DPoint(-TOWER_HALF_SPAN + 0.04, -TOWER_HALF_SPAN, zBase + wallH - 0.18, camera, width, height);
+      const ledL1 = projectTower3DPoint(-TOWER_HALF_SPAN + 0.04, TOWER_HALF_SPAN, zBase + wallH - 0.18, camera, width, height);
+      ctx.save();
+      ctx.strokeStyle = tint.accent;
+      ctx.shadowColor = tint.accent;
+      ctx.shadowBlur = 8;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(ledL0.x, ledL0.y);
+      ctx.lineTo(ledL1.x, ledL1.y);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    if (viewY >= -0.65) {
+      drawTowerBox3D(
+        ctx,
+        camera,
+        width,
+        height,
+        0,
+        -TOWER_HALF_SPAN - 0.22,
+        zBase,
+        TOWER_HALF_SPAN * 2,
+        0.44,
+        wallH,
+        {
+          top: tint.wallSide,
+          front: tint.wallFront,
+          side: tint.wallSide,
+          stroke: `${tint.accent}44`,
+        },
+      );
+      const ledR0 = projectTower3DPoint(-TOWER_HALF_SPAN, -TOWER_HALF_SPAN + 0.04, zBase + wallH - 0.18, camera, width, height);
+      const ledR1 = projectTower3DPoint(TOWER_HALF_SPAN, -TOWER_HALF_SPAN + 0.04, zBase + wallH - 0.18, camera, width, height);
+      ctx.save();
+      ctx.strokeStyle = tint.accent;
+      ctx.shadowColor = tint.accent;
+      ctx.shadowBlur = 8;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(ledR0.x, ledR0.y);
+      ctx.lineTo(ledR1.x, ledR1.y);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 4c. Furnitur Khas Lantai
+    drawTowerFloorInterior(ctx, room.id, zBase, camera, width, height, animate, timeSec);
+
+    // 4d. Karyawan Aktif yang Berada di Lantai Ini (diurutkan berdasarkan depth)
+    const floorChars: Array<{ depth: number; draw: () => void }> = [];
+    for (const role of floorRoles) {
+      const agent = simState.agents[role];
+      let simX = agent.x;
+      let simY = agent.y;
+      if (room.id !== "workspace") {
+        const spot = room.spots[agent.roomSpotIndex % room.spots.length];
+        simX = spot.x;
+        simY = spot.y;
+      }
+      const { wx, wy } = simPercentToTowerWorld(simX, simY);
+      employeeWorldPosMap.set(role, { wx, wy, zBase });
+      const profile = EMPLOYEE_SKILL_PROFILES[role];
+      const glow = getStatusGlowColor(agent.status);
+
+      floorChars.push({
+        depth: projectTower3DPoint(wx, wy, zBase + 0.8, camera, width, height).depth,
+        draw: () => {
+          const hit = drawTowerCharacter3D(ctx, {
+            agent,
+            wx,
+            wy,
+            zBase,
+            camera,
+            width,
+            height,
+            palette: profile.avatarPalette,
+            shortLabel: ROLE_STATION_TITLES[role].short,
+            glowColor: glow.main,
+            isSelected: selectedRole === role,
+            isHovered: hoveredRole === role,
+            animate,
+            timeSec,
+          });
+          employeeTargets.push({
+            role,
+            screenX: hit.screenX,
+            screenY: hit.screenY,
+            radius: Math.max(14, 17 * camera.zoom),
+          });
+        },
+      });
+    }
+    floorChars.sort((a, b) => a.depth - b.depth);
+    for (const ch of floorChars) {
+      ch.draw();
+    }
+
+    // 4e. Pilar Sudut Gedung + Pagar Kaca Balkon Depan (transparan agar karyawan tetap jelas)
+    const pillarCorners = [
+      { wx: -TOWER_HALF_SPAN, wy: TOWER_HALF_SPAN },
+      { wx: TOWER_HALF_SPAN, wy: -TOWER_HALF_SPAN },
+      { wx: TOWER_HALF_SPAN, wy: TOWER_HALF_SPAN },
+    ];
+    for (const pc of pillarCorners) {
+      drawTowerBox3D(ctx, camera, width, height, pc.wx, pc.wy, zBase, 0.34, 0.34, wallH, {
+        top: "#475569",
+        front: "#1e293b",
+        side: "#0f172a",
+        stroke: `${tint.accent}66`,
+      });
+    }
+    const rail0 = projectTower3DPoint(-TOWER_HALF_SPAN, TOWER_HALF_SPAN, zBase + 0.72, camera, width, height);
+    const rail1 = projectTower3DPoint(TOWER_HALF_SPAN, TOWER_HALF_SPAN, zBase + 0.72, camera, width, height);
+    const rail2 = projectTower3DPoint(TOWER_HALF_SPAN, -TOWER_HALF_SPAN, zBase + 0.72, camera, width, height);
+    ctx.save();
+    ctx.strokeStyle = `${tint.accent}88`;
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(rail0.x, rail0.y);
+    ctx.lineTo(rail1.x, rail1.y);
+    ctx.lineTo(rail2.x, rail2.y);
+    ctx.stroke();
+    ctx.restore();
+
+    // 4f. Badge Penanda Lantai Interaktif di Sisi Kiri Gedung (klik untuk masuk ke lantai)
+    const anchorLeft = projectTower3DPoint(
+      -TOWER_HALF_SPAN - 0.5,
+      TOWER_HALF_SPAN - 0.4,
+      zBase + wallH * 0.48,
+      camera,
+      width,
+      height,
+    );
+    const badgeW = 148;
+    const badgeH = 24;
+    const badgeX = Math.max(10, Math.min(anchorLeft.x - badgeW - 22, width * 0.34));
+    const badgeY = Math.max(8, Math.min(height - badgeH - 8, anchorLeft.y - badgeH / 2));
+
+    ctx.save();
+    // Garis penghubung neon dari badge ke lantai
+    ctx.strokeStyle = isHoveredFloor ? "#ffffff" : `${tint.accent}aa`;
+    ctx.lineWidth = isHoveredFloor ? 1.8 : 1.1;
+    ctx.beginPath();
+    ctx.moveTo(badgeX + badgeW, badgeY + badgeH / 2);
+    ctx.lineTo(anchorLeft.x, anchorLeft.y);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(anchorLeft.x, anchorLeft.y, 2.8, 0, Math.PI * 2);
+    ctx.fillStyle = tint.accent;
+    ctx.fill();
+
+    // Kartu Pill Lantai
+    drawRoundedRectPath(ctx, badgeX, badgeY, badgeW, badgeH, 7);
+    ctx.fillStyle = isHoveredFloor
+      ? "rgba(24,35,68,0.96)"
+      : isActiveFloor
+        ? "rgba(15,26,56,0.94)"
+        : "rgba(9,14,30,0.88)";
+    ctx.fill();
+    ctx.strokeStyle = isHoveredFloor
+      ? "#ffffff"
+      : isActiveFloor
+        ? tint.accent
+        : `${tint.accent}70`;
+    ctx.lineWidth = isHoveredFloor || isActiveFloor ? 1.5 : 1;
+    ctx.stroke();
+
+    // Dot status lantai
+    ctx.beginPath();
+    ctx.arc(badgeX + 11, badgeY + badgeH / 2, 3.2, 0, Math.PI * 2);
+    ctx.fillStyle = hasRunning
+      ? "#34d399"
+      : hasWaiting
+        ? "#fbbf24"
+        : tint.accent;
+    ctx.fill();
+
+    ctx.fillStyle = "#f8fafc";
+    ctx.font = "700 10px Inter, system-ui, sans-serif";
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    ctx.fillText(
+      `${room.floorLabel} · ${room.shortName}`,
+      badgeX + 19,
+      badgeY + badgeH / 2 + 0.5,
+      badgeW - 44,
+    );
+
+    // Jumlah penghuni lantai
+    ctx.fillStyle = floorRoles.length > 0 ? tint.accent : "#64748b";
+    ctx.font = "700 9.5px ui-monospace, monospace";
+    ctx.textAlign = "right";
+    ctx.fillText(
+      `${floorRoles.length} org`,
+      badgeX + badgeW - 8,
+      badgeY + badgeH / 2 + 0.5,
+    );
+    ctx.restore();
+
+    floorTargets.push({
+      roomId: room.id,
+      floorNumber: room.floorNumber,
+      x: badgeX,
+      y: badgeY,
+      w: badgeW,
+      h: badgeH,
+      polygon: slabPoly.map((pt) => ({ x: pt.x, y: pt.y })),
+    });
+  }
+
+  // 5. Atap Skydeck Gedung Bertingkat (Rooftop di atas Lt. 5) + Billboard "ALBET AI STUDIO HQ"
+  const roofZ = totalBuildingH;
+  drawTowerBox3D(
+    ctx,
+    camera,
+    width,
+    height,
+    0,
+    0,
+    roofZ - 0.34,
+    (TOWER_HALF_SPAN + 0.35) * 2,
+    (TOWER_HALF_SPAN + 0.35) * 2,
+    0.55,
+    {
+      top: "#1e2447",
+      front: "#131736",
+      side: "#181d40",
+      stroke: "rgba(192,132,252,0.65)",
+    },
+  );
+  // Helipad / Play Deck di atap
+  const roofCenter = projectTower3DPoint(0.4, 0.8, roofZ + 0.25, camera, width, height);
+  ctx.save();
+  ctx.beginPath();
+  ctx.ellipse(
+    roofCenter.x,
+    roofCenter.y,
+    24 * camera.zoom,
+    24 * camera.zoom * Math.sin(camera.pitchRad) * 0.9,
+    0,
+    0,
+    Math.PI * 2,
+  );
+  ctx.fillStyle = "rgba(15,23,49,0.75)";
+  ctx.fill();
+  ctx.strokeStyle = "#38bdf8";
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+  // Simbol Play Neon di helipad
+  ctx.beginPath();
+  ctx.moveTo(roofCenter.x - 5 * camera.zoom, roofCenter.y - 5 * camera.zoom);
+  ctx.lineTo(roofCenter.x - 5 * camera.zoom, roofCenter.y + 5 * camera.zoom);
+  ctx.lineTo(roofCenter.x + 7 * camera.zoom, roofCenter.y);
+  ctx.closePath();
+  ctx.fillStyle = "#67e8f9";
+  ctx.fill();
+  ctx.restore();
+
+  // Panel Surya & Antena Siaran Kembar di Atap
+  drawTowerBox3D(ctx, camera, width, height, -3.6, 2.2, roofZ + 0.2, 2.4, 1.5, 0.22, {
+    top: "#0284c7",
+    front: "#1e3a8a",
+    side: "#1e40af",
+    stroke: "#7dd3fc",
+  });
+  for (const [idx, ant] of [
+    { wx: -4.8, wy: -4.8, h: 3.1, col: "#22d3ee" },
+    { wx: 4.8, wy: -4.8, h: 2.5, col: "#f472b6" },
+  ].entries()) {
+    const aBase = projectTower3DPoint(ant.wx, ant.wy, roofZ + 0.2, camera, width, height);
+    const aTip = projectTower3DPoint(ant.wx, ant.wy, roofZ + 0.2 + ant.h, camera, width, height);
+    ctx.save();
+    ctx.strokeStyle = "#94a3b8";
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(aBase.x, aBase.y);
+    ctx.lineTo(aTip.x, aTip.y);
+    ctx.stroke();
+    const blink = animate ? 0.55 + 0.45 * Math.sin(timeSec * 4.2 + idx * 2) : 0.9;
+    ctx.beginPath();
+    ctx.arc(aTip.x, aTip.y, 3.2 * camera.zoom, 0, Math.PI * 2);
+    ctx.fillStyle = ant.col;
+    ctx.globalAlpha = blink;
+    ctx.shadowColor = ant.col;
+    ctx.shadowBlur = 12;
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // Papan Billboard Neon Besar di Atap: "ALBET AI STUDIO HQ"
+  drawTowerBox3D(ctx, camera, width, height, 0, -4.1, roofZ + 0.2, 8.2, 0.48, 2.2, {
+    top: "#4c1d95",
+    front: "#1e1b4b",
+    side: "#2e1065",
+    stroke: "#c084fc",
+  });
+  const roofSignL = projectTower3DPoint(-3.4, -3.78, roofZ + 1.32, camera, width, height);
+  const roofSignR = projectTower3DPoint(3.4, -3.78, roofZ + 1.32, camera, width, height);
+  const roofSignAngle = Math.atan2(roofSignR.y - roofSignL.y, roofSignR.x - roofSignL.x);
+  const roofSignMidX = (roofSignL.x + roofSignR.x) / 2;
+  const roofSignMidY = (roofSignL.y + roofSignR.y) / 2;
+  ctx.save();
+  ctx.translate(roofSignMidX, roofSignMidY);
+  ctx.rotate(roofSignAngle);
+  ctx.scale(camera.zoom, camera.zoom);
+  ctx.shadowColor = "#c084fc";
+  ctx.shadowBlur = 14;
+  ctx.fillStyle = "#f5d0fe";
+  ctx.font = "900 11px Inter, system-ui, sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText("ALBET AI STUDIO HQ", 0, -4);
+  ctx.fillStyle = "#67e8f9";
+  ctx.font = "800 8px Inter, system-ui, sans-serif";
+  ctx.fillText("GEDUNG PRODUKSI 5 LANTAI", 0, 7);
+  ctx.restore();
+
+  // 6. Maksimal 2 Speech Bubble Lintas Gedung (anti tumpang tindih)
+  const speakingAgents = EMPLOYEE_ROLES.map((r) => simState.agents[r])
+    .filter((a) => Boolean(a.speechBubble))
+    .sort((a, b) => (b.speechExpiresAt ?? 0) - (a.speechExpiresAt ?? 0))
+    .slice(0, 2);
+
+  const placedBoxes: Array<{ x: number; y: number; w: number; h: number }> = [];
+  for (const agent of speakingAgents) {
+    const pos = employeeWorldPosMap.get(agent.role);
+    if (!pos) continue;
+    const anchor = projectTower3DPoint(
+      pos.wx,
+      pos.wy,
+      pos.zBase + 2.35,
+      camera,
+      width,
+      height,
+    );
+    drawNonOverlappingSpeechBubble(ctx, anchor.x, anchor.y, agent, width, placedBoxes);
+  }
+
+  return { employeeTargets, floorTargets };
 }

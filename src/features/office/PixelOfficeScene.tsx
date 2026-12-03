@@ -8,12 +8,14 @@ import {
   type PointerEvent,
 } from "react";
 import {
+  ArrowLeft,
   BatteryCharging,
   Building2,
   Coffee,
   Compass,
   Gamepad2,
   Laptop,
+  Layers,
   Maximize2,
   MessageSquare,
   Microscope,
@@ -42,8 +44,12 @@ import { EMPLOYEE_SKILL_PROFILES } from "../../agents/employee-skills.ts";
 import { taskEventLog } from "../../agents/task-event-log.ts";
 import {
   DEFAULT_OFFICE_3D_CAMERA,
+  DEFAULT_TOWER_3D_CAMERA,
+  isPointInPolygon,
+  renderBuildingTower3DScene,
   renderOffice3DScene,
   type Office3DCamera,
+  type Office3DFloorHitTarget,
   type Office3DHitTarget,
 } from "./office-3d-renderer.ts";
 import {
@@ -75,6 +81,7 @@ export interface PixelOfficeSceneProps {
 }
 
 type CameraAnglePreset = "isometric" | "cinematic" | "topdown";
+type OfficeViewMode = "tower" | "room";
 
 const CAMERA_PRESETS: Record<
   CameraAnglePreset,
@@ -83,6 +90,15 @@ const CAMERA_PRESETS: Record<
   isometric: { label: "Iso 3D", yawRad: -Math.PI / 4, pitchRad: 0.56 },
   cinematic: { label: "Sinematik", yawRad: -0.58, pitchRad: 0.39 },
   topdown: { label: "Atas", yawRad: -Math.PI / 4, pitchRad: 0.88 },
+};
+
+const TOWER_CAMERA_PRESETS: Record<
+  CameraAnglePreset,
+  { label: string; yawRad: number; pitchRad: number }
+> = {
+  isometric: { label: "Iso 3D", yawRad: -0.74, pitchRad: 0.42 },
+  cinematic: { label: "Sinematik", yawRad: -0.52, pitchRad: 0.3 },
+  topdown: { label: "Atas", yawRad: -0.78, pitchRad: 0.68 },
 };
 
 const MIN_ZOOM = 0.75;
@@ -122,11 +138,13 @@ export function PixelOfficeScene({
   const [simState, setSimState] = useState<OfficeSimulationState>(() =>
     createInitialOfficeSimulation(),
   );
+  const [viewMode, setViewMode] = useState<OfficeViewMode>("tower");
   const [activeRoom, setActiveRoom] = useState<BuildingRoomId>("workspace");
+  const [hoveredRoom, setHoveredRoom] = useState<BuildingRoomId | null>(null);
   const [chatTargetRole, setChatTargetRole] = useState<EmployeeRole>("manager");
   const [chatInput, setChatInput] = useState<string>("");
   const [simPaused, setSimPaused] = useState(false);
-  const [camera, setCamera] = useState<Office3DCamera>(DEFAULT_OFFICE_3D_CAMERA);
+  const [camera, setCamera] = useState<Office3DCamera>(DEFAULT_TOWER_3D_CAMERA);
   const [anglePreset, setAnglePreset] = useState<CameraAnglePreset>("isometric");
   const [hoveredRole, setHoveredRole] = useState<EmployeeRole | null>(null);
   const [isDragging, setIsDragging] = useState(false);
@@ -134,9 +152,12 @@ export function PixelOfficeScene({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const hitTargetsRef = useRef<Office3DHitTarget[]>([]);
+  const floorTargetsRef = useRef<Office3DFloorHitTarget[]>([]);
   const simStateRef = useRef<OfficeSimulationState>(simState);
   const cameraRef = useRef<Office3DCamera>(camera);
+  const viewModeRef = useRef<OfficeViewMode>(viewMode);
   const activeRoomRef = useRef<BuildingRoomId>(activeRoom);
+  const hoveredRoomRef = useRef<BuildingRoomId | null>(hoveredRoom);
   const coachingRef = useRef(coachingSnapshot);
   const selectedRoleRef = useRef(selectedRole);
   const hoveredRoleRef = useRef(hoveredRole);
@@ -163,7 +184,9 @@ export function PixelOfficeScene({
     selectedRoleRef.current = selectedRole;
     hoveredRoleRef.current = hoveredRole;
     cameraRef.current = camera;
+    viewModeRef.current = viewMode;
     activeRoomRef.current = activeRoom;
+    hoveredRoomRef.current = hoveredRoom;
     coachingRef.current = coachingSnapshot;
   }, [
     tasks,
@@ -172,7 +195,9 @@ export function PixelOfficeScene({
     selectedRole,
     hoveredRole,
     camera,
+    viewMode,
     activeRoom,
+    hoveredRoom,
     coachingSnapshot,
   ]);
 
@@ -243,17 +268,35 @@ export function PixelOfficeScene({
         if (ctx) {
           ctx.save();
           ctx.scale(dpr, dpr);
-          hitTargetsRef.current = renderOffice3DScene(ctx, {
-            width: cssW,
-            height: cssH,
-            camera: cameraRef.current,
-            simState: simStateRef.current,
-            selectedRole: selectedRoleRef.current,
-            hoveredRole: hoveredRoleRef.current,
-            timeSec: nowPerf / 1000,
-            animate: animationsActive,
-            activeRoom: activeRoomRef.current,
-          });
+          if (viewModeRef.current === "tower") {
+            const towerResult = renderBuildingTower3DScene(ctx, {
+              width: cssW,
+              height: cssH,
+              camera: cameraRef.current,
+              simState: simStateRef.current,
+              selectedRole: selectedRoleRef.current,
+              hoveredRole: hoveredRoleRef.current,
+              hoveredRoom: hoveredRoomRef.current,
+              activeRoom: activeRoomRef.current,
+              timeSec: nowPerf / 1000,
+              animate: animationsActive,
+            });
+            hitTargetsRef.current = towerResult.employeeTargets;
+            floorTargetsRef.current = towerResult.floorTargets;
+          } else {
+            hitTargetsRef.current = renderOffice3DScene(ctx, {
+              width: cssW,
+              height: cssH,
+              camera: cameraRef.current,
+              simState: simStateRef.current,
+              selectedRole: selectedRoleRef.current,
+              hoveredRole: hoveredRoleRef.current,
+              timeSec: nowPerf / 1000,
+              animate: animationsActive,
+              activeRoom: activeRoomRef.current,
+            });
+            floorTargetsRef.current = [];
+          }
           ctx.restore();
         }
       }
@@ -289,6 +332,49 @@ export function PixelOfficeScene({
     return bestRole;
   };
 
+  const pickFloorAtClientPos = (
+    clientX: number,
+    clientY: number,
+  ): BuildingRoomId | null => {
+    if (viewModeRef.current !== "tower") return null;
+    const canvas = canvasRef.current;
+    if (!canvas) return null;
+    const rect = canvas.getBoundingClientRect();
+    const x = clientX - rect.left;
+    const y = clientY - rect.top;
+
+    // 1. Cek klik pada badge penanda lantai di sebelah kiri
+    for (let i = floorTargetsRef.current.length - 1; i >= 0; i -= 1) {
+      const ft = floorTargetsRef.current[i];
+      if (x >= ft.x && x <= ft.x + ft.w && y >= ft.y && y <= ft.y + ft.h) {
+        return ft.roomId;
+      }
+    }
+    // 2. Cek klik langsung pada slab lantai dari lantai tertinggi ke terendah
+    for (let i = floorTargetsRef.current.length - 1; i >= 0; i -= 1) {
+      const ft = floorTargetsRef.current[i];
+      if (isPointInPolygon(x, y, ft.polygon)) {
+        return ft.roomId;
+      }
+    }
+    return null;
+  };
+
+  const enterTowerView = () => {
+    setViewMode("tower");
+    setHoveredRoom(null);
+    setAnglePreset("isometric");
+    setCamera(DEFAULT_TOWER_3D_CAMERA);
+  };
+
+  const enterFloorRoomView = (roomId: BuildingRoomId) => {
+    setActiveRoom(roomId);
+    setViewMode("room");
+    setHoveredRoom(null);
+    setAnglePreset("isometric");
+    setCamera(DEFAULT_OFFICE_3D_CAMERA);
+  };
+
   const handlePointerDown = (event: PointerEvent<HTMLDivElement>) => {
     const isPanMode = event.shiftKey || event.button === 2;
     dragRef.current = {
@@ -313,6 +399,12 @@ export function PixelOfficeScene({
       if (picked !== hoveredRoleRef.current) {
         setHoveredRole(picked);
       }
+      const pickedFloor = picked
+        ? null
+        : pickFloorAtClientPos(event.clientX, event.clientY);
+      if (pickedFloor !== hoveredRoomRef.current) {
+        setHoveredRoom(pickedFloor);
+      }
       return;
     }
 
@@ -332,7 +424,7 @@ export function PixelOfficeScene({
       setCamera((prev) => ({
         ...prev,
         yawRad: drag.originYaw + dx * 0.007,
-        pitchRad: Math.max(0.32, Math.min(1.02, drag.originPitch + dy * 0.004)),
+        pitchRad: Math.max(0.24, Math.min(1.02, drag.originPitch + dy * 0.004)),
       }));
     }
   };
@@ -352,6 +444,11 @@ export function PixelOfficeScene({
         setChatTargetRole(picked);
         const summary = roleSummariesRef.current.find((s) => s.role === picked);
         onSelectRole(picked, summary?.activeTaskId);
+        return;
+      }
+      const pickedFloor = pickFloorAtClientPos(event.clientX, event.clientY);
+      if (pickedFloor) {
+        enterFloorRoomView(pickedFloor);
       }
     }
   };
@@ -365,7 +462,11 @@ export function PixelOfficeScene({
       setCamera((c) => ({ ...c, zoom: Math.max(MIN_ZOOM, +(c.zoom - 0.15).toFixed(2)) }));
     } else if (event.key === "0") {
       event.preventDefault();
-      setCamera(DEFAULT_OFFICE_3D_CAMERA);
+      setCamera(
+        viewModeRef.current === "tower"
+          ? DEFAULT_TOWER_3D_CAMERA
+          : DEFAULT_OFFICE_3D_CAMERA,
+      );
       setAnglePreset("isometric");
     } else if (event.key === "ArrowLeft") {
       event.preventDefault();
@@ -378,7 +479,10 @@ export function PixelOfficeScene({
 
   const handleApplyCameraPreset = (preset: CameraAnglePreset) => {
     setAnglePreset(preset);
-    const target = CAMERA_PRESETS[preset];
+    const target =
+      viewMode === "tower"
+        ? TOWER_CAMERA_PRESETS[preset]
+        : CAMERA_PRESETS[preset];
     setCamera((prev) => ({
       ...prev,
       yawRad: target.yawRad,
@@ -388,7 +492,11 @@ export function PixelOfficeScene({
 
   const handleResetCamera = () => {
     setAnglePreset("isometric");
-    setCamera(DEFAULT_OFFICE_3D_CAMERA);
+    setCamera(
+      viewMode === "tower"
+        ? DEFAULT_TOWER_3D_CAMERA
+        : DEFAULT_OFFICE_3D_CAMERA,
+    );
   };
 
   const handleTriggerBriefing = () => {
@@ -544,7 +652,9 @@ export function PixelOfficeScene({
               Albet AI Studio HQ — Gedung 5 Lantai Interaktif
             </h2>
             <span className="rounded border border-cyan-400/35 bg-cyan-500/15 px-1.5 py-0.5 text-[9px] font-bold tracking-[0.12em] text-cyan-200">
-              {activeRoomDef.floorLabel} · {activeRoomDef.shortName.toUpperCase()}
+              {viewMode === "tower"
+                ? "GEDUNG BERTINGKAT · 5 LANTAI"
+                : `${activeRoomDef.floorLabel} · ${activeRoomDef.shortName.toUpperCase()}`}
             </span>
             {activePreset && (
               <span className="rounded border border-violet-400/35 bg-violet-500/15 px-1.5 py-0.5 text-[9px] font-medium text-violet-200">
@@ -697,13 +807,31 @@ export function PixelOfficeScene({
         </div>
       </div>
 
-      {/* Navigator Lantai Gedung Albet AI Studio HQ (5 Ruangan Fungsional) */}
+      {/* Navigator Lantai Gedung Albet AI Studio HQ (Gedung Utuh + 5 Ruangan Fungsional) */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] bg-[#080d18]/90 px-4 py-2.5 sm:px-5">
         <div
           role="tablist"
-          aria-label="Pilih lantai ruangan gedung Albet AI Studio HQ"
+          aria-label="Pilih tampilan gedung bertingkat atau lantai ruangan Albet AI Studio HQ"
           className="flex flex-wrap items-center gap-1.5"
         >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={viewMode === "tower"}
+            onClick={enterTowerView}
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold transition-all ${
+              viewMode === "tower"
+                ? "border-violet-400/65 bg-violet-500/25 text-white shadow-[0_0_14px_rgba(167,139,250,0.28)]"
+                : "border-white/[0.08] bg-[#0d1324] text-slate-300 hover:border-white/20 hover:text-white"
+            }`}
+          >
+            <Layers size={13} className="text-violet-300" aria-hidden="true" />
+            <span>Gedung 5 Lantai</span>
+            <span className="rounded-full bg-white/10 px-1.5 py-0.2 font-mono text-[10px] font-bold text-white">
+              {EMPLOYEE_ROLES.length}
+            </span>
+          </button>
+
           {BUILDING_ROOMS.map((room) => {
             const count = EMPLOYEE_ROLES.filter(
               (r) => simState.agents[r].currentRoom === room.id,
@@ -718,14 +846,14 @@ export function PixelOfficeScene({
                 simState.agents[r].currentRoom === room.id &&
                 simState.agents[r].status === "waiting_user",
             );
-            const isSelected = activeRoom === room.id;
+            const isSelected = viewMode === "room" && activeRoom === room.id;
             return (
               <button
                 key={room.id}
                 type="button"
                 role="tab"
                 aria-selected={isSelected}
-                onClick={() => setActiveRoom(room.id)}
+                onClick={() => enterFloorRoomView(room.id)}
                 className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium transition-all ${
                   isSelected
                     ? "border-cyan-400/55 bg-cyan-500/20 text-white shadow-[0_0_12px_rgba(34,211,238,0.18)]"
@@ -765,7 +893,9 @@ export function PixelOfficeScene({
           })}
         </div>
         <p className="text-[10.5px] text-slate-400">
-          {activeRoomDef.purposeSummary}
+          {viewMode === "tower"
+            ? "Klik lantai mana saja di gedung 3D untuk masuk ke ruangan, atau klik karyawan untuk coaching."
+            : activeRoomDef.purposeSummary}
         </p>
       </div>
 
@@ -774,17 +904,21 @@ export function PixelOfficeScene({
         ref={viewportRef}
         tabIndex={0}
         role="region"
-        aria-label="Kanvas kantor 3D interaktif Albet AI Studio. Seret untuk memutar sudut kamera, klik karyawan untuk detail."
+        aria-label="Kanvas gedung kantor 3D interaktif Albet AI Studio. Seret untuk memutar sudut kamera, klik lantai untuk masuk ruangan, atau klik karyawan untuk detail."
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerUp}
         onContextMenu={(e) => e.preventDefault()}
         onKeyDown={handleKeyDown}
-        className={`relative aspect-[16/9] min-h-[300px] select-none overflow-hidden bg-[#060814] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-violet-400/70 sm:min-h-[380px] ${
+        className={`relative select-none overflow-hidden bg-[#060814] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-violet-400/70 ${
+          viewMode === "tower"
+            ? "aspect-[16/10] min-h-[400px] sm:min-h-[480px]"
+            : "aspect-[16/9] min-h-[300px] sm:min-h-[380px]"
+        } ${
           isDragging
             ? "cursor-grabbing"
-            : hoveredRole
+            : hoveredRole || hoveredRoom
               ? "cursor-pointer"
               : "cursor-grab"
         }`}
@@ -794,6 +928,46 @@ export function PixelOfficeScene({
           className="block size-full"
         />
 
+        {/* Tombol kembali cepat ke Gedung Bertingkat saat berada di dalam 1 lantai */}
+        {viewMode === "room" && (
+          <button
+            type="button"
+            onClick={enterTowerView}
+            className="absolute left-3 top-3 inline-flex items-center gap-1.5 rounded-lg border border-violet-400/45 bg-[#080d18]/92 px-2.5 py-1.5 text-[11px] font-semibold text-violet-100 shadow-lg backdrop-blur-md transition-colors hover:bg-violet-500/25"
+          >
+            <ArrowLeft size={12} aria-hidden="true" />
+            <span>Lihat Gedung 5 Lantai</span>
+          </button>
+        )}
+
+        {/* Tooltip Hover Lantai Gedung 3D */}
+        {viewMode === "tower" && hoveredRoom && !hoveredRole && !isDragging && (
+          <div className="pointer-events-none absolute right-3 top-3 max-w-[260px] rounded-xl border border-violet-400/40 bg-[#080e1e]/94 px-3 py-2 text-[10px] shadow-xl backdrop-blur-md">
+            {(() => {
+              const rDef = getBuildingRoomById(hoveredRoom);
+              const rCount = EMPLOYEE_ROLES.filter(
+                (r) => simState.agents[r].currentRoom === hoveredRoom,
+              ).length;
+              return (
+                <>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-white">
+                      {rDef.floorLabel} · {rDef.name}
+                    </span>
+                    <span className="rounded border border-white/15 bg-white/10 px-1.5 py-0.5 font-mono text-[9px] text-cyan-200">
+                      {rCount} karyawan
+                    </span>
+                  </div>
+                  <p className="mt-1 text-slate-300">{rDef.purposeSummary}</p>
+                  <p className="mt-1 text-[9px] font-medium text-violet-200">
+                    Klik lantai ini untuk masuk ke tampilan detail ruangan →
+                  </p>
+                </>
+              );
+            })()}
+          </div>
+        )}
+
         {/* Tooltip Hover Karyawan 3D */}
         {hoveredProfile && hoveredAgent && !isDragging && (
           <div className="pointer-events-none absolute right-3 top-3 max-w-[250px] rounded-xl border border-cyan-400/35 bg-[#080e1e]/92 px-3 py-2 text-[10px] shadow-xl backdrop-blur-md">
@@ -802,7 +976,7 @@ export function PixelOfficeScene({
                 {hoveredProfile.displayName}
               </span>
               <span className="rounded border border-violet-400/35 bg-violet-500/20 px-1.5 py-0.5 font-mono text-[9px] text-violet-200">
-                {hoveredProfile.masteryRating}%
+                {getBuildingRoomById(hoveredAgent.currentRoom).floorLabel}
               </span>
             </div>
             <p className="mt-0.5 text-cyan-200/90">
@@ -810,7 +984,7 @@ export function PixelOfficeScene({
             </p>
             <p className="mt-1 text-slate-300">{hoveredAgent.activityNote}</p>
             <p className="mt-1 text-[9px] text-slate-400">
-              Klik untuk melihat Skill Rp 0 &amp; riwayat tugas
+              Klik untuk ngobrol coaching &amp; buka detail tugas
             </p>
           </div>
         )}
@@ -819,7 +993,9 @@ export function PixelOfficeScene({
         <div className="pointer-events-none absolute bottom-2 left-2 flex flex-wrap items-center gap-1.5 rounded-md border border-white/10 bg-[#080d18]/88 px-2.5 py-1 text-[9px] text-slate-300 backdrop-blur-sm sm:bottom-3 sm:left-3 sm:text-[10px]">
           <Compass size={11} className="text-cyan-300" aria-hidden="true" />
           <span>
-            {activeRoomDef.floorLabel} {activeRoomDef.name} · {rolesInActiveRoom.length} karyawan di sini
+            {viewMode === "tower"
+              ? `Albet AI Studio HQ · 5 Lantai · ${EMPLOYEE_ROLES.length} karyawan aktif di gedung`
+              : `${activeRoomDef.floorLabel} ${activeRoomDef.name} · ${rolesInActiveRoom.length} karyawan di sini`}
           </span>
           <span className="text-slate-600">·</span>
           <span className="text-emerald-200">{runningRolesCount} kerja aktif</span>
@@ -828,140 +1004,258 @@ export function PixelOfficeScene({
         </div>
       </div>
 
-      {/* Panel Aktivitas Penghuni Ruangan + Obrolan 1-on-1 Coaching CEO */}
+      {/* Panel Aktivitas Penghuni Gedung/Ruangan + Obrolan 1-on-1 Coaching CEO */}
       <div className="grid gap-3 border-t border-white/[0.06] bg-[#0a0f1f] p-4 lg:grid-cols-12 sm:px-5">
-        {/* Kiri: Daftar Karyawan & Aktivitas Nyata di Lantai Aktif */}
+        {/* Kiri: Denah 5 Lantai (mode Gedung) atau Kartu Penghuni (mode Lantai) */}
         <div className="space-y-2.5 lg:col-span-6">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <span style={{ color: activeRoomDef.accentColor }}>
-                {renderRoomIcon(activeRoomDef.id, 14)}
-              </span>
-              <h3 className="text-xs font-semibold text-white">
-                Aktivitas di {activeRoomDef.name} ({rolesInActiveRoom.length})
-              </h3>
-            </div>
-            <span className="text-[10px] text-slate-400">
-              Total 11 divisi tersebar di 5 lantai
-            </span>
-          </div>
+          {viewMode === "tower" ? (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Layers size={14} className="text-violet-300" aria-hidden="true" />
+                  <h3 className="text-xs font-semibold text-white">
+                    Denah Aktivitas Gedung Bertingkat (Lt. 5 → Lt. 1)
+                  </h3>
+                </div>
+                <span className="text-[10px] text-slate-400">
+                  Klik lantai untuk masuk · Klik nama untuk ngobrol
+                </span>
+              </div>
 
-          {rolesInActiveRoom.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-white/10 bg-[#080d18] p-4 text-center">
-              <p className="text-xs text-slate-300">
-                Belum ada karyawan di {activeRoomDef.name} saat ini.
-              </p>
-              <p className="mt-1 text-[11px] text-slate-500">
-                Pilih karyawan di lantai lain atau ajak ngobrol di sebelah kanan lalu arahkan ke ruangan ini.
-              </p>
-            </div>
+              <div className="space-y-2">
+                {[...BUILDING_ROOMS]
+                  .sort((a, b) => b.floorNumber - a.floorNumber)
+                  .map((room) => {
+                    const occupants = EMPLOYEE_ROLES.filter(
+                      (r) => simState.agents[r].currentRoom === room.id,
+                    );
+                    const hasRunning = occupants.some(
+                      (r) => simState.agents[r].status === "running",
+                    );
+                    return (
+                      <div
+                        key={room.id}
+                        className="rounded-xl border border-white/[0.08] bg-[#080d18] p-2.5 transition-colors hover:border-white/20"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <span
+                              className="inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[10px] font-bold"
+                              style={{
+                                borderColor: `${room.accentColor}55`,
+                                backgroundColor: `${room.accentColor}1a`,
+                                color: room.accentColor,
+                              }}
+                            >
+                              {renderRoomIcon(room.id, 11)}
+                              {room.floorLabel}
+                            </span>
+                            <span className="text-xs font-semibold text-white">
+                              {room.name}
+                            </span>
+                            {hasRunning && (
+                              <span className="rounded-full border border-emerald-400/35 bg-emerald-500/15 px-1.5 py-0.2 text-[9px] font-medium text-emerald-200">
+                                Produksi Aktif
+                              </span>
+                            )}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => enterFloorRoomView(room.id)}
+                            className="rounded-md border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[10px] font-medium text-cyan-200 hover:border-cyan-400/40 hover:bg-cyan-500/15"
+                          >
+                            Masuk {room.floorLabel} →
+                          </button>
+                        </div>
+
+                        {occupants.length === 0 ? (
+                          <p className="mt-1.5 text-[10.5px] text-slate-500">
+                            Lantai sedang kosong — arahkan karyawan ke sini lewat obrolan CEO di kanan.
+                          </p>
+                        ) : (
+                          <div className="mt-2 flex flex-wrap gap-1.5">
+                            {occupants.map((role) => {
+                              const ag = simState.agents[role];
+                              const prof = EMPLOYEE_SKILL_PROFILES[role];
+                              const perf = coachingSnapshot[role];
+                              const isTalking = chatTargetRole === role;
+                              return (
+                                <button
+                                  key={role}
+                                  type="button"
+                                  onClick={() => setChatTargetRole(role)}
+                                  title={`${prof.displayName}: ${ag.activityNote}`}
+                                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-left text-[10px] transition-colors ${
+                                    isTalking
+                                      ? "border-cyan-400/60 bg-cyan-500/18 text-white"
+                                      : "border-white/[0.07] bg-white/[0.03] text-slate-200 hover:border-white/20 hover:bg-white/[0.06]"
+                                  }`}
+                                >
+                                  <span
+                                    className={`size-1.5 shrink-0 rounded-full ${
+                                      ag.status === "running"
+                                        ? "bg-emerald-400"
+                                        : ag.status === "waiting_user"
+                                          ? "bg-amber-300"
+                                          : "bg-cyan-300"
+                                    }`}
+                                  />
+                                  <span className="font-semibold">
+                                    {prof.displayName}
+                                  </span>
+                                  {perf.performanceBoostPct > 0 && (
+                                    <span className="font-mono text-[9px] text-emerald-300">
+                                      +{perf.performanceBoostPct}%
+                                    </span>
+                                  )}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+              </div>
+            </>
           ) : (
-            <div className="grid gap-2 sm:grid-cols-2">
-              {rolesInActiveRoom.map((role) => {
-                const ag = simState.agents[role];
-                const prof = EMPLOYEE_SKILL_PROFILES[role];
-                const perf = coachingSnapshot[role];
-                const isTalking = chatTargetRole === role;
-                return (
-                  <div
-                    key={role}
-                    className={`rounded-xl border p-2.5 transition-colors ${
-                      isTalking
-                        ? "border-cyan-400/50 bg-cyan-500/[0.08]"
-                        : "border-white/[0.07] bg-[#080d18] hover:border-white/15"
-                    }`}
-                  >
-                    <div className="flex items-start justify-between gap-1.5">
-                      <div className="min-w-0">
-                        <p className="truncate text-xs font-semibold text-white">
-                          {prof.displayName}
-                        </p>
-                        <p className="mt-0.5 line-clamp-2 text-[10.5px] leading-snug text-slate-300">
-                          {ag.activityNote}
-                        </p>
-                      </div>
-                      {perf.performanceBoostPct > 0 && (
-                        <span className="shrink-0 rounded border border-emerald-400/35 bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[9px] font-bold text-emerald-200">
-                          +{perf.performanceBoostPct}%
-                        </span>
-                      )}
-                    </div>
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span style={{ color: activeRoomDef.accentColor }}>
+                    {renderRoomIcon(activeRoomDef.id, 14)}
+                  </span>
+                  <h3 className="text-xs font-semibold text-white">
+                    Aktivitas di {activeRoomDef.name} ({rolesInActiveRoom.length})
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={enterTowerView}
+                  className="text-[10px] font-medium text-violet-300 hover:text-violet-200"
+                >
+                  ← Lihat Gedung 5 Lantai
+                </button>
+              </div>
 
-                    {/* Bar Energi & Fokus */}
-                    <div className="mt-2 grid grid-cols-2 gap-2 text-[9.5px] text-slate-400">
-                      <div>
-                        <div className="flex justify-between">
-                          <span>Energi</span>
-                          <span className="font-mono text-amber-200">
-                            {perf.energy}%
-                          </span>
+              {rolesInActiveRoom.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-white/10 bg-[#080d18] p-4 text-center">
+                  <p className="text-xs text-slate-300">
+                    Belum ada karyawan di {activeRoomDef.name} saat ini.
+                  </p>
+                  <p className="mt-1 text-[11px] text-slate-500">
+                    Pilih karyawan di lantai lain atau ajak ngobrol di sebelah kanan lalu arahkan ke ruangan ini.
+                  </p>
+                </div>
+              ) : (
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {rolesInActiveRoom.map((role) => {
+                    const ag = simState.agents[role];
+                    const prof = EMPLOYEE_SKILL_PROFILES[role];
+                    const perf = coachingSnapshot[role];
+                    const isTalking = chatTargetRole === role;
+                    return (
+                      <div
+                        key={role}
+                        className={`rounded-xl border p-2.5 transition-colors ${
+                          isTalking
+                            ? "border-cyan-400/50 bg-cyan-500/[0.08]"
+                            : "border-white/[0.07] bg-[#080d18] hover:border-white/15"
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-1.5">
+                          <div className="min-w-0">
+                            <p className="truncate text-xs font-semibold text-white">
+                              {prof.displayName}
+                            </p>
+                            <p className="mt-0.5 line-clamp-2 text-[10.5px] leading-snug text-slate-300">
+                              {ag.activityNote}
+                            </p>
+                          </div>
+                          {perf.performanceBoostPct > 0 && (
+                            <span className="shrink-0 rounded border border-emerald-400/35 bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[9px] font-bold text-emerald-200">
+                              +{perf.performanceBoostPct}%
+                            </span>
+                          )}
                         </div>
-                        <div className="mt-0.5 h-1 w-full overflow-hidden rounded-full bg-white/10">
-                          <div
-                            className="h-full rounded-full bg-amber-400"
-                            style={{ width: `${perf.energy}%` }}
-                          />
-                        </div>
-                      </div>
-                      <div>
-                        <div className="flex justify-between">
-                          <span>Fokus</span>
-                          <span className="font-mono text-cyan-200">
-                            {perf.morale}%
-                          </span>
-                        </div>
-                        <div className="mt-0.5 h-1 w-full overflow-hidden rounded-full bg-white/10">
-                          <div
-                            className="h-full rounded-full bg-cyan-400"
-                            style={{ width: `${perf.morale}%` }}
-                          />
-                        </div>
-                      </div>
-                    </div>
 
-                    <div className="mt-2 flex flex-wrap items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => setChatTargetRole(role)}
-                        className="inline-flex items-center gap-1 rounded-md border border-cyan-400/35 bg-cyan-500/15 px-2 py-0.5 text-[10px] font-medium text-cyan-100 hover:bg-cyan-500/25"
-                      >
-                        <MessageSquare size={10} />
-                        Ngobrol
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onSelectRole(role, summaryMap.get(role)?.activeTaskId)
-                        }
-                        className="rounded-md border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[10px] text-slate-300 hover:text-white"
-                      >
-                        Detail
-                      </button>
-                      {activeRoom !== "break_room" && ag.status !== "running" && (
-                        <button
-                          type="button"
-                          onClick={() => handleMoveEmployeeRoom(role, "break_room")}
-                          title="Kirim ke Ruang Istirahat (Lt. 3)"
-                          className="rounded-md border border-amber-400/25 bg-amber-500/10 px-1.5 py-0.5 text-[10px] text-amber-200 hover:bg-amber-500/20"
-                        >
-                          Istirahat
-                        </button>
-                      )}
-                      {activeRoom !== "workspace" && (
-                        <button
-                          type="button"
-                          onClick={() => handleMoveEmployeeRoom(role, "workspace")}
-                          title="Panggil kembali ke Ruang Kerja (Lt. 1)"
-                          className="rounded-md border border-emerald-400/25 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] text-emerald-200 hover:bg-emerald-500/20"
-                        >
-                          Kerja
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
+                        {/* Bar Energi & Fokus */}
+                        <div className="mt-2 grid grid-cols-2 gap-2 text-[9.5px] text-slate-400">
+                          <div>
+                            <div className="flex justify-between">
+                              <span>Energi</span>
+                              <span className="font-mono text-amber-200">
+                                {perf.energy}%
+                              </span>
+                            </div>
+                            <div className="mt-0.5 h-1 w-full overflow-hidden rounded-full bg-white/10">
+                              <div
+                                className="h-full rounded-full bg-amber-400"
+                                style={{ width: `${perf.energy}%` }}
+                              />
+                            </div>
+                          </div>
+                          <div>
+                            <div className="flex justify-between">
+                              <span>Fokus</span>
+                              <span className="font-mono text-cyan-200">
+                                {perf.morale}%
+                              </span>
+                            </div>
+                            <div className="mt-0.5 h-1 w-full overflow-hidden rounded-full bg-white/10">
+                              <div
+                                className="h-full rounded-full bg-cyan-400"
+                                style={{ width: `${perf.morale}%` }}
+                              />
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="mt-2 flex flex-wrap items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => setChatTargetRole(role)}
+                            className="inline-flex items-center gap-1 rounded-md border border-cyan-400/35 bg-cyan-500/15 px-2 py-0.5 text-[10px] font-medium text-cyan-100 hover:bg-cyan-500/25"
+                          >
+                            <MessageSquare size={10} />
+                            Ngobrol
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onSelectRole(role, summaryMap.get(role)?.activeTaskId)
+                            }
+                            className="rounded-md border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[10px] text-slate-300 hover:text-white"
+                          >
+                            Detail
+                          </button>
+                          {activeRoom !== "break_room" && ag.status !== "running" && (
+                            <button
+                              type="button"
+                              onClick={() => handleMoveEmployeeRoom(role, "break_room")}
+                              title="Kirim ke Ruang Istirahat (Lt. 3)"
+                              className="rounded-md border border-amber-400/25 bg-amber-500/10 px-1.5 py-0.5 text-[10px] text-amber-200 hover:bg-amber-500/20"
+                            >
+                              Istirahat
+                            </button>
+                          )}
+                          {activeRoom !== "workspace" && (
+                            <button
+                              type="button"
+                              onClick={() => handleMoveEmployeeRoom(role, "workspace")}
+                              title="Panggil kembali ke Ruang Kerja (Lt. 1)"
+                              className="rounded-md border border-emerald-400/25 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] text-emerald-200 hover:bg-emerald-500/20"
+                            >
+                              Kerja
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </>
           )}
         </div>
 

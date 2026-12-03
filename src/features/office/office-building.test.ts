@@ -1,4 +1,9 @@
 import {
+  DEFAULT_TOWER_3D_CAMERA,
+  isPointInPolygon,
+  projectTower3DPoint,
+} from "./office-3d-renderer.ts";
+import {
   BUILDING_ROOMS,
   EmployeeCoachingStore,
   buildContextualCoachingReply,
@@ -134,6 +139,38 @@ runCase("Obrolan coaching CEO meningkatkan performa, menyimpan arahan, & mengger
       Boolean(sim1.agents.scriptwriter.speechBubble) &&
       sim1.interactions[0]?.kind === "ceo_chat",
     "applyCeoChatToSimulation harus memindahkan ruangan, menampilkan speech bubble, & mencatat interaksi CEO",
+  );
+});
+
+runCase("Proyeksi Gedung Bertingkat 5 Lantai menumpuk Lt. 1 hingga Lt. 5 secara vertikal & hit-test poligon akurat", () => {
+  const w = 960;
+  const h = 560;
+  const lt1 = projectTower3DPoint(0, 0, 0, DEFAULT_TOWER_3D_CAMERA, w, h);
+  const lt3 = projectTower3DPoint(0, 0, 7.5, DEFAULT_TOWER_3D_CAMERA, w, h);
+  const lt5 = projectTower3DPoint(0, 0, 15.0, DEFAULT_TOWER_3D_CAMERA, w, h);
+
+  assert(
+    lt5.y < lt3.y && lt3.y < lt1.y,
+    `Lantai atas harus berada lebih tinggi (y lebih kecil) dari lantai bawah: Lt5=${lt5.y}, Lt3=${lt3.y}, Lt1=${lt1.y}`,
+  );
+  assert(
+    lt5.y > 20 && lt1.y < h - 20,
+    `Seluruh tinggi gedung harus berada di dalam viewport (0..${h}): Lt5=${lt5.y}, Lt1=${lt1.y}`,
+  );
+
+  const diamond = [
+    { x: 100, y: 50 },
+    { x: 200, y: 100 },
+    { x: 100, y: 150 },
+    { x: 0, y: 100 },
+  ];
+  assert(
+    isPointInPolygon(100, 100, diamond) === true,
+    "Titik tengah poligon lantai harus terdeteksi di dalam",
+  );
+  assert(
+    isPointInPolygon(250, 250, diamond) === false,
+    "Titik di luar poligon lantai harus terdeteksi false",
   );
 });
 
