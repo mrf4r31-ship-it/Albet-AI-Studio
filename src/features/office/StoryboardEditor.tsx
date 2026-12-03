@@ -54,6 +54,8 @@ import {
   SCENE_LAYOUT_OPTIONS,
   getFoleySfxLabel,
   getSceneLayoutLabel,
+  normalizeBrandMascotConfig,
+  normalizeCinematicConfig,
   type FoleySfxType,
   type SceneLayoutType,
 } from "../../agents/cinematic-types.ts";
@@ -768,13 +770,16 @@ function StoryboardEditorWorkspace({
   };
 
   const [illustrationCategory, setIllustrationCategory] = useState<
-    "pixabay" | "ai_image"
+    "pixabay_video" | "pixabay" | "ai_image"
   >(() => {
-    const firstSource = script.scenes.find((s) => s.media)?.media?.source;
-    if (firstSource === "pixabay") {
-      return "pixabay";
+    const firstMedia = script.scenes.find((s) => s.media)?.media;
+    if (firstMedia?.source === "pixabay") {
+      return firstMedia.kind === "video" ? "pixabay_video" : "pixabay";
     }
-    return "ai_image";
+    if (firstMedia?.source === "ai_generated") {
+      return "ai_image";
+    }
+    return hasPixabayApiKey() ? "pixabay_video" : "ai_image";
   });
   const [aiImageDensity, setAiImageDensity] = useState<AiImageDensityMode>(
     DEFAULT_AI_IMAGE_DENSITY,
@@ -796,7 +801,7 @@ function StoryboardEditorWorkspace({
     savePreferredAiImageStyle(nextStyle);
   };
   const autoRunTriggeredRef = useRef<boolean>(false);
-  const autoHydrateTriggeredRef = useRef<boolean>(false);
+  const lastAutoHydratedProjectIdRef = useRef<string | null>(null);
   const autoHydratePromiseRef = useRef<Promise<{
     scenes: readonly ScriptScene[];
     sceneAudioMap: Readonly<Record<number, ResolvedSceneAudioAsset>>;
@@ -2069,6 +2074,259 @@ function StoryboardEditorWorkspace({
       );
     } finally {
       setBrollLoadingScene(null);
+    }
+  };
+
+  const handleSearchPixabayVideosForScene = async (sceneIndex: number) => {
+    const scene = draftScenes[sceneIndex];
+    if (!scene) return;
+    setBrollError(null);
+    setBrollFeedback(null);
+    setIllustrationCategory("pixabay_video");
+
+    if (!pixabayConfigured) {
+      setBrollError(
+        "Pixabay API Key belum diisi. Tambahkan Pixabay API Key gratis di menu Pengaturan untuk menggunakan Video Pixabay.",
+      );
+      return;
+    }
+
+    setBrollLoadingScene(scene.sceneNumber);
+    try {
+      const orientation = resolveActiveOrientation();
+      const activeContentPresetId =
+        script.contentPresetId ?? record.context?.brief.contentPresetId;
+      const pixabayItems = await searchPixabayForScene(
+        scene,
+        script.durationSeconds,
+        {
+          orientation,
+          prefer: "video",
+          perPage: 10,
+          fallbackTopic: script.topic,
+          contentPresetId: activeContentPresetId,
+        },
+      );
+      if (pixabayItems.length === 0) {
+        setBrollError(
+          `Tidak ditemukan Video Pixabay untuk Scene ${scene.sceneNumber}. Coba ubah Arahan Visual atau pilih Ilustrasi Pixabay / Gambar AI.`,
+        );
+        return;
+      }
+
+      const candidateItems: BrollCandidateItem[] = pixabayItems.map((item) => ({
+        key: `pixabay-vid-${item.id}`,
+        source: "pixabay",
+        kind: item.kind,
+        url: item.url,
+        previewImageUrl: item.previewImageUrl,
+        photographer: item.photographer,
+        visual: pixabayMediaToSceneVisual(item),
+      }));
+
+      setBrollCandidatesByScene((prev) => ({
+        ...prev,
+        [scene.sceneNumber]: candidateItems,
+      }));
+
+      const targetCount = resolveTargetBeatsForScene(scene, aiImageDensity);
+      const beatCaptions = splitNarrationIntoVisualBeats(
+        scene.narration,
+        targetCount,
+      );
+      const pickedSequence: SceneVisualMedia[] = candidateItems
+        .slice(0, Math.min(targetCount, candidateItems.length))
+        .map((cand, idx) => ({
+          ...cand.visual,
+          ...(targetCount > 1 && beatCaptions[idx]
+            ? { beatCaption: beatCaptions[idx].slice(0, 85) }
+            : {}),
+        }));
+
+      const nextScenes = draftScenes.map((s, idx) =>
+        idx === sceneIndex
+          ? {
+              ...s,
+              media: pickedSequence[0],
+              mediaSequence:
+                pickedSequence.length > 1 ? pickedSequence : undefined,
+            }
+          : s,
+      );
+      const nextMediaConfig: WorkspaceMediaConfig = {
+        ...mediaConfig,
+        cinematic: {
+          ...normalizeCinematicConfig(mediaConfig.cinematic),
+          visualStyle: "pexels_broll",
+          editingStyle: "clean_viral",
+          puppetPreset: "none",
+        },
+      };
+      setMediaConfig(nextMediaConfig);
+      setDraftScenes(nextScenes);
+      try {
+        orchestrator.updateProjectScriptScenes(record.projectId, nextScenes, {
+          selectedHookId,
+          mediaConfig: nextMediaConfig,
+        });
+        setIsDirty(false);
+      } catch {
+        setIsDirty(true);
+      }
+      setBrollFeedback(
+        `${pickedSequence.length} klip Video Pixabay HD diterapkan ke Scene ${scene.sceneNumber} (${candidateItems.length} kandidat relevan).`,
+      );
+    } catch (error) {
+      setBrollError(
+        error instanceof Error
+          ? error.message
+          : "Gagal mencari Video Pixabay untuk scene ini.",
+      );
+    } finally {
+      setBrollLoadingScene(null);
+    }
+  };
+
+  const handleSearchPixabayVideosAllScenes = async (
+    densityOverride?: AiImageDensityMode,
+  ) => {
+    setBrollError(null);
+    setBrollFeedback(null);
+    setIllustrationCategory("pixabay_video");
+
+    const resolvedDensity = densityOverride ?? aiImageDensity;
+    if (densityOverride && densityOverride !== aiImageDensity) {
+      setAiImageDensity(densityOverride);
+    }
+
+    if (!pixabayConfigured) {
+      setBrollError(
+        "Pixabay API Key belum diisi. Tambahkan Pixabay API Key gratis di menu Pengaturan untuk mengisi Video Pixabay semua scene.",
+      );
+      return;
+    }
+
+    const orientation = resolveActiveOrientation();
+    const activeContentPresetId =
+      script.contentPresetId ?? record.context?.brief.contentPresetId;
+    const baseScenes = cloneScenes(draftScenes);
+    const updatedScenes: ScriptScene[] = [];
+    const nextCandidates: Record<number, readonly BrollCandidateItem[]> = {
+      ...brollCandidatesByScene,
+    };
+    const usedMediaUrls = new Set<string>();
+    let filledScenesCount = 0;
+    let totalClipsFilled = 0;
+
+    try {
+      for (let i = 0; i < baseScenes.length; i += 1) {
+        const scene = baseScenes[i];
+        setBatchBrollStatus(
+          `Mencari Video Pixabay HD Scene ${i + 1}/${baseScenes.length}...`,
+        );
+        const pixabayItems = await searchPixabayForScene(
+          scene,
+          script.durationSeconds,
+          {
+            orientation,
+            prefer: "video",
+            perPage: 10,
+            fallbackTopic: script.topic,
+            contentPresetId: activeContentPresetId,
+          },
+        );
+        if (pixabayItems.length > 0) {
+          const candidateItems: BrollCandidateItem[] = pixabayItems.map(
+            (item) => ({
+              key: `pixabay-vid-${item.id}`,
+              source: "pixabay",
+              kind: item.kind,
+              url: item.url,
+              previewImageUrl: item.previewImageUrl,
+              photographer: item.photographer,
+              visual: pixabayMediaToSceneVisual(item),
+            }),
+          );
+          nextCandidates[scene.sceneNumber] = candidateItems;
+
+          const targetCount = resolveTargetBeatsForScene(scene, resolvedDensity);
+          const beatCaptions = splitNarrationIntoVisualBeats(
+            scene.narration,
+            targetCount,
+          );
+          const freshPool = candidateItems.filter(
+            (cand) => !usedMediaUrls.has(cand.url),
+          );
+          const sourcePool =
+            freshPool.length >= targetCount ? freshPool : candidateItems;
+          const sceneSeq: SceneVisualMedia[] = [];
+          for (let b = 0; b < Math.min(targetCount, sourcePool.length); b += 1) {
+            const pick = sourcePool[b];
+            usedMediaUrls.add(pick.url);
+            sceneSeq.push({
+              ...pick.visual,
+              ...(targetCount > 1 && beatCaptions[b]
+                ? { beatCaption: beatCaptions[b].slice(0, 85) }
+                : {}),
+            });
+          }
+          if (sceneSeq.length > 0) {
+            updatedScenes.push({
+              ...scene,
+              media: sceneSeq[0],
+              mediaSequence: sceneSeq.length > 1 ? sceneSeq : undefined,
+            });
+            filledScenesCount += 1;
+            totalClipsFilled += sceneSeq.length;
+            continue;
+          }
+        }
+        updatedScenes.push(scene);
+      }
+
+      const nextMediaConfig: WorkspaceMediaConfig = {
+        ...mediaConfig,
+        cinematic: {
+          ...normalizeCinematicConfig(mediaConfig.cinematic),
+          visualStyle: "pexels_broll",
+          editingStyle: "clean_viral",
+          puppetPreset: "none",
+          brandMascot: {
+            ...normalizeBrandMascotConfig(mediaConfig.cinematic?.brandMascot),
+            viralLetterboxFrame: false,
+          },
+        },
+      };
+      setMediaConfig(nextMediaConfig);
+      setBrollCandidatesByScene(nextCandidates);
+      setDraftScenes(updatedScenes);
+      try {
+        orchestrator.updateProjectScriptScenes(record.projectId, updatedScenes, {
+          selectedHookId,
+          mediaConfig: nextMediaConfig,
+        });
+        setIsDirty(false);
+      } catch {
+        setIsDirty(true);
+      }
+
+      if (filledScenesCount > 0) {
+        setBrollFeedback(
+          `${totalClipsFilled} klip Video Pixabay HD relevan berhasil diterapkan ke ${filledScenesCount}/${updatedScenes.length} scene.`,
+        );
+      } else {
+        setBrollError(
+          "Tidak ada Video Pixabay yang cocok. Coba periksa Pixabay API Key atau beralih ke Ilustrasi Pixabay / Gambar AI.",
+        );
+      }
+    } catch (error) {
+      setBrollError(
+        error instanceof Error
+          ? error.message
+          : "Terjadi kesalahan saat mencari Video Pixabay.",
+      );
+    } finally {
+      setBatchBrollStatus(null);
     }
   };
 
@@ -3526,49 +3784,179 @@ function StoryboardEditorWorkspace({
       const latestConfig = mediaConfigRef.current;
       let workingScenes = cloneScenes(draftScenes);
       let visualsUpdated = false;
+      let effectiveMediaConfig = latestConfig;
 
-      // 1) Auto-fill visual scene dari Pixabay / Pexels bila mode B-Roll default aktif
-      const savedAutoDefaults = getAutoPilotDefaultsSnapshot();
-      const isProceduralExplainerVisual =
-        latestConfig.cinematic?.visualStyle === "paper_cutout" ||
-        latestConfig.cinematic?.visualStyle === "stickman_3d_lowpoly";
-      const briefStyleCat = record.context?.brief.videoStyleCategory;
-      const isComicMascotMode =
-        latestConfig.cinematic?.editingStyle === "comic_mascot" ||
-        latestConfig.cinematic?.puppetPreset === "chibi_comic";
-      const explicitlyRequestsIllustration =
-        isComicMascotMode ||
-        savedAutoDefaults.rawAssetSource === "ai_illustration" ||
-        latestConfig.cinematic?.visualStyle === "ai_illustration" ||
-        briefStyleCat === "cartoon_2d" ||
-        briefStyleCat === "whiteboard_doodle";
-      const shouldAutoSearchBroll =
-        !isProceduralExplainerVisual &&
-        !explicitlyRequestsIllustration &&
-        Boolean(activeBrollProvider);
-
-      const scenesMissingMedia = workingScenes.filter(
-        (s) => !s.media || s.media.source === "gradient",
-      );
-
-      if (explicitlyRequestsIllustration && scenesMissingMedia.length > 0) {
-        const targetArtStyle: AiImageStyleId = isComicMascotMode
-          ? "comic_opinion_2d"
-          : (aiImageStyle ??
-            resolveDefaultAiImageStyleForPreset(
-              activeContentPreset?.id,
-              record.topic,
-            ));
-        const targetArtAspect: VideoAspectRatio =
-          isComicMascotMode && latestConfig.cinematic?.brandMascot?.viralLetterboxFrame
-            ? "16:9"
-            : latestConfig.aspectRatio;
-        const styleLabel = getAiImageStylePreset(targetArtStyle).shortLabel;
-        const plannedPanels = countPlannedAiPanels(
-          scenesMissingMedia,
-          aiImageDensity,
+      // 1) Tugas Visual Otomatis: Prioritaskan VIDEO PIXABAY RELEVAN bila Pixabay Key tersedia!
+      const hydrateVisuals = async () => {
+        const isProceduralExplainerVisual =
+          latestConfig.cinematic?.visualStyle === "paper_cutout" ||
+          latestConfig.cinematic?.visualStyle === "stickman_3d_lowpoly";
+        const scenesMissingMedia = workingScenes.filter(
+          (s) => !s.media || s.media.source === "gradient",
         );
-        const statusMsg = `Membuat ${plannedPanels} panel Gambar AI (${styleLabel}) otomatis untuk ${scenesMissingMedia.length} scene...`;
+
+        if (isProceduralExplainerVisual || scenesMissingMedia.length === 0) {
+          return;
+        }
+
+        const orientation = resolveActiveOrientation();
+        const activeContentPresetId =
+          script.contentPresetId ?? record.context?.brief.contentPresetId;
+        const usedMediaUrls = new Set<string>(
+          workingScenes
+            .map((s) => s.media?.url)
+            .filter((url): url is string => Boolean(url)),
+        );
+        const nextCandidates: Record<number, readonly BrollCandidateItem[]> = {
+          ...brollCandidatesByScene,
+        };
+        let filledCount = 0;
+
+        if (pixabayConfigured) {
+          setIllustrationCategory("pixabay_video");
+          for (let i = 0; i < workingScenes.length; i += 1) {
+            if (signal?.aborted) break;
+            const scene = workingScenes[i];
+            if (scene.media && scene.media.source !== "gradient") continue;
+            const statusMsg = `Mengisi Video Pixabay relevan Scene ${i + 1}/${workingScenes.length}...`;
+            setBatchBrollStatus(statusMsg);
+            onStatus?.(statusMsg);
+            try {
+              const pixabayItems = await searchPixabayForScene(
+                scene,
+                script.durationSeconds,
+                {
+                  orientation,
+                  prefer: "video",
+                  perPage: 10,
+                  fallbackTopic: script.topic,
+                  contentPresetId: activeContentPresetId,
+                  signal,
+                },
+              );
+              if (pixabayItems.length > 0) {
+                const candidateItems: BrollCandidateItem[] = pixabayItems.map(
+                  (item) => ({
+                    key: `pixabay-vid-${item.id}`,
+                    source: "pixabay",
+                    kind: item.kind,
+                    url: item.url,
+                    previewImageUrl: item.previewImageUrl,
+                    photographer: item.photographer,
+                    visual: pixabayMediaToSceneVisual(item),
+                  }),
+                );
+                nextCandidates[scene.sceneNumber] = candidateItems;
+                const freshPick =
+                  candidateItems.find((cand) => !usedMediaUrls.has(cand.url)) ??
+                  candidateItems[i % candidateItems.length];
+                usedMediaUrls.add(freshPick.url);
+                workingScenes[i] = { ...scene, media: freshPick.visual };
+                filledCount += 1;
+                visualsUpdated = true;
+              }
+            } catch {
+              // Lanjut ke scene berikutnya agar scene lain tetap terisi video.
+            }
+          }
+          setBatchBrollStatus(null);
+          if (visualsUpdated) {
+            effectiveMediaConfig = {
+              ...latestConfig,
+              cinematic: {
+                ...normalizeCinematicConfig(latestConfig.cinematic),
+                visualStyle: "pexels_broll",
+                editingStyle: "clean_viral",
+                puppetPreset: "none",
+                brandMascot: {
+                  ...normalizeBrandMascotConfig(
+                    latestConfig.cinematic?.brandMascot,
+                  ),
+                  viralLetterboxFrame: false,
+                },
+              },
+            };
+            setMediaConfig(effectiveMediaConfig);
+            setBrollCandidatesByScene(nextCandidates);
+            setDraftScenes([...workingScenes]);
+            setBrollFeedback(
+              `${filledCount}/${workingScenes.length} scene otomatis diisi Video Pixabay HD yang relevan.`,
+            );
+            try {
+              orchestrator.updateProjectScriptScenes(
+                record.projectId,
+                workingScenes,
+                {
+                  selectedHookId,
+                  mediaConfig: effectiveMediaConfig,
+                },
+              );
+            } catch {
+              // Biarkan draft lokal tetap terpasang.
+            }
+            return;
+          }
+        } else if (activeBrollProvider) {
+          for (let i = 0; i < workingScenes.length; i += 1) {
+            if (signal?.aborted) break;
+            const scene = workingScenes[i];
+            if (scene.media && scene.media.source !== "gradient") continue;
+            const statusMsg = `Mencari visual otomatis ${activeBrollProviderLabel} Scene ${i + 1}/${workingScenes.length}...`;
+            setBatchBrollStatus(statusMsg);
+            onStatus?.(statusMsg);
+            try {
+              const { items } = await searchActiveBrollCandidates(
+                scene,
+                orientation,
+                "video",
+                signal,
+              );
+              if (items.length > 0) {
+                nextCandidates[scene.sceneNumber] = items;
+                const freshPick =
+                  items.find((cand) => !usedMediaUrls.has(cand.url)) ??
+                  items[i % items.length];
+                usedMediaUrls.add(freshPick.url);
+                workingScenes[i] = { ...scene, media: freshPick.visual };
+                filledCount += 1;
+                visualsUpdated = true;
+              }
+            } catch {
+              // Lewati scene yang gagal agar scene lain tetap terisi otomatis.
+            }
+          }
+          setBatchBrollStatus(null);
+          if (visualsUpdated) {
+            setBrollCandidatesByScene(nextCandidates);
+            setDraftScenes([...workingScenes]);
+            setBrollFeedback(
+              `${filledCount}/${workingScenes.length} scene otomatis diisi Video B-Roll HD (${activeBrollProviderLabel}).`,
+            );
+            try {
+              orchestrator.updateProjectScriptScenes(
+                record.projectId,
+                workingScenes,
+                {
+                  selectedHookId,
+                  mediaConfig: effectiveMediaConfig,
+                },
+              );
+            } catch {
+              // Biarkan draft lokal tetap terpasang.
+            }
+            return;
+          }
+        }
+
+        // Jika belum ada Pixabay/Pexels API Key, isi dengan Gambar AI sesuai gaya terpilih agar tidak kosong (gradien)
+        const targetArtStyle: AiImageStyleId =
+          aiImageStyle ??
+          resolveDefaultAiImageStyleForPreset(
+            activeContentPreset?.id,
+            record.topic,
+          );
+        const styleLabel = getAiImageStylePreset(targetArtStyle).shortLabel;
+        const statusMsg = `Membuat Gambar AI (${styleLabel}) otomatis untuk ${scenesMissingMedia.length} scene...`;
         setBatchAiImageStatus(statusMsg);
         onStatus?.(statusMsg);
         try {
@@ -3576,20 +3964,13 @@ function StoryboardEditorWorkspace({
             projectId: record.projectId,
             topic: record.topic,
             styleId: targetArtStyle,
-            aspectRatio: targetArtAspect,
-            density: aiImageDensity,
-            providerPreference: geminiConfigured ? "gemini_first" : "pollinations_first",
+            aspectRatio: latestConfig.aspectRatio,
+            density: "standard",
+            providerPreference: "pollinations_first",
             allowLocalFallback: true,
             signal,
             onProgress: (ev) => {
-              const panelInfo =
-                ev.totalPanels && ev.totalPanels > ev.totalScenes
-                  ? `Panel ${(ev.panelIndex ?? ev.sceneIndex) + 1}/${ev.totalPanels}`
-                  : `Scene ${ev.sceneIndex + 1}/${ev.totalScenes}`;
-              const msg =
-                ev.stage === "local_fallback"
-                  ? `Menyusun panel lokal (${styleLabel}) ${panelInfo}...`
-                  : `Membuat Gambar AI (${styleLabel}) ${panelInfo}...`;
+              const msg = `Membuat Gambar AI (${styleLabel}) Scene ${ev.sceneIndex + 1}/${ev.totalScenes}...`;
               setBatchAiImageStatus(msg);
               onStatus?.(msg);
             },
@@ -3609,86 +3990,30 @@ function StoryboardEditorWorkspace({
               : scene;
           });
           visualsUpdated = true;
-          setDraftScenes(workingScenes);
+          setDraftScenes([...workingScenes]);
           setBrollFeedback(
-            `${batchArt.generatedCount + batchArt.cachedCount} panel Gambar AI (${styleLabel}) otomatis dibuat untuk ${scenesMissingMedia.length} scene.`,
+            `${batchArt.generatedCount + batchArt.cachedCount} visual otomatis dibuat (isi Pixabay API Key di Pengaturan untuk Video Pixabay otomatis).`,
           );
           try {
-            orchestrator.updateProjectScriptScenes(record.projectId, workingScenes, {
-              selectedHookId,
-              mediaConfig: latestConfig,
-            });
+            orchestrator.updateProjectScriptScenes(
+              record.projectId,
+              workingScenes,
+              {
+                selectedHookId,
+                mediaConfig: effectiveMediaConfig,
+              },
+            );
           } catch {
             // Biarkan draft lokal tetap terpasang.
           }
         } catch {
-          // Lewati bila gagal agar audio & render tetap berjalan.
+          // Jangan blokir editor bila gagal.
         } finally {
           setBatchAiImageStatus(null);
         }
-      } else if (shouldAutoSearchBroll && scenesMissingMedia.length > 0) {
-        const orientation = resolveActiveOrientation();
-        const usedMediaUrls = new Set<string>(
-          workingScenes
-            .map((s) => s.media?.url)
-            .filter((url): url is string => Boolean(url)),
-        );
-        const nextCandidates: Record<number, readonly BrollCandidateItem[]> = {
-          ...brollCandidatesByScene,
-        };
-        let filledCount = 0;
+      };
 
-        for (let i = 0; i < workingScenes.length; i += 1) {
-          if (signal?.aborted) {
-            break;
-          }
-          const scene = workingScenes[i];
-          if (scene.media && scene.media.source !== "gradient") {
-            continue;
-          }
-          const statusMsg = `Mencari visual otomatis ${activeBrollProviderLabel} Scene ${i + 1}/${workingScenes.length}...`;
-          setBatchBrollStatus(statusMsg);
-          onStatus?.(statusMsg);
-          try {
-            const { items } = await searchActiveBrollCandidates(
-              scene,
-              orientation,
-              "auto",
-              signal,
-            );
-            if (items.length > 0) {
-              nextCandidates[scene.sceneNumber] = items;
-              const freshPick =
-                items.find((cand) => !usedMediaUrls.has(cand.url)) ??
-                items[i % items.length];
-              usedMediaUrls.add(freshPick.url);
-              workingScenes[i] = { ...scene, media: freshPick.visual };
-              filledCount += 1;
-              visualsUpdated = true;
-            }
-          } catch {
-            // Lewati scene yang gagal agar scene lain tetap terisi otomatis.
-          }
-        }
-        setBatchBrollStatus(null);
-        if (visualsUpdated) {
-          setBrollCandidatesByScene(nextCandidates);
-          setDraftScenes(workingScenes);
-          setBrollFeedback(
-            `${filledCount}/${workingScenes.length} scene otomatis diisi visual B-Roll HD (${activeBrollProviderLabel}).`,
-          );
-          try {
-            orchestrator.updateProjectScriptScenes(record.projectId, workingScenes, {
-              selectedHookId,
-              mediaConfig: latestConfig,
-            });
-          } catch {
-            // Biarkan draft lokal tetap terpasang.
-          }
-        }
-      }
-
-      // 2) Auto-fill voiceover dengan Edge Neural Ardi (id-ID-ArdiNeural) sebagai default
+      // 2) Tugas Suara Otomatis: Edge Neural Ardi (id-ID-ArdiNeural) BERJALAN PARALEL dengan Visual!
       const resolvedSafe = resolveSafeVoiceEngine(
         latestConfig.voiceEngine ?? activeVoiceEngine,
         {
@@ -3701,39 +4026,51 @@ function StoryboardEditorWorkspace({
       const targetArdiVoice: NeuralVoiceId =
         latestConfig.neuralVoiceId ?? DEFAULT_NEURAL_VOICE_ID;
 
-      const currentAudioResolution = resolveProjectSceneAudioMap({
-        scenes: workingScenes,
-        activeVoiceEngine: targetEngine,
-        activeGeminiVoice: latestConfig.geminiVoiceName ?? activeGeminiVoice,
-        activeNeuralVoice: targetArdiVoice,
-        activeElevenLabsVoice: latestConfig.elevenLabsVoiceId ?? activeElevenLabsVoice,
-        activeElevenLabsModel: latestConfig.elevenLabsModelId ?? activeElevenLabsModel,
-        hasGeminiKey: geminiConfigured,
-        hasElevenLabsKey: elevenLabsConfigured,
-        humanVoiceMap: humanVoiceAudioStore.getProjectAudioMap(record.projectId),
-        geminiAudioMap: geminiTtsAudioCacheStore.getProjectAudioMap(
-          record.projectId,
-        ),
-        neuralAudioMap: neuralAudioCacheStore.getProjectAudioMap(record.projectId),
-        elevenLabsAudioMap: sceneAudioCacheStore.getProjectAudioMap(
-          record.projectId,
-        ),
-      });
+      const hydrateArdiVoice = async () => {
+        const currentAudioResolution = resolveProjectSceneAudioMap({
+          scenes: workingScenes,
+          activeVoiceEngine: targetEngine,
+          activeGeminiVoice: latestConfig.geminiVoiceName ?? activeGeminiVoice,
+          activeNeuralVoice: targetArdiVoice,
+          activeElevenLabsVoice:
+            latestConfig.elevenLabsVoiceId ?? activeElevenLabsVoice,
+          activeElevenLabsModel:
+            latestConfig.elevenLabsModelId ?? activeElevenLabsModel,
+          hasGeminiKey: geminiConfigured,
+          hasElevenLabsKey: elevenLabsConfigured,
+          humanVoiceMap: humanVoiceAudioStore.getProjectAudioMap(
+            record.projectId,
+          ),
+          geminiAudioMap: geminiTtsAudioCacheStore.getProjectAudioMap(
+            record.projectId,
+          ),
+          neuralAudioMap: neuralAudioCacheStore.getProjectAudioMap(
+            record.projectId,
+          ),
+          elevenLabsAudioMap: sceneAudioCacheStore.getProjectAudioMap(
+            record.projectId,
+          ),
+        });
 
-      const scenesMissingAudio = workingScenes.filter(
-        (s) =>
-          s.narration.trim().length > 0 &&
-          !currentAudioResolution.sceneAudioMap[s.sceneNumber],
-      );
+        const scenesMissingAudio = workingScenes.filter(
+          (s) =>
+            s.narration.trim().length > 0 &&
+            !currentAudioResolution.sceneAudioMap[s.sceneNumber],
+        );
 
-      if (
-        latestConfig.ttsEnabled &&
-        scenesMissingAudio.length > 0 &&
-        !signal?.aborted
-      ) {
+        if (
+          !latestConfig.ttsEnabled ||
+          scenesMissingAudio.length === 0 ||
+          signal?.aborted
+        ) {
+          return;
+        }
+
         const skipReady = new Set<number>(
           workingScenes
-            .filter((s) => Boolean(currentAudioResolution.sceneAudioMap[s.sceneNumber]))
+            .filter((s) =>
+              Boolean(currentAudioResolution.sceneAudioMap[s.sceneNumber]),
+            )
             .map((s) => s.sceneNumber),
         );
         try {
@@ -3742,7 +4079,7 @@ function StoryboardEditorWorkspace({
             const initMsg = `Mengisi suara otomatis ${voiceLabel} untuk ${scenesMissingAudio.length} scene...`;
             setBatchAudioStatus(initMsg);
             onStatus?.(initMsg);
-            await generateBatchSceneNeuralAudio(
+            const batchVoiceRes = await generateBatchSceneNeuralAudio(
               workingScenes.map((s) => ({
                 sceneNumber: s.sceneNumber,
                 sceneId: `scene_${s.sceneNumber}`,
@@ -3763,9 +4100,17 @@ function StoryboardEditorWorkspace({
                 },
               },
             );
-            setAudioFeedback(
-              `Suara default ${voiceLabel} otomatis siap untuk seluruh scene.`,
-            );
+            const totalReady =
+              batchVoiceRes.generatedCount + batchVoiceRes.cachedCount;
+            if (totalReady > 0) {
+              setAudioFeedback(
+                `Suara ${voiceLabel} otomatis siap untuk ${totalReady}/${workingScenes.length} scene.`,
+              );
+            } else if (batchVoiceRes.failedScenes.length > 0) {
+              setAudioError(
+                `Gagal menghasilkan suara Ardi otomatis (${batchVoiceRes.failedScenes[0]?.error.message ?? "Server /api/tts belum merespons"}). Klik "Generate Semua" untuk mencoba ulang.`,
+              );
+            }
           } else if (targetEngine === "gemini_tts") {
             const fallbackEdgeVoice = mapGeminiVoiceToNeuralVoice(
               latestConfig.geminiVoiceName ?? activeGeminiVoice,
@@ -3799,12 +4144,19 @@ function StoryboardEditorWorkspace({
               },
             );
           }
-        } catch {
-          // Jangan blokir editor jika server TTS sedang tidak terjangkau.
+        } catch (err) {
+          setAudioError(
+            err instanceof Error
+              ? `Gagal mengisi suara Ardi otomatis: ${err.message}`
+              : "Gagal menghubungi server suara Ardi (/api/tts). Klik 'Generate Semua' untuk coba ulang.",
+          );
         } finally {
           setBatchAudioStatus(null);
         }
-      }
+      };
+
+      // Jalankan Visual Video Pixabay & Suara Ardi BERSAMAAN agar Ardi langsung siap dalam hitungan detik!
+      await Promise.all([hydrateVisuals(), hydrateArdiVoice()]);
 
       const finalResolution = resolveProjectSceneAudioMap({
         scenes: workingScenes,
@@ -3846,7 +4198,7 @@ function StoryboardEditorWorkspace({
       return;
     }
     autoRunTriggeredRef.current = true;
-    autoHydrateTriggeredRef.current = true;
+    lastAutoHydratedProjectIdRef.current = record.projectId;
     onAutoRunConsumed?.();
     const timer = setTimeout(() => {
       void handleAutoProduceVideo();
@@ -3855,28 +4207,25 @@ function StoryboardEditorWorkspace({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoRunProduceOnMount]);
 
-  // Saat proyek dibuka langsung di Editor (bukan mode Auto-Run), otomatis lengkapi visual Pexels/Pixabay & suara default Ardi.
+  // Saat proyek dibuka di Editor, otomatis lengkapi Video Pixabay relevan & suara Edge Neural Ardi secara paralel.
   useEffect(() => {
-    if (autoRunProduceOnMount || autoHydrateTriggeredRef.current) {
+    if (
+      autoRunProduceOnMount ||
+      lastAutoHydratedProjectIdRef.current === record.projectId
+    ) {
       return;
     }
-    const controller = new AbortController();
+    lastAutoHydratedProjectIdRef.current = record.projectId;
     const timer = setTimeout(() => {
-      if (autoHydrateTriggeredRef.current || controller.signal.aborted) {
-        return;
-      }
-      autoHydrateTriggeredRef.current = true;
       void ensureDefaultVisualsAndArdiVoice({
-        signal: controller.signal,
         silentIfAlreadyReady: true,
       });
-    }, 250);
+    }, 180);
     return () => {
       clearTimeout(timer);
-      controller.abort();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [record.projectId, autoRunProduceOnMount]);
+  }, [record.projectId]);
 
   const youtubeAutoTimestamps = sceneRanges
     .map((range, idx) => {
@@ -4084,6 +4433,32 @@ function StoryboardEditorWorkspace({
                 <div className="flex flex-wrap gap-1.5">
                   <button
                     type="button"
+                    onClick={() => void handleSearchPixabayVideosAllScenes()}
+                    disabled={
+                      Boolean(batchBrollStatus) ||
+                      brollLoadingScene !== null ||
+                      Boolean(batchAiImageStatus)
+                    }
+                    title={
+                      pixabayConfigured
+                        ? "Isi seluruh scene dengan Video Pixabay HD relevan topik"
+                        : "Isi Pixabay API Key gratis di Pengaturan untuk Video Pixabay"
+                    }
+                    className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-cyan-400/45 bg-cyan-500/20 px-2.5 py-1.5 text-[11px] font-semibold text-cyan-100 transition-colors hover:bg-cyan-500/30 disabled:cursor-not-allowed disabled:opacity-45"
+                  >
+                    {batchBrollStatus ? (
+                      <Loader2
+                        size={12}
+                        aria-hidden="true"
+                        className={reducedMotion ? "" : "animate-spin"}
+                      />
+                    ) : (
+                      <Film size={12} aria-hidden="true" />
+                    )}
+                    Video Pixabay
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => void handleSearchPixabayIllustrationsAllScenes()}
                     disabled={
                       Boolean(batchBrollStatus) ||
@@ -4128,7 +4503,7 @@ function StoryboardEditorWorkspace({
                     ) : (
                       <Sparkles size={12} aria-hidden="true" />
                     )}
-                    Gambar AI · {countPlannedAiPanels(draftScenes, aiImageDensity)} Panel
+                    Gambar AI · {countPlannedAiPanels(draftScenes, aiImageDensity)}
                   </button>
                 </div>
               </div>
@@ -4709,6 +5084,9 @@ function StoryboardEditorWorkspace({
         isGeneratingPixabayVisuals={Boolean(batchBrollStatus)}
         pixabayVisualStatusLabel={batchBrollStatus}
         pixabayConfigured={pixabayConfigured}
+        onGeneratePixabayVideos={(density) =>
+          void handleSearchPixabayVideosAllScenes(density)
+        }
         onGeneratePixabayIllustrations={(density) =>
           void handleSearchPixabayIllustrationsAllScenes(density)
         }
@@ -5125,25 +5503,37 @@ function StoryboardEditorWorkspace({
                 </div>
               </div>
 
-              {/* Kategori Ilustrasi 2 Sumber Utama (Pixabay vs Gambar AI) + Kepadatan Panel */}
+              {/* Kategori Visual 3 Sumber Utama (Video Pixabay vs Ilustrasi Pixabay vs Gambar AI) */}
               <div className="mt-3.5 space-y-3 rounded-lg border border-white/[0.08] bg-[#080d18] p-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div
                     role="group"
-                    aria-label="Kategori sumber ilustrasi"
-                    className="inline-flex rounded-lg border border-white/10 bg-[#0c1220] p-0.5"
+                    aria-label="Kategori sumber visual"
+                    className="inline-flex flex-wrap rounded-lg border border-white/10 bg-[#0c1220] p-0.5"
                   >
+                    <button
+                      type="button"
+                      aria-pressed={illustrationCategory === "pixabay_video"}
+                      onClick={() => setIllustrationCategory("pixabay_video")}
+                      className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
+                        illustrationCategory === "pixabay_video"
+                          ? "border border-cyan-400/45 bg-cyan-500/25 text-cyan-100"
+                          : "text-slate-400 hover:text-white"
+                      }`}
+                    >
+                      1. Video Pixabay
+                    </button>
                     <button
                       type="button"
                       aria-pressed={illustrationCategory === "pixabay"}
                       onClick={() => setIllustrationCategory("pixabay")}
                       className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
                         illustrationCategory === "pixabay"
-                          ? "bg-emerald-500/25 text-emerald-100 border border-emerald-400/45"
+                          ? "border border-emerald-400/45 bg-emerald-500/25 text-emerald-100"
                           : "text-slate-400 hover:text-white"
                       }`}
                     >
-                      1. Ilustrasi Pixabay
+                      2. Ilustrasi Pixabay
                     </button>
                     <button
                       type="button"
@@ -5151,11 +5541,11 @@ function StoryboardEditorWorkspace({
                       onClick={() => setIllustrationCategory("ai_image")}
                       className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
                         illustrationCategory === "ai_image"
-                          ? "bg-fuchsia-500/25 text-fuchsia-100 border border-fuchsia-400/45"
+                          ? "border border-fuchsia-400/45 bg-fuchsia-500/25 text-fuchsia-100"
                           : "text-slate-400 hover:text-white"
                       }`}
                     >
-                      2. Gambar AI (Konsisten)
+                      3. Gambar AI
                     </button>
                   </div>
 
@@ -5185,7 +5575,55 @@ function StoryboardEditorWorkspace({
                   </div>
                 </div>
 
-                {illustrationCategory === "pixabay" ? (
+                {illustrationCategory === "pixabay_video" ? (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void handleSearchPixabayVideosAllScenes()}
+                      disabled={
+                        brollLoadingScene !== null ||
+                        Boolean(batchBrollStatus) ||
+                        Boolean(batchAiImageStatus)
+                      }
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-400/45 bg-cyan-500/20 px-3 py-1.5 text-xs font-semibold text-cyan-100 transition-colors hover:bg-cyan-500/30 disabled:opacity-45"
+                    >
+                      {batchBrollStatus ? (
+                        <Loader2
+                          size={13}
+                          aria-hidden="true"
+                          className={reducedMotion ? "" : "animate-spin"}
+                        />
+                      ) : (
+                        <Film size={13} aria-hidden="true" />
+                      )}
+                      Isi Video Pixabay ({countPlannedAiPanels(draftScenes, aiImageDensity)} Klip · Semua Scene)
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void handleSearchPixabayVideosForScene(safeIndex)
+                      }
+                      disabled={
+                        brollLoadingScene === currentScene.sceneNumber ||
+                        Boolean(batchBrollStatus) ||
+                        Boolean(batchAiImageStatus)
+                      }
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-sky-400/40 bg-sky-500/15 px-3 py-1.5 text-xs font-semibold text-sky-100 transition-colors hover:bg-sky-500/25 disabled:opacity-45"
+                    >
+                      {brollLoadingScene === currentScene.sceneNumber ? (
+                        <Loader2
+                          size={13}
+                          aria-hidden="true"
+                          className={reducedMotion ? "" : "animate-spin"}
+                        />
+                      ) : (
+                        <Search size={13} aria-hidden="true" />
+                      )}
+                      Cari Video Pixabay (Scene Ini)
+                    </button>
+                  </div>
+                ) : illustrationCategory === "pixabay" ? (
                   <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"

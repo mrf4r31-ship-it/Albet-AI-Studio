@@ -212,8 +212,10 @@ export interface VideoPreviewPlayerProps {
   aiVisualStatusLabel?: string | null;
   aiVisualNotice?: string | null;
   onGenerateComicAiVisuals?: (useLetterbox16x9: boolean) => void;
-  illustrationCategory?: "pixabay" | "ai_image";
-  onIllustrationCategoryChange?: (category: "pixabay" | "ai_image") => void;
+  illustrationCategory?: "pixabay_video" | "pixabay" | "ai_image";
+  onIllustrationCategoryChange?: (
+    category: "pixabay_video" | "pixabay" | "ai_image",
+  ) => void;
   aiImageStyle?: AiImageStyleId;
   onAiImageStyleChange?: (styleId: AiImageStyleId) => void;
   aiImageDensity?: AiImageDensityMode;
@@ -221,6 +223,7 @@ export interface VideoPreviewPlayerProps {
   isGeneratingPixabayVisuals?: boolean;
   pixabayVisualStatusLabel?: string | null;
   pixabayConfigured?: boolean;
+  onGeneratePixabayVideos?: (density: AiImageDensityMode) => void;
   onGeneratePixabayIllustrations?: (density: AiImageDensityMode) => void;
   onGenerateAiIllustrations?: (options: {
     useLetterbox16x9: boolean;
@@ -424,15 +427,16 @@ export function VideoPreviewPlayer({
   aiVisualStatusLabel = null,
   aiVisualNotice = null,
   onGenerateComicAiVisuals,
-  illustrationCategory = "ai_image",
+  illustrationCategory = "pixabay_video",
   onIllustrationCategoryChange,
   aiImageStyle = "comic_opinion_2d",
   onAiImageStyleChange,
-  aiImageDensity = "dynamic",
+  aiImageDensity = "standard",
   onAiImageDensityChange,
   isGeneratingPixabayVisuals = false,
   pixabayVisualStatusLabel = null,
   pixabayConfigured = false,
+  onGeneratePixabayVideos,
   onGeneratePixabayIllustrations,
   onGenerateAiIllustrations,
   onVideoExported,
@@ -3305,48 +3309,63 @@ export function VideoPreviewPlayer({
                 <div className="flex items-center justify-between gap-2">
                   <div className="min-w-0">
                     <p className="text-[11px] font-bold text-white">
-                      Kategori Ilustrasi (2 Sumber Utama)
+                      Sumber Visual Utama (3 Kategori)
                     </p>
                     <p className="text-[10px] text-slate-400">
-                      Pilih sumber ilustrasi &amp; perbanyak cut gambar relevan topik ({totalAssignedPanelCount} panel terpasang)
+                      Pilih Video Pixabay HD, Ilustrasi Pixabay, atau Gambar AI ({totalAssignedPanelCount} panel terpasang)
                     </p>
                   </div>
                 </div>
 
-                {/* Toggle 2 Kategori: Ilustrasi Pixabay vs Gambar AI */}
+                {/* Toggle 3 Kategori: Video Pixabay | Ilustrasi Pixabay | Gambar AI */}
                 <div
                   role="group"
-                  aria-label="Pilih kategori sumber ilustrasi"
-                  className="grid grid-cols-2 gap-1.5"
+                  aria-label="Pilih kategori sumber visual"
+                  className="grid grid-cols-3 gap-1"
                 >
+                  <button
+                    type="button"
+                    aria-pressed={illustrationCategory === "pixabay_video"}
+                    onClick={() => onIllustrationCategoryChange?.("pixabay_video")}
+                    className={`rounded-lg border px-1.5 py-1.5 text-left transition ${
+                      illustrationCategory === "pixabay_video"
+                        ? "border-cyan-400/70 bg-cyan-500/20 text-cyan-50"
+                        : "border-white/10 bg-[#070b14] text-slate-300 hover:border-white/25 hover:text-white"
+                    }`}
+                  >
+                    <p className="truncate text-[9.5px] font-bold">1. Video Pixabay</p>
+                    <p className="truncate text-[8.5px] text-slate-400">
+                      Klip HD relevan
+                    </p>
+                  </button>
                   <button
                     type="button"
                     aria-pressed={illustrationCategory === "pixabay"}
                     onClick={() => onIllustrationCategoryChange?.("pixabay")}
-                    className={`rounded-lg border px-2 py-1.5 text-left transition ${
+                    className={`rounded-lg border px-1.5 py-1.5 text-left transition ${
                       illustrationCategory === "pixabay"
                         ? "border-emerald-400/70 bg-emerald-500/20 text-emerald-50"
                         : "border-white/10 bg-[#070b14] text-slate-300 hover:border-white/25 hover:text-white"
                     }`}
                   >
-                    <p className="text-[10px] font-bold">1. Ilustrasi Pixabay</p>
-                    <p className="text-[9px] text-slate-400">
-                      Vektor &amp; ilustrasi gratis · cepat
+                    <p className="truncate text-[9.5px] font-bold">2. Ilustrasi</p>
+                    <p className="truncate text-[8.5px] text-slate-400">
+                      Vektor Pixabay
                     </p>
                   </button>
                   <button
                     type="button"
                     aria-pressed={illustrationCategory === "ai_image"}
                     onClick={() => onIllustrationCategoryChange?.("ai_image")}
-                    className={`rounded-lg border px-2 py-1.5 text-left transition ${
+                    className={`rounded-lg border px-1.5 py-1.5 text-left transition ${
                       illustrationCategory === "ai_image"
                         ? "border-fuchsia-400/70 bg-fuchsia-500/20 text-fuchsia-50"
                         : "border-white/10 bg-[#070b14] text-slate-300 hover:border-white/25 hover:text-white"
                     }`}
                   >
-                    <p className="text-[10px] font-bold">2. Gambar AI</p>
-                    <p className="text-[9px] text-slate-400">
-                      Style terkunci &amp; nyambung narasi
+                    <p className="truncate text-[9.5px] font-bold">3. Gambar AI</p>
+                    <p className="truncate text-[8.5px] text-slate-400">
+                      12 gaya terkunci
                     </p>
                   </button>
                 </div>
@@ -3355,10 +3374,10 @@ export function VideoPreviewPlayer({
                 <div className="space-y-1">
                   <div className="flex items-center justify-between text-[10px]">
                     <span className="font-semibold text-slate-300">
-                      Jumlah Cut Gambar Relevan Topik
+                      Jumlah Cut Visual Relevan Topik
                     </span>
                     <span className="font-mono text-[9px] text-cyan-200">
-                      {scenes.length} scene → {plannedPanelCount} panel
+                      {scenes.length} scene → {plannedPanelCount} klip/panel
                     </span>
                   </div>
                   <div className="grid grid-cols-3 gap-1">
@@ -3384,7 +3403,48 @@ export function VideoPreviewPlayer({
                   </div>
                 </div>
 
-                {illustrationCategory === "pixabay" ? (
+                {illustrationCategory === "pixabay_video" ? (
+                  <div className="space-y-1.5">
+                    {onGeneratePixabayVideos && (
+                      <button
+                        type="button"
+                        disabled={isGeneratingPixabayVisuals || isGeneratingAiVisuals}
+                        onClick={() => onGeneratePixabayVideos(aiImageDensity)}
+                        className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-cyan-400/50 bg-gradient-to-r from-cyan-600/85 to-sky-600/85 px-3 py-1.5 text-[11px] font-bold text-white shadow transition hover:brightness-110 disabled:opacity-60"
+                      >
+                        {isGeneratingPixabayVisuals ? (
+                          <>
+                            <Loader2 size={12} className="animate-spin" aria-hidden="true" />
+                            <span>
+                              {pixabayVisualStatusLabel || "Mencari Video Pixabay HD..."}
+                            </span>
+                          </>
+                        ) : (
+                          <>
+                            <Film size={12} aria-hidden="true" />
+                            <span>
+                              Isi Video Pixabay ({plannedPanelCount} Klip · {scenes.length} Scene)
+                            </span>
+                          </>
+                        )}
+                      </button>
+                    )}
+                    {!pixabayConfigured && onOpenSettings && (
+                      <div className="rounded-md border border-amber-400/30 bg-amber-500/10 px-2 py-1.5 text-[9.5px] text-amber-100">
+                        <p>
+                          Pixabay API Key gratis belum diisi. Tambahkan key di Pengaturan agar Video Pixabay otomatis terisi di setiap scene.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={onOpenSettings}
+                          className="mt-1 inline-flex items-center gap-1 rounded border border-amber-300/40 bg-amber-400/15 px-2 py-0.5 text-[9.5px] font-bold text-amber-100 hover:bg-amber-400/25"
+                        >
+                          Buka Pengaturan Pixabay Key ↗
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ) : illustrationCategory === "pixabay" ? (
                   <div className="space-y-1.5">
                     {onGeneratePixabayIllustrations && (
                       <button

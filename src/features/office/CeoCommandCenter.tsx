@@ -326,7 +326,6 @@ export function CeoCommandCenter({
     setSelectedStyleGroup(preset.groupId);
     studioReferenceStore.setProductionMode("full_ai");
     studioReferenceStore.setStyleCategory(mapAiStyleToVideoCategory(styleId));
-    saveAutoPilotDefaults({ rawAssetSource: "ai_illustration" });
   };
 
   const handleSelectPreset = (nextId: ContentPresetId | "") => {

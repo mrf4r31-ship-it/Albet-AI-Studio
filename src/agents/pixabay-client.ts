@@ -817,10 +817,28 @@ export async function searchPixabayForScene(
     { contentPresetId: options.contentPresetId },
   );
   if (fallbackQuery !== primaryQuery) {
-    return searchPixabayBroll(fallbackQuery, {
+    const fallbackResults = await searchPixabayBroll(fallbackQuery, {
       ...options,
       orientation,
     });
+    if (fallbackResults.length > 0) {
+      return fallbackResults;
+    }
+  }
+
+  // Fallback terakhir khusus video agar setiap scene tetap mendapat klip video relevan (bukan kosong/gradien).
+  if (options.prefer === "video" || options.prefer === "auto" || !options.prefer) {
+    const firstWord = primaryQuery.split(/\s+/).find((w) => w.length >= 4);
+    const broadQuery = firstWord ? `${firstWord} lifestyle` : "modern workspace technology";
+    if (broadQuery !== primaryQuery && broadQuery !== fallbackQuery) {
+      const broadResults = await searchPixabayBroll(broadQuery, {
+        ...options,
+        orientation,
+      });
+      if (broadResults.length > 0) {
+        return broadResults;
+      }
+    }
   }
 
   return [];
