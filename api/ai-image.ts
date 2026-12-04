@@ -18,9 +18,10 @@ export const DEFAULT_CLOUDFLARE_IMAGE_MODELS: readonly string[] = [
 ] as const;
 
 const MAX_BODY_BYTES = 32 * 1024;
-const UPSTREAM_TIMEOUT_MS = 38_000;
-const AI_HORDE_MAX_WAIT_MS = 48_000;
-const AI_HORDE_POLL_INTERVAL_MS = 2_000;
+const UPSTREAM_TIMEOUT_MS = 22_000;
+const POLLINATIONS_ATTEMPT_TIMEOUT_MS = 15_000;
+const AI_HORDE_MAX_WAIT_MS = 22_000;
+const AI_HORDE_POLL_INTERVAL_MS = 1_500;
 const SAFE_MODEL_ID_PATTERN = /^[a-zA-Z0-9._/-]{2,120}$/;
 const SAFE_CF_MODEL_ID_PATTERN = /^@cf\/[a-zA-Z0-9._/-]{3,120}$/;
 const SAFE_CF_ACCOUNT_ID_PATTERN = /^[a-zA-Z0-9_-]{8,64}$/;
@@ -330,11 +331,23 @@ async function proxyPollinationsImage(params: {
   }
 
   let lastError: Error | null = null;
+  const exhaustedKeys = new Set<string>();
 
   for (const attempt of attempts) {
+    if (attempt.key && exhaustedKeys.has(attempt.key)) {
+      continue;
+    }
+    const reqWidth =
+      attempt.baseUrl === POLLINATIONS_PUBLIC_IMAGE_BASE_URL
+        ? Math.min(1024, params.width)
+        : params.width;
+    const reqHeight =
+      attempt.baseUrl === POLLINATIONS_PUBLIC_IMAGE_BASE_URL
+        ? Math.min(1024, params.height)
+        : params.height;
     const query = new URLSearchParams({
-      width: String(params.width),
-      height: String(params.height),
+      width: String(reqWidth),
+      height: String(reqHeight),
       seed: String(params.seed),
       model: attempt.model,
       nologo: "true",
@@ -348,19 +361,25 @@ async function proxyPollinationsImage(params: {
     }
 
     try {
-      const upstream = await fetchWithTimeout(url, { method: "GET", headers });
+      const upstream = await fetchWithTimeout(
+        url,
+        { method: "GET", headers },
+        POLLINATIONS_ATTEMPT_TIMEOUT_MS,
+      );
       if (!upstream.ok) {
         const errText = await upstream.text().catch(() => "");
         const status = upstream.status;
         if (status === 401 || status === 403) {
+          if (attempt.key) exhaustedKeys.add(attempt.key);
           lastError = new Error(
-            `POLLINATIONS_AUTH:${status}:API Key Pollinations.ai tidak valid atau belum diisi. Buat key gratis di enter.pollinations.ai atau pakai Cloudflare/HuggingFace/AI Horde.`,
+            `POLLINATIONS_AUTH:${status}:API Key Pollinations.ai tidak valid. Sistem otomatis memakai jalur gratis/cadangan.`,
           );
           continue;
         }
         if (status === 402) {
+          if (attempt.key) exhaustedKeys.add(attempt.key);
           lastError = new Error(
-            `POLLINATIONS_QUOTA:402:Saldo Pollen Pollinations.ai habis. Sistem akan lanjut otomatis ke Cloudflare / HuggingFace / AI Horde.`,
+            `POLLINATIONS_QUOTA:402:Kuota gratis Pollinations sedang penuh. Pasang Cloudflare Workers AI (gratis 10.000 neurons/hari) di Pengaturan untuk hasil 2 detik/gambar tanpa limit.`,
           );
           continue;
         }
@@ -724,14 +743,14 @@ async function proxyAiHordeImage(params: {
   const safePrompt = params.prompt.trim().slice(0, 820);
 
   const dimensionAttempts: Array<{ width: number; height: number; steps: number }> = [
-    { ...primaryDim, steps: isAnonymous ? 20 : 22 },
+    { ...primaryDim, steps: isAnonymous ? 16 : 20 },
   ];
   // Jika pakai key pribadi dengan saldo kudos rendah (403 KudosValidationError),
   // otomatis turun ke ukuran 0-kudos (576x384 / 384x576) agar tetap dapat gambar AI nyata!
   if (!isAnonymous) {
     dimensionAttempts.push({
       ...resolveAiHordeDimensions(params.width, params.height, true),
-      steps: 20,
+      steps: 16,
     });
   }
 
@@ -840,10 +859,27 @@ async function proxyAiHordeImage(params: {
       continue;
     }
     const checkJson = (await checkRes.json().catch(() => null)) as
-      | { done?: boolean; faulted?: boolean; is_possible?: boolean }
+      | {
+          done?: boolean;
+          faulted?: boolean;
+          is_possible?: boolean;
+          wait_time?: number;
+          processing?: number;
+        }
       | null;
     if (checkJson?.faulted || checkJson?.is_possible === false) {
       throw new Error("AIHORDE_FAULTED:502:Worker AI Horde gagal memproses gambar ini.");
+    }
+    // Fail-fast jika antrean publik gratis AI Horde macet > 35 detik agar user tidak menunggu lama!
+    if (
+      !checkJson?.done &&
+      (checkJson?.processing ?? 0) === 0 &&
+      typeof checkJson?.wait_time === "number" &&
+      checkJson.wait_time > 35
+    ) {
+      throw new Error(
+        `AIHORDE_BUSY:503:Antrean gratis AI Horde sedang padat (~${checkJson.wait_time} dtk).`,
+      );
     }
     if (checkJson?.done) {
       const statusRes = await fetchWithTimeout(

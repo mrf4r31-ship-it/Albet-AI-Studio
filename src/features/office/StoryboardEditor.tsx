@@ -904,7 +904,7 @@ function StoryboardEditorWorkspace({
           beatCount: beat.beatCount,
           shotDirectiveOverride: beats.length > 1 ? beat.shotDirective : undefined,
           beatCaption: beats.length > 1 ? beat.beatNarration.slice(0, 85) : undefined,
-          providerPreference: geminiConfigured ? "gemini_first" : "pollinations_first",
+          providerPreference: "pollinations_first",
           forceRegenerate,
           allowLocalFallback: true,
         });
@@ -1012,7 +1012,7 @@ function StoryboardEditorWorkspace({
           beatCount: nextTotalBeats,
           shotDirectiveOverride: newBeat.shotDirective,
           beatCaption: newBeat.beatNarration.slice(0, 85),
-          providerPreference: geminiConfigured ? "gemini_first" : "pollinations_first",
+          providerPreference: "pollinations_first",
           forceRegenerate: true,
           allowLocalFallback: true,
         },
@@ -1095,7 +1095,7 @@ function StoryboardEditorWorkspace({
           beatCount: totalBeats,
           shotDirectiveOverride: totalBeats > 1 ? beat.shotDirective : undefined,
           beatCaption: totalBeats > 1 ? beat.beatNarration.slice(0, 85) : undefined,
-          providerPreference: geminiConfigured ? "gemini_first" : "pollinations_first",
+          providerPreference: "pollinations_first",
           forceRegenerate: true,
           allowLocalFallback: true,
         },
@@ -1180,9 +1180,23 @@ function StoryboardEditorWorkspace({
         styleId: resolvedStyle,
         aspectRatio: resolvedAspect,
         density: resolvedDensity,
-        providerPreference: geminiConfigured ? "gemini_first" : "pollinations_first",
+        providerPreference: "pollinations_first",
         forceRegenerate,
         allowLocalFallback: true,
+        onSceneReady: ({ sceneNumber, visual, mediaSequence }) => {
+          setDraftScenes((prev) =>
+            prev.map((scene) =>
+              scene.sceneNumber === sceneNumber
+                ? {
+                    ...scene,
+                    media: visual,
+                    mediaSequence:
+                      mediaSequence.length > 1 ? mediaSequence : undefined,
+                  }
+                : scene,
+            ),
+          );
+        },
         onProgress: (ev) => {
           const panelTag =
             ev.totalPanels && ev.totalPanels > ev.totalScenes
@@ -3564,7 +3578,7 @@ function StoryboardEditorWorkspace({
             styleId: targetStyle,
             aspectRatio: targetImageAspect,
             density: aiImageDensity,
-            providerPreference: geminiConfigured ? "gemini_first" : "pollinations_first",
+            providerPreference: "pollinations_first",
             allowLocalFallback: true,
             onSceneReady: ({ sceneNumber, visual, mediaSequence }) => {
               workingScenes = workingScenes.map((scene) =>
@@ -3897,9 +3911,7 @@ function StoryboardEditorWorkspace({
               styleId: targetArtStyle,
               aspectRatio: latestConfig.aspectRatio,
               density: "standard",
-              providerPreference: geminiConfigured
-                ? "gemini_first"
-                : "pollinations_first",
+              providerPreference: "pollinations_first",
               allowLocalFallback: true,
               signal,
               onSceneReady: ({ sceneNumber, visual, mediaSequence }) => {

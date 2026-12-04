@@ -1951,7 +1951,7 @@ export function VideoPreviewPlayer({
   const headlineDisplay =
     activeAnimation.textAnimation === "typewriter" &&
     !reducedMotion &&
-    (isPlaying || sceneElapsedSec > 0.02)
+    isPlaying
       ? computeTypewriterText(
           cleanOnScreenText,
           sceneElapsedSec,
@@ -2292,13 +2292,14 @@ export function VideoPreviewPlayer({
                 </div>
               )}
 
-              {/* Vignette Sinematik Radial + Scrim keterbacaan teks (ringan agar gaya ilustrasi & referensi tetap jernih) */}
+              {/* Vignette Sinematik Radial + Scrim keterbacaan teks (ringan agar gaya ilustrasi AI & referensi tetap tajam tanpa kabut) */}
               {isBrightAiImageStyle(activeDisplayMedia?.aiStyle) ||
+              Boolean(activeDisplayMedia?.aiStyle) ||
               activeDisplayMedia?.mediaSubType === "illustration" ||
               (cinematic.editingStyle === "comic_mascot" && hasRealVisualMedia) ? (
                 <div
                   aria-hidden="true"
-                  className="pointer-events-none absolute inset-x-0 bottom-0 h-[28%] bg-gradient-to-t from-[#0f172a]/30 to-transparent"
+                  className="pointer-events-none absolute inset-x-0 bottom-0 h-[30%] bg-gradient-to-t from-[#070b14]/55 to-transparent"
                 />
               ) : (
                 <>
@@ -2317,8 +2318,8 @@ export function VideoPreviewPlayer({
                 </>
               )}
 
-              {/* Color Grading 35mm */}
-              {colorGradeStyle && (
+              {/* Color Grading 35mm (hanya untuk B-Roll live-action/gradien agar warna ilustrasi AI tetap akurat & tajam) */}
+              {colorGradeStyle && !activeDisplayMedia?.aiStyle && (
                 <div
                   aria-hidden="true"
                   style={colorGradeStyle}
@@ -2326,8 +2327,10 @@ export function VideoPreviewPlayer({
                 />
               )}
 
-              {/* Tekstur 35mm Film Grain halus */}
-              {!reducedMotion && cinematic.filmGrainStrength > 0.05 && (
+              {/* Tekstur 35mm Film Grain halus (nonaktif pada ilustrasi AI agar garis & pixel tetap tajam) */}
+              {!reducedMotion &&
+                !activeDisplayMedia?.aiStyle &&
+                cinematic.filmGrainStrength > 0.05 && (
                 <div
                   aria-hidden="true"
                   style={{
@@ -2341,13 +2344,8 @@ export function VideoPreviewPlayer({
                 />
               )}
 
-              {/* Motion Overlay dari Animator AI (sembunyikan grid/partikel pengganggu pada mode Komik Maskot atau foto/video gaya bersih) */}
-              {!(cinematic.editingStyle === "comic_mascot" && hasRealVisualMedia) &&
-                !(
-                  editBehavior.suppressParticlesOnMedia &&
-                  hasRealVisualMedia &&
-                  activeAnimation.motionOverlay === "floating-particles"
-                ) && (
+              {/* Motion Overlay dari Animator AI (sembunyikan Tech Grid / scanline & partikel di atas ilustrasi AI / foto / video agar wajah & karya 100% bersih!) */}
+              {!hasRealVisualMedia && (
                 <PreviewMotionOverlay
                   overlay={activeAnimation.motionOverlay}
                   sceneIndex={safeSceneIndex}

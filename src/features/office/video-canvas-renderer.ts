@@ -154,11 +154,10 @@ export function computeTypewriterText(
   if (!trimmed) {
     return { visibleText: "", showCursor: false };
   }
-  const revealDuration = Math.max(0.55, Math.min(1.6, sceneDurationSec * 0.45));
+  const revealDuration = Math.max(0.35, Math.min(0.85, sceneDurationSec * 0.22));
   const progress = Math.max(0, Math.min(1, sceneElapsedSec / revealDuration));
   const charCount = Math.max(1, Math.ceil(trimmed.length * progress));
-  const showCursor =
-    progress < 1 || Math.floor(sceneElapsedSec * 3.5) % 2 === 0;
+  const showCursor = progress < 1;
   return {
     visibleText: trimmed.slice(0, charCount),
     showCursor,
@@ -1634,14 +1633,8 @@ function drawSceneFrame(
 
   const isComicMascotEditing = cinematic.editingStyle === "comic_mascot";
 
-  // 2b. Motion Overlay dari Animator AI (sembunyikan grid/partikel pengganggu saat media gambar/video atau gaya Komik Maskot aktif)
-  const shouldDrawOverlay =
-    !(isComicMascotEditing && media.kind !== "gradient") &&
-    !(
-      editBehavior.suppressParticlesOnMedia &&
-      media.kind !== "gradient" &&
-      animation.motionOverlay === "floating-particles"
-    );
+  // 2b. Motion Overlay dari Animator AI (sembunyikan Tech Grid / scanline / partikel di atas gambar AI / foto / video agar bersih & tajam!)
+  const shouldDrawOverlay = media.kind === "gradient";
   if (shouldDrawOverlay) {
     drawMotionOverlay(
       ctx,
@@ -2664,6 +2657,7 @@ export async function renderStoryboardToWebm(
     scenes.some(
       (s) =>
         isBrightAiImageStyle(s.media?.aiStyle) ||
+        Boolean(s.media?.aiStyle) ||
         s.media?.mediaSubType === "illustration",
     );
   const staticOverlayCanvas = createStaticFrameOverlayCanvas(

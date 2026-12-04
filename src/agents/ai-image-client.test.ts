@@ -1138,6 +1138,77 @@ await runCase(
   },
 );
 
+await runCase(
+  "Circuit-breaker terisolasi: GEMINI_IMAGE_QUOTA_EXCEEDED hanya memblokir Gemini, tidak mematikan Pollinations untuk scene berikutnya",
+  async () => {
+    const cache = new SceneAiImageCacheStore();
+    const pngBytes = createTinyPngBytes();
+    let pollAttempts = 0;
+    let gemAttempts = 0;
+    const rawQuotaBody = JSON.stringify({
+      error: {
+        code: 429,
+        status: "RESOURCE_EXHAUSTED",
+        message: "You exceeded your current quota, please check your plan and billing details.",
+      },
+    });
+
+    const isolatedFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url.startsWith(POLLINATIONS_IMAGE_BASE_URL)) {
+        pollAttempts += 1;
+        // Scene 1 gagal sementara 503 -> jatuh ke Gemini yang kuotanya 0 -> Scene 2 & 3 Pollinations sukses!
+        if (pollAttempts === 1) {
+          return new Response("Temporary Busy", { status: 503 });
+        }
+        return new Response(new Blob([new Uint8Array(pngBytes)], { type: "image/png" }), {
+          status: 200,
+          headers: { "Content-Type": "image/png" },
+        });
+      }
+      gemAttempts += 1;
+      return new Response(rawQuotaBody, {
+        status: 429,
+        headers: { "Content-Type": "application/json" },
+      });
+    };
+
+    const scenes = [1, 2, 3].map((num) => ({
+      sceneNumber: num,
+      label: `Scene ${num}`,
+      durationSeconds: 8,
+      narration: `Narasi isolasi circuit breaker scene ${num}`,
+      onScreenText: `Scene ${num}`,
+      visualCue: `pixel art cozy desk scene ${num}`,
+    }));
+
+    const res = await generateBatchSceneAiImages(scenes, {
+      projectId: "proj_isolated_cb",
+      topic: "Uji isolasi kuota Gemini",
+      styleId: "pixel_art_cozy",
+      aspectRatio: "16:9",
+      geminiApiKey: "AIzaSyIsolatedTestKey12345",
+      allowLocalFallback: true,
+      batchDelayMs: 0,
+      fetchImpl: isolatedFetch,
+      cache,
+    });
+
+    assert(
+      gemAttempts === 1,
+      `Gemini kuota habis wajib diblokir setelah 1x gagal (aktual: ${gemAttempts})`,
+    );
+    assert(
+      pollAttempts === 3 &&
+        res.assetsByScene[2]?.provider === "pollinations" &&
+        res.assetsByScene[3]?.provider === "pollinations",
+      `Pollinations wajib tetap hidup untuk scene 2 & 3 setelah Gemini 429 (pollAttempts=${pollAttempts}, s2=${res.assetsByScene[2]?.provider}, s3=${res.assetsByScene[3]?.provider})`,
+    );
+
+    cache.clearAll();
+  },
+);
+
 console.log(
   `\nRingkasan verifikasi AI Image Client: ${passed} lulus, ${failed} gagal.`,
 );

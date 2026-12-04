@@ -14,6 +14,11 @@ import {
   DEFAULT_GEMINI_IMAGE_MODEL,
   PREFERRED_GEMINI_IMAGE_MODELS,
 } from "./gemini-image-client.ts";
+import {
+  buildPixabaySearchQuery,
+  hasPixabayApiKey,
+  searchPixabayIllustrations,
+} from "./pixabay-client.ts";
 import { resolveSafeFetch } from "./safe-fetch.ts";
 import type {
   SceneVisualMedia,
@@ -37,9 +42,9 @@ export const DEFAULT_POLLINATIONS_MODEL = "flux";
 export const DEFAULT_HUGGINGFACE_IMAGE_MODEL = "black-forest-labs/FLUX.1-schnell";
 export const DEFAULT_CLOUDFLARE_IMAGE_MODEL = "@cf/black-forest-labs/flux-1-schnell";
 export const DEFAULT_CUSTOM_IMAGE_MODEL = "black-forest-labs/FLUX.1-schnell-Free";
-export const AI_IMAGE_BATCH_DELAY_MS = 450;
-const DEFAULT_IMAGE_TIMEOUT_MS = 38_000;
-const AI_HORDE_TIMEOUT_MS = 56_000;
+export const AI_IMAGE_BATCH_DELAY_MS = 350;
+const DEFAULT_IMAGE_TIMEOUT_MS = 22_000;
+const AI_HORDE_TIMEOUT_MS = 28_000;
 
 export function splitAiImageKeyPool(raw: string | null | undefined): string[] {
   if (!raw) return [];
@@ -526,7 +531,7 @@ export const AI_IMAGE_STYLE_PRESETS: readonly AiImageStylePreset[] = [
     description:
       "Pixel art 16-bit modern penuh detail di meja komputer malam, karakter hoodie ekspresif, jendela kota malam & pencahayaan hangat retro.",
     promptDirective:
-      "Crisp modern 16-bit retro pixel art storytelling illustration, expressive young character in a cozy blue hoodie at a warm wooden computer desk with glowing retro CRT/desktop monitor, wall clock, potted plant, coffee mug, and night city skyline outside window, authentic visible pixel grid, rich warm-lamp vs cool-night-blue lighting, indie adventure game cutscene aesthetic",
+      "Razor-sharp crisp modern 16-bit pixel art storytelling illustration, expressive young character in a cobalt-blue hoodie at a wooden computer desk with glowing retro CRT/desktop monitor, wall clock, potted plant, coffee mug, and night city skyline outside window, ultra-clean defined pixel clusters, crisp hard pixel edges, high definition, rich warm-lamp vs cool-night-blue lighting, zero blur, no bokeh, no soft focus, no haze, indie adventure game cutscene aesthetic",
   },
   {
     id: "anime_ghibli",
@@ -1262,7 +1267,7 @@ export function buildProjectVisualBible(input: {
       "IDENTICAL dark-editorial spotlight palette across all panels: muted dark blue-slate background (#1E2D3B), silhouette slate (#15202B), sharp warm beige-cream conical spotlight (#C7C0A8), cream stickman head (#ECE3C8), solid charcoal ink lines (#18212A)";
   } else if (style.id === "pixel_art_cozy") {
     colorPaletteLock =
-      "IDENTICAL 16-bit retro pixel art lofi palette across all panels: deep night navy room (#1E294A), warm oak desk wood (#9B6743), cozy cobalt-blue hoodie (#3B82C4), soft cream monitor light (#E2E8F0), warm amber lamp accents (#E5A95C), authentic crisp pixel clusters";
+      "IDENTICAL ultra-sharp 16-bit retro pixel art palette across all panels: deep night navy room (#1E294A), warm oak desk wood (#9B6743), cozy cobalt-blue hoodie (#3B82C4), soft cream monitor light (#E2E8F0), warm amber lamp accents (#E5A95C), razor-sharp crisp pixel clusters, zero blur, no depth-of-field haze";
   } else if (style.id === "stickman") {
     colorPaletteLock =
       "IDENTICAL warm off-white sketchbook paper background, uniform bold black ink strokes, and subtle yellow-cyan highlighter accents in every panel";
@@ -2061,8 +2066,16 @@ async function fetchPollinationsImage(input: {
     });
 
     if (!response.ok) {
+      const code =
+        response.status === 401 || response.status === 403
+          ? "POLLINATIONS_AUTH"
+          : response.status === 402
+            ? "POLLINATIONS_QUOTA"
+            : response.status === 429
+              ? "POLLINATIONS_RATE_LIMIT"
+              : "POLLINATIONS_HTTP_ERROR";
       throw new AiImageClientError({
-        code: "POLLINATIONS_HTTP_ERROR",
+        code,
         message: `Pollinations.ai mengembalikan status HTTP ${response.status}.`,
         retryable: response.status >= 500 || response.status === 429,
       });
@@ -3907,6 +3920,7 @@ export async function generateSceneAiImage(
   cached: boolean;
   fallbackReason?: string;
   externalError?: TaskError;
+  providerErrorCodes?: string[];
 }> {
   const fetchImpl = resolveSafeFetch(options.fetchImpl);
   if (!fetchImpl && !options.allowLocalFallback) {
@@ -4075,6 +4089,13 @@ export async function generateSceneAiImage(
   } | null = null;
   let lastError: AiImageClientError | null = null;
   let primaryDedicatedError: AiImageClientError | null = null;
+  const providerErrorCodes: string[] = [];
+  const recordProviderError = (err: AiImageClientError) => {
+    const code = err.taskError.code;
+    if (code && !providerErrorCodes.includes(code)) {
+      providerErrorCodes.push(code);
+    }
+  };
 
   // -1) Prioritas Unlimited Tertinggi: Endpoint Custom (Together AI FLUX Free / SiliconFlow / Local GPU Automatic1111)
   if (!generated && fetchImpl && !options.skipCustom && customEndpointUrl) {
@@ -4116,6 +4137,7 @@ export async function generateSceneAiImage(
         error instanceof AiImageClientError
           ? error
           : new AiImageClientError(toAiImageTaskError(error, customApiKey));
+      recordProviderError(lastError);
       primaryDedicatedError = lastError;
       if (options.signal?.aborted) {
         throw lastError;
@@ -4159,6 +4181,7 @@ export async function generateSceneAiImage(
         error instanceof AiImageClientError
           ? error
           : new AiImageClientError(toAiImageTaskError(error, cloudflareApiToken));
+      recordProviderError(lastError);
       primaryDedicatedError = lastError;
       if (options.signal?.aborted) {
         throw lastError;
@@ -4197,6 +4220,7 @@ export async function generateSceneAiImage(
         error instanceof AiImageClientError
           ? error
           : new AiImageClientError(toAiImageTaskError(error, pollinationsKey));
+      recordProviderError(lastError);
       primaryDedicatedError = lastError;
       if (options.signal?.aborted) {
         throw lastError;
@@ -4235,6 +4259,7 @@ export async function generateSceneAiImage(
         error instanceof AiImageClientError
           ? error
           : new AiImageClientError(toAiImageTaskError(error, huggingFaceToken));
+      recordProviderError(lastError);
       if (!primaryDedicatedError) {
         primaryDedicatedError = lastError;
       }
@@ -4268,6 +4293,7 @@ export async function generateSceneAiImage(
         error instanceof AiImageClientError
           ? error
           : new AiImageClientError(toAiImageTaskError(error, geminiKey));
+      recordProviderError(lastError);
       if (options.signal?.aborted) {
         throw lastError;
       }
@@ -4307,6 +4333,7 @@ export async function generateSceneAiImage(
           error instanceof AiImageClientError
             ? error
             : new AiImageClientError(toAiImageTaskError(error));
+        recordProviderError(lastError);
         if (options.signal?.aborted) {
           throw lastError;
         }
@@ -4337,6 +4364,7 @@ export async function generateSceneAiImage(
           error instanceof AiImageClientError
             ? error
             : new AiImageClientError(toAiImageTaskError(error));
+        recordProviderError(lastError);
         if (options.signal?.aborted) {
           throw lastError;
         }
@@ -4368,6 +4396,7 @@ export async function generateSceneAiImage(
         error instanceof AiImageClientError
           ? error
           : new AiImageClientError(toAiImageTaskError(error, geminiKey));
+      recordProviderError(lastError);
     }
   }
 
@@ -4396,9 +4425,52 @@ export async function generateSceneAiImage(
         error instanceof AiImageClientError
           ? error
           : new AiImageClientError(toAiImageTaskError(error, aiHordeApiKey));
+      recordProviderError(lastError);
       if (options.signal?.aborted) {
         throw lastError;
       }
+    }
+  }
+
+  // 6b) Cadangan Ilustrasi Vektor HD Pixabay (GRATIS & INSTAN <1 dtk) sebelum turun ke Studio Lokal SVG kotak-kotak!
+  if (
+    !generated &&
+    !options.fetchImpl &&
+    fetchImpl &&
+    options.allowLocalFallback &&
+    hasPixabayApiKey() &&
+    !options.signal?.aborted
+  ) {
+    try {
+      const q = buildPixabaySearchQuery(
+        scene.visualCue || scene.onScreenText || options.topic || "illustration",
+        options.topic,
+      );
+      const pixItems = await searchPixabayIllustrations(q, {
+        orientation: aspectRatio === "9:16" ? "portrait" : "landscape",
+        perPage: 6,
+        signal: options.signal,
+      });
+      const pickedPix = pixItems[Math.abs(seed) % Math.max(1, pixItems.length)];
+      if (pickedPix?.url) {
+        const imgResp = await fetchImpl(pickedPix.url, {
+          signal: options.signal,
+        });
+        if (imgResp.ok) {
+          const pixBlob = await imgResp.blob();
+          if (pixBlob.size > 1024) {
+            generated = {
+              blob: pixBlob,
+              mimeType: pixBlob.type || "image/jpeg",
+              modelUsed: "pixabay-illustration-hd",
+              provider: "pollinations",
+              sourceUrl: pickedPix.url,
+            };
+          }
+        }
+      }
+    } catch {
+      // Lanjut ke Studio Lokal SVG hanya jika Pixabay juga gagal
     }
   }
 
@@ -4422,19 +4494,11 @@ export async function generateSceneAiImage(
       const secretForMask =
         geminiKey || pollinationsKey || huggingFaceToken || customApiKey || aiHordeApiKey;
       externalError = toAiImageTaskError(reportedError, secretForMask);
-      const secondaryErr =
-        primaryDedicatedError && lastError && lastError !== primaryDedicatedError
-          ? toAiImageTaskError(lastError, secretForMask)
-          : null;
-      const secondaryDetail =
-        secondaryErr && secondaryErr.message !== externalError.message
-          ? ` | Cadangan terakhir: ${secondaryErr.message}`
-          : "";
       const hintSuffix =
         !cloudflareApiToken && !huggingFaceToken && !customEndpointUrl
-          ? " — Tips Instan Tanpa Batas: buka Pengaturan > Otak AI & LLM lalu pasang Cloudflare Workers AI (gratis 10.000 neurons/hari) atau Hugging Face Token (hf_...)."
+          ? " — Tips Cepat & Tanpa Limit: pasang Cloudflare Workers AI (gratis 10.000 neurons/hari, 2 dtk/gambar) atau Hugging Face Token di Pengaturan."
           : "";
-      fallbackReason = `${externalError.message}${secondaryDetail}${hintSuffix}`;
+      fallbackReason = `${externalError.message}${hintSuffix}`;
     }
   }
 
@@ -4497,6 +4561,7 @@ export async function generateSceneAiImage(
     cached: false,
     ...(fallbackReason ? { fallbackReason } : {}),
     ...(externalError ? { externalError } : {}),
+    ...(providerErrorCodes.length > 0 ? { providerErrorCodes } : {}),
   };
 }
 
@@ -4709,7 +4774,7 @@ export async function generateBatchSceneAiImages(
       };
       let res = await generateSceneAiImage(beatSceneInput, callOptions);
 
-      // Auto-retry 1x jika kena gangguan sementara (HTTP 429 RATE_LIMIT / 5xx) dan bukan error auth/kuota mati
+      // Auto-retry 1x HANYA jika kena 429 burst sementara (jangan ulang seluruh waterfall 40 dtk saat provider kuota mati!)
       const errCodeInitial = res.externalError?.code;
       const isTemporaryRateLimit =
         errCodeInitial === "POLLINATIONS_RATE_LIMIT" ||
@@ -4717,18 +4782,10 @@ export async function generateBatchSceneAiImages(
         errCodeInitial === "HF_RATE_LIMIT" ||
         errCodeInitial === "CUSTOM_RATE_LIMIT" ||
         errCodeInitial === "AIHORDE_RATE_LIMIT";
-      const isFatalExternalErr =
-        errCodeInitial === "CF_AUTH" ||
-        errCodeInitial === "POLLINATIONS_AUTH" ||
-        errCodeInitial === "HF_AUTH" ||
-        errCodeInitial === "CUSTOM_AUTH" ||
-        errCodeInitial === "GEMINI_IMAGE_INVALID_API_KEY" ||
-        errCodeInitial === "GEMINI_IMAGE_QUOTA_EXCEEDED";
 
       if (
         res.asset.provider === "local_studio" &&
-        !isFatalExternalErr &&
-        (batchDelay > 0 || isTemporaryRateLimit) &&
+        isTemporaryRateLimit &&
         !allExternalBlocked &&
         !options.signal?.aborted
       ) {
@@ -4742,10 +4799,7 @@ export async function generateBatchSceneAiImages(
           beatCount: beat.beatCount,
           stage: "throttle_wait",
         });
-        await sleep(
-          isTemporaryRateLimit ? Math.max(batchDelay, 3_500) : Math.max(batchDelay, 2_200),
-          options.signal,
-        );
+        await sleep(Math.max(batchDelay, 1_800), options.signal);
         if (!options.signal?.aborted) {
           res = await generateSceneAiImage(beatSceneInput, {
             ...callOptions,
@@ -4778,50 +4832,55 @@ export async function generateBatchSceneAiImages(
         pollinationsCooldownUntilPanel = p + 2;
       }
 
+      // Perbarui circuit-breaker per provider dari SEMUA error yang tercatat pada panel ini
+      // (termasuk bila panel akhirnya berhasil lewat fallback lebih bawah seperti AI Horde / Pixabay)
+      const panelErrCodes = new Set<string>(res.providerErrorCodes ?? []);
+      if (res.externalError?.code) {
+        panelErrCodes.add(res.externalError.code);
+      }
+      if (panelErrCodes.has("CUSTOM_AUTH") || panelErrCodes.has("CUSTOM_QUOTA")) {
+        customBlocked = true;
+      } else if (panelErrCodes.has("CUSTOM_RATE_LIMIT")) {
+        customCooldownUntilPanel = p + 2;
+      }
+      if (panelErrCodes.has("CF_AUTH") || panelErrCodes.has("CF_QUOTA")) {
+        cfBlocked = true;
+      } else if (panelErrCodes.has("CF_RATE_LIMIT")) {
+        cfCooldownUntilPanel = p + 2;
+      }
+      if (panelErrCodes.has("POLLINATIONS_AUTH") || panelErrCodes.has("POLLINATIONS_QUOTA")) {
+        pollinationsBlocked = true;
+      } else if (panelErrCodes.has("POLLINATIONS_RATE_LIMIT")) {
+        // JANGAN blokir permanen saat 429 burst limit — cukup jeda 1 panel!
+        pollinationsCooldownUntilPanel = p + 2;
+      }
+      if (panelErrCodes.has("HF_AUTH") || panelErrCodes.has("HF_QUOTA")) {
+        hfBlocked = true;
+      } else if (panelErrCodes.has("HF_RATE_LIMIT")) {
+        hfCooldownUntilPanel = p + 2;
+      }
+      if (panelErrCodes.has("AIHORDE_AUTH") || panelErrCodes.has("AIHORDE_BUSY")) {
+        hordeBlocked = true;
+      }
+      if (
+        panelErrCodes.has("GEMINI_IMAGE_QUOTA_EXCEEDED") ||
+        panelErrCodes.has("GEMINI_IMAGE_INVALID_API_KEY") ||
+        panelErrCodes.has("GEMINI_IMAGE_RATE_LIMIT")
+      ) {
+        // Hanya blokir Gemini Image — JANGAN pernah mematikan Cloudflare, HF, Pollinations, atau AI Horde!
+        geminiBlocked = true;
+      }
+
       if (res.asset.provider === "local_studio") {
         localFallbackCount += 1;
         consecutiveFallbackCount += 1;
-        const errCode = res.externalError?.code;
-        if (errCode === "CUSTOM_AUTH" || errCode === "CUSTOM_QUOTA") {
-          customBlocked = true;
-        } else if (errCode === "CUSTOM_RATE_LIMIT") {
-          customCooldownUntilPanel = p + 2;
-        }
-        if (errCode === "CF_AUTH" || errCode === "CF_QUOTA") {
+        // Circuit breaker global hanya bila 3 panel berturut-turut gagal di SEMUA layer sekaligus
+        if (consecutiveFallbackCount >= 3) {
           cfBlocked = true;
-        } else if (errCode === "CF_RATE_LIMIT") {
-          cfCooldownUntilPanel = p + 2;
-        }
-        if (errCode === "POLLINATIONS_AUTH" || errCode === "POLLINATIONS_QUOTA") {
           pollinationsBlocked = true;
-        } else if (errCode === "POLLINATIONS_RATE_LIMIT") {
-          // JANGAN blokir permanen saat 429 burst limit — cukup jeda 1 panel!
-          pollinationsCooldownUntilPanel = p + 2;
-        }
-        if (errCode === "HF_AUTH" || errCode === "HF_QUOTA") {
           hfBlocked = true;
-        } else if (errCode === "HF_RATE_LIMIT") {
-          hfCooldownUntilPanel = p + 2;
-        }
-        if (errCode === "AIHORDE_AUTH") {
+          customBlocked = true;
           hordeBlocked = true;
-        }
-        if (
-          errCode === "GEMINI_IMAGE_QUOTA_EXCEEDED" ||
-          errCode === "GEMINI_IMAGE_INVALID_API_KEY" ||
-          errCode === "GEMINI_IMAGE_RATE_LIMIT"
-        ) {
-          geminiBlocked = true;
-        }
-        // Circuit breaker hanya jika fatal auth/kuota atau 3 panel berturut-turut gagal total di semua layer
-        if (
-          (!isTemporaryRateLimit && isFatalExternalErr) ||
-          consecutiveFallbackCount >= 3
-        ) {
-          cfBlocked = true;
-          pollinationsBlocked = true;
-          hfBlocked = true;
-          customBlocked = true;
         }
         if (!externalFallbackReason && res.fallbackReason) {
           externalFallbackReason = res.fallbackReason;
