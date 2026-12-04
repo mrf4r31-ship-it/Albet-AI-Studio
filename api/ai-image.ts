@@ -13,9 +13,40 @@ export const DEFAULT_HF_IMAGE_MODELS: readonly string[] = [
 ] as const;
 
 export const DEFAULT_CLOUDFLARE_IMAGE_MODELS: readonly string[] = [
-  "@cf/black-forest-labs/flux-1-schnell",
+  "@cf/black-forest-labs/flux-2-klein-4b",
+  "@cf/leonardo/lucid-origin",
   "@cf/stabilityai/stable-diffusion-xl-base-1.0",
+  "@cf/black-forest-labs/flux-1-schnell",
 ] as const;
+
+/**
+ * Memilih urutan model Cloudflare Workers AI yang tepat sesuai rasio gambar.
+ * Model `flux-1-schnell` di Cloudflare tidak mendukung parameter width/height (selalu 1:1 1024x1024),
+ * sehingga untuk rasio 16:9 / 9:16 kita prioritaskan FLUX.2 Klein 4B & Leonardo Lucid Origin agar
+ * gambar benar-benar full pas sesuai ukuran video, dengan flux-1-schnell tetap sebagai cadangan aman.
+ */
+export function resolveCloudflareModelCandidates(
+  requestedModel: string | undefined,
+  width: number,
+  height: number,
+): string[] {
+  const safeRequested =
+    requestedModel && SAFE_CF_MODEL_ID_PATTERN.test(requestedModel)
+      ? requestedModel
+      : undefined;
+  const isNonSquare = Math.abs(width - height) >= 64;
+
+  if (!safeRequested) {
+    return [...DEFAULT_CLOUDFLARE_IMAGE_MODELS];
+  }
+  if (isNonSquare && safeRequested.includes("flux-1-schnell")) {
+    return [...DEFAULT_CLOUDFLARE_IMAGE_MODELS];
+  }
+  return [
+    safeRequested,
+    ...DEFAULT_CLOUDFLARE_IMAGE_MODELS.filter((m) => m !== safeRequested),
+  ];
+}
 
 const MAX_BODY_BYTES = 32 * 1024;
 const UPSTREAM_TIMEOUT_MS = 22_000;
@@ -563,43 +594,74 @@ async function proxyCloudflareWorkersAiImage(params: {
     );
   }
 
-  const candidates =
-    params.model && SAFE_CF_MODEL_ID_PATTERN.test(params.model)
-      ? [
-          params.model,
-          ...DEFAULT_CLOUDFLARE_IMAGE_MODELS.filter((m) => m !== params.model),
-        ]
-      : [...DEFAULT_CLOUDFLARE_IMAGE_MODELS];
+  const candidates = resolveCloudflareModelCandidates(
+    params.model,
+    params.width,
+    params.height,
+  );
 
   let lastError: Error | null = null;
 
   for (const cred of credentialPool) {
     for (const modelId of candidates) {
       const url = `${CLOUDFLARE_AI_API_BASE_URL}/${encodeURIComponent(cred.accountId)}/ai/run/${modelId}`;
-      const isFlux = modelId.includes("flux-1-schnell");
-      const requestPayload = isFlux
-        ? {
-            prompt: params.prompt,
-            steps: 4,
-          }
-        : {
-            prompt: params.prompt,
-            negative_prompt: "text, words, letters, watermark, blurry, low quality",
-            width: params.width,
-            height: params.height,
-            num_steps: 20,
-            seed: params.seed,
-          };
+      const isFlux1 = modelId.includes("flux-1-schnell");
+      const isFlux2 = modelId.includes("flux-2");
+      const isLeonardo = modelId.includes("leonardo/");
+
+      let fetchHeaders: Record<string, string>;
+      let fetchBody: RequestInit["body"];
+
+      if (isFlux2) {
+        // Cloudflare FLUX.2 menerima multipart/form-data dengan dukungan width & height native (1024x576 / 576x1024)
+        const form = new FormData();
+        form.append("prompt", params.prompt);
+        form.append("width", String(params.width));
+        form.append("height", String(params.height));
+        form.append("steps", "4");
+        form.append("seed", String(params.seed));
+        fetchHeaders = {
+          Authorization: `Bearer ${cred.apiToken}`,
+          Accept: "application/json,image/png,image/jpeg,*/*;q=0.8",
+        };
+        fetchBody = form;
+      } else {
+        const requestPayload = isFlux1
+          ? {
+              prompt: params.prompt,
+              steps: 4,
+              seed: params.seed,
+            }
+          : isLeonardo
+            ? {
+                prompt: params.prompt,
+                width: params.width,
+                height: params.height,
+                num_steps: 20,
+                seed: params.seed,
+              }
+            : {
+                prompt: params.prompt,
+                negative_prompt:
+                  "text, words, letters, watermark, borders, frame, letterbox, blurry, low quality",
+                width: params.width,
+                height: params.height,
+                num_steps: 20,
+                seed: params.seed,
+              };
+        fetchHeaders = {
+          Authorization: `Bearer ${cred.apiToken}`,
+          "Content-Type": "application/json",
+          Accept: "application/json,image/png,image/jpeg,*/*;q=0.8",
+        };
+        fetchBody = JSON.stringify(requestPayload);
+      }
 
       try {
         const upstream = await fetchWithTimeout(url, {
           method: "POST",
-          headers: {
-            Authorization: `Bearer ${cred.apiToken}`,
-            "Content-Type": "application/json",
-            Accept: "application/json,image/png,image/jpeg,*/*;q=0.8",
-          },
-          body: JSON.stringify(requestPayload),
+          headers: fetchHeaders,
+          body: fetchBody,
         });
 
         if (!upstream.ok) {

@@ -1405,8 +1405,8 @@ export function buildAiImagePrompt(input: {
     `Consistent series palette: ${compactPalette}.`,
     `Recurring character (${topic || "story"}): ${compactProtagonist}.`,
     `Scene: ${concreteAction}.`,
-    `Framing: ${framing}, ${effectiveShot}, ${compactPromptSegment(narrativeVisual.moodLighting, 60)}.`,
-    "Negative: no text, no words, no letters, no speech bubbles, no watermark.",
+    `Framing: ${framing}, full-bleed edge-to-edge composition with comfortable headroom above character's head, ${effectiveShot}, ${compactPromptSegment(narrativeVisual.moodLighting, 60)}.`,
+    "Negative: no text, no words, no letters, no speech bubbles, no borders, no frames, no letterbox bars, no watermark.",
   ]
     .filter(Boolean)
     .join(" ");
@@ -1828,12 +1828,17 @@ async function fetchLocalDirectAiImage(input: {
     if (input.apiKey) {
       headers.Authorization = `Bearer ${input.apiKey}`;
     }
+    const a1111Scale = Math.min(
+      1,
+      1024 / Math.max(1, input.width, input.height),
+    );
     const body = isA1111
       ? {
           prompt: input.prompt,
-          negative_prompt: "text, words, letters, watermark, blurry, low quality",
-          width: Math.min(1024, Math.round(input.width / 8) * 8),
-          height: Math.min(1024, Math.round(input.height / 8) * 8),
+          negative_prompt:
+            "text, words, letters, watermark, borders, frame, letterbox, blurry, low quality",
+          width: Math.max(256, Math.round((input.width * a1111Scale) / 8) * 8),
+          height: Math.max(256, Math.round((input.height * a1111Scale) / 8) * 8),
           steps: 20,
           seed: input.seed,
         }

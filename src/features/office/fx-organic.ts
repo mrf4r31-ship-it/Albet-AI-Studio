@@ -22,16 +22,17 @@ export function computeHandheldDrift(
   if (s <= 0.001) {
     return { xRatio: 0, yRatio: 0, rotationRad: 0 };
   }
-  const amp = 0.0085 * s;
+  // Gerak gimbal Steadicam frekuensi rendah & lembut agar ilustrasi/video terasa hidup tanpa goyang berlebihan
+  const amp = 0.0056 * s;
   const xRatio =
-    (Math.sin(elapsedSec * 1.13) * 0.62 + Math.cos(elapsedSec * 2.41) * 0.38) *
+    (Math.sin(elapsedSec * 0.72) * 0.66 + Math.cos(elapsedSec * 1.48) * 0.34) *
     amp;
   const yRatio =
-    (Math.cos(elapsedSec * 0.97) * 0.65 + Math.sin(elapsedSec * 2.09) * 0.35) *
+    (Math.cos(elapsedSec * 0.61) * 0.68 + Math.sin(elapsedSec * 1.31) * 0.32) *
     amp;
   const rotationRad =
-    (Math.sin(elapsedSec * 0.78) * 0.6 + Math.cos(elapsedSec * 1.67) * 0.4) *
-    0.009 *
+    (Math.sin(elapsedSec * 0.48) * 0.65 + Math.cos(elapsedSec * 1.09) * 0.35) *
+    0.0044 *
     s;
   return { xRatio, yRatio, rotationRad };
 }
@@ -43,23 +44,23 @@ export interface CameraImpactShakeOffset {
 }
 
 /**
- * Micro-Shake / Camera Impact singkat (0.15 - 0.25 detik) saat Hook pembuka,
+ * Micro-Shake / Camera Impact singkat (0.15 - 0.22 detik) saat Hook pembuka,
  * plot twist, atau penekanan SFX berdampak (sub_drop / heartbeat_thud / tape_stop).
  */
 export function computeCameraImpactShake(
   sceneElapsedSec: number,
   enabled: boolean,
-  durationSec = 0.22,
+  durationSec = 0.2,
 ): CameraImpactShakeOffset {
   if (!enabled || sceneElapsedSec < 0 || sceneElapsedSec > durationSec) {
     return { xRatio: 0, yRatio: 0, rotationRad: 0 };
   }
-  const decay = Math.pow(1 - sceneElapsedSec / durationSec, 1.8);
-  const phase = sceneElapsedSec * 52;
+  const decay = Math.pow(1 - sceneElapsedSec / durationSec, 2.2);
+  const phase = sceneElapsedSec * 42;
   return {
-    xRatio: Math.sin(phase) * 0.0085 * decay,
-    yRatio: Math.cos(phase * 1.18) * 0.0065 * decay,
-    rotationRad: Math.sin(phase * 0.7) * 0.011 * decay,
+    xRatio: Math.sin(phase) * 0.0062 * decay,
+    yRatio: Math.cos(phase * 1.15) * 0.0048 * decay,
+    rotationRad: Math.sin(phase * 0.65) * 0.0055 * decay,
   };
 }
 
@@ -78,11 +79,11 @@ export function computePatternInterruptScale(
   if (beatIndex <= 0) {
     return 1;
   }
-  const localT = (sceneElapsedSec - beatIndex * 3.2) / 0.72;
+  const localT = (sceneElapsedSec - beatIndex * 3.2) / 0.8;
   if (localT >= 0 && localT <= 1) {
     // Kurva sin^2 kontinu (turunan 0 di awal & akhir -> bebas patah-patah)
     const smoothBump = Math.sin(localT * Math.PI);
-    return 1 + smoothBump * smoothBump * 0.026;
+    return 1 + smoothBump * smoothBump * 0.021;
   }
   return 1;
 }
@@ -1190,26 +1191,27 @@ export function drawKineticSubtitle(
   const isKinetic = style === "kinetic_marker" || style === "kinetic_glow";
   const fontSize = isKinetic
     ? isPortrait
-      ? 40
-      : 38
+      ? 38
+      : 34
     : isPortrait
-      ? 30
-      : 28;
-  ctx.font = `${isKinetic ? 900 : 700} ${fontSize}px Inter, system-ui, sans-serif`;
+      ? 29
+      : 27;
+  ctx.font = `${isKinetic ? 800 : 700} ${fontSize}px Inter, system-ui, sans-serif`;
   ctx.textBaseline = "middle";
   ctx.textAlign = "center";
 
-  // Kurva pop-scale halus (1.0 -> ~1.08 -> ~1.05) + hitung lebar ter-skala agar kata aktif TIDAK menabrak kata sampingnya!
-  const popPhase = Math.min(1, lineState.activeWordProgress * 2.6);
-  const popEase = Math.sin(popPhase * Math.PI * 0.5);
-  const activePopScale = 1 + popEase * (0.08 - lineState.activeWordProgress * 0.03);
-  const spaceW = Math.max(fontSize * 0.36, ctx.measureText(" ").width * 1.55);
+  // Kurva pop-scale halus (exponential ease-out 1.0 -> ~1.06 -> ~1.03) agar ritme karaoke enak diikuti
+  const popPhase = Math.min(1, lineState.activeWordProgress * 3.0);
+  const popEase = 1 - Math.pow(1 - popPhase, 3);
+  const activePopScale =
+    1 + popEase * (0.06 - Math.min(0.025, lineState.activeWordProgress * 0.025));
+  const spaceW = Math.max(fontSize * 0.28, ctx.measureText(" ").width * 1.2);
   // Center simetris horizontal di tengah frame (`width / 2`) dengan margin aman kanan-kiri simetris
-  const horizontalPad = isPortrait ? Math.round(width * 0.1) : Math.max(padX, 72);
+  const horizontalPad = isPortrait ? Math.round(width * 0.09) : Math.max(padX, 76);
   const safeSpanW = width - horizontalPad * 2;
-  const maxRowW = safeSpanW - 28;
+  const maxRowW = safeSpanW - 36;
 
-  // Susun kata menjadi maksimal 2 baris padat (tetap <= 3–4 kata) dengan lebar terkompensasi skala + outline
+  // Susun kata menjadi maksimal 2 baris padat (tetap <= 3–4 kata) dengan lebar terkompensasi skala + pill aktif
   type MeasuredWord = TimedSubtitleWord & {
     width: number;
     renderWidth: number;
@@ -1222,7 +1224,8 @@ export function drawKineticSubtitle(
   lineState.words.forEach((w, index) => {
     const ww = ctx.measureText(w.text).width;
     const isActive = index === lineState.activeWordIndex;
-    const rw = isActive ? ww * activePopScale + 4 : ww;
+    const activeChipPad = isActive && style === "kinetic_marker" && !frameless ? 14 : 4;
+    const rw = isActive ? ww * activePopScale + activeChipPad : ww;
     const needed = currentRow.length === 0 ? rw : currentRowW + spaceW + rw;
     if (needed > maxRowW && currentRow.length > 0 && rows.length < 1) {
       rows.push(currentRow);
@@ -1237,9 +1240,9 @@ export function drawKineticSubtitle(
     rows.push(currentRow);
   }
 
-  const lineH = Math.round(fontSize * 1.32);
-  const padBoxX = isKinetic ? 26 : 24;
-  const padBoxY = isKinetic ? 15 : 14;
+  const lineH = Math.round(fontSize * 1.36);
+  const padBoxX = isKinetic ? 28 : 26;
+  const padBoxY = isKinetic ? 14 : 13;
   const rowWidths = rows.map(
     (row) =>
       row.reduce((sum, item) => sum + item.renderWidth, 0) +
@@ -1253,36 +1256,51 @@ export function drawKineticSubtitle(
   const boxX = centerX - boxW / 2;
   const boxY = anchorCenterY - boxH / 2;
 
-  // Latar belakang kotak subtitle opsional (untuk gaya ber-bingkai seperti Editorial Vox / Lower-Third)
+  // Latar belakang kotak subtitle sinematik (glass pill rapi + garis rim atas halus)
   if (!frameless) {
-    drawRoundedBox(
-      ctx,
-      boxX,
-      boxY,
-      boxW,
-      boxH,
-      style === "lower_third_clean" ? 12 : 16,
-    );
-    ctx.fillStyle =
-      style === "lower_third_clean"
-        ? "rgba(6, 10, 20, 0.84)"
-        : "rgba(5, 9, 18, 0.72)";
+    const boxRadius = style === "lower_third_clean" ? 14 : 20;
+    // Soft ambient shadow di bawah pill
+    drawRoundedBox(ctx, boxX, boxY + 6, boxW, boxH, boxRadius);
+    ctx.fillStyle = "rgba(2, 6, 23, 0.34)";
+    ctx.fill();
+
+    // Badan frosted glass gelap dengan gradasi vertikal halus
+    const pillGrad = ctx.createLinearGradient(0, boxY, 0, boxY + boxH);
+    if (style === "lower_third_clean") {
+      pillGrad.addColorStop(0, "rgba(10, 16, 30, 0.86)");
+      pillGrad.addColorStop(1, "rgba(5, 9, 18, 0.90)");
+    } else {
+      pillGrad.addColorStop(0, "rgba(12, 18, 32, 0.78)");
+      pillGrad.addColorStop(1, "rgba(6, 10, 20, 0.84)");
+    }
+    drawRoundedBox(ctx, boxX, boxY, boxW, boxH, boxRadius);
+    ctx.fillStyle = pillGrad;
     ctx.fill();
     ctx.strokeStyle =
       style === "kinetic_glow"
-        ? "rgba(34, 211, 238, 0.34)"
+        ? "rgba(34, 211, 238, 0.36)"
         : "rgba(255, 255, 255, 0.14)";
-    ctx.lineWidth = 1.4;
+    ctx.lineWidth = 1.25;
     ctx.stroke();
 
+    // Specular highlight tipis di tepi atas pill agar terlihat tajam & premium
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(boxX + boxRadius, boxY + 1);
+    ctx.lineTo(boxX + boxW - boxRadius, boxY + 1);
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.22)";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.restore();
+
     if (style === "lower_third_clean") {
-      drawRoundedBox(ctx, boxX, boxY + 8, 4, boxH - 16, 2);
+      drawRoundedBox(ctx, boxX + 2, boxY + 10, 4, boxH - 20, 2);
       ctx.fillStyle = accentColor;
       ctx.fill();
     }
   }
 
-  // Gambar tiap kata terpusat secara presisi dengan karaoke highlight + outline hitam tipis + shadow lembut
+  // Gambar tiap kata terpusat secara presisi dengan karaoke highlight tajam (tanpa stroke mencekik huruf)
   rows.forEach((row, rIdx) => {
     const rowW = rowWidths[rIdx];
     let cursorX = centerX - rowW / 2;
@@ -1297,16 +1315,29 @@ export function drawKineticSubtitle(
         item.highlight === "danger"
           ? "#fb7185"
           : style === "kinetic_glow"
-            ? "#22d3ee"
-            : "#facc15";
+            ? "#38bdf8"
+            : "#fde047";
 
       const shakeX =
         isKinetic && isActive && item.highlight === "danger"
-          ? Math.sin(lineState.activeWordProgress * Math.PI * 5) * 2.2
+          ? Math.sin(lineState.activeWordProgress * Math.PI * 5) * 1.8
           : 0;
 
       ctx.save();
       ctx.translate(wordCenterX + shakeX, y);
+
+      // Highlight chip halus di balik kata aktif saat memakai pill kinetic_marker
+      if (isActive && style === "kinetic_marker" && !frameless) {
+        const chipW = item.width * activePopScale + 16;
+        const chipH = fontSize * 1.12;
+        drawRoundedBox(ctx, -chipW / 2, -chipH / 2, chipW, chipH, 10);
+        ctx.fillStyle =
+          item.highlight === "danger"
+            ? "rgba(244, 63, 94, 0.24)"
+            : "rgba(250, 204, 21, 0.16)";
+        ctx.fill();
+      }
+
       if (isActive) {
         ctx.scale(activePopScale, activePopScale);
       }
@@ -1323,22 +1354,30 @@ export function drawKineticSubtitle(
         );
       }
 
-      // Outline hitam tajam + drop-shadow cepat (tanpa shadowBlur Gaussian mahal per kata)
-      ctx.lineJoin = "round";
-      ctx.lineWidth = isKinetic ? (isPortrait ? 5.2 : 4.6) : 3.8;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.strokeStyle = "rgba(0, 0, 0, 0.52)";
-      ctx.strokeText(item.text, 0, 3);
-      ctx.strokeStyle = "rgba(2, 6, 23, 0.95)";
-      ctx.strokeText(item.text, 0, 0);
 
-      // Isi warna teks karaoke: kata aktif menyala kuning/cyan, kata sudah diucap putih bersih, kata berikutnya putih lembut
+      if (frameless) {
+        // Saat tanpa kotak: gambar outline rounded terlebih dahulu lalu fill di atasnya agar huruf tetap tebal & super tajam
+        ctx.lineJoin = "round";
+        ctx.miterLimit = 2;
+        ctx.lineWidth = isKinetic ? (isPortrait ? 7 : 6.2) : 5;
+        ctx.strokeStyle = "rgba(0, 0, 0, 0.55)";
+        ctx.strokeText(item.text, 0, 3);
+        ctx.strokeStyle = "rgba(2, 6, 23, 0.94)";
+        ctx.strokeText(item.text, 0, 0);
+      } else {
+        // Di dalam frosted glass pill: cukup soft drop shadow ringan agar tepi huruf super bersih seperti caption bioskop
+        ctx.fillStyle = "rgba(0, 0, 0, 0.52)";
+        ctx.fillText(item.text, 0, 2);
+      }
+
+      // Isi warna teks karaoke: kata aktif menyala kuning/cyan hangat, kata sudah diucap putih bersih, kata berikutnya putih lembut
       ctx.fillStyle = isActive
         ? activeColor
         : isSpoken
           ? "#ffffff"
-          : "rgba(241, 245, 249, 0.86)";
+          : "rgba(226, 232, 240, 0.78)";
       ctx.fillText(item.text, 0, 0);
 
       ctx.restore();

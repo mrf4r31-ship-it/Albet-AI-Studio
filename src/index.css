@@ -99,63 +99,87 @@ textarea {
 @keyframes studio-text-pop-bounce {
   0% {
     opacity: 0;
-    transform: scale(0.55) translateY(10px);
+    transform: translateY(12px) scale(0.88);
+    filter: blur(3px);
   }
-  60% {
+  58% {
     opacity: 1;
-    transform: scale(1.07) translateY(-2px);
-  }
-  82% {
-    transform: scale(0.97) translateY(0);
+    transform: translateY(-2px) scale(1.04);
+    filter: blur(0);
   }
   100% {
     opacity: 1;
-    transform: scale(1) translateY(0);
+    transform: translateY(0) scale(1);
+    filter: blur(0);
   }
 }
 
 @keyframes studio-text-slide-up {
   0% {
     opacity: 0;
-    transform: translateY(28px);
+    transform: translateY(22px) scale(0.985);
+    filter: blur(3px);
   }
   100% {
     opacity: 1;
-    transform: translateY(0);
+    transform: translateY(0) scale(1);
+    filter: blur(0);
   }
 }
 
 @keyframes studio-text-fade-scale {
   0% {
     opacity: 0;
-    transform: scale(0.9);
+    transform: translateY(8px) scale(0.94);
+    filter: blur(3px);
   }
   100% {
     opacity: 1;
-    transform: scale(1);
+    transform: translateY(0) scale(1);
+    filter: blur(0);
   }
 }
 
 @keyframes studio-text-glitch-in {
   0% {
     opacity: 0;
-    transform: translate(-6px, 0) skewX(-6deg);
-    text-shadow: -3px 0 #22d3ee, 3px 0 #e879f9;
+    transform: translate(-5px, 0) skewX(-4deg);
+    text-shadow: -2.5px 0 #22d3ee, 2.5px 0 #e879f9;
   }
-  25% {
-    opacity: 0.9;
-    transform: translate(5px, -1px) skewX(5deg);
-    text-shadow: 3px 0 #22d3ee, -3px 0 #e879f9;
+  28% {
+    opacity: 0.92;
+    transform: translate(4px, -1px) skewX(3deg);
+    text-shadow: 2.5px 0 #22d3ee, -2.5px 0 #e879f9;
   }
-  55% {
+  60% {
     opacity: 1;
-    transform: translate(-2px, 1px) skewX(-2deg);
-    text-shadow: -2px 0 #22d3ee, 2px 0 #e879f9;
+    transform: translate(-1.5px, 0.5px) skewX(-1deg);
+    text-shadow: -1.5px 0 #22d3ee, 1.5px 0 #e879f9;
   }
   100% {
     opacity: 1;
     transform: translate(0, 0) skewX(0deg);
     text-shadow: none;
+  }
+}
+
+@keyframes studio-hairline-reveal {
+  0% {
+    opacity: 0;
+    transform: scaleX(0.15);
+  }
+  100% {
+    opacity: 1;
+    transform: scaleX(1);
+  }
+}
+
+@keyframes studio-scene-enter {
+  0% {
+    opacity: 0.72;
+  }
+  100% {
+    opacity: 1;
   }
 }
 
@@ -174,23 +198,31 @@ textarea {
   }
 
   .animate-studio-text-enter {
-    animation: studio-text-enter 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation: studio-text-enter 440ms cubic-bezier(0.16, 1, 0.3, 1) both;
   }
 
   .animate-studio-text-pop-bounce {
-    animation: studio-text-pop-bounce 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation: studio-text-pop-bounce 480ms cubic-bezier(0.16, 1, 0.3, 1) both;
   }
 
   .animate-studio-text-slide-up {
-    animation: studio-text-slide-up 440ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation: studio-text-slide-up 460ms cubic-bezier(0.16, 1, 0.3, 1) both;
   }
 
   .animate-studio-text-fade-scale {
-    animation: studio-text-fade-scale 580ms ease-out both;
+    animation: studio-text-fade-scale 540ms cubic-bezier(0.16, 1, 0.3, 1) both;
   }
 
   .animate-studio-text-glitch-in {
-    animation: studio-text-glitch-in 420ms steps(4, end) both;
+    animation: studio-text-glitch-in 400ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+
+  .animate-studio-hairline-reveal {
+    animation: studio-hairline-reveal 460ms cubic-bezier(0.16, 1, 0.3, 1) 90ms both;
+  }
+
+  .animate-studio-scene-enter {
+    animation: studio-scene-enter 320ms cubic-bezier(0.16, 1, 0.3, 1) both;
   }
 
   .animate-studio-ken-burns {

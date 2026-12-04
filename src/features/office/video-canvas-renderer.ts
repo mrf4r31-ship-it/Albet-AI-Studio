@@ -89,57 +89,136 @@ export interface CameraMotionTransform {
   panYRatio: number;
 }
 
-/** Kurva Ken Perlin C^2 smootherstep: kecepatan awal & akhir 0 sehingga gerak kamera bebas patah. */
-function smootherstep(t: number): number {
+export interface SafeCoverViewportTransform {
+  scale: number;
+  minSafeScale: number;
+  panXRatio: number;
+  panYRatio: number;
+  rotationRad: number;
+}
+
+/**
+ * Kurva Ken Perlin C^2 smootherstep: kecepatan awal & akhir 0 sehingga gerak kamera bebas patah.
+ */
+export function smootherstep(t: number): number {
   const x = Math.max(0, Math.min(1, t));
   return x * x * x * (x * (x * 6 - 15) + 10);
+}
+
+/**
+ * Menghitung titik fokus vertikal pintar (0 = atas, 0.5 = tengah, 1 = bawah) saat rasio gambar
+ * lebih tinggi/persegi daripada rasio video (mis. gambar AI 1:1 di dalam video 16:9).
+ * Menggeser fokus sedikit ke atas (~0.32) agar kepala/wajah karakter tidak terpotong di tepi atas.
+ */
+export function computeSmartFocalPointY(
+  sourceWidth: number,
+  sourceHeight: number,
+  targetWidth: number,
+  targetHeight: number,
+): number {
+  if (
+    sourceWidth <= 0 ||
+    sourceHeight <= 0 ||
+    targetWidth <= 0 ||
+    targetHeight <= 0
+  ) {
+    return 0.5;
+  }
+  const sourceRatio = sourceWidth / sourceHeight;
+  const targetRatio = targetWidth / targetHeight;
+  if (sourceRatio >= targetRatio * 0.92) {
+    return 0.5;
+  }
+  const verticalCropExcess = Math.max(0, 1 - sourceRatio / targetRatio);
+  return Math.max(0.28, Math.min(0.5, 0.5 - verticalCropExcess * 0.42));
+}
+
+/**
+ * Menjamin gambar/video SELALU memenuhi 100% ukuran kanvas video tanpa celah/bingkai gelap di tepi,
+ * bahkan saat dikombinasikan dengan pan horizontal/vertikal, handheld drift, impact shake, dan rotasi.
+ * Dipakai bersama oleh Live Preview & Ekspor .webm agar hasil 100% identik.
+ */
+export function computeSafeCoverViewportTransform(input: {
+  scale: number;
+  panXRatio: number;
+  panYRatio: number;
+  rotationRad?: number;
+  viewportWidth: number;
+  viewportHeight: number;
+  safetyMargin?: number;
+}): SafeCoverViewportTransform {
+  const viewportRatio =
+    input.viewportWidth > 0 && input.viewportHeight > 0
+      ? input.viewportWidth / input.viewportHeight
+      : 16 / 9;
+  const absRot = Math.abs(input.rotationRad ?? 0);
+  const cosR = Math.cos(absRot);
+  const sinR = Math.sin(absRot);
+  const absPanX = Math.abs(input.panXRatio);
+  const absPanY = Math.abs(input.panYRatio);
+  const margin = input.safetyMargin ?? 0.012;
+
+  const neededX =
+    (1 + 2 * absPanX) * cosR + (1 + 2 * absPanY) * (1 / viewportRatio) * sinR;
+  const neededY =
+    (1 + 2 * absPanY) * cosR + (1 + 2 * absPanX) * viewportRatio * sinR;
+  const minSafeScale = Math.max(1, neededX, neededY) + margin;
+  const requestedScale = Number.isFinite(input.scale) ? input.scale : 1;
+
+  return {
+    scale: Math.max(requestedScale, minSafeScale),
+    minSafeScale,
+    panXRatio: input.panXRatio,
+    panYRatio: input.panYRatio,
+    rotationRad: input.rotationRad ?? 0,
+  };
 }
 
 export function computeCameraMotionTransform(
   cameraMotion: CameraMotionPreset,
   sceneProgress: number,
   sceneElapsedSec: number,
+  beatIndex = 0,
 ): CameraMotionTransform {
   const p = Math.max(0, Math.min(1, sceneProgress));
   const smoothP = smootherstep(p);
-  // Opening cinematic settle super halus (0.65d) tanpa diskontinuitas percepatan
-  const settleT = smootherstep(Math.min(1, Math.max(0, sceneElapsedSec) / 0.65));
-  const punchBoost = (1 - settleT) * 0.032;
-  const microVert = Math.sin(smoothP * Math.PI) * 0.009;
+  // Padukan 35% linear + 65% smootherstep agar kamera langsung meluncur halus sejak frame pertama (tanpa jeda mati atau dip mundur)
+  const glideP = p * 0.35 + smoothP * 0.65;
+  const dirSign = beatIndex % 2 === 1 ? -1 : 1;
+  const gentleArcY = Math.sin(smoothP * Math.PI) * 0.007;
 
   switch (cameraMotion) {
     case "ken-burns-in":
       return {
-        scale: 1.02 + smoothP * 0.115 + punchBoost,
-        panXRatio: Math.sin(smoothP * Math.PI) * 0.01,
-        panYRatio: -microVert,
+        scale: 1.045 + glideP * 0.09,
+        panXRatio: (-0.011 + glideP * 0.022) * dirSign,
+        panYRatio: 0.005 - glideP * 0.012,
       };
     case "ken-burns-out":
       return {
-        scale: 1.14 - smoothP * 0.105 + punchBoost * 0.5,
-        panXRatio: -Math.sin(smoothP * Math.PI) * 0.009,
-        panYRatio: microVert * 0.75,
+        scale: 1.138 - glideP * 0.09,
+        panXRatio: (0.011 - glideP * 0.022) * dirSign,
+        panYRatio: -0.005 + glideP * 0.011,
       };
     case "pan-left":
       return {
-        scale: 1.12 + punchBoost * 0.55,
-        panXRatio: 0.046 - smoothP * 0.092,
-        panYRatio: -microVert * 0.5,
+        scale: 1.132 + glideP * 0.024,
+        panXRatio: (0.036 - glideP * 0.072) * dirSign,
+        panYRatio: -gentleArcY * 0.65,
       };
     case "pan-right":
       return {
-        scale: 1.12 + punchBoost * 0.55,
-        panXRatio: -0.046 + smoothP * 0.092,
-        panYRatio: microVert * 0.5,
+        scale: 1.132 + glideP * 0.024,
+        panXRatio: (-0.036 + glideP * 0.072) * dirSign,
+        panYRatio: gentleArcY * 0.65,
       };
     case "pulse": {
-      // Kurva sin^2 kontinu agar zoom berdenyut organik tanpa sudut tajam
-      const s = Math.sin(sceneElapsedSec * 1.9);
-      const beat = s * s;
+      // Napas zoom sinematik lembut & kontinu + push-in pelan agar ritmis namun tidak membuat pusing
+      const breath = 0.5 - 0.5 * Math.cos(sceneElapsedSec * 1.35);
       return {
-        scale: 1.045 + beat * 0.036 + punchBoost,
-        panXRatio: Math.sin(sceneElapsedSec * 1.15) * 0.007,
-        panYRatio: Math.cos(sceneElapsedSec * 0.95) * 0.005,
+        scale: 1.052 + breath * 0.026 + glideP * 0.036,
+        panXRatio: Math.sin(sceneElapsedSec * 0.72) * 0.006 * dirSign,
+        panYRatio: Math.cos(sceneElapsedSec * 0.58) * 0.0045,
       };
     }
   }
@@ -918,6 +997,7 @@ function drawMediaCover(
   zoomScale: number,
   panXRatio = 0,
   panYRatio = 0,
+  rotationRad = 0,
 ): void {
   if (sourceWidth <= 0 || sourceHeight <= 0) {
     return;
@@ -925,24 +1005,50 @@ function drawMediaCover(
   const sourceRatio = sourceWidth / sourceHeight;
   const targetRatio = canvasWidth / canvasHeight;
 
-  let drawW = canvasWidth;
-  let drawH = canvasHeight;
+  // Hitung ukuran cover dasar 1:1 terhadap viewport + titik fokus kepala aman (identik dengan CSS object-cover + object-position)
+  let coverW = canvasWidth;
+  let coverH = canvasHeight;
   if (sourceRatio > targetRatio) {
-    drawH = canvasHeight * zoomScale;
-    drawW = drawH * sourceRatio;
+    coverH = canvasHeight;
+    coverW = coverH * sourceRatio;
   } else {
-    drawW = canvasWidth * zoomScale;
-    drawH = drawW / sourceRatio;
+    coverW = canvasWidth;
+    coverH = coverW / sourceRatio;
   }
 
-  const dx = (canvasWidth - drawW) / 2 + panXRatio * canvasWidth;
-  const dy = (canvasHeight - drawH) / 2 + panYRatio * canvasHeight;
+  const focalY = computeSmartFocalPointY(
+    sourceWidth,
+    sourceHeight,
+    canvasWidth,
+    canvasHeight,
+  );
+  const coverX = (canvasWidth - coverW) * 0.5;
+  const coverY = (canvasHeight - coverH) * focalY;
+
+  const safeTransform = computeSafeCoverViewportTransform({
+    scale: zoomScale,
+    panXRatio,
+    panYRatio,
+    rotationRad,
+    viewportWidth: canvasWidth,
+    viewportHeight: canvasHeight,
+  });
+
   ctx.save();
   ctx.imageSmoothingEnabled = true;
   if ("imageSmoothingQuality" in ctx) {
-    ctx.imageSmoothingQuality = "medium";
+    ctx.imageSmoothingQuality = "high";
   }
-  ctx.drawImage(source, dx, dy, drawW, drawH);
+  ctx.translate(
+    canvasWidth / 2 + safeTransform.panXRatio * canvasWidth,
+    canvasHeight / 2 + safeTransform.panYRatio * canvasHeight,
+  );
+  ctx.scale(safeTransform.scale, safeTransform.scale);
+  if (safeTransform.rotationRad !== 0) {
+    ctx.rotate(safeTransform.rotationRad);
+  }
+  ctx.translate(-canvasWidth / 2, -canvasHeight / 2);
+  ctx.drawImage(source, coverX, coverY, coverW, coverH);
   ctx.restore();
 }
 
@@ -1111,74 +1217,91 @@ function drawMotionOverlay(
 function computeTextEntranceState(
   textAnimation: TextAnimationPreset,
   sceneElapsedSec: number,
+  sceneDurationSec = 6,
 ): {
   alpha: number;
   scale: number;
   offsetX: number;
   offsetY: number;
   glitchStrength: number;
+  accentProgress: number;
 } {
+  // Exponential ease-out (standar koreografi visual-director) + fade-out lembut 0.24d di akhir scene
+  const expOut = (x: number) => (x >= 1 ? 1 : 1 - Math.pow(2, -10 * x));
+  const remaining = Math.max(0, sceneDurationSec - sceneElapsedSec);
+  const exitAlpha =
+    sceneDurationSec > 1.2 && remaining < 0.24
+      ? Math.max(0, remaining / 0.24)
+      : 1;
+  // Stagger 85ms untuk garis aksen di bawah headline
+  const accentProgress = expOut(
+    Math.max(0, Math.min(1, (sceneElapsedSec - 0.085) / 0.42)),
+  );
+
   switch (textAnimation) {
     case "pop-bounce": {
-      const t = Math.min(1, sceneElapsedSec / 0.52);
-      // Elastic overshoot curve
+      const t = Math.min(1, Math.max(0, sceneElapsedSec) / 0.48);
+      // Overshoot halus 1.04x lalu menetap mulus di 1.0
       const scale =
-        t < 0.6
-          ? 0.55 + (t / 0.6) * 0.53
-          : t < 0.82
-            ? 1.08 - ((t - 0.6) / 0.22) * 0.11
-            : 0.97 + ((t - 0.82) / 0.18) * 0.03;
+        t < 0.58
+          ? 0.86 + expOut(t / 0.58) * 0.18
+          : 1.04 - smootherstep((t - 0.58) / 0.42) * 0.04;
       return {
-        alpha: Math.min(1, t * 2.2),
+        alpha: Math.min(1, t * 2.6) * exitAlpha,
         scale,
         offsetX: 0,
-        offsetY: (1 - Math.min(1, t * 1.6)) * 18,
+        offsetY: (1 - expOut(t)) * 16,
         glitchStrength: 0,
+        accentProgress,
       };
     }
     case "slide-up": {
-      const t = Math.min(1, sceneElapsedSec / 0.45);
-      const eased = 1 - Math.pow(1 - t, 3);
+      const t = Math.min(1, Math.max(0, sceneElapsedSec) / 0.46);
+      const eased = expOut(t);
       return {
-        alpha: eased,
-        scale: 1,
+        alpha: Math.min(1, t * 2.2) * exitAlpha,
+        scale: 0.985 + eased * 0.015,
         offsetX: 0,
-        offsetY: (1 - eased) * 42,
+        offsetY: (1 - eased) * 28,
         glitchStrength: 0,
+        accentProgress,
       };
     }
     case "typewriter": {
-      const t = Math.min(1, sceneElapsedSec / 0.22);
+      const t = Math.min(1, Math.max(0, sceneElapsedSec) / 0.22);
       return {
-        alpha: t,
+        alpha: expOut(t) * exitAlpha,
         scale: 1,
         offsetX: 0,
         offsetY: 0,
         glitchStrength: 0,
+        accentProgress,
       };
     }
     case "glitch-in": {
-      const t = Math.min(1, sceneElapsedSec / 0.45);
-      const strength = t < 1 ? 1 - t : 0;
+      const t = Math.min(1, Math.max(0, sceneElapsedSec) / 0.4);
+      const strength = t < 1 ? Math.pow(1 - t, 1.4) : 0;
       const jitterX =
-        strength > 0 ? Math.sin(sceneElapsedSec * 90) * 10 * strength : 0;
+        strength > 0 ? Math.sin(sceneElapsedSec * 72) * 7 * strength : 0;
       return {
-        alpha: Math.min(1, 0.35 + t * 0.85),
-        scale: 1,
+        alpha: Math.min(1, 0.4 + t * 0.85) * exitAlpha,
+        scale: 1 + strength * 0.015,
         offsetX: jitterX,
         offsetY: 0,
         glitchStrength: strength,
+        accentProgress,
       };
     }
     case "fade-scale": {
-      const t = Math.min(1, sceneElapsedSec / 0.6);
-      const eased = 1 - Math.pow(1 - t, 2);
+      const t = Math.min(1, Math.max(0, sceneElapsedSec) / 0.54);
+      const eased = expOut(t);
       return {
-        alpha: eased,
-        scale: 0.9 + eased * 0.1,
+        alpha: eased * exitAlpha,
+        scale: 0.94 + eased * 0.06,
         offsetX: 0,
-        offsetY: 0,
+        offsetY: (1 - eased) * 10,
         glitchStrength: 0,
+        accentProgress,
       };
     }
   }
@@ -1272,12 +1395,20 @@ function createStaticFrameOverlayCanvas(
   }
 
   if (isBrightComic) {
-    // Jaga latar komik 2D krem/pastel tetap cerah, bersih, & natural (tanpa kabut navy gelap)
-    const gentleBottom = octx.createLinearGradient(0, height * 0.72, 0, height);
-    gentleBottom.addColorStop(0, "rgba(15, 23, 42, 0)");
-    gentleBottom.addColorStop(1, "rgba(15, 23, 42, 0.28)");
+    // Jaga ilustrasi AI & komik tetap cerah alami di tengah, dengan scrim tipis atas & bawah agar teks sangat nyaman dibaca
+    const gentleTop = octx.createLinearGradient(0, 0, 0, height * 0.24);
+    gentleTop.addColorStop(0, "rgba(4, 7, 16, 0.38)");
+    gentleTop.addColorStop(0.55, "rgba(4, 7, 16, 0.12)");
+    gentleTop.addColorStop(1, "rgba(4, 7, 16, 0)");
+    octx.fillStyle = gentleTop;
+    octx.fillRect(0, 0, width, height * 0.24);
+
+    const gentleBottom = octx.createLinearGradient(0, height * 0.64, 0, height);
+    gentleBottom.addColorStop(0, "rgba(4, 7, 16, 0)");
+    gentleBottom.addColorStop(0.52, "rgba(4, 7, 16, 0.20)");
+    gentleBottom.addColorStop(1, "rgba(4, 7, 16, 0.56)");
     octx.fillStyle = gentleBottom;
-    octx.fillRect(0, height * 0.72, width, height * 0.28);
+    octx.fillRect(0, height * 0.64, width, height * 0.36);
     return overlay;
   }
 
@@ -1409,6 +1540,7 @@ function drawSceneFrame(
     scaleFactor: number,
     panX: number,
     panY: number,
+    rotation = 0,
   ): boolean => {
     if (targetMedia.kind === "video") {
       const choice = resolveVideoRenderSourceState({
@@ -1453,6 +1585,7 @@ function drawSceneFrame(
               Math.max(1.03, scaleFactor),
               panX,
               panY,
+              rotation,
             );
             return true;
           }
@@ -1466,6 +1599,7 @@ function drawSceneFrame(
             Math.max(1.03, scaleFactor),
             panX,
             panY,
+            rotation,
           );
           return true;
         } catch {
@@ -1491,6 +1625,7 @@ function drawSceneFrame(
             Math.max(1.03, scaleFactor),
             panX,
             panY,
+            rotation,
           );
           return true;
         } catch {
@@ -1514,6 +1649,7 @@ function drawSceneFrame(
             Math.max(1.03, scaleFactor),
             panX,
             panY,
+            rotation,
           );
           return true;
         } catch {
@@ -1536,6 +1672,7 @@ function drawSceneFrame(
             scaleFactor,
             panX,
             panY,
+            rotation,
           );
           return true;
         }
@@ -1551,6 +1688,7 @@ function drawSceneFrame(
     combinedScale,
     combinedPanX,
     combinedPanY,
+    combinedRotation,
   );
 
   // Transisi crossfade halus antar-panel multi-shot (mendukung gambar MAUPUN video Pixabay!)
@@ -1559,9 +1697,10 @@ function drawSceneFrame(
     ctx.globalAlpha = Math.max(0, Math.min(1, mediaBlendAlpha));
     const drewNext = drawLoadedVisualSafe(
       mediaNext,
-      combinedScale * (1.015 - mediaBlendAlpha * 0.015),
+      combinedScale * (1.018 - mediaBlendAlpha * 0.018),
       combinedPanX * 0.85,
       combinedPanY * 0.85,
+      combinedRotation * 0.85,
     );
     ctx.restore();
     if (drewNext) {
@@ -1792,6 +1931,7 @@ function drawSceneFrame(
     const textAnimState = computeTextEntranceState(
       animation.textAnimation,
       sceneElapsedSec,
+      sceneDurationSec,
     );
     const displayHeadline =
       animation.textAnimation === "typewriter"
@@ -1807,16 +1947,16 @@ function drawSceneFrame(
 
     ctx.save();
     ctx.globalAlpha = Math.max(0, Math.min(1, textAnimState.alpha));
-    const titleFontSize = isPortrait ? 44 : 46;
-    ctx.font = `900 ${titleFontSize}px Inter, system-ui, sans-serif`;
+    const titleFontSize = isPortrait ? 40 : 42;
+    ctx.font = `800 ${titleFontSize}px Inter, system-ui, sans-serif`;
     const maxCardW = width - padX * 2;
-    const textMaxW = maxCardW - 44;
+    const textMaxW = maxCardW - 48;
     const lines = wrapCanvasText(ctx, displayHeadline, textMaxW, 3);
-    const lineHeight = Math.round(titleFontSize * 1.22);
+    const lineHeight = Math.round(titleFontSize * 1.2);
 
     if (editBehavior.framelessHeadline) {
-      // Gaya Clean Viral / Story / Cinematic: tipografi bersih di zona atas tanpa kotak hitam di tengah gambar!
-      const topCenterY = isPortrait ? height * 0.20 : height * 0.17;
+      // Gaya Editorial Bersih di zona atas aman (tidak menutupi wajah karakter di tengah layar)
+      const topCenterY = isPortrait ? height * 0.175 : height * 0.125;
       ctx.translate(
         width / 2 + textAnimState.offsetX,
         topCenterY + textAnimState.offsetY,
@@ -1830,12 +1970,15 @@ function drawSceneFrame(
 
       lines.forEach((line, idx) => {
         const y = startY + idx * lineHeight;
+        // Shadow lembut berlapis + outline tipis halus (tanpa bingkai hitam tebal kaku)
         ctx.save();
         ctx.lineJoin = "round";
-        ctx.lineWidth = 7;
-        ctx.strokeStyle = "rgba(0, 0, 0, 0.52)";
-        ctx.strokeText(line, width / 2, y + 4, textMaxW);
-        ctx.strokeStyle = "rgba(2, 6, 23, 0.94)";
+        ctx.miterLimit = 2;
+        ctx.lineWidth = 4.5;
+        ctx.strokeStyle = "rgba(4, 7, 16, 0.42)";
+        ctx.strokeText(line, width / 2, y + 3, textMaxW);
+        ctx.lineWidth = 2.6;
+        ctx.strokeStyle = "rgba(4, 7, 16, 0.72)";
         ctx.strokeText(line, width / 2, y, textMaxW);
         ctx.restore();
 
@@ -1843,15 +1986,26 @@ function drawSceneFrame(
         ctx.fillText(line, width / 2, y, textMaxW);
       });
 
-      // Garis aksen tipis di bawah headline
-      const barY = startY + lines.length * lineHeight - lineHeight * 0.25;
-      drawRoundedRect(ctx, width / 2 - 40, barY, 80, 4, 2);
-      ctx.fillStyle = preset.accent;
+      // Garis aksen gradasi meruncing yang meluncur masuk (staggered) di bawah headline
+      const barFullW = isPortrait ? 96 : 112;
+      const barW = Math.max(4, barFullW * textAnimState.accentProgress);
+      const barY = startY + lines.length * lineHeight - lineHeight * 0.22;
+      const barGrad = ctx.createLinearGradient(
+        width / 2 - barW / 2,
+        barY,
+        width / 2 + barW / 2,
+        barY,
+      );
+      barGrad.addColorStop(0, "rgba(255, 255, 255, 0)");
+      barGrad.addColorStop(0.5, preset.accent);
+      barGrad.addColorStop(1, "rgba(255, 255, 255, 0)");
+      drawRoundedRect(ctx, width / 2 - barW / 2, barY, barW, 3, 1.5);
+      ctx.fillStyle = barGrad;
       ctx.fill();
     } else {
-      const cardPaddingY = isPortrait ? 28 : 24;
-      const cardH = lines.length * lineHeight + cardPaddingY * 2 + 18;
-      const centerY = isPortrait ? height * 0.26 : height * 0.24;
+      const cardPaddingY = isPortrait ? 24 : 20;
+      const cardH = lines.length * lineHeight + cardPaddingY * 2 + 16;
+      const centerY = isPortrait ? height * 0.22 : height * 0.18;
 
       ctx.translate(
         width / 2 + textAnimState.offsetX,
@@ -1862,20 +2016,30 @@ function drawSceneFrame(
 
       const cardY = centerY - cardH / 2;
       drawRoundedRect(ctx, padX, cardY, maxCardW, cardH, 20);
-      ctx.fillStyle = "rgba(8, 13, 24, 0.70)";
+      ctx.fillStyle = "rgba(8, 13, 24, 0.76)";
       ctx.fill();
-      ctx.strokeStyle = `${preset.accent}66`;
-      ctx.lineWidth = 1.8;
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.14)";
+      ctx.lineWidth = 1.4;
       ctx.stroke();
 
-      drawRoundedRect(ctx, width / 2 - 44, cardY + 16, 88, 4, 2);
-      ctx.fillStyle = preset.accent;
+      const accentW = 84 * textAnimState.accentProgress;
+      const accentGrad = ctx.createLinearGradient(
+        width / 2 - accentW / 2,
+        cardY + 14,
+        width / 2 + accentW / 2,
+        cardY + 14,
+      );
+      accentGrad.addColorStop(0, "rgba(255,255,255,0)");
+      accentGrad.addColorStop(0.5, preset.accent);
+      accentGrad.addColorStop(1, "rgba(255,255,255,0)");
+      drawRoundedRect(ctx, width / 2 - accentW / 2, cardY + 14, Math.max(4, accentW), 3, 1.5);
+      ctx.fillStyle = accentGrad;
       ctx.fill();
 
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       lines.forEach((line, idx) => {
-        const y = cardY + cardPaddingY + 18 + lineHeight * idx + lineHeight / 2;
+        const y = cardY + cardPaddingY + 14 + lineHeight * idx + lineHeight / 2;
         ctx.fillStyle = "#ffffff";
         ctx.fillText(line, width / 2, y, textMaxW);
       });
@@ -1905,13 +2069,13 @@ function drawSceneFrame(
       );
       if (lineState && lineState.words.length > 0) {
         ctx.save();
-        const subFontSize = isPortrait ? 32 : 30;
-        ctx.font = `800 ${subFontSize}px Inter, system-ui, sans-serif`;
+        const subFontSize = isPortrait ? 30 : 28;
+        ctx.font = `700 ${subFontSize}px Inter, system-ui, sans-serif`;
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
-        const popPhase = Math.min(1, lineState.activeWordProgress * 2.5);
-        const activeScale = 1 + Math.sin(popPhase * Math.PI * 0.5) * 0.08;
-        const spaceW = Math.max(subFontSize * 0.36, ctx.measureText(" ").width * 1.55);
+        const popPhase = Math.min(1, lineState.activeWordProgress * 2.8);
+        const activeScale = 1 + (1 - Math.pow(1 - popPhase, 3)) * 0.055;
+        const spaceW = Math.max(subFontSize * 0.28, ctx.measureText(" ").width * 1.2);
         const measuredWords = lineState.words.map((w, idx) => {
           const baseWidth = ctx.measureText(w.text).width;
           const isActive = idx === lineState.activeWordIndex;
@@ -1926,19 +2090,26 @@ function drawSceneFrame(
           measuredWords.reduce((sum, w) => sum + w.renderWidth, 0) +
           Math.max(0, measuredWords.length - 1) * spaceW;
         const pillPadX = 28;
-        const pillPadY = 16;
+        const pillPadY = 14;
         const pillW = Math.min(width - padX * 1.6, rowW + pillPadX * 2);
-        const pillH = Math.round(subFontSize * 1.32) + pillPadY * 2;
+        const pillH = Math.round(subFontSize * 1.34) + pillPadY * 2;
         const centerX = width / 2;
         const centerY = height * getSubtitleAnchorYRatio(isPortrait);
         const pillX = centerX - pillW / 2;
         const pillY = centerY - pillH / 2;
 
-        drawRoundedRect(ctx, pillX, pillY, pillW, pillH, 16);
-        ctx.fillStyle = "rgba(5, 9, 18, 0.80)";
+        drawRoundedRect(ctx, pillX, pillY + 5, pillW, pillH, 18);
+        ctx.fillStyle = "rgba(2, 6, 23, 0.34)";
         ctx.fill();
-        ctx.strokeStyle = "rgba(255, 255, 255, 0.16)";
-        ctx.lineWidth = 1.4;
+
+        const pillGrad = ctx.createLinearGradient(0, pillY, 0, pillY + pillH);
+        pillGrad.addColorStop(0, "rgba(12, 18, 32, 0.80)");
+        pillGrad.addColorStop(1, "rgba(6, 10, 20, 0.86)");
+        drawRoundedRect(ctx, pillX, pillY, pillW, pillH, 18);
+        ctx.fillStyle = pillGrad;
+        ctx.fill();
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.14)";
+        ctx.lineWidth = 1.2;
         ctx.stroke();
 
         let cursorX = centerX - rowW / 2;
@@ -1950,16 +2121,12 @@ function drawSceneFrame(
           if (isActive) {
             ctx.scale(activeScale, activeScale);
           }
-          ctx.lineJoin = "round";
-          ctx.lineWidth = 3.8;
-          ctx.strokeStyle = "rgba(0, 0, 0, 0.5)";
-          ctx.strokeText(item.text, 0, 2.5);
-          ctx.strokeStyle = "rgba(2, 6, 23, 0.94)";
-          ctx.strokeText(item.text, 0, 0);
+          ctx.fillStyle = "rgba(0, 0, 0, 0.5)";
+          ctx.fillText(item.text, 0, 2);
           ctx.fillStyle = isActive
             ? item.highlight === "danger"
               ? "#fb7185"
-              : "#facc15"
+              : "#fde047"
             : "#f8fafc";
           ctx.fillText(item.text, 0, 0);
           ctx.restore();
@@ -1997,19 +2164,23 @@ function drawSceneFrame(
   // 6. Tanpa watermark/kredit di dalam frame (kredit B-Roll ditampilkan di panel UI, bukan di video).
   ctx.save();
 
-  // Timeline bar tipis di tepi bawah
-  const barH = 6;
+  // Timeline bar sinematik ultra-tipis di tepi bawah dengan kilau lembut di ujung
+  const barH = 4;
   const barY = height - barH;
-  ctx.fillStyle = "rgba(255, 255, 255, 0.12)";
+  ctx.fillStyle = "rgba(255, 255, 255, 0.10)";
   ctx.fillRect(0, barY, width, barH);
 
   const totalRatio =
     totalDurationSec > 0 ? Math.min(1, totalElapsedSec / totalDurationSec) : 0;
-  const barGrad = ctx.createLinearGradient(0, barY, width, barY);
-  barGrad.addColorStop(0, "#8b5cf6");
-  barGrad.addColorStop(1, "#22d3ee");
-  ctx.fillStyle = barGrad;
-  ctx.fillRect(0, barY, width * totalRatio, barH);
+  const fillW = width * totalRatio;
+  if (fillW > 0.5) {
+    const barGrad = ctx.createLinearGradient(0, barY, Math.max(1, fillW), barY);
+    barGrad.addColorStop(0, "rgba(139, 92, 246, 0.92)");
+    barGrad.addColorStop(0.65, "rgba(56, 189, 248, 0.92)");
+    barGrad.addColorStop(1, "rgba(165, 243, 252, 0.98)");
+    ctx.fillStyle = barGrad;
+    ctx.fillRect(0, barY, fillW, barH);
+  }
   ctx.restore();
 }
 
@@ -2517,7 +2688,7 @@ export async function renderStoryboardToWebm(
     const beatProgress = Math.max(0, Math.min(1, scaled - beatIdx));
     const hasNextBeat =
       beatIdx + 1 < beats.length && beats[beatIdx + 1] !== beats[beatIdx];
-    const fadeWindowStart = 0.86;
+    const fadeWindowStart = 0.82;
     const mediaBlendAlpha =
       hasNextBeat && beatProgress > fadeWindowStart
         ? smootherstep((beatProgress - fadeWindowStart) / (1 - fadeWindowStart))

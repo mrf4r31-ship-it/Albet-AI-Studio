@@ -179,10 +179,13 @@ import {
 import {
   SCENE_TRANSITION_DURATION_SEC,
   computeCameraMotionTransform,
+  computeSafeCoverViewportTransform,
+  computeSmartFocalPointY,
   computeTypewriterText,
   getSceneGradientPreset,
   isBrowserWebmExportSupported,
   renderStoryboardToWebm,
+  smootherstep,
   type WebmRenderProgress,
 } from "./video-canvas-renderer.ts";
 
@@ -459,6 +462,9 @@ export function VideoPreviewPlayer({
 }: VideoPreviewPlayerProps) {
   const [localAudioDurations, setLocalAudioDurations] = useState<
     Record<string, number>
+  >({});
+  const [loadedImageDims, setLoadedImageDims] = useState<
+    Record<string, { w: number; h: number }>
   >({});
   const [styleClonerOpen, setStyleClonerOpen] = useState(false);
   const customAiStyles = useSyncExternalStore(
@@ -1535,8 +1541,8 @@ export function VideoPreviewPlayer({
     !reducedMotion &&
     activeBeatMediaInfo.beatCount > 1 &&
     activeBeatMediaInfo.nextMedia?.kind === "image" &&
-    activeBeatMediaInfo.beatProgress > 0.86
-      ? Math.max(0, Math.min(1, (activeBeatMediaInfo.beatProgress - 0.86) / 0.14))
+    activeBeatMediaInfo.beatProgress > 0.82
+      ? smootherstep((activeBeatMediaInfo.beatProgress - 0.82) / 0.18)
       : 0;
   const plannedPanelCount = useMemo(
     () => countPlannedAiPanels(scenes, aiImageDensity),
@@ -1790,12 +1796,19 @@ export function VideoPreviewPlayer({
     scenes.length,
     { animationPlan, tone },
   );
+  const activeCameraProgress =
+    activeBeatMediaInfo.beatCount > 1
+      ? activeBeatMediaInfo.beatProgress
+      : sceneProgress;
+  const activeCameraBeatIndex =
+    activeBeatMediaInfo.beatCount > 1 ? activeBeatMediaInfo.beatIndex : 0;
   const cameraTransform = reducedMotion
     ? { scale: 1, panXRatio: 0, panYRatio: 0 }
     : computeCameraMotionTransform(
         activeAnimation.cameraMotion,
-        sceneProgress,
+        activeCameraProgress,
         sceneElapsedSec,
+        activeCameraBeatIndex,
       );
   const handheldDrift = reducedMotion
     ? { xRatio: 0, yRatio: 0, rotationRad: 0 }
@@ -1818,12 +1831,39 @@ export function VideoPreviewPlayer({
   const patternInterruptBoost = reducedMotion
     ? 1
     : computePatternInterruptScale(sceneElapsedSec, effectiveSceneDurationSec);
-  const effectiveScale =
+  const stageViewportIsPortrait = isPortrait && !isViralLetterbox;
+  const stageViewportW = stageViewportIsPortrait ? 9 : 16;
+  const stageViewportH = stageViewportIsPortrait ? 16 : 9;
+  const rawCombinedScale =
     (cameraTransform.scale +
-      (!reducedMotion && cinematic.handheldStrength > 0 ? 0.02 : 0)) *
+      (!reducedMotion && cinematic.handheldStrength > 0 ? 0.015 : 0)) *
     patternInterruptBoost;
+  const safeCoverTransform = computeSafeCoverViewportTransform({
+    scale: rawCombinedScale,
+    panXRatio: cameraTransform.panXRatio + handheldDrift.xRatio + impactShake.xRatio,
+    panYRatio: cameraTransform.panYRatio + handheldDrift.yRatio + impactShake.yRatio,
+    rotationRad: handheldDrift.rotationRad + impactShake.rotationRad,
+    viewportWidth: stageViewportW,
+    viewportHeight: stageViewportH,
+  });
+  const resolveImageObjectPosition = (url?: string): string => {
+    if (!url) return "50% 50%";
+    const dims = loadedImageDims[url];
+    if (!dims) return "50% 42%";
+    const focalY = computeSmartFocalPointY(
+      dims.w,
+      dims.h,
+      stageViewportW,
+      stageViewportH,
+    );
+    return `50% ${(focalY * 100).toFixed(1)}%`;
+  };
   const visualTransformStyle = {
-    transform: `translate3d(${((cameraTransform.panXRatio + handheldDrift.xRatio + impactShake.xRatio) * 100).toFixed(2)}%, ${((cameraTransform.panYRatio + handheldDrift.yRatio + impactShake.yRatio) * 100).toFixed(2)}%, 0) scale(${effectiveScale.toFixed(3)}) rotate(${((handheldDrift.rotationRad + impactShake.rotationRad) * 57.2958).toFixed(2)}deg)`,
+    transform: `translate3d(${(safeCoverTransform.panXRatio * 100).toFixed(2)}%, ${(safeCoverTransform.panYRatio * 100).toFixed(2)}%, 0) scale(${safeCoverTransform.scale.toFixed(3)}) rotate(${(safeCoverTransform.rotationRad * 57.2958).toFixed(2)}deg)`,
+  };
+  const nextBeatTransformStyle = {
+    transform: `translate3d(${(safeCoverTransform.panXRatio * 85).toFixed(2)}%, ${(safeCoverTransform.panYRatio * 85).toFixed(2)}%, 0) scale(${(safeCoverTransform.scale * (1.018 - activeBeatBlendAlpha * 0.018)).toFixed(3)}) rotate(${(safeCoverTransform.rotationRad * 0.85 * 57.2958).toFixed(2)}deg)`,
+    opacity: activeBeatBlendAlpha,
   };
   const rawLayoutType = resolveSceneLayoutType(
     currentScene,
@@ -2154,7 +2194,7 @@ export function VideoPreviewPlayer({
           </div>
 
           <div
-            className={`relative w-full overflow-hidden rounded-xl border border-violet-400/30 shadow-2xl shadow-black/60 ${
+            className={`relative w-full overflow-hidden rounded-xl border border-violet-400/30 shadow-2xl shadow-black/60 ring-1 ring-inset ring-white/10 ${
               isPortrait
                 ? "aspect-[9/16] max-h-[500px] max-w-[282px]"
                 : "aspect-[16/9] max-w-[720px]"
@@ -2203,11 +2243,12 @@ export function VideoPreviewPlayer({
 
             {/* Visual Layer: Video B-Roll / Foto / Komik 16:9 di tengah bila Letterbox aktif */}
             <div
-              className={
+              key={`stage-scene-${currentScene.sceneNumber}`}
+              className={`${
                 isViralLetterbox
                   ? "absolute inset-x-0 top-[34.18%] z-10 h-[31.64%] overflow-hidden border-y-2 border-slate-950 will-change-transform"
                   : "absolute inset-0 overflow-hidden will-change-transform"
-              }
+              } ${!reducedMotion && isPlaying ? "animate-studio-scene-enter" : ""}`}
               style={{
                 ...(isViralLetterbox
                   ? {
@@ -2243,7 +2284,36 @@ export function VideoPreviewPlayer({
                         ? undefined
                         : "anonymous"
                     }
-                    style={visualTransformStyle}
+                    onLoad={(event) => {
+                      const img = event.currentTarget;
+                      if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+                        const imgUrl = activeDisplayMedia.url;
+                        if (!imgUrl) return;
+                        setLoadedImageDims((prev) => {
+                          const existing = prev[imgUrl];
+                          if (
+                            existing &&
+                            existing.w === img.naturalWidth &&
+                            existing.h === img.naturalHeight
+                          ) {
+                            return prev;
+                          }
+                          return {
+                            ...prev,
+                            [imgUrl]: {
+                              w: img.naturalWidth,
+                              h: img.naturalHeight,
+                            },
+                          };
+                        });
+                      }
+                    }}
+                    style={{
+                      ...visualTransformStyle,
+                      objectPosition: resolveImageObjectPosition(
+                        activeDisplayMedia.url,
+                      ),
+                    }}
                     className="absolute inset-0 size-full object-cover will-change-transform"
                   />
                   {activeBeatBlendAlpha > 0.01 &&
@@ -2259,9 +2329,28 @@ export function VideoPreviewPlayer({
                             ? undefined
                             : "anonymous"
                         }
+                        onLoad={(event) => {
+                          const img = event.currentTarget;
+                          const nextUrl = activeBeatMediaInfo.nextMedia?.url;
+                          if (nextUrl && img.naturalWidth > 0 && img.naturalHeight > 0) {
+                            setLoadedImageDims((prev) =>
+                              prev[nextUrl]
+                                ? prev
+                                : {
+                                    ...prev,
+                                    [nextUrl]: {
+                                      w: img.naturalWidth,
+                                      h: img.naturalHeight,
+                                    },
+                                  },
+                            );
+                          }
+                        }}
                         style={{
-                          ...visualTransformStyle,
-                          opacity: activeBeatBlendAlpha,
+                          ...nextBeatTransformStyle,
+                          objectPosition: resolveImageObjectPosition(
+                            activeBeatMediaInfo.nextMedia.url,
+                          ),
                         }}
                         className="pointer-events-none absolute inset-0 size-full object-cover will-change-transform"
                       />
@@ -2292,15 +2381,29 @@ export function VideoPreviewPlayer({
                 </div>
               )}
 
-              {/* Vignette Sinematik Radial + Scrim keterbacaan teks (ringan agar gaya ilustrasi AI & referensi tetap tajam tanpa kabut) */}
+              {/* Vignette Sinematik Radial + Scrim keterbacaan teks atas & bawah yang halus agar ilustrasi AI tetap cerah di tengah */}
               {isBrightAiImageStyle(activeDisplayMedia?.aiStyle) ||
               Boolean(activeDisplayMedia?.aiStyle) ||
               activeDisplayMedia?.mediaSubType === "illustration" ||
               (cinematic.editingStyle === "comic_mascot" && hasRealVisualMedia) ? (
-                <div
-                  aria-hidden="true"
-                  className="pointer-events-none absolute inset-x-0 bottom-0 h-[30%] bg-gradient-to-t from-[#070b14]/55 to-transparent"
-                />
+                <>
+                  <div
+                    aria-hidden="true"
+                    style={{
+                      background:
+                        "linear-gradient(to bottom, rgba(4,7,16,0.40) 0%, rgba(4,7,16,0.13) 55%, rgba(4,7,16,0) 100%)",
+                    }}
+                    className="pointer-events-none absolute inset-x-0 top-0 h-[24%]"
+                  />
+                  <div
+                    aria-hidden="true"
+                    style={{
+                      background:
+                        "linear-gradient(to top, rgba(4,7,16,0.58) 0%, rgba(4,7,16,0.22) 52%, rgba(4,7,16,0) 100%)",
+                    }}
+                    className="pointer-events-none absolute inset-x-0 bottom-0 h-[36%]"
+                  />
+                </>
               ) : (
                 <>
                   <div
@@ -2411,7 +2514,7 @@ export function VideoPreviewPlayer({
               </div>
             )}
 
-            {/* Center Content Layer: Judul/Layout di Zona Atas Aman (Simetris Horizontal) */}
+            {/* Center Content Layer: Judul/Layout di Zona Atas Aman (Simetris Horizontal, bebas tabrakan wajah karakter) */}
             <div
               className={
                 isViralLetterbox
@@ -2419,7 +2522,7 @@ export function VideoPreviewPlayer({
                   : `relative z-10 flex h-full flex-col items-center justify-start ${
                       isPortrait
                         ? "px-5 pt-11 pb-[36%]"
-                        : "px-8 pt-8 pb-[26%]"
+                        : "px-8 pt-5 pb-[26%]"
                     }`
               }
             >
@@ -2539,7 +2642,7 @@ export function VideoPreviewPlayer({
                   safeSceneIndex < scenes.length - 1) ? null : editBehavior.framelessHeadline ? (
                 <div
                   key={`ost-${currentScene.sceneNumber}-${activeAnimation.textAnimation}-${cleanOnScreenText}`}
-                  className={`mt-1 w-full px-1 text-center ${getTextAnimationClass(
+                  className={`w-full px-2 text-center ${getTextAnimationClass(
                     activeAnimation.textAnimation,
                     reducedMotion,
                   )}`}
@@ -2547,10 +2650,10 @@ export function VideoPreviewPlayer({
                   <p
                     style={{
                       textShadow:
-                        "0 2px 10px rgba(0,0,0,0.92), 0 0 3px rgba(0,0,0,0.95)",
+                        "0 2px 12px rgba(4,7,16,0.72), 0 1px 3px rgba(4,7,16,0.85)",
                     }}
-                    className={`font-black leading-tight tracking-tight text-white ${
-                      isPortrait ? "text-base sm:text-lg" : "text-xl sm:text-2xl"
+                    className={`font-extrabold leading-tight tracking-[-0.02em] text-white ${
+                      isPortrait ? "text-[15px] sm:text-base" : "text-lg sm:text-[22px]"
                     }`}
                   >
                     {headlineDisplay.visibleText}
@@ -2559,25 +2662,33 @@ export function VideoPreviewPlayer({
                     )}
                   </p>
                   <div
-                    className="mx-auto mt-1.5 h-1 w-10 rounded-full shadow-sm"
-                    style={{ backgroundColor: gradientPreset.accent }}
+                    className={`mx-auto mt-1.5 h-[2.5px] w-20 rounded-full ${
+                      reducedMotion ? "" : "animate-studio-hairline-reveal"
+                    }`}
+                    style={{
+                      background: `linear-gradient(90deg, transparent, ${gradientPreset.accent}, transparent)`,
+                    }}
                   />
                 </div>
               ) : (
                 <div
                   key={`ost-${currentScene.sceneNumber}-${activeAnimation.textAnimation}-${cleanOnScreenText}`}
-                  className={`mt-1 w-full rounded-xl border border-violet-300/35 bg-[#080d18]/72 px-3.5 py-2.5 text-center shadow-lg backdrop-blur-sm ${getTextAnimationClass(
+                  className={`w-full rounded-2xl border border-white/14 bg-[#080d18]/76 px-4 py-2.5 text-center shadow-[0_10px_28px_rgba(2,6,23,0.45)] ring-1 ring-inset ring-white/[0.07] backdrop-blur-md ${getTextAnimationClass(
                     activeAnimation.textAnimation,
                     reducedMotion,
                   )}`}
                 >
                   <div
-                    className="mx-auto mb-1.5 h-1 w-10 rounded-full"
-                    style={{ backgroundColor: gradientPreset.accent }}
+                    className={`mx-auto mb-1.5 h-[2.5px] w-16 rounded-full ${
+                      reducedMotion ? "" : "animate-studio-hairline-reveal"
+                    }`}
+                    style={{
+                      background: `linear-gradient(90deg, transparent, ${gradientPreset.accent}, transparent)`,
+                    }}
                   />
                   <p
-                    className={`font-extrabold leading-snug tracking-tight text-white ${
-                      isPortrait ? "text-sm sm:text-base" : "text-lg sm:text-xl"
+                    className={`font-extrabold leading-snug tracking-[-0.015em] text-white ${
+                      isPortrait ? "text-sm sm:text-base" : "text-base sm:text-lg"
                     }`}
                   >
                     {headlineDisplay.visibleText}
@@ -2590,110 +2701,133 @@ export function VideoPreviewPlayer({
             </div>
 
             {/* Viral Karaoke Subtitle Layer — Tepat di Tengah Horizontal pada Zona Aman (68% 9:16, 78% 16:9, atau 59% di dalam panggung Letterbox) */}
-            {mediaConfig.showSubtitles && kineticSubtitleLine && (
-              <div
-                style={{
-                  top: `${isViralLetterbox ? 58.8 : subtitleAnchorTopPct}%`,
-                }}
-                className="pointer-events-none absolute inset-x-4 z-20 flex -translate-y-1/2 justify-center text-center"
-              >
+            {mediaConfig.showSubtitles && kineticSubtitleLine && (() => {
+              const isFramelessSubtitle =
+                editBehavior.framelessSubtitle &&
+                cinematic.subtitleStyle !== "classic_pill" &&
+                !activeDisplayMedia?.aiStyle;
+              return (
                 <div
-                  className={
-                    editBehavior.framelessSubtitle &&
-                    cinematic.subtitleStyle !== "classic_pill" &&
-                    !activeDisplayMedia?.aiStyle
-                      ? "max-w-[92%] px-1 py-0.5 text-center"
-                      : `max-w-[92%] rounded-lg border px-3 py-1.5 text-center shadow-lg backdrop-blur-xs ${
-                          cinematic.subtitleStyle === "lower_third_clean"
-                            ? "border-white/15 border-l-2 border-l-amber-300 bg-[#060a14]/86"
-                            : cinematic.subtitleStyle === "kinetic_glow"
-                              ? "border-cyan-400/35 bg-[#050912]/80"
-                              : "border-white/12 bg-[#070b14]/82"
-                        }`
-                  }
+                  style={{
+                    top: `${isViralLetterbox ? 58.8 : subtitleAnchorTopPct}%`,
+                  }}
+                  className="pointer-events-none absolute inset-x-4 z-20 flex -translate-y-1/2 justify-center text-center"
                 >
-                  <p
-                    className={`flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 leading-tight tracking-normal ${
-                      cinematic.subtitleStyle === "word_pop_outline"
-                        ? isPortrait
-                          ? "text-xl font-black"
-                          : "text-2xl font-black"
-                        : cinematic.subtitleStyle === "lower_third_clean"
-                          ? isPortrait
-                            ? "text-xs font-bold"
-                            : "text-sm font-bold"
-                          : isPortrait
-                            ? "text-[15px] font-black"
-                            : "text-lg font-black"
-                    }`}
+                  <div
+                    className={
+                      isFramelessSubtitle
+                        ? "max-w-[92%] px-1 py-0.5 text-center"
+                        : `max-w-[90%] rounded-2xl border px-4 py-2 text-center shadow-[0_8px_24px_rgba(2,6,23,0.48)] ring-1 ring-inset ring-white/[0.08] backdrop-blur-md ${
+                            cinematic.subtitleStyle === "lower_third_clean"
+                              ? "border-white/14 border-l-[3px] border-l-amber-300 bg-gradient-to-b from-[#0a101e]/88 to-[#050912]/92"
+                              : cinematic.subtitleStyle === "kinetic_glow"
+                                ? "border-cyan-400/35 bg-gradient-to-b from-[#0b1326]/82 to-[#050912]/88"
+                                : "border-white/14 bg-gradient-to-b from-[#0c1220]/80 to-[#060a14]/86"
+                          }`
+                    }
                   >
-                    {cinematic.subtitleStyle === "word_pop_outline" ? (
-                      (() => {
-                        const activeWord =
-                          kineticSubtitleLine.words[
-                            kineticSubtitleLine.activeWordIndex
-                          ] ?? kineticSubtitleLine.words[0];
-                        return activeWord ? (
-                          <span
-                            key={`pop-${kineticSubtitleLine.activeWordIndex}-${activeWord.text}`}
-                            style={{
-                              WebkitTextStroke: "2px #05070e",
-                              textShadow: "0 3px 10px rgba(0,0,0,0.92)",
-                            }}
-                            className={`inline-block text-white transition-transform duration-100 ${
-                              reducedMotion ? "" : "scale-110"
-                            }`}
-                          >
-                            {activeWord.text}
-                          </span>
-                        ) : null;
-                      })()
-                    ) : (
-                      kineticSubtitleLine.words.map((w, wIdx) => {
-                        const isActive =
-                          wIdx === kineticSubtitleLine.activeWordIndex;
-                        const isSpoken =
-                          wIdx < kineticSubtitleLine.activeWordIndex;
-                        const isGlowStyle =
-                          cinematic.subtitleStyle === "kinetic_glow";
-                        const activeColorClass =
-                          w.highlight === "danger"
-                            ? "text-rose-400"
-                            : isGlowStyle
-                              ? "text-cyan-300"
-                              : "text-amber-300";
-                        return (
-                          <span
-                            key={`${wIdx}-${w.text}`}
-                            style={{
-                              WebkitTextStroke: "1px rgba(2, 6, 23, 0.92)",
-                              textShadow: isActive
-                                ? isGlowStyle
-                                  ? "0 2px 8px rgba(0,0,0,0.92), 0 0 10px rgba(34,211,238,0.55)"
-                                  : "0 2px 8px rgba(0,0,0,0.92), 0 0 10px rgba(250,204,21,0.42)"
-                                : "0 2px 6px rgba(0,0,0,0.92), 0 0 2px rgba(0,0,0,0.94)",
-                            }}
-                            className={`inline-block transition-transform duration-100 ${
-                              isActive
-                                ? `${activeColorClass} ${reducedMotion ? "" : "scale-105 px-0.5"}`
-                                : isSpoken
-                                  ? "text-white"
-                                  : "text-slate-100/85"
-                            }`}
-                          >
-                            {w.text}
-                          </span>
-                        );
-                      })
-                    )}
-                  </p>
+                    <p
+                      className={`flex flex-wrap items-center justify-center gap-x-1.5 gap-y-0.5 leading-snug tracking-[-0.01em] ${
+                        cinematic.subtitleStyle === "word_pop_outline"
+                          ? isPortrait
+                            ? "text-xl font-black"
+                            : "text-2xl font-black"
+                          : cinematic.subtitleStyle === "lower_third_clean"
+                            ? isPortrait
+                              ? "text-xs font-bold"
+                              : "text-[13px] font-bold"
+                            : isPortrait
+                              ? "text-[14px] font-extrabold"
+                              : "text-[16px] font-extrabold"
+                      }`}
+                    >
+                      {cinematic.subtitleStyle === "word_pop_outline" ? (
+                        (() => {
+                          const activeWord =
+                            kineticSubtitleLine.words[
+                              kineticSubtitleLine.activeWordIndex
+                            ] ?? kineticSubtitleLine.words[0];
+                          return activeWord ? (
+                            <span
+                              key={`pop-${kineticSubtitleLine.activeWordIndex}-${activeWord.text}`}
+                              style={{
+                                paintOrder: "stroke fill",
+                                WebkitTextStroke: "4px #05070e",
+                                textShadow: "0 3px 10px rgba(0,0,0,0.85)",
+                              }}
+                              className={`inline-block text-white transition-transform duration-150 ease-out ${
+                                reducedMotion ? "" : "scale-105"
+                              }`}
+                            >
+                              {activeWord.text}
+                            </span>
+                          ) : null;
+                        })()
+                      ) : (
+                        kineticSubtitleLine.words.map((w, wIdx) => {
+                          const isActive =
+                            wIdx === kineticSubtitleLine.activeWordIndex;
+                          const isSpoken =
+                            wIdx < kineticSubtitleLine.activeWordIndex;
+                          const isGlowStyle =
+                            cinematic.subtitleStyle === "kinetic_glow";
+                          const isMarkerPill =
+                            !isFramelessSubtitle &&
+                            cinematic.subtitleStyle === "kinetic_marker";
+                          const activeColorClass =
+                            w.highlight === "danger"
+                              ? "text-rose-400"
+                              : isGlowStyle
+                                ? "text-sky-300"
+                                : "text-yellow-300";
+                          return (
+                            <span
+                              key={`${wIdx}-${w.text}`}
+                              style={
+                                isFramelessSubtitle
+                                  ? {
+                                      paintOrder: "stroke fill",
+                                      WebkitTextStroke: "3.2px rgba(2, 6, 23, 0.94)",
+                                      textShadow: isActive
+                                        ? isGlowStyle
+                                          ? "0 2px 8px rgba(0,0,0,0.85), 0 0 12px rgba(56,189,248,0.45)"
+                                          : "0 2px 8px rgba(0,0,0,0.85), 0 0 10px rgba(250,204,21,0.38)"
+                                        : "0 2px 6px rgba(0,0,0,0.85)",
+                                    }
+                                  : {
+                                      textShadow: isActive && isGlowStyle
+                                        ? "0 1px 4px rgba(0,0,0,0.65), 0 0 10px rgba(56,189,248,0.42)"
+                                        : "0 1px 4px rgba(0,0,0,0.65)",
+                                    }
+                              }
+                              className={`inline-block rounded-md transition-all duration-150 ease-out ${
+                                isActive
+                                  ? `${activeColorClass} ${
+                                      isMarkerPill
+                                        ? w.highlight === "danger"
+                                          ? "bg-rose-500/20 px-1.5 py-0.5"
+                                          : "bg-yellow-300/15 px-1.5 py-0.5"
+                                        : "px-0.5"
+                                    } ${reducedMotion ? "" : "scale-[1.05]"}`
+                                  : isSpoken
+                                    ? "px-0.5 text-white"
+                                    : "px-0.5 text-slate-200/75"
+                              }`}
+                            >
+                              {w.text}
+                            </span>
+                          );
+                        })
+                      )}
+                    </p>
+                  </div>
                 </div>
-              </div>
-            )}
+              );
+            })()}
 
-            <div className="absolute bottom-0 left-0 right-0 z-10 h-1 bg-white/15">
+            <div className="absolute bottom-0 left-0 right-0 z-10 h-[3px] bg-white/10">
               <div
-                className="h-full bg-gradient-to-r from-violet-400 to-cyan-400"
+                className="h-full bg-gradient-to-r from-violet-400 via-sky-400 to-cyan-200 shadow-[0_0_8px_rgba(56,189,248,0.65)] transition-[width] duration-75 ease-linear"
                 style={{ width: `${totalProgressPct}%` }}
               />
             </div>
