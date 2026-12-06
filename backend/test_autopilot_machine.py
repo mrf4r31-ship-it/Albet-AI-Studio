@@ -1,0 +1,167 @@
+"""
+Verifikasi end-to-end Mesin Konten Tanpa Batas + Headless Renderer + Resumable YouTube Uploader.
+Jalankan: python -m unittest backend.test_autopilot_machine -v
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+os.environ["ALBET_OFFLINE_RENDER"] = "1"
+
+from backend.autopilot_daemon import (
+    UnlimitedAutopilotEngine,
+    next_available_prime_slot_wib,
+)
+from backend.headless_renderer import (
+    build_curiosity_thumbnail_prompt,
+    build_curiosity_thumbnail_variants,
+    build_scene_illustration_prompt,
+    is_valid_raster_image_bytes,
+    render_curiosity_thumbnail_png,
+)
+from backend.pipeline import OUTPUT_DIR, ROOT_DIR, StudioPipeline
+from backend.scheduler import SocialPublishScheduler, _publish_youtube_official
+
+
+class TestAutopilotMachine(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = Path(tempfile.mkdtemp(prefix="albet_test_"))
+
+    def tearDown(self) -> None:
+        shutil.rmtree(self._tmp, ignore_errors=True)
+
+    def test_raster_magic_bytes_validation(self) -> None:
+        self.assertTrue(is_valid_raster_image_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 20))
+        self.assertTrue(is_valid_raster_image_bytes(b"\xff\xd8\xff\xe0" + b"\x00" * 20))
+        self.assertTrue(is_valid_raster_image_bytes(b"RIFF1234WEBP" + b"\x00" * 20))
+        self.assertFalse(is_valid_raster_image_bytes(b"<!DOCTYPE html><html>502</html>"))
+        self.assertFalse(is_valid_raster_image_bytes(b'{"error":"quota"}'))
+
+    def test_scene_and_curiosity_thumbnail_prompts_and_png(self) -> None:
+        scene_prompt = build_scene_illustration_prompt(
+            theme="Cara Mengatur Gaji 5 Juta Anti Bocor Halus",
+            scene={"scene_type": "hook", "narration": "Gaji sering habis tanpa sadar di minggu kedua.", "on_screen_text": "GAJI BOCOR"},
+            video_style="cinematic_storytelling",
+            aspect_ratio="16:9",
+        )
+        self.assertIn("Single full-bleed standalone 16:9 widescreen", scene_prompt)
+        self.assertIn("five-finger hands", scene_prompt)
+        self.assertIn("no text", scene_prompt.lower())
+
+        variants = build_curiosity_thumbnail_variants(
+            "Cara Mengatur Gaji 5 Juta Anti Bocor Halus",
+            "Ternyata 90% orang gagal menabung tiap bulan.",
+        )
+        self.assertEqual(len(variants), 3)
+        self.assertEqual(variants[1]["archetype"], "split_vs")
+        self.assertEqual(variants[2]["archetype"], "proof_magnifier")
+
+        thumb_prompt = build_curiosity_thumbnail_prompt(
+            theme="Cara Mengatur Gaji 5 Juta Anti Bocor Halus",
+            narration="Ternyata 90% orang gagal menabung.",
+            video_style="cinematic_storytelling",
+            aspect_ratio="16:9",
+            archetype="editorial_cutout",
+        )
+        self.assertIn("zero text", thumb_prompt.lower())
+        self.assertIn("negative space", thumb_prompt.lower())
+
+        png_out = self._tmp / "thumb_test.png"
+        render_curiosity_thumbnail_png(png_out, variants[0], bg_image_path=None, aspect_ratio="16:9")
+        self.assertTrue(png_out.exists())
+        self.assertTrue(is_valid_raster_image_bytes(png_out.read_bytes()))
+
+    def test_youtube_resumable_upload_and_auto_thumbnail(self) -> None:
+        fake_video = self._tmp / "master.mp4"
+        fake_video.write_bytes(b"\x00\x00\x00\x18ftypmp42" + b"A" * 4096)
+        fake_thumb = self._tmp / "thumb.png"
+        fake_thumb.write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 64)
+
+        calls: list[str] = []
+
+        class _FakeResp:
+            def __init__(self, status: int, body: str, headers: dict[str, str] | None = None) -> None:
+                self.status = status
+                self._body = body.encode("utf-8")
+                self.headers = headers or {}
+
+            def read(self) -> bytes:
+                return self._body
+
+            def __enter__(self) -> "_FakeResp":
+                return self
+
+            def __exit__(self, *args: object) -> None:
+                return None
+
+        def _fake_urlopen(req, timeout=30):  # noqa: ANN001
+            url = req.full_url
+            calls.append(url)
+            if "oauth2.googleapis.com/token" in url:
+                return _FakeResp(200, json.dumps({"access_token": "ya29.mock_token"}))
+            if "uploadType=resumable" in url:
+                return _FakeResp(200, "", {"Location": "https://upload.example.test/session123"})
+            if "upload.example.test/session123" in url:
+                return _FakeResp(200, json.dumps({"id": "YT_VID_999"}))
+            if "thumbnails/set" in url:
+                return _FakeResp(200, json.dumps({"items": [{"default": {}}]}))
+            raise AssertionError(f"Unexpected URL: {url}")
+
+        with mock.patch.dict(
+            os.environ,
+            {
+                "YOUTUBE_CLIENT_ID": "cid",
+                "YOUTUBE_CLIENT_SECRET": "csec",
+                "YOUTUBE_REFRESH_TOKEN": "rtok",
+            },
+        ), mock.patch("urllib.request.urlopen", side_effect=_fake_urlopen):
+            ok, msg, url = _publish_youtube_official(
+                fake_video,
+                {"title": "Test Video Penasaran", "caption": "Deskripsi singkat", "hashtags": ["#edukasi"], "visibility": "public"},
+                scheduled_at_wib=None,
+                thumbnail_path=fake_thumb,
+            )
+
+        self.assertTrue(ok, msg)
+        self.assertEqual(url, "https://youtube.com/watch?v=YT_VID_999")
+        self.assertIn("Resumable", msg)
+        self.assertIn("berhasil dipasang", msg)
+        self.assertTrue(any("thumbnails/set" in u for u in calls))
+
+    def test_unlimited_topic_refill_and_isolated_project_cycle(self) -> None:
+        pipe = StudioPipeline()
+        sched = SocialPublishScheduler(pipe)
+        engine = UnlimitedAutopilotEngine(pipe, sched)
+
+        # Pastikan slot prime time menghindari bentrok
+        slot1 = next_available_prime_slot_wib([])
+        slot2 = next_available_prime_slot_wib([{"status": "scheduled", "scheduled_at_wib": slot1}])
+        self.assertNotEqual(slot1[:16], slot2[:16])
+
+        # Jalankan 1 siklus penuh (offline mode) dan cek folder terisolasi + 3 PNG thumbnail + ilustrasi scene
+        res = engine.run_one_production_cycle(force=True)
+        self.assertTrue(res.get("ok"), str(res))
+        rec = res["record"]
+        proj_id = rec["project_id"]
+        thumb_rel = rec["thumbnail_path"]
+        self.assertTrue(thumb_rel and (ROOT_DIR / thumb_rel).exists())
+        self.assertTrue(is_valid_raster_image_bytes((ROOT_DIR / thumb_rel).read_bytes()))
+
+        proj_dir = OUTPUT_DIR / proj_id
+        self.assertTrue((proj_dir / "blueprint.json").exists())
+        scene_files = list((proj_dir / "scenes").glob("scene_*.*"))
+        self.assertGreaterEqual(len(scene_files), 4)
+
+        # Bersihkan folder test output agar workspace tetap rapi
+        shutil.rmtree(proj_dir, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    unittest.main()

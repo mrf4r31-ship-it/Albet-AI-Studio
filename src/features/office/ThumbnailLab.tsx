@@ -640,10 +640,10 @@ export function ThumbnailLab({
     }
   };
 
-  // CLONE LATAR BERSIH VIA AI (HAPUS TEKS ASLI DI GAMBAR REFERENSI!)
+  // GENERATE / CLONE LATAR THUMBNAIL AI PENASARAN (HIGH-CTR & BEBAS TEKS!)
   const handleCloneCleanAiBackground = async () => {
     setBusyLabel(
-      "Merender latar visual bersih (tanpa teks lama) sesuai gaya & referensi...",
+      "Merender latar visual thumbnail penasaran (High-CTR, bebas teks) sesuai topik & narasi...",
     );
     setFeedback(null);
     try {
@@ -651,13 +651,12 @@ export function ThumbnailLab({
         (l): l is ThumbnailTextLayer => l.kind === "text" && l.visible,
       );
       const pseudoSpec = {
-        ...buildAntiAiThumbnailSpecFromTopic(
-          activeRecord?.topic ?? textLayers[0]?.text ?? "Konten YouTube Viral",
-          doc.aspect,
-        ),
-        headlineTop: textLayers[0]?.text ?? "STOP SALAH",
-        headlineAccent: textLayers[1]?.text ?? "INI CARANYA",
-        accentColor: refThumbAnalysis?.accentColor ?? "#facc15",
+        ...activeSeoVariation.spec,
+        aspect: doc.aspect,
+        headlineTop: textLayers[0]?.text ?? activeSeoVariation.spec.headlineTop,
+        headlineAccent: textLayers[1]?.text ?? activeSeoVariation.spec.headlineAccent,
+        accentColor:
+          refThumbAnalysis?.accentColor ?? activeSeoVariation.spec.accentColor ?? "#facc15",
       };
 
       const res = await generateAiThumbnailBackgroundFromReference({
@@ -665,8 +664,10 @@ export function ThumbnailLab({
           activeRecord?.topic ??
           textLayers.map((t) => t.text).join(" ") ??
           "Konten YouTube",
+        narration: activeNarrationSummary,
         spec: pseudoSpec,
         aiStyleId: preferredStyleId,
+        visualHookDirective: activeSeoVariation.visualHookDirective,
         scenePromptOverride: doc.referencePrompt,
         imageRefAnalysis: refThumbAnalysis,
         videoRefDna: studioRefState.activeReferenceDna,
@@ -1047,7 +1048,7 @@ export function ThumbnailLab({
                 ) : (
                   <Wand2 size={14} />
                 )}
-                <span>Generate Latar AI Relevan Topik (Tanpa Teks)</span>
+                <span>Generate Latar AI Penasaran · High-CTR (Tanpa Teks)</span>
               </button>
 
               {/* Paket Metadata SEO Siap Upload */}

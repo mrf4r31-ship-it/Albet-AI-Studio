@@ -11,6 +11,8 @@ export interface ThumbnailSeoVariation {
   ctrTrigger: string;
   spec: ThumbnailSpec;
   companionTitle: string;
+  /** Arahan visual pemicu penasaran khusus untuk generator gambar AI thumbnail */
+  visualHookDirective: string;
 }
 
 export interface ThumbnailSeoAuditCheck {
@@ -108,11 +110,18 @@ export function extractThumbnailSeoKeywords(
   const meaningfulTopic = topicWords.filter(
     (w) => !ID_STOPWORDS.has(w.toLowerCase()),
   );
-  const numbers = [
-    ...topic.matchAll(/\b\d+(?:[.,]\d+)?\s*(?:menit|detik|jam|hari|tahun|%|x|ribu|juta)?\b/gi),
-  ]
-    .map((m) => m[0].trim())
-    .filter(Boolean);
+  const combinedForNumbers = `${topic} ${narration}`;
+  const numbers = Array.from(
+    new Set(
+      [
+        ...combinedForNumbers.matchAll(
+          /\b\d+(?:[.,]\d+)?\s*(?:menit|detik|jam|hari|tahun|%|x|ribu|juta|miliar)?\b/gi,
+        ),
+      ]
+        .map((m) => m[0].trim())
+        .filter((n) => n.length >= 1 && n.length <= 14),
+    ),
+  );
 
   const primaryParts = (
     meaningfulTopic.length >= 2 ? meaningfulTopic : topicWords
@@ -185,9 +194,81 @@ function toCompactHook(words: readonly string[], maxWords = 2, maxChars = 16): s
   return joined.slice(0, maxChars).trim();
 }
 
+function detectCuriosityAngle(
+  topic: string,
+  narration: string,
+): {
+  shockPrefix: string;
+  shockBadge: string;
+  vsLeftLabel: string;
+  vsRightLabel: string;
+  mysteryHook: string;
+  mysteryPayoff: string;
+} {
+  const combined = `${topic} ${narration}`.toLowerCase();
+  if (/(gaji|uang|kaya|investasi|saham|utang|hemat|frugal|bisnis|cuan|ekonomi|finansial|rupiah)/.test(combined)) {
+    return {
+      shockPrefix: "TERNYATA BOCOR!",
+      shockBadge: "BONGKAR FAKTA",
+      vsLeftLabel: "SALAH ✕",
+      vsRightLabel: "CUAN ✓",
+      mysteryHook: "RAHASIA",
+      mysteryPayoff: "DISEMBUNYIKAN!",
+    };
+  }
+  if (/(kesalahan|jebakan|bahaya|rugi|gagal|salah|penipuan|scam|burnout|stres|racun|rusak)/.test(combined)) {
+    return {
+      shockPrefix: "STOP SEKARANG!",
+      shockBadge: "JANGAN KENA",
+      vsLeftLabel: "JEBAKAN ✕",
+      vsRightLabel: "AMAN ✓",
+      mysteryHook: "EFEKNYA",
+      mysteryPayoff: "BIKIN KAGET!",
+    };
+  }
+  if (/(waktu|menit|jam|cepat|fokus|belajar|produktivitas|otak|tidur|kebiasaan|habit)/.test(combined)) {
+    return {
+      shockPrefix: "90% SALAH!",
+      shockBadge: "JARANG TAHU",
+      vsLeftLabel: "CAPEK ✕",
+      vsRightLabel: "CEPAT ✓",
+      mysteryHook: "KENAPA",
+      mysteryPayoff: "EFEKNYA GILA?",
+    };
+  }
+  if (/(sejarah|misteri|horor|fakta|sains|tersembunyi|konspirasi|aneh|eksperimen)/.test(combined)) {
+    return {
+      shockPrefix: "TERBONGKAR!",
+      shockBadge: "FAKTA ANEH",
+      vsLeftLabel: "MITOS ✕",
+      vsRightLabel: "NYATA ✓",
+      mysteryHook: "KENAPA",
+      mysteryPayoff: "BISA GINI?!",
+    };
+  }
+  if (/(youtube|viral|konten|ai|algoritma|coding|teknologi|affiliate|tiktok)/.test(combined)) {
+    return {
+      shockPrefix: "TERNYATA INI!",
+      shockBadge: "TRIK RAHASIA",
+      vsLeftLabel: "SEPI ✕",
+      vsRightLabel: "MELEDAK ✓",
+      mysteryHook: "RAHASIA",
+      mysteryPayoff: "JARANG DIBAHAS",
+    };
+  }
+  return {
+    shockPrefix: "TERNYATA SALAH!",
+    shockBadge: "JARANG TAHU",
+    vsLeftLabel: "SALAH ✕",
+    vsRightLabel: "BENAR ✓",
+    mysteryHook: "KENAPA",
+    mysteryPayoff: "BARU TAHU?!",
+  };
+}
+
 /**
- * Menyusun paket lengkap 3 Variasi Thumbnail Relevan Topik (A/B/C) + Unsur SEO
- * (Keyword Utama, Nama File SEO, Alt-Text, Judul Pendamping Anti-Duplikat, & Tag SEO).
+ * Menyusun paket lengkap 3 Variasi Thumbnail Penasaran & Relevan Topik (A/B/C) + Unsur SEO
+ * (Keyword Utama, Nama File SEO, Alt-Text, Judul Pendamping Anti-Duplikat, Visual Hook, & Tag SEO).
  */
 export function buildSeoThumbnailPackage(input: {
   topic: string;
@@ -196,9 +277,11 @@ export function buildSeoThumbnailPackage(input: {
   backgroundImageUrl?: string;
 }): ThumbnailSeoPackage {
   const topic = input.topic.trim() || "Strategi Produktivitas Kerja Cepat";
+  const narration = input.narration ?? "";
   const aspect: ThumbnailAspect = input.aspect ?? "16:9";
   const { primaryKeyword, secondaryKeywords, numbers } =
-    extractThumbnailSeoKeywords(topic, input.narration ?? "");
+    extractThumbnailSeoKeywords(topic, narration);
+  const angle = detectCuriosityAngle(topic, narration);
 
   const keyTokens = primaryKeyword
     .split(" ")
@@ -206,34 +289,30 @@ export function buildSeoThumbnailPackage(input: {
     .map((w) => w.toUpperCase());
   const secondaryTokens = secondaryKeywords.map((w) => w.toUpperCase());
   const mainNum = numbers[0]?.toUpperCase();
+  const coreWord = keyTokens[0] ?? secondaryTokens[0] ?? "FAKTA";
+  const secondWord = keyTokens[1] ?? secondaryTokens[1] ?? "";
 
-  // Variasi A: Data/Angka Kontras + Keyword Inti (Editorial Cutout)
+  // Variasi A: Curiosity Shock + Keyword Inti (Editorial Cutout — klik penasaran tertinggi)
   const varATop = mainNum
-    ? toCompactHook([mainNum, keyTokens[0] ?? "FAKTA"], 2, 16)
-    : toCompactHook(keyTokens.slice(0, 2), 2, 16) || "FAKTA NYATA";
-  const varAAccent =
-    toCompactHook(
-      mainNum ? keyTokens.slice(1, 3) : secondaryTokens.slice(1, 3),
-      2,
-      16,
-    ) || "TERBUKTI AMPUH";
+    ? toCompactHook(["CUMA", mainNum, "?"], 3, 16)
+    : toCompactHook([angle.shockPrefix], 2, 16);
+  const varAAccent = mainNum
+    ? toCompactHook([coreWord, "TERBONGKAR!"], 2, 16)
+    : toCompactHook([coreWord, secondWord || "TERBONGKAR!"], 2, 16);
 
-  // Variasi B: Rasa Penasaran / Kontras Masalah vs Solusi (Split VS)
-  const varBTop =
-    toCompactHook([keyTokens[0] ?? "CARA", "SALAH?"], 2, 16) || "MASIH SALAH?";
-  const varBAccent =
-    toCompactHook(["INI", keyTokens[1] ?? secondaryTokens[0] ?? "SOLUSINYA"], 2, 16) ||
-    "INI CARANYA";
+  // Variasi B: Kontras Ekstrem Masalah vs Solusi (Split VS)
+  const varBTop = toCompactHook([coreWord, angle.vsLeftLabel], 2, 16);
+  const varBAccent = toCompactHook(
+    [secondWord || "TRIK", angle.vsRightLabel],
+    2,
+    16,
+  );
 
-  // Variasi C: Bukti Cepat & Keunggulan Hasil (Proof Magnifier)
-  const varCTop =
-    toCompactHook(["RAHASIA", keyTokens[0] ?? "FOKUS"], 2, 16) || "RAHASIA CEPAT";
-  const varCAccent =
-    toCompactHook(
-      mainNum ? [mainNum, "BERHASIL"] : [keyTokens[1] ?? "HASIL", "2X LIPAT"],
-      2,
-      16,
-    ) || "HASIL 2X LIPAT";
+  // Variasi C: Open-Loop Misteri & Bukti Mengejutkan (Proof Magnifier)
+  const varCTop = toCompactHook([angle.mysteryHook, coreWord], 2, 16);
+  const varCAccent = mainNum
+    ? toCompactHook([mainNum, "BIKIN KAGET!"], 3, 16)
+    : toCompactHook([angle.mysteryPayoff], 2, 16);
 
   const makeSpec = (
     archetype: ThumbnailArchetype,
@@ -254,13 +333,13 @@ export function buildSeoThumbnailPackage(input: {
       : {}),
   });
 
-  const cleanTopicTitle = topic.length > 68 ? `${topic.slice(0, 65).trim()}...` : topic;
-  const companionTitleA = `${cleanTopicTitle} (${mainNum ? `Bukti ${mainNum}` : "Panduan Lengkap"})`;
+  const cleanTopicTitle = topic.length > 66 ? `${topic.slice(0, 63).trim()}...` : topic;
+  const companionTitleA = `${cleanTopicTitle} (${mainNum ? `Fakta ${mainNum} yang Jarang Dibahas` : "Fakta Mengejutkan!"})`;
   const companionTitleB = `Jangan Salah Lagi! ${cleanTopicTitle}`;
-  const companionTitleC = `Rahasia ${primaryKeyword
+  const companionTitleC = `Ternyata Ini Rahasia ${primaryKeyword
     .split(" ")
     .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
-    .join(" ")}: ${cleanTopicTitle}`;
+    .join(" ")} — ${cleanTopicTitle}`;
 
   const variations: [
     ThumbnailSeoVariation,
@@ -269,42 +348,51 @@ export function buildSeoThumbnailPackage(input: {
   ] = [
     {
       id: "A",
-      angleLabel: "A · Data & Keyword Utama",
-      ctrTrigger: "Angka/fakta relevan langsung + keyword pencarian utama",
+      angleLabel: "A · Kejutan & Curiosity Gap",
+      ctrTrigger:
+        "Memicu penasaran seketika lewat kontras fakta tersembunyi + keyword inti",
       spec: makeSpec(
         "editorial_cutout",
         varATop,
         varAAccent,
-        mainNum ? `DATA ${mainNum}`.slice(0, 14) : "WAJIB TAHU",
+        mainNum ? `FAKTA ${mainNum}`.slice(0, 14) : angle.shockBadge,
         "#facc15",
       ),
       companionTitle: companionTitleA.slice(0, 95),
+      visualHookDirective:
+        "dramatic wide-eyed shocked expressive character on the right reacting to a glowing surprising topic prop, intense warm-golden and cool-cyan rim lighting, high micro-contrast, clean dark negative space on left for bold typography",
     },
     {
       id: "B",
-      angleLabel: "B · Kontras Masalah vs Solusi",
-      ctrTrigger: "Pemicu penasaran (Salah vs Benar) tanpa duplikasi judul",
+      angleLabel: "B · Kontras Ekstrem (Salah vs Benar)",
+      ctrTrigger:
+        "Dual-kontras visual merah vs hijau yang memaksa penonton cek mana yang benar",
       spec: makeSpec(
         "split_vs",
         varBTop,
         varBAccent,
-        "JANGAN SALAH",
+        "BEDANYA JAUH",
         "#f43f5e",
       ),
       companionTitle: companionTitleB.slice(0, 95),
+      visualHookDirective:
+        "dramatic dual-lighting contrast scene: left half bathed in tense crimson-red shadows showing struggle and chaos, right half illuminated in vibrant golden-emerald clarity showing breakthrough triumph, high-energy YouTube comparison thumbnail",
     },
     {
       id: "C",
-      angleLabel: "C · Bukti & Hasil Cepat",
-      ctrTrigger: "Janji hasil konkret + fokus kaca pembesar visual",
+      angleLabel: "C · Misteri & Bukti Mengejutkan",
+      ctrTrigger:
+        "Sorotan lingkaran fokus + pertanyaan terbuka yang bikin penonton wajib klik",
       spec: makeSpec(
         "proof_magnifier",
         varCTop,
         varCAccent,
-        "TERBUKTI",
-        "#34d399",
+        "BUKTI NYATA",
+        "#22d3ee",
       ),
       companionTitle: companionTitleC.slice(0, 95),
+      visualHookDirective:
+        "mysterious dramatic close-up spotlight illuminating a single intriguing glowing topic clue object on the right side against deep moody dark shadows, curious silhouette peering in, intense cinematic suspense thumbnail lighting",
     },
   ];
 

@@ -57,6 +57,42 @@ const SAFE_MODEL_ID_PATTERN = /^[a-zA-Z0-9._/-]{2,120}$/;
 const SAFE_CF_MODEL_ID_PATTERN = /^@cf\/[a-zA-Z0-9._/-]{3,120}$/;
 const SAFE_CF_ACCOUNT_ID_PATTERN = /^[a-zA-Z0-9_-]{8,64}$/;
 
+export const DEFAULT_NEGATIVE_PROMPT =
+  "multi-panel, comic strip, comic panels, comic grid, split screen, diptych, triptych, collage, storyboard, frames, borders, letterbox bars, text, words, letters, numbers, gibberish, typography, captions, speech bubbles, watermark, logo, signature, deformed hands, extra fingers, mutated fingers, fused fingers, missing limbs, extra limbs, mutated anatomy, distorted face, asymmetric eyes, cropped head, cut off head, blurry, out of focus, muddy details, lowres, jpeg artifacts, worst quality, bad anatomy";
+
+export function isValidRasterImageBuffer(buf: Buffer): boolean {
+  if (!buf || buf.byteLength < 8) {
+    return false;
+  }
+  // PNG: 89 50 4E 47
+  if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) {
+    return true;
+  }
+  // JPEG: FF D8 FF
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+    return true;
+  }
+  // WebP: RIFF....WEBP
+  if (
+    buf.byteLength >= 12 &&
+    buf[0] === 0x52 &&
+    buf[1] === 0x49 &&
+    buf[2] === 0x46 &&
+    buf[3] === 0x46 &&
+    buf[8] === 0x57 &&
+    buf[9] === 0x45 &&
+    buf[10] === 0x42 &&
+    buf[11] === 0x50
+  ) {
+    return true;
+  }
+  // GIF: GIF8
+  if (buf[0] === 0x47 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x38) {
+    return true;
+  }
+  return false;
+}
+
 type AiImageProxyProvider =
   | "pollinations"
   | "huggingface"
@@ -67,6 +103,7 @@ type AiImageProxyProvider =
 interface AiImageProxyPayload {
   provider?: unknown;
   prompt?: unknown;
+  negativePrompt?: unknown;
   width?: unknown;
   height?: unknown;
   seed?: unknown;
@@ -227,7 +264,7 @@ function fitUpstreamDimensions(
   };
 }
 
-function compactPollinationsPrompt(prompt: string, maxChars = 680): string {
+function compactPollinationsPrompt(prompt: string, maxChars = 1050): string {
   const clean = prompt.replace(/\s+/g, " ").trim();
   if (clean.length <= maxChars) {
     return clean;
@@ -307,6 +344,7 @@ async function fetchWithTimeout(
 
 async function proxyPollinationsImage(params: {
   prompt: string;
+  negativePrompt?: string;
   width: number;
   height: number;
   seed: number;
@@ -316,7 +354,7 @@ async function proxyPollinationsImage(params: {
   const safeModel = SAFE_MODEL_ID_PATTERN.test(params.model)
     ? params.model
     : "flux";
-  const safePrompt = compactPollinationsPrompt(params.prompt, 680);
+  const safePrompt = compactPollinationsPrompt(params.prompt, 1020);
   const encodedPrompt = encodeURIComponent(safePrompt);
   const keyPool = rotatePool(splitKeyPool(params.apiKey), params.seed);
 
@@ -382,6 +420,7 @@ async function proxyPollinationsImage(params: {
       seed: String(params.seed),
       model: attempt.model,
       nologo: "true",
+      enhance: "false",
     });
     const url = `${attempt.baseUrl}/${encodedPrompt}?${query.toString()}`;
     const headers: Record<string, string> = {
@@ -439,15 +478,16 @@ async function proxyPollinationsImage(params: {
       }
 
       const arr = await upstream.arrayBuffer();
-      if (arr.byteLength === 0) {
+      const buf = Buffer.from(arr);
+      if (buf.byteLength === 0 || !isValidRasterImageBuffer(buf)) {
         lastError = new Error(
-          "POLLINATIONS_EMPTY:502:Pollinations.ai mengembalikan gambar 0 byte.",
+          "POLLINATIONS_CORRUPT:502:Pollinations.ai mengembalikan respons gambar tidak valid/kosong.",
         );
         continue;
       }
 
       return {
-        bytes: Buffer.from(arr),
+        bytes: buf,
         contentType: contentType.startsWith("image/") ? contentType : "image/jpeg",
         modelUsed: attempt.label,
       };
@@ -466,6 +506,7 @@ async function proxyPollinationsImage(params: {
 
 async function proxyHuggingFaceImage(params: {
   prompt: string;
+  negativePrompt?: string;
   width: number;
   height: number;
   seed: number;
@@ -505,6 +546,14 @@ async function proxyHuggingFaceImage(params: {
             parameters: {
               width: params.width,
               height: params.height,
+              ...(modelId.toLowerCase().includes("stable-diffusion")
+                ? {
+                    negative_prompt:
+                      params.negativePrompt || DEFAULT_NEGATIVE_PROMPT,
+                    num_inference_steps: 24,
+                    guidance_scale: 7.5,
+                  }
+                : {}),
             },
           }),
         });
@@ -550,15 +599,16 @@ async function proxyHuggingFaceImage(params: {
         }
 
         const arr = await upstream.arrayBuffer();
-        if (arr.byteLength === 0) {
+        const buf = Buffer.from(arr);
+        if (buf.byteLength === 0 || !isValidRasterImageBuffer(buf)) {
           lastError = new Error(
-            `HF_EMPTY:502:Model ${modelId} mengembalikan gambar kosong.`,
+            `HF_CORRUPT:502:Model ${modelId} mengembalikan berkas gambar tidak valid/kosong.`,
           );
           continue;
         }
 
         return {
-          bytes: Buffer.from(arr),
+          bytes: buf,
           contentType: contentType.startsWith("image/") ? contentType : "image/jpeg",
           modelUsed: `hf/${modelId}`,
         };
@@ -577,6 +627,7 @@ async function proxyHuggingFaceImage(params: {
 
 async function proxyCloudflareWorkersAiImage(params: {
   prompt: string;
+  negativePrompt?: string;
   width: number;
   height: number;
   seed: number;
@@ -643,10 +694,11 @@ async function proxyCloudflareWorkersAiImage(params: {
             : {
                 prompt: params.prompt,
                 negative_prompt:
-                  "text, words, letters, watermark, borders, frame, letterbox, blurry, low quality",
+                  params.negativePrompt || DEFAULT_NEGATIVE_PROMPT,
                 width: params.width,
                 height: params.height,
                 num_steps: 20,
+                guidance: 7.5,
                 seed: params.seed,
               };
         fetchHeaders = {
@@ -718,8 +770,8 @@ async function proxyCloudflareWorkersAiImage(params: {
             continue;
           }
           const bytes = Buffer.from(b64, "base64");
-          if (bytes.byteLength === 0) {
-            lastError = new Error(`CF_EMPTY:502:Gambar dari ${modelId} kosong.`);
+          if (bytes.byteLength === 0 || !isValidRasterImageBuffer(bytes)) {
+            lastError = new Error(`CF_CORRUPT:502:Gambar dari ${modelId} tidak valid/kosong.`);
             continue;
           }
           return {
@@ -734,12 +786,13 @@ async function proxyCloudflareWorkersAiImage(params: {
           contentType.includes("octet-stream")
         ) {
           const arr = await upstream.arrayBuffer();
-          if (arr.byteLength === 0) {
-            lastError = new Error(`CF_EMPTY:502:Gambar dari ${modelId} 0 byte.`);
+          const buf = Buffer.from(arr);
+          if (buf.byteLength === 0 || !isValidRasterImageBuffer(buf)) {
+            lastError = new Error(`CF_CORRUPT:502:Gambar dari ${modelId} tidak valid/kosong.`);
             continue;
           }
           return {
-            bytes: Buffer.from(arr),
+            bytes: buf,
             contentType: contentType.startsWith("image/")
               ? contentType
               : "image/png",
@@ -793,6 +846,7 @@ export function resolveAiHordeDimensions(
  */
 async function proxyAiHordeImage(params: {
   prompt: string;
+  negativePrompt?: string;
   width: number;
   height: number;
   seed: number;
@@ -831,7 +885,7 @@ async function proxyAiHordeImage(params: {
           "Client-Agent": "AlbetAIStudio:5.0:https://albet-ai-studio.vercel.app",
         },
         body: JSON.stringify({
-          prompt: `${safePrompt} ### text, words, letters, watermark, signature, blurry, low quality, deformed`,
+          prompt: `${safePrompt} ### ${(params.negativePrompt || DEFAULT_NEGATIVE_PROMPT).slice(0, 420)}`,
           params: {
             width: dim.width,
             height: dim.height,
@@ -1263,6 +1317,10 @@ export async function handleAiImageNodeRequest(
     });
     return;
   }
+  const negativePrompt =
+    typeof body.negativePrompt === "string" && body.negativePrompt.trim().length > 0
+      ? body.negativePrompt.trim().slice(0, 800)
+      : DEFAULT_NEGATIVE_PROMPT;
 
   const { width, height } = fitUpstreamDimensions(body.width, body.height);
   const seed =
@@ -1283,6 +1341,7 @@ export async function handleAiImageNodeRequest(
         clientKey || (process.env.POLLINATIONS_API_KEY ?? "").trim();
       const result = await proxyPollinationsImage({
         prompt,
+        negativePrompt,
         width,
         height,
         seed,
@@ -1305,6 +1364,7 @@ export async function handleAiImageNodeRequest(
         clientKey || (process.env.CLOUDFLARE_API_TOKEN ?? "").trim();
       const result = await proxyCloudflareWorkersAiImage({
         prompt,
+        negativePrompt,
         width,
         height,
         seed,
@@ -1326,6 +1386,7 @@ export async function handleAiImageNodeRequest(
         clientKey || (process.env.AIHORDE_API_KEY ?? "").trim();
       const result = await proxyAiHordeImage({
         prompt,
+        negativePrompt,
         width,
         height,
         seed,
@@ -1370,6 +1431,7 @@ export async function handleAiImageNodeRequest(
       (process.env.HF_TOKEN ?? process.env.HUGGINGFACE_TOKEN ?? "").trim();
     const result = await proxyHuggingFaceImage({
       prompt,
+      negativePrompt,
       width,
       height,
       seed,

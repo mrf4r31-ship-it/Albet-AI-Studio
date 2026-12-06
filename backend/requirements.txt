@@ -8,6 +8,9 @@ jsonschema>=4.23.0
 # Voice Over (sudah mendukung id-ID-ArdiNeural & id-ID-GadisNeural)
 edge-tts>=6.1.12
 
+# Rendering Thumbnail PNG High-CTR (opsional: fallback otomatis ke FFmpeg / Python stdlib PNG)
+Pillow>=10.4.0
+
 # Opsional untuk analisis video & word timestamps lokal (disarankan Python 3.11/3.12 venv):
 # faster-whisper>=1.0.3
 # scenedetect[opencv]>=0.6.4

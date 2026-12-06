@@ -48,11 +48,11 @@ export interface AutoPilotProductionDefaults {
 
 export const RECOMMENDED_AUTOPILOT_DEFAULTS: Readonly<AutoPilotProductionDefaults> =
   {
-    rawAssetSource: "broll",
-    aspectRatio: "9:16",
-    durationSeconds: 30,
+    rawAssetSource: "ai_illustration",
+    aspectRatio: "16:9",
+    durationSeconds: 180,
     tone: "edukatif",
-    videoStyleCategory: "cinematic_story",
+    videoStyleCategory: "cartoon_2d",
     autoPilotEnabled: true,
     autoRenderWebm: true,
     holdForReviewBeforePublish: true,
@@ -68,18 +68,18 @@ export const RAW_ASSET_SOURCE_OPTIONS: readonly {
   description: string;
 }[] = [
   {
+    id: "ai_illustration",
+    label: "Gambar AI · Anime 2D (Default · 1 Panel/Scene)",
+    shortLabel: "Gambar AI",
+    description:
+      "Menghasilkan 1 panel ilustrasi Gambar AI (default Anime 2D) relevan topik untuk setiap scene.",
+  },
+  {
     id: "broll",
-    label: "B-Roll HD (Pixabay / Pexels · Default)",
+    label: "B-Roll HD (Pixabay / Pexels)",
     shortLabel: "B-Roll HD",
     description:
       "Mengambil video & foto B-Roll HD otomatis sebagai aset mentahan utama setiap scene.",
-  },
-  {
-    id: "ai_illustration",
-    label: "Ilustrasi AI / Studio Lokal",
-    shortLabel: "Ilustrasi AI",
-    description:
-      "Menghasilkan gambar ilustrasi AI / Studio Lokal Rp 0 untuk setiap scene.",
   },
   {
     id: "personal",
@@ -161,7 +161,11 @@ export function normalizeAutoPilotDefaults(
       : RECOMMENDED_AUTOPILOT_DEFAULTS.rawAssetSource;
 
   const aspectRatio: VideoAspectRatio =
-    obj.aspectRatio === "16:9" ? "16:9" : "9:16";
+    obj.aspectRatio === "9:16"
+      ? "9:16"
+      : obj.aspectRatio === "16:9"
+        ? "16:9"
+        : RECOMMENDED_AUTOPILOT_DEFAULTS.aspectRatio;
 
   const durationSeconds: BriefDurationSeconds =
     typeof obj.durationSeconds === "number" &&

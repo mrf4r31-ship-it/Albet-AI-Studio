@@ -1,4 +1,5 @@
 import {
+  extractTopicVisualContext,
   generateSceneAiImage,
   getAiImageStylePreset,
   type AiImageStyleId,
@@ -504,14 +505,70 @@ function isRecord(v: unknown): v is Record<string, unknown> {
 }
 
 /**
- * Menghasilkan latar belakang visual thumbnail AI yang meniru atmosfer/komposisi referensi.
+ * Menyusun prompt visual khusus Thumbnail YouTube High-CTR (penuh rasa penasaran,
+ * ekspresi kuat, kontras rim-light dramatis, ruang negatif bersih untuk headline, bebas teks AI).
+ */
+export function buildCuriosityThumbnailVisualPrompt(params: {
+  topic: string;
+  narration?: string;
+  spec: ThumbnailSpec;
+  aiStyleId: AiImageStyleId;
+  visualHookDirective?: string;
+  scenePromptOverride?: string;
+  imageRefAnalysis?: ReferenceThumbnailAnalysis | null;
+  videoRefDna?: ReferenceStyleDna | null;
+}): string {
+  const stylePreset = getAiImageStylePreset(params.aiStyleId);
+  const topicVisualEn =
+    extractTopicVisualContext(`${params.topic} ${params.narration ?? ""}`) ||
+    "dramatic storytelling hero scene with an intriguing glowing symbolic object";
+  const isPortrait = params.spec.aspect === "9:16";
+
+  const archetypeComposition = (() => {
+    switch (params.spec.archetype) {
+      case "split_vs":
+        return "dramatic high-contrast dual-mood thumbnail composition: left side shrouded in tense crimson-red shadows showing chaos/mistake, right side glowing in vibrant emerald-and-gold clarity showing the breakthrough victory";
+      case "proof_magnifier":
+        return `high-suspense mystery reveal thumbnail composition: dramatic spotlight beam illuminating an intriguing glowing key detail of ${topicVisualEn} on the ${isPortrait ? "lower center" : "right third"}, sparking immediate curiosity about what is hidden inside`;
+      case "depth_text_behind":
+        return `iconic centered dramatic thumbnail composition: expressive protagonist in the lower center foreground with strong golden-cyan rim backlight against a clean open atmospheric backdrop at the top for giant billboard text behind the subject`;
+      default:
+        return `high-CTR YouTube thumbnail composition: expressive wide-eyed curious or amazed subject interacting with a vivid glowing focal prop of ${topicVisualEn} positioned cleanly on the ${isPortrait ? "lower half" : "right 45% of the frame"}, leaving clean dark uncluttered negative space on the ${isPortrait ? "upper half" : "left 45%"} for bold typography`;
+    }
+  })();
+
+  const moodAndRef = params.scenePromptOverride?.trim()
+    ? params.scenePromptOverride.trim()
+    : params.imageRefAnalysis
+      ? `replicate the exact lighting drama, camera framing, and color grading (${params.imageRefAnalysis.dominantBgColor}, ${params.imageRefAnalysis.secondaryBgColor}, pop accent ${params.imageRefAnalysis.accentColor})`
+      : params.videoRefDna
+        ? `match the visual DNA of "${params.videoRefDna.label}" with punchy thumbnail contrast`
+        : `ultra-vibrant studio rim lighting with bold ${params.spec.accentColor} glow accents, deep cinematic contrast, and shallow depth of field`;
+
+  return [
+    archetypeComposition,
+    params.visualHookDirective?.trim() || "",
+    `Subject world directly illustrating: ${topicVisualEn}`,
+    `Art style: ${stylePreset.promptDirective}`,
+    moodAndRef,
+    "sharp well-defined silhouette, clean well-proportioned anatomy and hands, vivid eye-catching thumbnail lighting readable even at tiny mobile size, strictly zero text, zero letters, zero words, zero numbers, zero logos, zero watermarks",
+  ]
+    .filter(Boolean)
+    .join(". ");
+}
+
+/**
+ * Menghasilkan latar belakang visual thumbnail AI yang memicu rasa penasaran (High-CTR)
+ * sekaligus meniru atmosfer/komposisi referensi bila tersedia.
  * - Jika ada Gemini API Key & data URL referensi: kirim multimodal image-to-image ke Gemini Image.
- * - Jika terkena kuota 429 atau tanpa API Key: fallback mulus ke Studio Vector Illustration lokal Rp 0.
+ * - Jika terkena kuota 429 atau tanpa API Key: fallback mulus ke Pollinations / Cloudflare / HF / Studio Lokal Rp 0.
  */
 export async function generateAiThumbnailBackgroundFromReference(params: {
   topic: string;
+  narration?: string;
   spec: ThumbnailSpec;
   aiStyleId?: AiImageStyleId;
+  visualHookDirective?: string;
   scenePromptOverride?: string;
   imageRefAnalysis?: ReferenceThumbnailAnalysis | null;
   videoRefDna?: ReferenceStyleDna | null;
@@ -525,17 +582,20 @@ export async function generateAiThumbnailBackgroundFromReference(params: {
     params.aiStyleId ?? mapStyleToAiImageStyle(params.videoRefDna);
   const stylePreset = getAiImageStylePreset(chosenStyleId);
 
-  const colorDirective = params.scenePromptOverride?.trim()
-    ? `${params.scenePromptOverride.trim()}. Visual art style: ${stylePreset.promptDirective}.`
-    : params.imageRefAnalysis
-      ? `Replicate the exact composition, lighting atmosphere, camera angle, and color grading (${params.imageRefAnalysis.dominantBgColor}, ${params.imageRefAnalysis.secondaryBgColor}, highlight ${params.imageRefAnalysis.accentColor}) in ${stylePreset.promptDirective}.`
-      : params.videoRefDna
-        ? `Match the visual DNA of "${params.videoRefDna.label}": ${stylePreset.promptDirective}`
-        : `Use ${stylePreset.promptDirective} with high-contrast YouTube thumbnail lighting and accent color ${params.spec.accentColor}.`;
+  const curiosityCue = buildCuriosityThumbnailVisualPrompt({
+    topic: params.topic,
+    narration: params.narration,
+    spec: params.spec,
+    aiStyleId: chosenStyleId,
+    visualHookDirective: params.visualHookDirective,
+    scenePromptOverride: params.scenePromptOverride,
+    imageRefAnalysis: params.imageRefAnalysis,
+    videoRefDna: params.videoRefDna,
+  });
 
   const multimodalPrompt = [
-    `Create a clean YouTube/Shorts thumbnail BACKGROUND illustration for the topic: "${params.topic}".`,
-    colorDirective,
+    `Create an irresistible, curiosity-sparking YouTube/Shorts thumbnail BACKGROUND illustration for the topic: "${params.topic}".`,
+    curiosityCue,
     `Aspect ratio: ${params.spec.aspect === "9:16" ? "9:16 vertical portrait" : "16:9 widescreen landscape"}.`,
     "CRITICAL RULE: REMOVE all original text/logos/watermarks from the reference. Leave clean negative space for editable headline typography. ABSOLUTELY ZERO text, ZERO letters, ZERO words, ZERO numbers inside the generated image.",
   ].join(" ");
@@ -611,14 +671,15 @@ export async function generateAiThumbnailBackgroundFromReference(params: {
     }
   }
 
-  // Fallback ke mesin generateSceneAiImage (Pollinations / HuggingFace / Gemini / Studio Lokal Rp 0)
+  // Fallback ke mesin generateSceneAiImage (Pollinations / Cloudflare / HuggingFace / Gemini / Studio Lokal Rp 0)
   const fallbackRes = await generateSceneAiImage(
     {
       sceneNumber: 99,
-      label: "Thumbnail Referensi",
-      visualCue: `${params.topic}. ${colorDirective}`,
-      narration: params.topic,
+      label: "Thumbnail Curiosity High-CTR",
+      visualCue: curiosityCue,
+      narration: params.narration?.trim() || params.topic,
       onScreenText: params.spec.headlineTop,
+      voiceEmotion: "curious",
     },
     {
       projectId: "thumbnail_reference_lab",
@@ -630,6 +691,10 @@ export async function generateAiThumbnailBackgroundFromReference(params: {
       fetchImpl: fetchImpl ?? undefined,
       forceRegenerate: true,
       allowLocalFallback: true,
+      shotDirectiveOverride:
+        params.spec.archetype === "split_vs"
+          ? "dramatic symmetrical split-contrast thumbnail framing"
+          : "dramatic high-CTR YouTube thumbnail close-up framing with subject on right and clean negative space on left",
     },
   );
 

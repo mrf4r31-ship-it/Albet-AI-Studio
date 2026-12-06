@@ -8,7 +8,9 @@ import {
   Cpu,
   Film,
   Loader2,
+  MessageSquareQuote,
   Monitor,
+  Music2,
   Palette,
   Plus,
   Send,
@@ -47,6 +49,21 @@ import {
   saveAutoPilotDefaults,
   subscribeAutoPilotDefaults,
 } from "../../agents/autopilot-defaults.ts";
+import {
+  BGM_PRESET_OPTIONS,
+  type BgmPresetId,
+} from "../../agents/cinematic-types.ts";
+import {
+  SLANG_STYLE_PRESETS,
+  getPreferredBgmPreset,
+  getPreferredSlangStyle,
+  getSlangStylePreset,
+  savePreferredBgmPreset,
+  savePreferredSlangStyle,
+  subscribePreferredBgmPreset,
+  subscribePreferredSlangStyle,
+  type SlangStyleId,
+} from "../../agents/voice-style-presets.ts";
 import {
   CONTENT_PRESETS,
   CONTENT_PRESET_CATEGORIES,
@@ -293,6 +310,16 @@ export function CeoCommandCenter({
     () => getPreferredAiImageStyle(),
     () => getPreferredAiImageStyle(),
   );
+  const preferredSlangStyleId = useSyncExternalStore(
+    (listener) => subscribePreferredSlangStyle(listener),
+    () => getPreferredSlangStyle(),
+    () => getPreferredSlangStyle(),
+  );
+  const preferredBgmPreset = useSyncExternalStore(
+    (listener) => subscribePreferredBgmPreset(listener),
+    () => getPreferredBgmPreset(),
+    () => getPreferredBgmPreset(),
+  );
   const customStyles = useSyncExternalStore(
     (listener) => subscribeCustomAiImageStyles(listener),
     () => getCustomAiImageStylesSnapshot(),
@@ -323,6 +350,7 @@ export function CeoCommandCenter({
   const [contentPresetId, setContentPresetId] = useState<ContentPresetId | "">(
     "",
   );
+  const [showStyleGallery, setShowStyleGallery] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [clonerOpen, setClonerOpen] = useState(false);
   const [durationSeconds, setDurationSeconds] = useState<BriefDurationSeconds>(
@@ -340,9 +368,19 @@ export function CeoCommandCenter({
   const [localProjectId, setLocalProjectId] = useState<string | null>(null);
 
   const activeStylePreset = getAiImageStylePreset(preferredStyleId);
+  const activeSlangPreset = getSlangStylePreset(preferredSlangStyleId);
+  const activeBgmMeta =
+    BGM_PRESET_OPTIONS.find((item) => item.id === preferredBgmPreset) ??
+    BGM_PRESET_OPTIONS[0];
   const visibleGroupStyles = getAiImageStylesByGroup(selectedStyleGroup);
   const isYouTubeMode = refState.aspectRatio === "16:9";
   const durationChoices = isYouTubeMode ? YOUTUBE_DURATIONS : SHORTS_DURATIONS;
+
+  const handleSelectSlangStyle = (nextId: SlangStyleId) => {
+    savePreferredSlangStyle(nextId);
+    const preset = getSlangStylePreset(nextId);
+    savePreferredBgmPreset(preset.recommendedBgm);
+  };
 
   const visiblePresets =
     selectedCategory === "all"
@@ -440,6 +478,8 @@ export function CeoCommandCenter({
       productionMode: "full_ai",
       aspectRatio: chosenAspect,
       referenceStyleDna: studioReferenceStore.getSnapshot().activeReferenceDna,
+      slangStyleId: preferredSlangStyleId,
+      bgmPreset: preferredBgmPreset,
       autoPilot: autoPilotEnabled,
       llmProvider: llmStatus.activeProvider,
     });
@@ -489,25 +529,25 @@ export function CeoCommandCenter({
       {/* Header bersih & langsung ke inti */}
       <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-[#252D54] px-4 py-3.5 sm:px-5">
         <div className="flex items-center gap-2.5">
-          <div className="flex size-8 items-center justify-center rounded-xl bg-gradient-to-br from-violet-600 to-cyan-500 text-white shadow">
+          <div className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-violet-600 to-cyan-500 text-white shadow">
             <Sparkles size={15} aria-hidden="true" />
           </div>
-          <div>
+          <div className="min-w-0">
             <h2
               id="ceo-command-center-title"
               className="text-sm font-bold text-white sm:text-base"
             >
-              Buat Konten YouTube &amp; Shorts
+              Buat Video Baru
             </h2>
             <p className="text-[11px] text-slate-400">
-              Cukup 3 langkah: tulis topik → pilih format → pilih gaya gambar referensi.
+              Tulis topik → pilih gaya bahasa &amp; musik → klik Buat Video.
             </p>
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px]">
           <span className="rounded-full border border-violet-400/35 bg-violet-500/15 px-2.5 py-1 text-violet-100">
-            {isYouTubeMode ? "YouTube 16:9" : "Shorts 9:16"} · {formatDurationShort(durationSeconds)}
+            {isYouTubeMode ? "16:9" : "9:16"} · {formatDurationShort(durationSeconds)}
           </span>
           <span className="inline-flex items-center gap-1.5 rounded-full border border-cyan-400/35 bg-cyan-500/10 px-2.5 py-1 text-cyan-100">
             <span
@@ -524,6 +564,12 @@ export function CeoCommandCenter({
             </span>
             {activeStylePreset.shortLabel}
           </span>
+          <span className="hidden rounded-full border border-amber-400/35 bg-amber-500/10 px-2.5 py-1 text-amber-100 sm:inline-flex">
+            {activeSlangPreset.shortLabel}
+          </span>
+          <span className="hidden rounded-full border border-emerald-400/35 bg-emerald-500/10 px-2.5 py-1 text-emerald-100 md:inline-flex">
+            Ardi · {activeBgmMeta.shortLabel}
+          </span>
         </div>
       </div>
 
@@ -535,10 +581,10 @@ export function CeoCommandCenter({
               htmlFor="ceo-brief-topic"
               className="text-xs font-bold text-white"
             >
-              1. Tulis Topik atau Judul Video
+              1. Topik atau Judul Video
             </label>
             <span className="font-mono text-[10px] text-slate-400">
-              Estimasi {expectedScenes} scene · Gambar AI konsisten
+              {expectedScenes} scene · 1 panel/scene
             </span>
           </div>
 
@@ -560,7 +606,7 @@ export function CeoCommandCenter({
                   setTopic(event.target.value);
                   if (formError) setFormError(null);
                 }}
-                placeholder="Contoh: Hidupmu jika tanpa sosial media selama 1 tahun..."
+                placeholder="Contoh: Kenapa gaji selalu habis padahal sudah hemat..."
                 aria-invalid={formError !== null}
                 aria-describedby={
                   formError ? "ceo-brief-topic-error" : undefined
@@ -591,9 +637,9 @@ export function CeoCommandCenter({
             </p>
           )}
 
-          {/* 4 Ide Cepat sesuai 4 Gaya Referensi */}
-          <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-            <span className="text-[10.5px] font-medium text-slate-400">
+          {/* Ide Cepat (horizontal scroll di mobile agar tetap ringkas) */}
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 pt-0.5 sm:flex-wrap sm:overflow-visible sm:pb-0">
+            <span className="shrink-0 text-[10.5px] font-medium text-slate-400">
               Coba cepat:
             </span>
             {QUICK_IDEAS.map((idea) => (
@@ -612,7 +658,7 @@ export function CeoCommandCenter({
                     idea.aspectRatio,
                   );
                 }}
-                className="rounded-full border border-[#283160] bg-[#0B0E1A] px-2.5 py-1 text-[10.5px] text-slate-300 transition hover:border-violet-400/60 hover:bg-violet-600/20 hover:text-white disabled:opacity-45"
+                className="shrink-0 rounded-full border border-[#283160] bg-[#0B0E1A] px-2.5 py-1 text-[10.5px] text-slate-300 transition hover:border-violet-400/60 hover:bg-violet-600/20 hover:text-white disabled:opacity-45"
               >
                 {idea.label}
               </button>
@@ -620,156 +666,249 @@ export function CeoCommandCenter({
           </div>
         </div>
 
-        {/* LANGKAH 2: FORMAT TARGET (YOUTUBE 16:9 vs SHORTS 9:16) + DURASI */}
-        <div className="grid gap-3 rounded-xl border border-[#252D54] bg-[#0B0E1A] p-3.5 md:grid-cols-2">
-          <div className="space-y-2">
-            <p className="text-xs font-bold text-white">2. Pilih Format Konten</p>
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                aria-pressed={isYouTubeMode}
-                onClick={() => handleSelectTargetPlatform("youtube")}
-                className={`flex items-center gap-2.5 rounded-xl border p-2.5 text-left transition ${
-                  isYouTubeMode
-                    ? "border-violet-400 bg-violet-500/20 text-white shadow-[0_0_16px_rgba(139,92,246,0.22)]"
-                    : "border-[#252D54] bg-[#13182B] text-slate-300 hover:border-slate-500"
-                }`}
-              >
-                <div
-                  className={`flex size-8 shrink-0 items-center justify-center rounded-lg ${
-                    isYouTubeMode
-                      ? "bg-violet-500 text-white"
-                      : "bg-slate-800 text-slate-400"
-                  }`}
-                >
-                  <Monitor size={15} />
-                </div>
-                <div className="min-w-0">
-                  <p className="text-xs font-bold">YouTube (16:9)</p>
-                  <p className="truncate text-[10px] text-slate-400">
-                    Video landscape 1280×720
-                  </p>
-                </div>
-              </button>
-
-              <button
-                type="button"
-                aria-pressed={!isYouTubeMode}
-                onClick={() => handleSelectTargetPlatform("shorts")}
-                className={`flex items-center gap-2.5 rounded-xl border p-2.5 text-left transition ${
-                  !isYouTubeMode
-                    ? "border-cyan-400 bg-cyan-500/20 text-white shadow-[0_0_16px_rgba(34,211,238,0.2)]"
-                    : "border-[#252D54] bg-[#13182B] text-slate-300 hover:border-slate-500"
-                }`}
-              >
-                <div
-                  className={`flex size-8 shrink-0 items-center justify-center rounded-lg ${
-                    !isYouTubeMode
-                      ? "bg-cyan-500 text-slate-950"
-                      : "bg-slate-800 text-slate-400"
-                  }`}
-                >
-                  <Smartphone size={15} />
-                </div>
-                <div className="min-w-0">
-                  <p className="text-xs font-bold">YT Shorts (9:16)</p>
-                  <p className="truncate text-[10px] text-slate-400">
-                    Video vertikal 720×1280
-                  </p>
-                </div>
-              </button>
-            </div>
-          </div>
-
-          <div className="space-y-2">
+        {/* LANGKAH 2: GAYA BAHASA GAUL CIRI KHAS + MUSIK PENGIRING (BGM) */}
+        <div className="grid gap-3 rounded-xl border border-[#252D54] bg-[#0B0E1A] p-3.5 lg:grid-cols-12">
+          <div className="space-y-2 lg:col-span-7">
             <div className="flex items-center justify-between gap-2">
-              <p className="text-xs font-bold text-white">Durasi Video</p>
-              <span className="font-mono text-[10px] text-cyan-300">
-                {expectedScenes} scene otomatis
+              <p className="flex items-center gap-1.5 text-xs font-bold text-white">
+                <MessageSquareQuote size={14} className="text-amber-300" aria-hidden="true" />
+                2. Gaya Bahasa Ciri Khas (Naskah + Ardi)
+              </p>
+              <span className="font-mono text-[10px] text-amber-200">
+                {activeSlangPreset.shortLabel}
               </span>
             </div>
-            <div
-              className={`grid gap-2 ${
-                durationChoices.length === 3 ? "grid-cols-3" : "grid-cols-4"
-              }`}
-            >
-              {durationChoices.map((seconds) => {
-                const selected = durationSeconds === seconds;
+            <div className="flex flex-wrap gap-1.5">
+              {SLANG_STYLE_PRESETS.map((preset) => {
+                const active = preferredSlangStyleId === preset.id;
                 return (
                   <button
-                    key={seconds}
+                    key={preset.id}
                     type="button"
-                    aria-pressed={selected}
-                    onClick={() => setDurationSeconds(seconds)}
-                    className={`rounded-xl border px-2 py-2.5 text-xs font-bold transition ${
-                      selected
-                        ? isYouTubeMode
-                          ? "border-violet-400 bg-violet-500/25 text-white"
-                          : "border-cyan-400 bg-cyan-500/20 text-cyan-100"
-                        : "border-[#252D54] bg-[#13182B] text-slate-400 hover:border-slate-500 hover:text-white"
+                    aria-pressed={active}
+                    onClick={() => handleSelectSlangStyle(preset.id)}
+                    className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold transition ${
+                      active
+                        ? "border-amber-400/80 bg-amber-500/20 text-amber-50 shadow-[0_0_12px_rgba(251,191,36,0.2)]"
+                        : "border-[#252D54] bg-[#13182B] text-slate-300 hover:border-slate-500 hover:text-white"
                     }`}
                   >
-                    {formatDurationShort(seconds)}
+                    {preset.shortLabel}
                   </button>
                 );
               })}
             </div>
+            <p className="rounded-lg border border-white/[0.06] bg-[#13182B]/80 px-3 py-2 text-[11px] leading-relaxed text-slate-300">
+              <span className="font-semibold text-amber-200">Contoh gaya: </span>
+              <span className="italic text-slate-200">
+                &ldquo;{activeSlangPreset.sampleLine}&rdquo;
+              </span>
+            </p>
+          </div>
+
+          <div className="space-y-2 border-t border-[#1E2547] pt-3 lg:col-span-5 lg:border-l lg:border-t-0 lg:pl-3.5 lg:pt-0">
+            <div className="flex items-center justify-between gap-2">
+              <label
+                htmlFor="ceo-bgm-preset"
+                className="flex items-center gap-1.5 text-xs font-bold text-white"
+              >
+                <Music2 size={14} className="text-emerald-300" aria-hidden="true" />
+                Musik Pengiring (BGM)
+              </label>
+              <span className="rounded-full border border-emerald-400/30 bg-emerald-500/10 px-2 py-0.5 font-mono text-[9.5px] text-emerald-200">
+                Suara: Ardi
+              </span>
+            </div>
+            <select
+              id="ceo-bgm-preset"
+              value={preferredBgmPreset}
+              onChange={(event) =>
+                savePreferredBgmPreset(event.target.value as BgmPresetId)
+              }
+              className="w-full rounded-xl border border-[#252D54] bg-[#13182B] px-3 py-2 text-xs font-semibold text-white outline-none transition focus:border-emerald-400"
+            >
+              {BGM_PRESET_OPTIONS.map((bgm) => (
+                <option key={bgm.id} value={bgm.id}>
+                  {bgm.label}
+                </option>
+              ))}
+            </select>
+            <p className="text-[10.5px] leading-relaxed text-slate-400">
+              {activeBgmMeta.description} (Otomatis ducking lembut saat Ardi bicara.)
+            </p>
           </div>
         </div>
 
-        {/* LANGKAH 3: GAYA VISUAL GAMBAR (3 KELOMPOK BAWAAN + KLONING REFERENSI CUSTOM) */}
-        <div className="space-y-2.5 rounded-xl border border-[#252D54] bg-[#0B0E1A] p-3.5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="flex items-center gap-1.5">
-                <Palette size={14} className="text-fuchsia-400" aria-hidden="true" />
-                <p className="text-xs font-bold text-white">
-                  3. Pilih Gaya Visual Gambar (Terkunci Konsisten Semua Scene)
-                </p>
+        {/* LANGKAH 3: FORMAT, DURASI & GAYA VISUAL RINGKAS */}
+        <div className="space-y-3 rounded-xl border border-[#252D54] bg-[#0B0E1A] p-3.5">
+          <div className="grid gap-3 md:grid-cols-2">
+            <div className="space-y-1.5">
+              <p className="text-xs font-bold text-white">3. Format &amp; Durasi</p>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  aria-pressed={isYouTubeMode}
+                  onClick={() => handleSelectTargetPlatform("youtube")}
+                  className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-left transition ${
+                    isYouTubeMode
+                      ? "border-violet-400 bg-violet-500/20 text-white"
+                      : "border-[#252D54] bg-[#13182B] text-slate-300 hover:border-slate-500"
+                  }`}
+                >
+                  <Monitor size={15} className="shrink-0" />
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold">YouTube 16:9</p>
+                    <p className="truncate text-[10px] text-slate-400">Landscape</p>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  aria-pressed={!isYouTubeMode}
+                  onClick={() => handleSelectTargetPlatform("shorts")}
+                  className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-left transition ${
+                    !isYouTubeMode
+                      ? "border-cyan-400 bg-cyan-500/20 text-white"
+                      : "border-[#252D54] bg-[#13182B] text-slate-300 hover:border-slate-500"
+                  }`}
+                >
+                  <Smartphone size={15} className="shrink-0" />
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold">Shorts 9:16</p>
+                    <p className="truncate text-[10px] text-slate-400">Vertikal</p>
+                  </div>
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => setClonerOpen(true)}
-                className="inline-flex items-center gap-1 rounded-lg border border-fuchsia-400/55 bg-gradient-to-r from-fuchsia-600/30 to-violet-600/30 px-2.5 py-1 text-[10.5px] font-bold text-fuchsia-100 transition hover:border-fuchsia-300 hover:from-fuchsia-600/45 hover:to-violet-600/45"
-              >
-                <Plus size={12} aria-hidden="true" />
-                Kloning Style Referensi
-              </button>
             </div>
-            <div className="flex flex-wrap gap-1">
-              {AI_IMAGE_STYLE_GROUPS.map((group) => {
-                const active = selectedStyleGroup === group.id;
-                const count = AI_IMAGE_STYLE_PRESETS.filter(
-                  (item) => item.groupId === group.id,
-                ).length;
-                return (
-                  <button
-                    key={group.id}
-                    type="button"
-                    onClick={() => setSelectedStyleGroup(group.id)}
-                    className={`rounded-lg border px-2.5 py-1 text-[10.5px] font-semibold transition ${
-                      active
-                        ? "border-fuchsia-400/70 bg-fuchsia-500/20 text-white"
-                        : "border-[#252D54] bg-[#13182B] text-slate-400 hover:border-slate-500 hover:text-slate-200"
-                    }`}
-                  >
-                    {group.shortLabel} ({count})
-                  </button>
-                );
-              })}
-              <button
-                type="button"
-                onClick={() => setSelectedStyleGroup("custom_reference")}
-                className={`rounded-lg border px-2.5 py-1 text-[10.5px] font-semibold transition ${
-                  selectedStyleGroup === "custom_reference"
-                    ? "border-cyan-400/75 bg-cyan-500/20 text-cyan-50"
-                    : "border-[#252D54] bg-[#13182B] text-slate-400 hover:border-cyan-400/40 hover:text-cyan-100"
+
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-bold text-white">Durasi Video</p>
+                <span className="font-mono text-[10px] text-cyan-300">
+                  {expectedScenes} scene
+                </span>
+              </div>
+              <div
+                className={`grid gap-2 ${
+                  durationChoices.length === 3 ? "grid-cols-3" : "grid-cols-4"
                 }`}
               >
-                ★ Referensi Saya ({customStyles.length})
-              </button>
+                {durationChoices.map((seconds) => {
+                  const selected = durationSeconds === seconds;
+                  return (
+                    <button
+                      key={seconds}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() => setDurationSeconds(seconds)}
+                      className={`rounded-xl border px-2 py-2.5 text-xs font-bold transition ${
+                        selected
+                          ? isYouTubeMode
+                            ? "border-violet-400 bg-violet-500/25 text-white"
+                            : "border-cyan-400 bg-cyan-500/20 text-cyan-100"
+                          : "border-[#252D54] bg-[#13182B] text-slate-400 hover:border-slate-500 hover:text-white"
+                      }`}
+                    >
+                      {formatDurationShort(seconds)}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </div>
+
+          {/* Ringkasan Gaya Gambar AI Aktif + Toggle Galeri 15 Gaya agar layar tetap rapi di Desktop & Mobile */}
+          <div className="border-t border-[#1E2547] pt-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <div
+                  className="flex shrink-0 overflow-hidden rounded-md border border-white/20"
+                  aria-hidden="true"
+                >
+                  {activeStylePreset.swatches.map((hex) => (
+                    <span
+                      key={hex}
+                      className="h-6 w-2.5"
+                      style={{ backgroundColor: hex }}
+                    />
+                  ))}
+                </div>
+                <div className="min-w-0">
+                  <p className="flex items-center gap-1.5 text-xs font-bold text-white">
+                    <Palette size={13} className="text-fuchsia-400" aria-hidden="true" />
+                    <span className="truncate">
+                      Gaya Visual: {activeStylePreset.shortLabel}
+                    </span>
+                  </p>
+                  <p className="truncate text-[10.5px] text-slate-400">
+                    1 panel ilustrasi tunggal per scene · sinkron topik
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setShowStyleGallery((prev) => !prev)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-fuchsia-400/45 bg-fuchsia-500/15 px-3 py-1.5 text-[11px] font-bold text-fuchsia-100 transition hover:bg-fuchsia-500/25"
+                >
+                  <span>
+                    {showStyleGallery
+                      ? "Tutup Pilihan Gaya"
+                      : `Ganti Gaya (${AI_IMAGE_STYLE_PRESETS.length + customStyles.length})`}
+                  </span>
+                  {showStyleGallery ? (
+                    <ChevronUp size={13} />
+                  ) : (
+                    <ChevronDown size={13} />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setClonerOpen(true)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-white/15 bg-[#13182B] px-2.5 py-1.5 text-[11px] font-semibold text-slate-200 transition hover:border-fuchsia-400/50 hover:text-white"
+                >
+                  <Plus size={12} aria-hidden="true" />
+                  Kloning Style
+                </button>
+              </div>
+            </div>
+
+            {showStyleGallery && (
+              <div className="mt-3 space-y-2.5 border-t border-[#1E2547] pt-3">
+                <div className="flex flex-wrap gap-1">
+                  {AI_IMAGE_STYLE_GROUPS.map((group) => {
+                    const active = selectedStyleGroup === group.id;
+                    const count = AI_IMAGE_STYLE_PRESETS.filter(
+                      (item) => item.groupId === group.id,
+                    ).length;
+                    return (
+                      <button
+                        key={group.id}
+                        type="button"
+                        onClick={() => setSelectedStyleGroup(group.id)}
+                        className={`rounded-lg border px-2.5 py-1 text-[10.5px] font-semibold transition ${
+                          active
+                            ? "border-fuchsia-400/70 bg-fuchsia-500/20 text-white"
+                            : "border-[#252D54] bg-[#13182B] text-slate-400 hover:border-slate-500 hover:text-slate-200"
+                        }`}
+                      >
+                        {group.shortLabel} ({count})
+                      </button>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    onClick={() => setSelectedStyleGroup("custom_reference")}
+                    className={`rounded-lg border px-2.5 py-1 text-[10.5px] font-semibold transition ${
+                      selectedStyleGroup === "custom_reference"
+                        ? "border-cyan-400/75 bg-cyan-500/20 text-cyan-50"
+                        : "border-[#252D54] bg-[#13182B] text-slate-400 hover:border-cyan-400/40 hover:text-cyan-100"
+                    }`}
+                  >
+                    ★ Referensi Saya ({customStyles.length})
+                  </button>
+                </div>
 
           {selectedStyleGroup === "custom_reference" ? (
             customStyles.length === 0 ? (
@@ -859,7 +998,7 @@ export function CeoCommandCenter({
                           event.stopPropagation();
                           deleteCustomAiImageStyle(custom.id);
                           if (preferredStyleId === custom.id) {
-                            savePreferredAiImageStyle("comic_opinion_2d");
+                            savePreferredAiImageStyle("anime_ghibli");
                           }
                         }}
                         className="absolute right-2 top-2 rounded-md border border-white/10 bg-[#0B0E1A]/85 p-1 text-slate-400 transition hover:border-rose-400/50 hover:text-rose-300"
@@ -934,6 +1073,9 @@ export function CeoCommandCenter({
               })}
             </div>
           )}
+              </div>
+            )}
+          </div>
         </div>
 
         {/* PENGATURAN LANJUTAN (TERLIPAT RAPI AGAR UI RINGKAS) */}

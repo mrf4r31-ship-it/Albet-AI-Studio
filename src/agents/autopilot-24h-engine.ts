@@ -97,7 +97,7 @@ export const DEFAULT_AUTOPILOT_24H_CONFIG: Autopilot24hConfig = {
   aspectRatio: "16:9",
   durationSeconds: 180,
   tone: "edukatif",
-  aiImageStyle: "cartoon_2d",
+  aiImageStyle: "anime_ghibli",
   autoGenerateVisuals: true,
   autoGenerateVoice: true,
   autoGenerateSeoThumbnail: true,
@@ -215,7 +215,7 @@ export class Autopilot24hStore {
   private loadInitialSnapshot(): Autopilot24hSnapshot {
     const fallbackConfig: Autopilot24hConfig = {
       ...DEFAULT_AUTOPILOT_24H_CONFIG,
-      aiImageStyle: getPreferredAiImageStyle() ?? "cartoon_2d",
+      aiImageStyle: getPreferredAiImageStyle() ?? "anime_ghibli",
     };
     const storage = getBrowserStorage();
     if (!storage) {

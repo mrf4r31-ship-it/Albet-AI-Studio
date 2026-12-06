@@ -121,11 +121,11 @@ function normalizeCustomStyle(raw: unknown): CustomAiImageStyle | null {
   const protagonistAnchor =
     typeof raw.protagonistAnchor === "string" && raw.protagonistAnchor.trim()
       ? raw.protagonistAnchor.trim().slice(0, 320)
-      : "consistent recurring character design matching the custom reference art style across every panel";
+      : "consistent recurring character design matching the custom reference art style in one unified scene";
   const colorPaletteLock =
     typeof raw.colorPaletteLock === "string" && raw.colorPaletteLock.trim()
       ? raw.colorPaletteLock.trim().slice(0, 320)
-      : "consistent unified color palette matching the custom reference style across all scenes";
+      : "consistent unified color palette matching the custom reference style";
   const rawSwatches = Array.isArray(raw.swatches) ? raw.swatches : [];
   const swatches: readonly [string, string, string] = [
     sanitizeHex(rawSwatches[0], "#1e293b"),
@@ -722,7 +722,7 @@ export async function analyzeCustomStyleFromReferenceImage(params: {
       `consistent recurring stylized character matching the exact outline, proportions, and art finish of "${finalLabel}"${noteSuffix}`,
     colorPaletteLock:
       visionDna?.colorPaletteLock ||
-      `IDENTICAL locked reference palette across all panels: primary backdrop ${swatches[0]}, midtone ${swatches[1]}, focal accent ${swatches[2]}, ${local.moodDescriptor}`,
+      `locked single-scene reference palette: primary backdrop ${swatches[0]}, midtone ${swatches[1]}, focal accent ${swatches[2]}, ${local.moodDescriptor}`,
     swatches,
     isBrightStyle,
     sourceType: "reference_image",
@@ -768,10 +768,10 @@ export async function createCustomStyleFromTextDescription(params: {
               parts: [
                 {
                   text: [
-                    `Convert this user art style idea into a consistent FLUX/SDXL visual style bible for a YouTube video series.`,
+                    `Convert this user art style idea into a consistent single-frame FLUX/SDXL visual style specification (strictly 1 unified illustration per frame, never comic panels or grids).`,
                     `Style name: "${cleanName}". User description: "${cleanDesc}".`,
                     "Return ONLY raw JSON (no markdown):",
-                    '{"description":"1-sentence Indonesian summary","promptDirective":"Rich English FLUX style directive (medium, outlines, lighting, texture, ZERO text/watermarks)","protagonistAnchor":"Consistent recurring character design in this style","colorPaletteLock":"IDENTICAL locked palette with 3 hex codes","swatches":["#hex1","#hex2","#hex3"],"isBrightStyle":false}',
+                    '{"description":"1-sentence Indonesian summary","promptDirective":"Rich English FLUX style directive (medium, outlines, lighting, texture, single full-bleed scene, ZERO text/watermarks/comic panels)","protagonistAnchor":"Consistent single-scene character design in this style","colorPaletteLock":"Locked color palette with 3 hex codes","swatches":["#hex1","#hex2","#hex3"],"isBrightStyle":false}',
                   ].join(" "),
                 },
               ],
@@ -816,13 +816,13 @@ export async function createCustomStyleFromTextDescription(params: {
       aiExpanded?.description || cleanDesc.slice(0, 180) || "Gaya kustom pengguna.",
     promptDirective:
       aiExpanded?.promptDirective ||
-      `${cleanDesc}, consistent art medium, uniform linework and shading across all scenes, expressive YouTube visual storytelling, no text`,
+      `${cleanDesc}, single full-bleed standalone illustration, consistent art medium, uniform linework and shading, expressive visual storytelling, no text`,
     protagonistAnchor:
       aiExpanded?.protagonistAnchor ||
-      `EXACT same recurring character design matching "${cleanName}" (${cleanDesc}) across every panel`,
+      `consistent character design matching "${cleanName}" (${cleanDesc})`,
     colorPaletteLock:
       aiExpanded?.colorPaletteLock ||
-      `IDENTICAL locked color palette across all scenes: ${swatches[0]}, ${swatches[1]}, and accent ${swatches[2]}`,
+      `locked color palette: ${swatches[0]}, ${swatches[1]}, and accent ${swatches[2]}`,
     swatches,
     isBrightStyle,
     sourceType: "text_prompt",

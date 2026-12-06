@@ -648,8 +648,8 @@ type StudioReferenceListener = () => void;
 class StudioReferenceStore {
   private state: StudioReferenceState = {
     activeReferenceDna: REFERENCE_STYLE_PRESETS[0],
-    selectedStyleCategoryId: "motion_graph",
-    aspectRatio: "9:16",
+    selectedStyleCategoryId: "cartoon_2d",
+    aspectRatio: "16:9",
     productionMode: "full_ai",
     personalFootage: null,
     analyzingReference: false,
@@ -782,8 +782,8 @@ class StudioReferenceStore {
     this.clearPersonalFootage();
     this.state = {
       activeReferenceDna: REFERENCE_STYLE_PRESETS[0],
-      selectedStyleCategoryId: "motion_graph",
-      aspectRatio: "9:16",
+      selectedStyleCategoryId: "cartoon_2d",
+      aspectRatio: "16:9",
       productionMode: "full_ai",
       personalFootage: null,
       analyzingReference: false,

@@ -10,6 +10,7 @@ import {
 } from "./cinematic-types.ts";
 import { getContentPresetById } from "./content-presets.ts";
 import { getVideoStyleCategoryById } from "./reference-style-dna.ts";
+import { getSlangStylePreset } from "./voice-style-presets.ts";
 import { resolveSafeFetch } from "./safe-fetch.ts";
 import {
   isValidVoiceEmotion,
@@ -283,6 +284,9 @@ export function buildScriptPrompt(brief: WorkerBriefInput): string {
     ? getVideoStyleCategoryById(brief.videoStyleCategory)
     : null;
   const refDna = brief.referenceStyleDna;
+  const slangStyle = brief.slangStyleId
+    ? getSlangStylePreset(brief.slangStyleId)
+    : null;
 
   const lines = [
     "Anda adalah Scriptwriter profesional di Albet AI Studio.",
@@ -292,6 +296,12 @@ export function buildScriptPrompt(brief: WorkerBriefInput): string {
     `- Topik: ${brief.topic.trim()}`,
     `- Target Durasi Total: ${durationLabel}`,
     `- Gaya Bahasa (Tone): ${TONE_INSTRUCTIONS[brief.tone]}`,
+    ...(slangStyle
+      ? [
+          `- Persona Bahasa Gaul Ciri Khas Channel: ${slangStyle.label}`,
+          `- ${slangStyle.promptInstruction}`,
+        ]
+      : []),
     `- Format Produksi: ${FORMAT_INSTRUCTIONS[brief.format]}`,
     ...(brief.aspectRatio ? [`- Rasio Layar Target: ${brief.aspectRatio}`] : []),
     ...(brief.productionMode
@@ -350,7 +360,7 @@ export function buildScriptPrompt(brief: WorkerBriefInput): string {
     isLongForm
       ? "3. STRUKTUR YOUTUBE BERDURASI PANJANG (16:9): Scene 1 = Hook Pembuka + Open Loop, Scene 2 = Intro & Peta Pembahasan, scene tengah dibagi menjadi bab bernomor terstruktur (misal `Bab 1: ...`, `Bab 2: ...`, termasuk contoh/studi kasus), dan scene terakhir = Ringkasan, Payoff jelas & CTA diskusi alami (DILARANG 'jangan lupa like dan subscribe')."
       : "3. OPEN LOOP, PAYOFF & SEAMLESS LOOP (9:16): Tanam ketegangan/pertanyaan di Scene 1 (Open Loop) yang dijawab tuntas (Payoff) di scene akhir, lalu tutup dengan CTA pertanyaan diskusi alami atau kalimat yang menyambung mulus ke Scene 1 (Seamless Loop). DILARANG CTA generik 'jangan lupa like dan subscribe'.",
-    "4. SAFE ZONE TEXT HOOK, VARIASI LAYOUT & VISUAL CUE: `onScreenText` WAJIB singkat, padat, & kontras maksimal **3-5 kata** (DILARANG awalan `HOOK:`, `TOP POIN:`, atau menyalin topik mentah dengan tanda kurung). Variasikan `layoutType` antar scene (pilih dari `fullscreen`, `infographic_slide`, `chapter_bumper`, `notes_callout` — isi `slidePoints` 2-4 poin singkat bila memakai `infographic_slide`). `visualCue` WAJIB berupa **frasa adegan visual konkret dalam Bahasa Inggris (5-12 kata)** yang SECARA LITERAL menggambarkan isi `narration` scene tersebut dengan karakter/latar dunia yang KONSISTEN antar scene (contoh: `tired Indonesian teacher holding thin paycheck envelope at wooden classroom desk`, `giant antique brass scale weighing diploma against kitchen rag`, `official in dark suit pointing at budget chart in wood-paneled hall`). DILARANG memakai kata abstrak seperti `foundation`, `success`, `strategy`, `concept`, `system`, atau `workflow`.",
+    "4. SAFE ZONE TEXT HOOK, VARIASI LAYOUT & VISUAL CUE: `onScreenText` WAJIB singkat, padat, & kontras maksimal **3-5 kata** (DILARANG awalan `HOOK:`, `TOP POIN:`, atau menyalin topik mentah dengan tanda kurung). Variasikan `layoutType` antar scene (pilih dari `fullscreen`, `infographic_slide`, `chapter_bumper`, `notes_callout` — isi `slidePoints` 2-4 poin singkat bila memakai `infographic_slide`). `visualCue` WAJIB berupa **frasa 1 adegan visual tunggal konkret dalam Bahasa Inggris (6-14 kata)** yang SECARA LITERAL menggambarkan isi `narration` scene tersebut SEKALIGUS menyertakan konteks/objek nyata dari TOPIK UTAMA video dengan latar dunia yang KONSISTEN antar scene (contoh: `tired Indonesian teacher holding thin paycheck envelope at wooden classroom desk`, `young investor watching glowing stock chart on laptop at sunny wooden desk`, `official in dark suit pointing at budget folder in wood-paneled hall`). DILARANG keras menyebut `split screen`, `comic panels`, `storyboard`, `collage`, `grid`, `before and after`, atau kata abstrak seperti `foundation`, `success`, `strategy`, `concept`, `system`, atau `workflow`.",
     "5. ARAHAN VOICE OVER & SFX PER SCENE: `narration` WAJIB berupa kalimat lisan murni yang langsung diucapkan (DILARANG diawali label struktur seperti `Hook Pembuka:`, `Empati & Refleksi Diri:`, `Pergeseran Sudut Pandang:`, atau instruksi panggung dalam kurung). Sertakan `voiceEmotion` (`curious` | `enthusiastic` | `empathetic` | `conversational` | `authoritative`), `voiceDirection` singkat 4-10 kata (misal 'Pelan penuh jeda dramatis, naik di pertanyaan'), dan `sfxTrigger` (`sub_drop` | `whoosh` | `soft_pop` | `marker_scribble` | `camera_shutter` | `tape_stop` | `sparkle_chime` | `heartbeat_thud` | `news_sting` | `paper_tear`) yang cocok dengan mood tiap scene.",
     "6. Semua kolom teks penonton (`id`, `angle`, `text`, `label`, `narration`, `onScreenText`) wajib terisi Bahasa Indonesia yang jelas dan tidak kosong, sedangkan `visualCue` wajib Bahasa Inggris konkret.",
     "7. Kembalikan HANYA satu objek JSON valid tanpa markdown fence atau penjelasan tambahan, mengikuti format persis ini:",

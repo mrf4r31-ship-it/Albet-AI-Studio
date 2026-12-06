@@ -3830,10 +3830,8 @@ export function VideoPreviewPlayer({
                         type="button"
                         disabled={isGeneratingAiVisuals || isGeneratingPixabayVisuals}
                         onClick={() => {
-                          if (isComicMascotMode || brandMascot.viralLetterboxFrame) {
+                          if (brandMascot.viralLetterboxFrame && !isPortrait) {
                             updateCinematicConfig({
-                              editingStyle: "clean_viral",
-                              puppetPreset: "none",
                               brandMascot: {
                                 ...brandMascot,
                                 viralLetterboxFrame: false,

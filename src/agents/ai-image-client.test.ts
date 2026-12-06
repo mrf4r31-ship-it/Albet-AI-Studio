@@ -3,8 +3,11 @@ import {
   AI_IMAGE_STYLE_GROUPS,
   AI_IMAGE_STYLE_PRESETS,
   AiImageClientError,
+  DEFAULT_AI_IMAGE_DENSITY,
+  DEFAULT_AI_IMAGE_STYLE,
   POLLINATIONS_IMAGE_BASE_URL,
   SceneAiImageCacheStore,
+  buildAiImageNegativePrompt,
   buildAiImagePrompt,
   buildPollinationsImageUrl,
   buildProjectVisualBible,
@@ -16,7 +19,9 @@ import {
   getAiImageStylePreset,
   getAiImageStylesByGroup,
   isBrightAiImageStyle,
+  isIndonesianOrAbstractVisualCue,
   isValidAiImageStyleId,
+  isValidImageBytesSignature,
   parseGeminiImageHttpError,
   renderLocalStudioIllustrationSvg,
   resolveAiImageDimensions,
@@ -1206,6 +1211,173 @@ await runCase(
     );
 
     cache.clearAll();
+  },
+);
+
+await runCase(
+  "Semua 15 gaya Gambar AI menegakkan 1 panel tunggal (bebas pemicu komik multi-panel), sinkron dengan topik di scene bridging, dan default memakai Anime 2D + 16:9 + Ardi",
+  async () => {
+    assert(
+      DEFAULT_AI_IMAGE_STYLE === "anime_ghibli" &&
+        DEFAULT_AI_IMAGE_DENSITY === "standard",
+      `Default gaya & densitas wajib anime_ghibli + standard, aktual: ${DEFAULT_AI_IMAGE_STYLE} / ${DEFAULT_AI_IMAGE_DENSITY}`,
+    );
+
+    const bridgingScene = {
+      sceneNumber: 5,
+      label: "Bridging ke Bab 2",
+      onScreenText: "Masalah Kedua Menanti",
+      narration: "Namun itu baru awalnya, jebakan ini sering terjadi setiap hari.",
+      visualCue: "Split screen masalah umum dan dampaknya",
+      voiceEmotion: "curious" as const,
+    };
+
+    const topic = "Strategi Investasi Saham Pemula Anti Rugi";
+    const forbiddenPositiveTriggers = [
+      "across all panels",
+      "in every panel",
+      "every single panel",
+      "webcomic",
+      "two-sided contrast",
+      "reveal panel",
+    ];
+
+    for (const preset of AI_IMAGE_STYLE_PRESETS) {
+      const prompt = buildAiImagePrompt({
+        scene: bridgingScene,
+        topic,
+        styleId: preset.id,
+        aspectRatio: "16:9",
+      });
+      const lower = prompt.toLowerCase();
+      const positivePart = lower.split("strict single-image rules:")[0] ?? lower;
+
+      assert(
+        lower.startsWith("single full-bleed standalone 16:9 widescreen"),
+        `Gaya ${preset.id} wajib diawali aturan single full-bleed frame: ${prompt}`,
+      );
+      assert(
+        lower.includes("no multi-panel layout") &&
+          lower.includes("no comic grid") &&
+          lower.includes("no split screen"),
+        `Gaya ${preset.id} wajib melarang multi-panel/comic grid/split screen: ${prompt}`,
+      );
+      for (const bad of forbiddenPositiveTriggers) {
+        assert(
+          !positivePart.includes(bad),
+          `Bagian positif prompt gaya ${preset.id} tidak boleh mengandung pemicu multi-panel "${bad}": ${positivePart}`,
+        );
+      }
+      assert(
+        !positivePart.includes("split screen"),
+        `visualCue lama "Split screen" wajib dibersihkan dari bagian positif prompt (${preset.id}): ${positivePart}`,
+      );
+      assert(
+        lower.includes("investasi") &&
+          (lower.includes("financial") || lower.includes("investing") || lower.includes("chart")),
+        `Scene bridging wajib tetap sinkron dengan topik investasi (${preset.id}): ${prompt}`,
+      );
+    }
+
+    const log = new TaskEventLog();
+    const store = new TaskStore(log);
+    const orchestrator = new TaskOrchestrator(store);
+    const defaultPlan = orchestrator.createProductionPlan({
+      topic,
+      durationSeconds: 180,
+      tone: "edukatif",
+      format: "voice",
+    });
+    const media = orchestrator.getProjectArtifacts(defaultPlan.projectId)?.mediaConfig;
+    assert(
+      media?.aspectRatio === "16:9" &&
+        media?.voiceEngine === "edge_neural" &&
+        media?.neuralVoiceId === "id-ID-ArdiNeural" &&
+        media?.cinematic?.visualStyle === "ai_illustration" &&
+        media?.cinematic?.editingStyle === "comic_mascot" &&
+        media?.cinematic?.puppetPreset === "chibi_comic",
+      `Default proyek baru wajib 16:9 + ai_illustration + comic_mascot + chibi_comic + Ardi Edge TTS, aktual: ${JSON.stringify(media)}`,
+    );
+  },
+);
+
+await runCase(
+  "Anti-bug ilustrasi AI: saring cue Indonesia abstrak, kunci ketajaman anatomi, validasi magic bytes gambar, & negative prompt lengkap",
+  () => {
+    assert(
+      isIndonesianOrAbstractVisualCue("Kartu metrik utama dengan penekanan angka kunci") === true,
+      "Cue UI Bahasa Indonesia harus terdeteksi agar tidak bocor mentah ke generator gambar",
+    );
+    assert(
+      isIndonesianOrAbstractVisualCue("focused creator editing video timeline in sunlit studio") ===
+        false,
+      "Cue Bahasa Inggris konkret harus diterima",
+    );
+
+    const prompt = buildAiImagePrompt({
+      scene: {
+        sceneNumber: 2,
+        label: "Bab 1",
+        narration: "Banyak kreator YouTube bingung kenapa thumbnail sepi klik padahal videonya bagus.",
+        visualCue: "Kartu metrik utama dengan penekanan angka kunci",
+        voiceEmotion: "curious",
+      },
+      topic: "Cara Bikin Thumbnail YouTube Bikin Penasaran",
+      styleId: "anime_ghibli",
+      aspectRatio: "16:9",
+    });
+
+    assert(
+      !prompt.toLowerCase().includes("kartu metrik utama"),
+      `Frasa UI Indonesia mentah tidak boleh bocor ke prompt: ${prompt}`,
+    );
+    assert(
+      prompt.toLowerCase().includes("visual definition:") &&
+        prompt.toLowerCase().includes("five-finger hands"),
+      `Prompt wajib menyertakan aturan definisi visual & anatomi bersih: ${prompt}`,
+    );
+    assert(
+      prompt.toLowerCase().includes("creator") || prompt.toLowerCase().includes("studio"),
+      `Prompt wajib selaras dengan narasi topik YouTube/thumbnail: ${prompt}`,
+    );
+
+    const beats = buildSceneVisualBeats(
+      {
+        sceneNumber: 3,
+        label: "Fakta Utama",
+        durationSeconds: 12,
+        narration:
+          "Pertama, gaji sering habis karena belanja impulsif. Kedua, catat pengeluaran harian di buku tabungan.",
+        onScreenText: "Gaji Bocor Halus",
+        visualCue: "young professional checking budget notebook at wooden desk",
+        voiceEmotion: "conversational",
+      },
+      { topic: "Cara Mengatur Gaji Bulanan", density: "dynamic" },
+    );
+    assert(
+      beats.length >= 2 &&
+        beats.every((b) => !b.beatVisualCue.includes('focusing on "')),
+      `Beat visual tidak boleh menyisipkan kutipan teks Indonesia mentah: ${JSON.stringify(beats)}`,
+    );
+
+    const neg = buildAiImageNegativePrompt("anime_ghibli");
+    assert(
+      neg.includes("deformed hands") &&
+        neg.includes("extra fingers") &&
+        neg.includes("gibberish"),
+      `Negative prompt wajib memblokir bug anatomi & teks acak: ${neg}`,
+    );
+
+    assert(
+      isValidImageBytesSignature(createTinyPngBytes()) === true,
+      "Signature PNG valid harus lulus",
+    );
+    assert(
+      isValidImageBytesSignature(
+        new TextEncoder().encode("<!DOCTYPE html><html>Error 503</html>"),
+      ) === false,
+      "Halaman HTML error harus ditolak oleh isValidImageBytesSignature",
+    );
   },
 );
 

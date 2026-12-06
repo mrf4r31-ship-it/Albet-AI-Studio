@@ -61,7 +61,7 @@ export const AI_ILLUSTRATION_STYLE_PRESETS: readonly AiIllustrationStylePreset[]
       description:
         "Ilustrasi komik stickman ekspresif dengan properti warna flat pastel bergaya storytime YouTube & TikTok.",
       promptDirective:
-        "Modern YouTube storytime stickman comic illustration, thick clean black ink stick figure character with expressive face and dynamic body pose, simple flat pastel colored background environment and props, cel-shaded editorial cartoon charm, high contrast readable silhouette",
+        "Modern YouTube storytime single-scene 2D stickman illustration, thick clean black ink stick figure character with expressive face and dynamic body pose, simple flat pastel colored background environment and props, cel-shaded editorial cartoon charm, high contrast readable silhouette",
     },
   ] as const;
 
@@ -337,14 +337,15 @@ export function buildStickmanIllustrationPrompt(input: {
     : "";
 
   return [
-    `Create a single ${ratio} frame illustration.`,
+    `Create ONE single full-bleed standalone ${ratio} illustration (one unified continuous scene filling the entire frame edge-to-edge, never a multi-panel grid or comic strip).`,
     `Art Style: ${style.promptDirective}.`,
     topicText,
     `Scene #${input.scene.sceneNumber} (${input.scene.label}): ${input.scene.visualCue.trim()}.`,
-    `Story context: ${input.scene.narration.trim()}.`,
+    `Story context (depict visually without drawing any text): ${input.scene.narration.trim()}.`,
     emotionHint,
-    "Composition rules: Keep the main stickman character and key visual prop clearly centered in the upper-middle safe area, leaving clean negative space at the bottom 25% for video subtitles.",
-    "STRICT NEGATIVE RULES: Do NOT draw any words, letters, captions, speech bubble text, numbers, logos, or watermarks inside the image. Pure visual storytelling only.",
+    "Visual definition & anatomy rules: crisp uniform line thickness, well-proportioned circular stickman head and clean limbs with no extra arms or detached joints, sharp foreground-background separation, single coherent perspective.",
+    "Composition rules: Keep the main stickman character and key topic-relevant prop clearly centered in the upper-middle safe area with comfortable headroom, leaving clean negative space at the bottom 25% for video subtitles.",
+    "STRICT NEGATIVE RULES: Strictly ONE continuous single scene only — NO multi-panel layout, NO comic strip, NO comic grid, NO split screen, NO storyboard frames, NO collage, NO borders, NO deformed hands or extra limbs, NO blurry smudges. Do NOT draw any words, letters, captions, speech bubble text, numbers, logos, or watermarks inside the image. Pure visual storytelling only.",
   ]
     .filter(Boolean)
     .join(" ");

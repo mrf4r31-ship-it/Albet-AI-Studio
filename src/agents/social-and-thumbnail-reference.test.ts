@@ -11,10 +11,15 @@ import {
 import { TaskStore } from "./task-store.ts";
 import {
   analyzeReferenceThumbnailPixels,
+  buildCuriosityThumbnailVisualPrompt,
   buildThumbnailSpecFromReference,
   deconstructReferenceThumbnailToDocument,
   generateAiThumbnailBackgroundFromReference,
 } from "./thumbnail-reference-client.ts";
+import {
+  buildSeoThumbnailPackage,
+  evaluateThumbnailSeoScore,
+} from "../features/office/thumbnail-seo.ts";
 import {
   OFFICE_WAYPOINTS,
   createInitialOfficeSimulation,
@@ -436,6 +441,59 @@ await runCase(
       hitNew?.id,
       extraText.id,
       "Layer teks tambahan harus langsung bisa diklik & diseret via hit-test",
+    );
+
+    // Uji paket Curiosity Thumbnail A/B/C + layout spesifik per arketipe + prompt AI High-CTR
+    const seoPkg = buildSeoThumbnailPackage({
+      topic: "Cara Mengatur Gaji 5 Juta Anti Bocor Halus",
+      narration: "Ternyata 90% orang gagal menabung karena pengeluaran kecil setiap hari.",
+      aspect: "16:9",
+      backgroundImageUrl: "blob:mock-curiosity-bg",
+    });
+    assertEqual(seoPkg.variations.length, 3, "Wajib ada 3 variasi curiosity A/B/C");
+    assert(
+      seoPkg.variations.every((v) => v.visualHookDirective.length > 30),
+      "Setiap variasi wajib memiliki visualHookDirective penasaran untuk AI image",
+    );
+
+    const docVs = createThumbnailDocumentFromSpec(seoPkg.variations[1].spec);
+    assert(
+      docVs.layers.some((l) => l.kind === "text" && l.text === "VS"),
+      "Arketipe split_vs wajib menghasilkan layer badge VS kontras di tengah",
+    );
+
+    const docProof = createThumbnailDocumentFromSpec(seoPkg.variations[2].spec);
+    assert(
+      docProof.layers.some((l) => l.kind === "shape" && l.shapeKind === "circle_focus"),
+      "Arketipe proof_magnifier wajib menghasilkan lingkaran fokus misteri (circle_focus)",
+    );
+
+    const audit = evaluateThumbnailSeoScore(
+      createThumbnailDocumentFromSpec(seoPkg.variations[0].spec, {
+        backgroundImageUrl: "blob:mock-curiosity-bg",
+      }),
+      seoPkg.topic,
+      seoPkg.variations[0].companionTitle,
+    );
+    assert(
+      audit.score >= 80,
+      `Skor SEO & CTR thumbnail penasaran wajib >= 80, aktual: ${audit.score}`,
+    );
+
+    const curiosityPrompt = buildCuriosityThumbnailVisualPrompt({
+      topic: seoPkg.topic,
+      narration: "Ternyata 90% orang gagal menabung karena pengeluaran kecil.",
+      spec: seoPkg.variations[0].spec,
+      aiStyleId: "anime_ghibli",
+      visualHookDirective: seoPkg.variations[0].visualHookDirective,
+    });
+    assert(
+      curiosityPrompt.toLowerCase().includes("zero text") &&
+        curiosityPrompt.toLowerCase().includes("negative space") &&
+        (curiosityPrompt.toLowerCase().includes("rupiah") ||
+          curiosityPrompt.toLowerCase().includes("savings") ||
+          curiosityPrompt.toLowerCase().includes("paycheck")),
+      `Prompt thumbnail penasaran harus sinkron topik & bebas teks: ${curiosityPrompt}`,
     );
   },
 );

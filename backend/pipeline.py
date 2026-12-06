@@ -20,6 +20,15 @@ from pathlib import Path
 from typing import Any
 
 from backend.generate_sfx import ensure_all_audio_assets
+from backend.headless_renderer import (
+    build_curiosity_thumbnail_prompt,
+    build_curiosity_thumbnail_variants,
+    fetch_best_ai_image_bytes,
+    generate_project_scene_images,
+    render_curiosity_thumbnail_png,
+    render_headless_mp4_from_scenes,
+    resolve_ffmpeg_bin,
+)
 
 WIB = timezone(timedelta(hours=7))
 ROOT_DIR = Path(__file__).resolve().parent.parent
@@ -165,7 +174,7 @@ def slugify(text: str) -> str:
 
 
 def check_system_capabilities() -> dict[str, Any]:
-    ffmpeg_path = shutil.which("ffmpeg")
+    ffmpeg_path = resolve_ffmpeg_bin()
     ffprobe_path = shutil.which("ffprobe")
     npx_path = shutil.which("npx")
     has_edge_tts = _module_exists("edge_tts")
@@ -305,6 +314,8 @@ def analyze_reference_video(reference_path: str | None) -> dict[str, Any]:
 
 def _try_gemini_scenes(theme: str, video_style: str, fmt: str) -> dict[str, Any] | None:
     """Panggil Gemini REST API bila GEMINI_API_KEY dikonfigurasi di .env backend."""
+    if os.environ.get("ALBET_OFFLINE_RENDER", "").strip() == "1":
+        return None
     api_key = os.environ.get("GEMINI_API_KEY", "").strip()
     if not api_key:
         return None
@@ -427,8 +438,9 @@ def _build_research_and_scenes(
             "context": f"Peningkatan konsistensi saat menerapkan {clean_theme}",
         },
     ]
+    subject_core = _extract_clean_subject_core(clean_theme)
     research_notes = {
-        "viral_angle": f"Fakta langsung tentang {clean_theme} yang langsung terasa dampaknya dalam 7 hari",
+        "viral_angle": f"Fakta langsung tentang {subject_core} yang langsung terasa dampaknya dalam 7 hari",
         "hook_formula": "Angka kontras + pernyataan langsung di 3 detik pertama",
         "contrast_metrics": metrics,
     }
@@ -436,11 +448,11 @@ def _build_research_and_scenes(
         (
             "hook",
             3.6,
-            f"Banyak orang salah langkah saat mulai {clean_theme}, padahal satu perubahan kecil langsung menggandakan hasilnya!",
-            clamp_on_screen_words(f"KUNCI CEPAT {clean_theme}", 6),
-            [clean_theme.split(" ")[0], "hasil", "ganda"],
+            f"Banyak orang salah langkah saat mulai {subject_core}, padahal satu perubahan kecil langsung menggandakan hasilnya!",
+            clamp_on_screen_words(f"STOP SALAH {subject_core}", 5),
+            [subject_core.split(" ")[0], "hasil", "ganda"],
             "StatCounterBurst",
-            {"headline": "87% LEBIH EFEKTIF", "sublabel": clean_theme},
+            {"headline": "87% LEBIH EFEKTIF", "sublabel": subject_core},
         ),
         (
             "data_proof",
@@ -459,7 +471,7 @@ def _build_research_and_scenes(
         (
             "payoff",
             6.8,
-            f"Mulai dari tiga langkah simpel hari ini: tetapkan satu target harian untuk {clean_theme}, potong semua gangguan selama 30 menit, lalu evaluasi hasilnya setiap malam.",
+            f"Mulai dari tiga langkah simpel hari ini: tetapkan satu target harian untuk {subject_core}, potong semua gangguan selama 30 menit, lalu evaluasi hasilnya setiap malam.",
             "3 LANGKAH LANGSUNG PRAKTIK",
             ["tiga", "langkah", "target", "evaluasi"],
             "ChecklistCards",
@@ -474,7 +486,7 @@ def _build_research_and_scenes(
         (
             "cta",
             3.8,
-            f"Simpan video ini sekarang dan langsung praktikkan langkah pertama {clean_theme} hari ini juga!",
+            f"Simpan video ini sekarang dan langsung praktikkan langkah pertama {subject_core} hari ini juga!",
             "SIMPAN & PRAKTIK HARI INI",
             ["simpan", "praktik", "hari"],
             "KineticCtaCard",
@@ -504,10 +516,120 @@ def _build_research_and_scenes(
     return research_notes, scenes
 
 
-def _build_default_publish_schedule(theme: str, fmt: str) -> dict[str, Any]:
+def _extract_clean_subject_core(theme: str) -> str:
+    """Mengekstrak inti topik alami 3–6 kata agar narasi lisan & SEO tidak kaku mengulang judul panjang."""
+    cleaned = sanitize_direct_copy(theme)
+    cleaned = re.sub(
+        r"^(?:stop\s+lakukan\s+ini\s+saat\s+menjalankan|kenapa\s+\d+%?\s+orang\s+gagal\s+di|"
+        r"\d+\s+(?:kesalahan\s+fatal|kebiasaan\s+kecil(?:\s+di)?|tanda\s+strategi)|"
+        r"cuma\s+\d+\s+\w+\s+sehari\s*:\s*efek\s+nyata|perbandingan\s+cara\s+lama\s+vs\s+metode\s+baru|"
+        r"rahasia|eksperimen\s+\d+\s+hari|bedah\s+data\s+nyata|langkah\s+praktis|kenapa\s+cara\s+populer)\s+",
+        "",
+        cleaned,
+        flags=re.I,
+    )
+    cleaned = re.sub(
+        r"\s+(?:kalau\s+mau\s+hasil\s+cepat|yang\s+diam-diam\s+bikin\s+rugi|dan\s+trik\s+nyatanya|"
+        r"dalam\s+\d+\s+hari|yang\s+2x\s+lebih\s+cepat|yang\s+jarang\s+dibahas.*|"
+        r"yang\s+mengubah\s+hidup.*|kamu\s+harus\s+diubah.*|untuk\s+pemula\s+tanpa\s+ribet|"
+        r"justru\s+sering\s+gagal.*|:\s*apa\s+yang\s+benar.*|:\s*mana\s+yang\s+mitos.*)$",
+        "",
+        cleaned,
+        flags=re.I,
+    )
+    cleaned = cleaned.replace("&", "dan")
+    cleaned = re.sub(r"\s{2,}", " ", cleaned).strip(" :-–—")
+    words = cleaned.split()
+    return " ".join(words[:6]) if words else theme[:40]
+
+
+def _trim_title_word_boundary(text: str, max_len: int = 75) -> str:
+    clean = re.sub(r"\s+", " ", (text or "").strip())
+    if len(clean) <= max_len:
+        return clean
+    trimmed = clean[:max_len].rsplit(" ", 1)[0].strip(" ,:-–—&")
+    return trimmed or clean[:max_len].strip()
+
+
+def _extract_seo_keywords_and_hashtags(theme: str, fmt: str) -> tuple[list[str], list[str]]:
+    stop = {
+        "yang", "dan", "di", "ke", "dari", "untuk", "pada", "dengan", "ini", "itu", "atau",
+        "kalau", "mau", "saat", "stop", "lakukan", "menjalankan", "hasil", "cepat", "cara",
+        "tips", "trik", "rahasia", "kenapa", "orang", "gagal", "bikin", "buat", "hari",
+        "dalam", "tanpa", "praktis", "nyata", "baru", "lama", "kecil", "fatal", "kesalahan",
+    }
+    subject = _extract_clean_subject_core(theme)
+    tokens = [
+        w.lower()
+        for w in re.findall(r"[a-zA-Z0-9]+", subject)
+        if (len(w) >= 3 or w.lower() in {"ai", "ev"}) and w.lower() not in stop
+    ]
+    unique_tokens: list[str] = []
+    for tok in tokens:
+        if tok not in unique_tokens:
+            unique_tokens.append(tok)
+
+    tags: list[str] = []
+    if len(unique_tokens) >= 2:
+        tags.append(f"{unique_tokens[0]} {unique_tokens[1]}")
+    for tok in unique_tokens[:5]:
+        tags.append(tok)
+    if unique_tokens:
+        tags.append(f"tips {unique_tokens[0]}")
+        tags.append(f"belajar {unique_tokens[0]}")
+    tags.extend(
+        ["youtube shorts indonesia", "edukasi singkat"]
+        if fmt == "reels"
+        else ["edukasi youtube indonesia", "tips produktif", "albet ai studio"]
+    )
+    # Deduplikasi tags
+    clean_tags: list[str] = []
+    for t in tags:
+        if t and t not in clean_tags:
+            clean_tags.append(t)
+
+    hashtags: list[str] = []
+    if len(unique_tokens) >= 2:
+        hashtags.append(f"#{unique_tokens[0]}{unique_tokens[1]}")
+    for tok in unique_tokens[:2]:
+        h = f"#{tok}"
+        if h not in hashtags:
+            hashtags.append(h)
+    hashtags.append("#shorts" if fmt == "reels" else "#youtubeindonesia")
+    hashtags.append("#albetaistudio")
+    return clean_tags[:10], hashtags[:5]
+
+
+def _format_mmss(sec: float) -> str:
+    total = max(0, int(round(sec)))
+    return f"{total // 60:02d}:{total % 60:02d}"
+
+
+def _build_default_publish_schedule(theme: str, fmt: str, scenes: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     clean_theme = sanitize_direct_copy(theme)
-    short_tag = "#shorts" if fmt == "reels" else "#youtubeindonesia"
-    base_tag = f"#{re.sub(r'[^a-z0-9]', '', clean_theme.lower())[:18] or 'kontenviral'}"
+    subject_core = _extract_clean_subject_core(clean_theme)
+    seo_tags, hashtags = _extract_seo_keywords_and_hashtags(clean_theme, fmt)
+
+    max_yt_len = 66 if fmt == "reels" else 76
+    yt_title = _trim_title_word_boundary(clean_theme, max_yt_len)
+    if fmt == "reels" and "#shorts" not in yt_title.lower():
+        yt_title = f"{yt_title} #Shorts"
+
+    chapters_lines: list[str] = []
+    if scenes:
+        for sc in scenes:
+            ts = _format_mmss(float(sc.get("start_sec", 0.0)))
+            label = str(sc.get("on_screen_text") or sc.get("phase") or "Poin Utama").title()
+            chapters_lines.append(f"{ts} {label}")
+    chapters_block = ("\n\nPembahasan:\n" + "\n".join(chapters_lines)) if chapters_lines else ""
+
+    yt_caption = sanitize_direct_copy(
+        f"{yt_title}\n\n"
+        f"Pelajari strategi nyata tentang {subject_core} dengan contoh konkret yang bisa langsung kamu praktikkan hari ini."
+        f"{chapters_block}\n\n"
+        f"Menurut kamu, bagian mana dari {subject_core} yang paling menantang? Tulis di kolom komentar!"
+    )
+
     return {
         "mode": "scheduled",
         "scheduled_at_wib": next_prime_time_wib_iso(),
@@ -516,33 +638,35 @@ def _build_default_publish_schedule(theme: str, fmt: str) -> dict[str, Any]:
             "youtube": {
                 "enabled": True,
                 "visibility": "public",
-                "title": f"{clean_theme[:78]} {'#Shorts' if fmt == 'reels' else ''}".strip(),
-                "caption": sanitize_direct_copy(
-                    f"Tonton sampai habis untuk praktik langsung {clean_theme}. Terapkan langkah pertamanya hari ini dan rasakan bedanya!"
-                ),
-                "hashtags": [base_tag, short_tag, "#albetaistudio", "#tipsproduktif"],
+                "title": yt_title,
+                "caption": yt_caption,
+                "tags": seo_tags,
+                "hashtags": hashtags,
                 "status": "idle",
                 "external_url": None,
             },
             "tiktok": {
-                "enabled": True,
+                "enabled": bool(os.environ.get("TIKTOK_ACCESS_TOKEN", "").strip()),
                 "visibility": "public",
-                "title": clean_theme[:60],
+                "title": _trim_title_word_boundary(clean_theme, 58),
                 "caption": sanitize_direct_copy(
-                    f"Satu trik langsung buat {clean_theme} yang hasilnya langsung kerasa! Simpan biar gampang dipraktikkan hari ini."
+                    f"Satu trik langsung untuk {subject_core} yang hasilnya langsung terasa! Simpan biar gampang dipraktikkan hari ini."
                 ),
-                "hashtags": [base_tag, "#fyp", "#tipskonten", "#belajarcepat"],
+                "hashtags": hashtags[:4] + (["#fyp"] if "#fyp" not in hashtags else []),
                 "status": "idle",
                 "external_url": None,
             },
             "instagram_reels": {
-                "enabled": True,
-                "visibility": "public",
-                "title": clean_theme[:60],
-                "caption": sanitize_direct_copy(
-                    f"Langsung praktikkan 3 langkah simpel {clean_theme} ini. Bagikan ke temanmu yang lagi butuh insight cepat!"
+                "enabled": all(
+                    bool(os.environ.get(k, "").strip())
+                    for k in ("IG_USER_ID", "IG_ACCESS_TOKEN", "PUBLIC_MEDIA_BASE_URL")
                 ),
-                "hashtags": [base_tag, "#reelsindonesia", "#edukasisingkat"],
+                "visibility": "public",
+                "title": _trim_title_word_boundary(clean_theme, 58),
+                "caption": sanitize_direct_copy(
+                    f"Langsung praktikkan 3 langkah simpel {subject_core} ini. Bagikan ke temanmu yang lagi butuh insight cepat!"
+                ),
+                "hashtags": hashtags[:4] + (["#reelsindonesia"] if "#reelsindonesia" not in hashtags else []),
                 "status": "idle",
                 "external_url": None,
             },
@@ -576,6 +700,8 @@ def _estimate_word_timestamps(scenes: list[dict[str, Any]]) -> list[dict[str, An
 
 
 async def _synthesize_edge_tts(text: str, voice_id: str, output_path: Path) -> bool:
+    if os.environ.get("ALBET_OFFLINE_RENDER", "").strip() == "1":
+        return False
     if not _module_exists("edge_tts"):
         return False
     try:
@@ -583,7 +709,7 @@ async def _synthesize_edge_tts(text: str, voice_id: str, output_path: Path) -> b
 
         output_path.parent.mkdir(parents=True, exist_ok=True)
         communicate = edge_tts.Communicate(text=text, voice=voice_id)
-        await asyncio.wait_for(communicate.save(str(output_path)), timeout=25)
+        await asyncio.wait_for(communicate.save(str(output_path)), timeout=90)
         return output_path.exists() and output_path.stat().st_size > 100
     except Exception:
         return False
@@ -593,20 +719,22 @@ def run_audio_engineer(blueprint: dict[str, Any]) -> dict[str, Any]:
     """Karyawan 6: Voice & Sound Engineer (Edge-TTS + timestamps + SFX + FFmpeg -14 LUFS)."""
     ensure_all_audio_assets(ROOT_DIR)
     version_slug = blueprint["version"].replace(".", "_")
-    vo_rel = f"workspace/vo_{version_slug}.mp3"
-    vo_full = ROOT_DIR / vo_rel
+    proj_dir = _project_output_dir(blueprint)
+    vo_full = proj_dir / f"vo_{version_slug}.mp3"
+    vo_rel = vo_full.relative_to(ROOT_DIR).as_posix()
     voice_id = blueprint["audio"].get("voice_id") or "id-ID-ArdiNeural"
     full_narration = " ".join(scene["narration"] for scene in blueprint["scenes"])
 
     synthesized = False
-    try:
-        synthesized = asyncio.run(_synthesize_edge_tts(full_narration, voice_id, vo_full))
-    except RuntimeError:
-        # Jika dipanggil dari dalam event loop async (FastAPI), jalankan di worker thread tersendiri
-        with ThreadPoolExecutor(max_workers=1) as pool:
-            synthesized = pool.submit(
-                lambda: asyncio.run(_synthesize_edge_tts(full_narration, voice_id, vo_full))
-            ).result(timeout=30)
+    if os.environ.get("ALBET_OFFLINE_RENDER", "").strip() != "1" and _module_exists("edge_tts"):
+        try:
+            synthesized = asyncio.run(_synthesize_edge_tts(full_narration, voice_id, vo_full))
+        except RuntimeError:
+            # Jika dipanggil dari dalam event loop async (FastAPI), jalankan di worker thread tersendiri
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                synthesized = pool.submit(
+                    lambda: asyncio.run(_synthesize_edge_tts(full_narration, voice_id, vo_full))
+                ).result(timeout=95)
 
     word_timestamps = _estimate_word_timestamps(blueprint["scenes"])
     if synthesized and _module_exists("faster_whisper"):
@@ -629,11 +757,12 @@ def run_audio_engineer(blueprint: dict[str, Any]) -> dict[str, Any]:
     # Mastering FFmpeg (-18 dB BGM ducking + -14 LUFS loudnorm) bila ffmpeg & VO tersedia
     bgm_rel = blueprint["audio"].get("bgm_path") or "assets/bgm/ambient_pulse.wav"
     bgm_full = ROOT_DIR / bgm_rel
-    master_audio_rel = f"workspace/audio_master_{version_slug}.wav"
-    master_audio_full = ROOT_DIR / master_audio_rel
-    if synthesized and shutil.which("ffmpeg") and bgm_full.exists():
+    master_audio_full = proj_dir / f"audio_master_{version_slug}.wav"
+    master_audio_rel = master_audio_full.relative_to(ROOT_DIR).as_posix()
+    ffmpeg_bin = resolve_ffmpeg_bin()
+    if synthesized and ffmpeg_bin and bgm_full.exists():
         cmd = [
-            "ffmpeg",
+            ffmpeg_bin,
             "-y",
             "-i",
             str(vo_full),
@@ -660,47 +789,89 @@ def run_audio_engineer(blueprint: dict[str, Any]) -> dict[str, Any]:
     return blueprint
 
 
+def _project_output_dir(blueprint: dict[str, Any]) -> Path:
+    raw_id = str(blueprint.get("project_id") or "project").lower()
+    safe_id = re.sub(r"[^a-z0-9_-]+", "-", raw_id).strip("-")[:64] or "project"
+    out_dir = OUTPUT_DIR / safe_id
+    out_dir.mkdir(parents=True, exist_ok=True)
+    return out_dir
+
+
 def run_thumbnail_designer(blueprint: dict[str, Any]) -> dict[str, Any]:
-    """Karyawan 5: Thumbnail Designer (3 varian sampul max 4 kata)."""
+    """Karyawan 5: Thumbnail Designer (3 varian sampul penasaran High-CTR PNG nyata)."""
     version_slug = blueprint["version"].replace(".", "_")
-    words = [w for w in re.sub(r"[^a-zA-Z0-9\s]", "", blueprint["config"]["theme"]).split() if len(w) > 2]
-    focus_word = (words[0] if words else "FOKUS").upper()
-    blueprint["thumbnails"] = [
-        {
-            "variant_id": "thumb-a",
-            "hook_text": f"87% LEBIH {focus_word}!",
-            "archetype": "data_shock",
-            "path": f"output/thumb_a_{version_slug}.png",
-        },
-        {
-            "variant_id": "thumb-b",
-            "hook_text": f"STOP CARA LAMA!",
-            "archetype": "bold_warning",
-            "path": f"output/thumb_b_{version_slug}.png",
-        },
-        {
-            "variant_id": "thumb-c",
-            "hook_text": f"3 LANGKAH {focus_word}",
-            "archetype": "clean_promise",
-            "path": f"output/thumb_c_{version_slug}.png",
-        },
-    ]
+    proj_dir = _project_output_dir(blueprint)
+    theme = str(blueprint["config"].get("theme", "Konten Edukasi"))
+    video_style = str(blueprint["config"].get("video_style", "cinematic_storytelling"))
+    aspect_ratio = str(blueprint["config"].get("aspect_ratio", "16:9"))
+    narration = " ".join(str(s.get("narration", "")) for s in blueprint.get("scenes", []))
+    variants = build_curiosity_thumbnail_variants(theme, narration)
+
+    # Hasilkan 1 latar AI penasaran bersih (bebas teks) untuk dikomposisi ke 3 varian PNG
+    bg_path = proj_dir / f"thumb_bg_{version_slug}.png"
+    res = blueprint["config"]["resolution"]
+    thumb_prompt = build_curiosity_thumbnail_prompt(
+        theme=theme,
+        narration=narration,
+        video_style=video_style,
+        aspect_ratio=aspect_ratio,
+        archetype="editorial_cutout",
+    )
+    bg_bytes = fetch_best_ai_image_bytes(
+        thumb_prompt,
+        min(1024, int(res["width"])),
+        min(1024, int(res["height"])),
+        aspect_ratio,
+        seed=abs(hash(f"{blueprint.get('project_id')}:thumb")) % 2_000_000_000 + 1,
+    )
+    if bg_bytes:
+        bg_path.write_bytes(bg_bytes)
+    else:
+        bg_path = None  # type: ignore[assignment]
+
+    thumbnails: list[dict[str, Any]] = []
+    for var in variants:
+        vid_slug = var["variant_id"].replace("-", "_")
+        png_full = proj_dir / f"{vid_slug}_{version_slug}.png"
+        render_curiosity_thumbnail_png(
+            output_path=png_full,
+            variant=var,
+            bg_image_path=bg_path if bg_path and bg_path.exists() else None,
+            aspect_ratio=aspect_ratio,
+        )
+        thumbnails.append(
+            {
+                "variant_id": var["variant_id"],
+                "hook_text": var["hook_text"],
+                "headline_top": var["headline_top"],
+                "headline_accent": var["headline_accent"],
+                "badge": var["badge"],
+                "archetype": var["archetype"],
+                "path": png_full.relative_to(ROOT_DIR).as_posix(),
+            }
+        )
+    blueprint["thumbnails"] = thumbnails
     return blueprint
 
 
 def run_video_assembler(blueprint: dict[str, Any]) -> dict[str, Any]:
-    """Karyawan 7: Auto-Cut Personal Footage (silenceremove + 108% punch-in) & Master MP4."""
-    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    """Karyawan 7: Auto-Cut Personal Footage ATAU Headless Render MP4 dari Ilustrasi AI per Scene."""
+    proj_dir = _project_output_dir(blueprint)
     version_slug = blueprint["version"].replace(".", "_")
-    master_rel = f"output/master_{version_slug}.mp4"
-    master_full = ROOT_DIR / master_rel
-    ffmpeg_bin = shutil.which("ffmpeg")
+    master_full = proj_dir / f"master_{version_slug}.mp4"
+    master_rel = master_full.relative_to(ROOT_DIR).as_posix()
+    ffmpeg_bin = resolve_ffmpeg_bin()
 
     personal_rel = blueprint["config"].get("personal_video_path")
     personal_full = (ROOT_DIR / personal_rel) if personal_rel else None
     total_sec = max(5.0, float(blueprint["scenes"][-1]["end_sec"]))
     res = blueprint["config"]["resolution"]
     w, h, fps = res["width"], res["height"], res["fps"]
+
+    # Selalu siapkan ilustrasi AI terdefinisi per scene di folder proyek (untuk full_ai / referensi)
+    scene_image_paths: list[Path] = []
+    if not (personal_full and personal_full.exists()):
+        scene_image_paths = generate_project_scene_images(blueprint, proj_dir)
 
     if ffmpeg_bin:
         if personal_full and personal_full.exists():
@@ -733,37 +904,45 @@ def run_video_assembler(blueprint: dict[str, Any]) -> dict[str, Any]:
                 check=False,
             )
         else:
-            # Render master MP4 visual dasar ter-sinkron dengan audio master (-14 LUFS)
-            audio_path = blueprint["audio"].get("vo_path") or blueprint["audio"].get("bgm_path")
-            audio_full = (ROOT_DIR / audio_path) if audio_path else None
-            cmd = [
-                ffmpeg_bin,
-                "-y",
-                "-f",
-                "lavfi",
-                "-i",
-                f"color=c=0x0B0E1A:s={w}x{h}:r={fps}:d={total_sec:.2f}",
-            ]
-            if audio_full and audio_full.exists():
-                cmd.extend(["-i", str(audio_full), "-shortest"])
-            cmd.extend(
-                [
-                    "-c:v",
-                    "libx264",
-                    "-pix_fmt",
-                    "yuv420p",
-                    "-c:a",
-                    "aac",
-                    "-b:a",
-                    "192k",
-                    "-movflags",
-                    "+faststart",
-                    str(master_full),
+            # Render MP4 sungguhan dari ilustrasi AI per scene + Ken Burns + teks layar + audio -14 LUFS
+            rendered_ok = render_headless_mp4_from_scenes(blueprint, scene_image_paths, master_full)
+            if not rendered_ok:
+                # Fallback aman jika filtergraph gagal di lingkungan tertentu
+                audio_path = blueprint["audio"].get("vo_path") or blueprint["audio"].get("bgm_path")
+                audio_full = (ROOT_DIR / audio_path) if audio_path else None
+                cmd = [
+                    ffmpeg_bin,
+                    "-y",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    f"color=c=0x0B0E1A:s={w}x{h}:r={fps}:d={total_sec:.2f}",
                 ]
-            )
-            subprocess.run(cmd, capture_output=True, timeout=120, check=False)
+                if audio_full and audio_full.exists():
+                    cmd.extend(["-i", str(audio_full), "-shortest"])
+                cmd.extend(
+                    [
+                        "-c:v",
+                        "libx264",
+                        "-pix_fmt",
+                        "yuv420p",
+                        "-c:a",
+                        "aac",
+                        "-b:a",
+                        "192k",
+                        "-movflags",
+                        "+faststart",
+                        str(master_full),
+                    ]
+                )
+                subprocess.run(cmd, capture_output=True, timeout=120, check=False)
 
     blueprint["master_video_path"] = master_rel if master_full.exists() else None
+    # Simpan salinan blueprint di folder proyek agar tidak tertimpa oleh proyek berikutnya
+    (proj_dir / "blueprint.json").write_text(
+        json.dumps(blueprint, indent=2, ensure_ascii=False),
+        encoding="utf-8",
+    )
     return blueprint
 
 
@@ -1007,7 +1186,7 @@ class StudioPipeline:
                 "checked_frames": [],
                 "issues": [],
             },
-            "publish_schedule": _build_default_publish_schedule(clean_theme, fmt),
+            "publish_schedule": _build_default_publish_schedule(clean_theme, fmt, scenes),
             "revision_history": [],
         }
         self.save_blueprint(blueprint)

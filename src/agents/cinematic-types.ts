@@ -611,8 +611,8 @@ export const PUPPET_PRESET_OPTIONS: readonly PresetOption<PuppetPresetId>[] = [
 ] as const;
 
 export const DEFAULT_CINEMATIC_CONFIG: CinematicProductionConfig = {
-  visualStyle: "pexels_broll",
-  editingStyle: "clean_viral",
+  visualStyle: "ai_illustration",
+  editingStyle: "comic_mascot",
   colorGrade: "kodak_warm",
   subtitleStyle: "kinetic_marker",
   handheldStrength: 0.55,
@@ -620,7 +620,7 @@ export const DEFAULT_CINEMATIC_CONFIG: CinematicProductionConfig = {
   chromaticImpact: true,
   showHookBanner: true,
   illustrationsEnabled: true,
-  puppetPreset: "none",
+  puppetPreset: "chibi_comic",
   studioVoiceEq: true,
   foleySfxEnabled: true,
   sfxVolume: 0.55,

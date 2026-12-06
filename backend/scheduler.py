@@ -85,58 +85,149 @@ def _refresh_youtube_access_token() -> str | None:
         return None
 
 
-def _publish_youtube_official(video_path: Path, cfg: dict[str, Any], scheduled_at_wib: str | None) -> tuple[bool, str, str | None]:
+def _upload_youtube_thumbnail(access_token: str, video_id: str, thumb_path: Path) -> tuple[bool, str]:
+    """Mengunggah berkas thumbnail PNG/JPG ke video YouTube lewat thumbnails.set."""
+    if not thumb_path.exists() or not video_id:
+        return False, "Berkas thumbnail belum tersedia."
+    raw = thumb_path.read_bytes()
+    mime = "image/jpeg" if thumb_path.suffix.lower() in (".jpg", ".jpeg") else "image/png"
+    req = urllib.request.Request(
+        f"https://www.googleapis.com/upload/youtube/v3/thumbnails/set?videoId={urllib.parse.quote(video_id)}&uploadType=media",
+        data=raw,
+        headers={
+            "Authorization": f"Bearer {access_token}",
+            "Content-Type": mime,
+            "Content-Length": str(len(raw)),
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=45) as resp:
+            if 200 <= resp.status < 300:
+                return True, f"Thumbnail {thumb_path.name} berhasil dipasang ke YouTube."
+            return False, f"Thumbnail HTTP {resp.status}"
+    except urllib.error.HTTPError as err:
+        return False, f"Thumbnail HTTP {err.code}: {err.read().decode('utf-8', errors='replace')[:140]}"
+    except Exception as exc:
+        return False, f"Thumbnail error: {exc}"
+
+
+def _publish_youtube_official(
+    video_path: Path,
+    cfg: dict[str, Any],
+    scheduled_at_wib: str | None,
+    thumbnail_path: Path | None = None,
+) -> tuple[bool, str, str | None]:
+    """
+    Mengunggah video ke YouTube Data API v3 menggunakan Resumable Upload Protocol
+    (stabil untuk file besar >50 MB, hemat RAM) + otomatis memasang Thumbnail PNG!
+    """
     access_token = _refresh_youtube_access_token()
     if not access_token:
-        return False, "Kredensial YouTube OAuth2 belum lengkap di .env (masuk antrean lokal).", None
+        return False, "Kredensial YouTube OAuth2 belum lengkap di .env (jalani `python -m backend.youtube_auth`).", None
     if not video_path.exists():
         return False, f"File video {video_path.name} belum tersedia (instal FFmpeg atau ekspor dari Editor).", None
 
-    tags = [t.lstrip("#") for t in cfg.get("hashtags", [])]
-    status_block: dict[str, Any] = {"privacyStatus": cfg.get("visibility", "private")}
+    file_size = video_path.stat().st_size
+    if file_size <= 0:
+        return False, f"File video {video_path.name} kosong (0 byte).", None
+
+    extra_tags = [str(t).strip() for t in cfg.get("tags", []) if str(t).strip()]
+    hash_tags = [t.lstrip("#") for t in cfg.get("hashtags", []) if str(t).strip()]
+    tags: list[str] = []
+    for t in extra_tags + hash_tags:
+        if t not in tags:
+            tags.append(t)
+    tags = tags[:20]
+    status_block: dict[str, Any] = {
+        "privacyStatus": cfg.get("visibility", "private"),
+        "selfDeclaredMadeForKids": False,
+    }
     if scheduled_at_wib:
+        # YouTube mensyaratkan privacyStatus="private" saat publishAt disetel (format RFC 3339)
         status_block["privacyStatus"] = "private"
         status_block["publishAt"] = scheduled_at_wib
 
     metadata = {
         "snippet": {
-            "title": cfg.get("title", "Albet AI Studio Video")[:100],
-            "description": f"{cfg.get('caption', '')}\n\n{' '.join(cfg.get('hashtags', []))}".strip(),
+            "title": str(cfg.get("title", "Albet AI Studio Video"))[:100],
+            "description": f"{cfg.get('caption', '')}\n\n{' '.join(cfg.get('hashtags', []))}".strip()[:5000],
             "tags": tags,
-            "categoryId": "22",
+            "categoryId": str(cfg.get("category_id") or "27"),  # 27 = Education, 22 = People & Blogs
+            "defaultLanguage": "id",
         },
         "status": status_block,
     }
-    boundary = "albet_studio_yt_boundary"
-    meta_part = (
-        f"--{boundary}\r\n"
-        "Content-Type: application/json; charset=UTF-8\r\n\r\n"
-        f"{json.dumps(metadata)}\r\n"
-        f"--{boundary}\r\n"
-        "Content-Type: video/mp4\r\n\r\n"
-    ).encode("utf-8")
-    closing = f"\r\n--{boundary}--\r\n".encode("utf-8")
-    payload = meta_part + video_path.read_bytes() + closing
 
-    req = urllib.request.Request(
-        "https://www.googleapis.com/upload/youtube/v3/videos?uploadType=multipart&part=snippet,status",
-        data=payload,
+    # Tahap 1: Inisiasi Resumable Upload Session
+    init_body = json.dumps(metadata).encode("utf-8")
+    init_req = urllib.request.Request(
+        "https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status",
+        data=init_body,
         headers={
             "Authorization": f"Bearer {access_token}",
-            "Content-Type": f"multipart/related; boundary={boundary}",
+            "Content-Type": "application/json; charset=UTF-8",
+            "X-Upload-Content-Length": str(file_size),
+            "X-Upload-Content-Type": "video/mp4",
         },
         method="POST",
     )
     try:
-        with urllib.request.urlopen(req, timeout=180) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-            video_id = data.get("id")
-            url = f"https://youtube.com/watch?v={video_id}" if video_id else None
-            return True, "Berhasil diunggah ke YouTube Data API v3.", url
+        with urllib.request.urlopen(init_req, timeout=30) as init_resp:
+            upload_url = init_resp.headers.get("Location") or init_resp.headers.get("location")
     except urllib.error.HTTPError as err:
-        return False, f"YouTube API HTTP {err.code}: {err.read().decode('utf-8', errors='replace')[:180]}", None
+        return False, f"YouTube Resumable Init HTTP {err.code}: {err.read().decode('utf-8', errors='replace')[:180]}", None
     except Exception as exc:
-        return False, f"YouTube upload error: {exc}", None
+        return False, f"YouTube Resumable Init error: {exc}", None
+
+    if not upload_url:
+        return False, "YouTube API tidak mengembalikan header Location untuk resumable upload.", None
+
+    # Tahap 2: Streaming upload chunked (8 MB per chunk agar hemat RAM & aman untuk video panjang)
+    chunk_size = 8 * 1024 * 1024
+    video_id: str | None = None
+    try:
+        with video_path.open("rb") as fh:
+            offset = 0
+            while offset < file_size:
+                chunk = fh.read(chunk_size)
+                if not chunk:
+                    break
+                end_byte = offset + len(chunk) - 1
+                put_req = urllib.request.Request(
+                    upload_url,
+                    data=chunk,
+                    headers={
+                        "Authorization": f"Bearer {access_token}",
+                        "Content-Type": "video/mp4",
+                        "Content-Length": str(len(chunk)),
+                        "Content-Range": f"bytes {offset}-{end_byte}/{file_size}",
+                    },
+                    method="PUT",
+                )
+                try:
+                    with urllib.request.urlopen(put_req, timeout=240) as put_resp:
+                        body_txt = put_resp.read().decode("utf-8", errors="replace")
+                        if 200 <= put_resp.status < 300 and body_txt:
+                            parsed = json.loads(body_txt)
+                            video_id = parsed.get("id")
+                except urllib.error.HTTPError as chunk_err:
+                    # HTTP 308 Resume Incomplete adalah respons normal antar-chunk pada Resumable Upload Google!
+                    if chunk_err.code == 308:
+                        offset += len(chunk)
+                        continue
+                    return False, f"YouTube Upload HTTP {chunk_err.code}: {chunk_err.read().decode('utf-8', errors='replace')[:180]}", None
+                offset += len(chunk)
+    except Exception as exc:
+        return False, f"YouTube streaming upload error: {exc}", None
+
+    url = f"https://youtube.com/watch?v={video_id}" if video_id else None
+    thumb_note = ""
+    if video_id and thumbnail_path and thumbnail_path.exists():
+        t_ok, t_msg = _upload_youtube_thumbnail(access_token, video_id, thumbnail_path)
+        thumb_note = f" | {t_msg}" if t_ok else f" | (Thumbnail skip: {t_msg})"
+
+    return True, f"Berhasil diunggah ke YouTube Data API v3 (Resumable).{thumb_note}", url
 
 
 def _publish_instagram_official(video_rel: str | None, cfg: dict[str, Any]) -> tuple[bool, str, str | None]:
@@ -259,12 +350,14 @@ class SocialPublishScheduler:
             plat_cfg["status"] = "uploading" if mode == "immediate" else "scheduled"
             enabled_platforms[plat_key] = dict(plat_cfg)
 
+        primary_thumb_rel = (blueprint.get("thumbnails") or [{}])[0].get("path")
         job = {
             "job_id": f"pub-{blueprint['project_id']}-{blueprint['version'].replace('.', '_')}",
             "project_id": blueprint["project_id"],
             "version": blueprint["version"],
             "theme": blueprint["config"]["theme"],
             "video_path": blueprint.get("master_video_path"),
+            "thumbnail_path": primary_thumb_rel,
             "mode": mode,
             "delivery_channel": channel,
             "scheduled_at_wib": scheduled_at,
@@ -301,6 +394,8 @@ class SocialPublishScheduler:
         channel = target.get("delivery_channel", "local_queue")
         video_rel = target.get("video_path")
         video_full = (ROOT_DIR / video_rel) if video_rel else Path("")
+        thumb_rel = target.get("thumbnail_path")
+        thumb_full = (ROOT_DIR / thumb_rel) if thumb_rel else None
         results: dict[str, Any] = {}
         any_published = False
 
@@ -317,6 +412,7 @@ class SocialPublishScheduler:
                         video_full,
                         plat_cfg,
                         None if target["mode"] == "immediate" else target.get("scheduled_at_wib"),
+                        thumbnail_path=thumb_full,
                     )
                 elif plat_key == "instagram_reels":
                     ok, msg, url = _publish_instagram_official(video_rel, plat_cfg)

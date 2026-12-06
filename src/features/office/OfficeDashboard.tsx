@@ -130,6 +130,7 @@ import {
   hasHuggingFaceToken,
   hasPollinationsApiKey,
   isAiHordeEnabled,
+  savePreferredAiImageStyle,
   setAiHordeApiKey,
   setAiHordeEnabled,
   setCloudflareAccountId,
@@ -140,6 +141,16 @@ import {
   subscribeAiImageApiKeys,
   subscribePreferredAiImageStyle,
 } from "../../agents/ai-image-client.ts";
+import {
+  getPreferredBgmPreset,
+  getPreferredSlangStyle,
+  getSlangStylePreset,
+  savePreferredBgmPreset,
+  savePreferredSlangStyle,
+  subscribePreferredBgmPreset,
+  subscribePreferredSlangStyle,
+} from "../../agents/voice-style-presets.ts";
+import { BGM_PRESET_OPTIONS } from "../../agents/cinematic-types.ts";
 import { EMPLOYEE_SKILL_PROFILES } from "../../agents/employee-skills.ts";
 import { TaskEventLog, taskEventLog } from "../../agents/task-event-log.ts";
 import { resetStudioState } from "../../agents/studio-persistence.ts";
@@ -1040,6 +1051,20 @@ function OfficeDashboard({
     () => getPreferredAiImageStyle(),
   );
   const preferredAiStyleMeta = getAiImageStylePreset(preferredAiStyleId);
+  const preferredSlangStyleId = useSyncExternalStore(
+    (listener) => subscribePreferredSlangStyle(listener),
+    () => getPreferredSlangStyle(),
+    () => getPreferredSlangStyle(),
+  );
+  const preferredBgmPreset = useSyncExternalStore(
+    (listener) => subscribePreferredBgmPreset(listener),
+    () => getPreferredBgmPreset(),
+    () => getPreferredBgmPreset(),
+  );
+  const preferredSlangMeta = getSlangStylePreset(preferredSlangStyleId);
+  const preferredBgmMeta =
+    BGM_PRESET_OPTIONS.find((item) => item.id === preferredBgmPreset) ??
+    BGM_PRESET_OPTIONS[0];
   const [showVirtualOffice, setShowVirtualOffice] = useState(true);
 
   const snapshot = useSyncExternalStore(
@@ -1232,10 +1257,13 @@ function OfficeDashboard({
       tone: defaults.tone,
       format: "voice",
       videoStyleCategory: defaults.videoStyleCategory,
+      aiImageStyle: getPreferredAiImageStyle(),
       productionMode:
         defaults.rawAssetSource === "personal" ? "hybrid" : "full_ai",
       aspectRatio: chosenRatio,
       referenceStyleDna: liveRefState.activeReferenceDna,
+      slangStyleId: getPreferredSlangStyle(),
+      bgmPreset: getPreferredBgmPreset(),
       autoPilot: true,
       llmProvider: llmStatus.activeProvider,
     });
@@ -1622,21 +1650,27 @@ function OfficeDashboard({
             </button>
           </div>
 
-          <div className="flex items-center justify-between gap-2 rounded-xl border border-white/[0.06] bg-[#13182B] px-2.5 py-2">
-            <div className="min-w-0">
-              <p className="text-[9.5px] text-slate-400">Gaya Visual Aktif</p>
-              <p className="truncate text-[11px] font-bold text-white">
-                {preferredAiStyleMeta.shortLabel}
-              </p>
+          <div className="space-y-1.5 rounded-xl border border-white/[0.06] bg-[#13182B] px-2.5 py-2">
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <p className="text-[9.5px] text-slate-400">Gaya Visual Aktif</p>
+                <p className="truncate text-[11px] font-bold text-white">
+                  {preferredAiStyleMeta.shortLabel}
+                </p>
+              </div>
+              <div className="flex shrink-0 overflow-hidden rounded border border-white/20">
+                {preferredAiStyleMeta.swatches.map((hex) => (
+                  <span
+                    key={hex}
+                    className="h-3.5 w-2.5"
+                    style={{ backgroundColor: hex }}
+                  />
+                ))}
+              </div>
             </div>
-            <div className="flex shrink-0 overflow-hidden rounded border border-white/20">
-              {preferredAiStyleMeta.swatches.map((hex) => (
-                <span
-                  key={hex}
-                  className="h-3.5 w-2.5"
-                  style={{ backgroundColor: hex }}
-                />
-              ))}
+            <div className="flex items-center justify-between gap-2 border-t border-white/[0.06] pt-1.5 text-[10px]">
+              <span className="truncate text-amber-200">{preferredSlangMeta.shortLabel}</span>
+              <span className="shrink-0 text-emerald-200">{preferredBgmMeta.shortLabel}</span>
             </div>
           </div>
 
@@ -2222,7 +2256,7 @@ function OfficeDashboard({
 
         <main
           id="workspace-main"
-          className="mx-auto w-full max-w-[1740px] space-y-4 px-4 py-4 lg:px-5"
+          className="mx-auto w-full max-w-[1740px] space-y-4 px-3.5 py-4 pb-24 sm:px-4 lg:px-5 lg:pb-6"
         >
           {activeView === "office" && (
             <div className="space-y-4">
@@ -2589,14 +2623,17 @@ function OfficeDashboard({
                         type="button"
                         onClick={() => {
                           resetAutoPilotDefaults();
+                          savePreferredAiImageStyle("anime_ghibli");
+                          savePreferredSlangStyle("tongkrongan_cerdas");
+                          savePreferredBgmPreset("lofi_vinyl");
                           saveLastUsedVoicePreferences({
                             voiceEngine: "edge_neural",
                             edgeVoice: "id-ID-ArdiNeural",
                           });
-                          studioReferenceStore.setAspectRatio("9:16");
-                          studioReferenceStore.setStyleCategory("cinematic_story");
+                          studioReferenceStore.setAspectRatio("16:9");
+                          studioReferenceStore.setStyleCategory("cartoon_2d");
                           setAutoPilotSettingsFeedback(
-                            "Setelan dikembalikan ke default rekomendasi: Aset B-Roll HD + Suara Ardi (Edge-TTS) + Simpan & Tunggu Cek CEO.",
+                            "Setelan dikembalikan ke default rekomendasi: Gambar AI Anime 2D (16:9 · 1 Panel/Scene) + Gaya Tongkrongan Cerdas + Lo-Fi Vinyl + Suara Ardi.",
                           );
                         }}
                         className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-400/35 bg-cyan-500/10 px-3 py-1.5 text-xs font-semibold text-cyan-200 transition hover:bg-cyan-500/20"
@@ -4472,7 +4509,8 @@ function OfficeDashboard({
                 </section>
               )}
 
-              {/* Mobile Tab Switcher */}
+              {/* Mobile Tab Switcher (hanya tampil saat Monitor Tim dibuka agar layar mobile bersih) */}
+              {showTeamMonitor && (
               <div
                 role="tablist"
                 aria-label="Navigasi panel dashboard"
@@ -4517,6 +4555,7 @@ function OfficeDashboard({
                   );
                 })}
               </div>
+              )}
 
               {/* ================================================================
                   WORKSPACE PRODUKSI FOKUS (TANPA DISTRAKSI — MONITOR TIM OPSIONAL)
@@ -5243,6 +5282,50 @@ function OfficeDashboard({
           )}
         </main>
       </div>
+
+      {/* Navigasi Bawah Khusus Mobile (Nyaman Dipakai Satu Tangan) */}
+      <nav
+        aria-label="Navigasi cepat mobile"
+        className="fixed inset-x-0 bottom-0 z-40 border-t border-[#252D54] bg-[#0B0E1A]/95 px-2 py-1.5 backdrop-blur-md lg:hidden"
+      >
+        <div className="mx-auto grid max-w-lg grid-cols-5 gap-1">
+          {[
+            { id: "studio" as const, label: "Buat", icon: Sparkles },
+            {
+              id: "production" as const,
+              label: "Proyek",
+              icon: Clapperboard,
+              badge: waitingReviewCount > 0 ? waitingReviewCount : tasksByProject.size,
+            },
+            { id: "editor" as const, label: "Editor", icon: Film },
+            { id: "assets" as const, label: "Aset", icon: FolderOpen },
+            { id: "settings" as const, label: "Setelan", icon: Settings },
+          ].map(({ id, label, icon: Icon, badge }) => {
+            const isActive = activeView === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setActiveView(id)}
+                aria-current={isActive ? "page" : undefined}
+                className={`relative flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[10px] font-semibold transition ${
+                  isActive
+                    ? "bg-violet-500/20 text-violet-100"
+                    : "text-slate-400 hover:text-slate-200"
+                }`}
+              >
+                <Icon size={16} aria-hidden="true" />
+                <span>{label}</span>
+                {typeof badge === "number" && badge > 0 && (
+                  <span className="absolute right-2 top-1 rounded-full bg-violet-500 px-1.5 py-0.2 font-mono text-[8.5px] font-bold text-white">
+                    {badge}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      </nav>
 
       <EmployeeDetailDrawer
         role={selectedRole}

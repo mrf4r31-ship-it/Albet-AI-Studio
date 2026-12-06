@@ -1,9 +1,14 @@
 import type { TaskError, WorkTask } from "../agent-types.ts";
 import type {
+  BgmPresetId,
   CinematicProductionConfig,
   FoleySfxType,
   SceneLayoutType,
 } from "../cinematic-types.ts";
+import {
+  getSlangStylePreset,
+  type SlangStyleId,
+} from "../voice-style-presets.ts";
 import {
   getContentPresetById,
   type ContentPresetId,
@@ -58,6 +63,8 @@ export interface WorkerBriefInput {
   productionMode?: StudioProductionMode;
   aspectRatio?: VideoAspectRatio;
   referenceStyleDna?: ReferenceStyleDna;
+  slangStyleId?: SlangStyleId;
+  bgmPreset?: BgmPresetId;
   autoPilot?: boolean;
   llmProvider?: LlmProviderId;
 }
@@ -329,7 +336,7 @@ const SCENE_BLUEPRINTS_BY_DURATION: Record<
       buildNarration: (topic, tonePrefix) =>
         `${tonePrefix} tantangan terbesar dalam ${topic} adalah menjaga konsistensi hasil tanpa membuang waktu.`,
       buildOnScreenText: () => "Mengapa Banyak yang Terhambat?",
-      visualCue: "Ilustrasi alur kerja yang tersendat vs terstruktur",
+      visualCue: "stressed person facing tangled clutter on wooden desk",
     },
     {
       label: "Poin Utama 1",
@@ -337,7 +344,7 @@ const SCENE_BLUEPRINTS_BY_DURATION: Record<
       buildNarration: (topic) =>
         `Langkah pertama untuk ${topic}: tetapkan metrik keberhasilan yang jelas sejak awal.`,
       buildOnScreenText: (_topic, idx) => `Bagian ${idx}: Tetapkan Target Jelas`,
-      visualCue: "Kartu metrik utama dengan penekanan angka kunci",
+      visualCue: "focused creator highlighting glowing target milestone on desk notebook",
     },
     {
       label: "Poin Utama 2",
@@ -345,7 +352,7 @@ const SCENE_BLUEPRINTS_BY_DURATION: Record<
       buildNarration: (topic) =>
         `Langkah kedua untuk ${topic}: bangun template berulang agar kualitas eksekusi selalu stabil.`,
       buildOnScreenText: (_topic, idx) => `Bagian ${idx}: Sistemasi Eksekusi`,
-      visualCue: "Diagram alur langkah berulang yang mudah diikuti",
+      visualCue: "organized creator arranging clean numbered steps at sunlit wooden desk",
     },
     {
       label: "CTA Penutup",
@@ -353,7 +360,7 @@ const SCENE_BLUEPRINTS_BY_DURATION: Record<
       buildNarration: (topic) =>
         `Simpan ringkasan ${topic} ini dan tulis topik berikutnya yang ingin Anda bedah.`,
       buildOnScreenText: () => "Simpan & Komentar Topik Berikutnya",
-      visualCue: "End-card Albet AI Studio dengan CTA komentar",
+      visualCue: "confident creator smiling warmly beside bright sunlit window",
     },
   ],
   60: [
@@ -370,7 +377,7 @@ const SCENE_BLUEPRINTS_BY_DURATION: Record<
       buildNarration: (topic, tonePrefix) =>
         `${tonePrefix} memahami akar masalah pada ${topic} akan menghemat separuh waktu produksi Anda.`,
       buildOnScreenText: () => "Akar Masalah yang Sering Terlewat",
-      visualCue: "Split screen masalah umum dan dampaknya",
+      visualCue: "person reviewing messy desk notes",
     },
     {
       label: "Poin Utama 1",
@@ -378,7 +385,7 @@ const SCENE_BLUEPRINTS_BY_DURATION: Record<
       buildNarration: (topic) =>
         `Pilar pertama ${topic}: susun kerangka brief yang spesifik agar arah eksekusi tidak melebar.`,
       buildOnScreenText: () => "Pilar 1: Brief Spesifik",
-      visualCue: "Checklist brief terstruktur muncul bertahap",
+      visualCue: "focused person writing structured plan in open notebook under warm desk lamp",
     },
     {
       label: "Poin Utama 2",
@@ -386,7 +393,7 @@ const SCENE_BLUEPRINTS_BY_DURATION: Record<
       buildNarration: (topic) =>
         `Pilar kedua ${topic}: pecah eksekusi ke segmen berdurasi pasti supaya ritme tetap terjaga.`,
       buildOnScreenText: () => "Pilar 2: Ritme Segmen Terukur",
-      visualCue: "Visual timeline bersegmen dengan penanda waktu",
+      visualCue: "organized creator checking classic wall clock and desk calendar calmly",
     },
     {
       label: "Contoh & Bukti Singkat",
@@ -394,7 +401,7 @@ const SCENE_BLUEPRINTS_BY_DURATION: Record<
       buildNarration: (topic) =>
         `Dengan pola ini, tim dapat memvalidasi kualitas ${topic} sebelum dipublikasikan tanpa revisi berulang.`,
       buildOnScreenText: () => "Validasi Sebelum Publikasi",
-      visualCue: "Ringkasan hasil validasi dan contoh penerapan nyata",
+      visualCue: "relieved creator admiring finished results on glowing laptop screen",
     },
     {
       label: "CTA Penutup",
@@ -402,7 +409,7 @@ const SCENE_BLUEPRINTS_BY_DURATION: Record<
       buildNarration: (topic) =>
         `Terapkan kerangka ${topic} ini di proyek Anda berikutnya dan ikuti untuk panduan lanjutan.`,
       buildOnScreenText: () => "Terapkan Sekarang · Albet AI Studio",
-      visualCue: "End-card penutup dengan ajakan aksi utama",
+      visualCue: "determined creator stepping forward toward sunlit doorway with optimism",
     },
   ],
   180: [
@@ -419,7 +426,7 @@ const SCENE_BLUEPRINTS_BY_DURATION: Record<
       buildNarration: (topic, tonePrefix) =>
         `${tonePrefix} dalam 3 menit ke depan kita akan membedah ${topic} secara bertahap mulai dari akar masalah, kerangka kerja, sampai contoh penerapannya.`,
       buildOnScreenText: () => "Peta Pembahasan: 5 Bab Praktis",
-      visualCue: "Tampilan daftar isi bab animasi di sisi layar dengan penanda durasi",
+      visualCue: "creator opening clean roadmap notebook on sunlit wooden studio desk",
     },
     {
       label: "Bab 1: Akar Masalah & Konteks",
@@ -427,7 +434,7 @@ const SCENE_BLUEPRINTS_BY_DURATION: Record<
       buildNarration: (topic) =>
         `Sebelum masuk ke teknik, pahami dulu mengapa banyak orang tersendat saat menjalankan ${topic}: arah brief kabur, urutan kerja acak, dan minim evaluasi terukur.`,
       buildOnScreenText: () => "Bab 1 · Akar Masalah Utama",
-      visualCue: "Split screen perbandingan alur kerja acak vs sistem terstruktur",
+      visualCue: "person organizing cluttered workspace calmly",
     },
     {
       label: "Bab 2: Kerangka Strategi Utama",
@@ -435,7 +442,7 @@ const SCENE_BLUEPRINTS_BY_DURATION: Record<
       buildNarration: (topic) =>
         `Kunci keberhasilan ${topic} ada pada pemetaan tujuan yang spesifik. Tentukan audiens utama, pesan inti, serta indikator keberhasilan sebelum produksi dimulai.`,
       buildOnScreenText: () => "Bab 2 · Kerangka Strategi Inti",
-      visualCue: "Diagram 3 pilar strategi muncul bertahap dengan highlight neon",
+      visualCue: "confident strategist pointing toward three glowing symbolic pillars on studio desk",
     },
     {
       label: "Bab 3: Langkah Praktis Bagian 1",
@@ -443,7 +450,7 @@ const SCENE_BLUEPRINTS_BY_DURATION: Record<
       buildNarration: (topic) =>
         `Masuk ke eksekusi tahap awal untuk ${topic}: pecah topik besar menjadi segmen pendek yang fokus pada satu ide per bagian agar penonton mudah mengikuti.`,
       buildOnScreenText: () => "Bab 3 · Pecah Topik ke Segmen",
-      visualCue: "Visual storyboard bersegmen lengkap dengan catatan waktu per bab",
+      visualCue: "creator sketching plan on wooden desk",
     },
     {
       label: "Bab 4: Langkah Praktis Bagian 2",
@@ -451,7 +458,7 @@ const SCENE_BLUEPRINTS_BY_DURATION: Record<
       buildNarration: (topic) =>
         `Tahap berikutnya dalam ${topic} adalah menjaga ritme visual dan narasi. Setiap perpindahan bab perlu transisi jelas agar retensi penonton YouTube tetap tinggi.`,
       buildOnScreenText: () => "Bab 4 · Jaga Ritme & Transisi",
-      visualCue: "Grafik retensi penonton dipadukan dengan contoh pola transisi antar bab",
+      visualCue: "focused creator editing glowing video timeline monitor in cozy studio",
     },
     {
       label: "Bab 5: Studi Kasus & Contoh Nyata",
@@ -459,7 +466,7 @@ const SCENE_BLUEPRINTS_BY_DURATION: Record<
       buildNarration: (topic) =>
         `Mari lihat penerapan nyata ${topic}: ketika struktur ini dipakai secara konsisten, tim produksi memangkas waktu revisi dan menghasilkan kualitas yang stabil.`,
       buildOnScreenText: () => "Bab 5 · Studi Kasus Penerapan",
-      visualCue: "Kartu studi kasus sebelum dan sesudah lengkap dengan metrik kunci",
+      visualCue: "happy creator celebrating rising upward progress on clean desk monitor",
     },
     {
       label: "Bab 6: Kesalahan Umum & Checklist",
@@ -467,7 +474,7 @@ const SCENE_BLUEPRINTS_BY_DURATION: Record<
       buildNarration: (topic) =>
         `Hindari kesalahan klasik pada ${topic} seperti intro terlalu bertele-tele atau melompati pengecekan kualitas. Pastikan durasi, teks layar, dan audio sinkron.`,
       buildOnScreenText: () => "Checklist Evaluasi Sebelum Rilis",
-      visualCue: "Daftar periksa 3 poin dengan ikon centang hijau kontras tinggi",
+      visualCue: "careful creator reviewing final green checklist notebook before launch",
     },
     {
       label: "Ringkasan & CTA Penutup",
@@ -475,7 +482,7 @@ const SCENE_BLUEPRINTS_BY_DURATION: Record<
       buildNarration: (topic) =>
         `Itulah peta lengkap 3 menit tentang ${topic}. Simpan video ini buat referensi, dan tulis bagian mana yang paling ingin kamu coba dulu di komentar!`,
       buildOnScreenText: () => "Simpan & Diskusi Komentar",
-      visualCue: "End-screen YouTube Albet AI Studio dengan slot video rekomendasi",
+      visualCue: "creator smiling confidently at desk",
     },
   ],
   300: [
@@ -492,7 +499,7 @@ const SCENE_BLUEPRINTS_BY_DURATION: Record<
       buildNarration: (topic, tonePrefix) =>
         `${tonePrefix} dalam panduan lengkap 5 menit ini kita akan membahas ${topic} dari fondasi sampai rencana aksi 7 hari yang siap langsung Anda terapkan.`,
       buildOnScreenText: () => "Panduan Lengkap 5 Menit · 9 Bab",
-      visualCue: "Roadmap 9 bab YouTube dengan highlight bab aktif di bagian bawah layar",
+      visualCue: "creator spreading open structured master plan across bright wooden desk",
     },
     {
       label: "Bab 1: Konteks & Urgensi Topik",
@@ -500,7 +507,7 @@ const SCENE_BLUEPRINTS_BY_DURATION: Record<
       buildNarration: (topic) =>
         `Mengapa ${topic} menjadi faktor penentu hari ini? Karena perubahan ritme audiens menuntut eksekusi yang rapi, konsisten, dan relevan sejak detik pertama.`,
       buildOnScreenText: () => "Bab 1 · Mengapa Ini Krusial",
-      visualCue: "Infografik tren singkat dengan sorotan angka utama yang mudah dibaca",
+      visualCue: "curious analyst observing glowing upward trend beam in dramatic studio light",
     },
     {
       label: "Bab 2: Akar Hambatan yang Sering Terjadi",
@@ -508,7 +515,7 @@ const SCENE_BLUEPRINTS_BY_DURATION: Record<
       buildNarration: (topic) =>
         `Sebagian besar kegagalan dalam ${topic} muncul karena langsung melompat ke eksekusi tanpa validasi konsep dan struktur segmen yang jelas.`,
       buildOnScreenText: () => "Bab 2 · 3 Hambatan Terbesar",
-      visualCue: "Visual 3 kartu masalah umum dengan indikator dampak ke waktu produksi",
+      visualCue: "focused person looking at wall clock",
     },
     {
       label: "Bab 3: Pilar Pertama — Fondasi & Riset",
@@ -516,7 +523,7 @@ const SCENE_BLUEPRINTS_BY_DURATION: Record<
       buildNarration: (topic) =>
         `Pilar pertama ${topic} adalah fondasi brief dan riset audiens. Kumpulkan pertanyaan nyata audiens lalu rangkum menjadi satu janji nilai yang kuat.`,
       buildOnScreenText: () => "Bab 3 · Pilar 1: Fondasi Brief",
-      visualCue: "Tampilan lembar kerja brief terstruktur dengan sorotan kolom utama",
+      visualCue: "focused strategist sketching clear goal outline in crisp desk journal",
     },
     {
       label: "Bab 4: Pilar Kedua — Sistem & Alur Kerja",
@@ -524,7 +531,7 @@ const SCENE_BLUEPRINTS_BY_DURATION: Record<
       buildNarration: (topic) =>
         `Pilar kedua ${topic} adalah membangun alur kerja modular. Pisahkan tahap ideasi, penulisan naskah, penyusunan visual, dan peninjauan agar tidak saling menghambat.`,
       buildOnScreenText: () => "Bab 4 · Pilar 2: Alur Modular",
-      visualCue: "Diagram alur produksi 4 tahap dengan indikator serah terima antar peran",
+      visualCue: "organized team workspace with tidy modular desks and sunlit windows",
     },
     {
       label: "Bab 5: Pilar Ketiga — Optimasi & Retensi",
@@ -532,7 +539,7 @@ const SCENE_BLUEPRINTS_BY_DURATION: Record<
       buildNarration: (topic) =>
         `Pilar ketiga ${topic} berfokus pada retensi penonton. Sisipkan pemantik rasa ingin tahu di setiap transisi bab serta visual pendukung yang berganti ritmis.`,
       buildOnScreenText: () => "Bab 5 · Pilar 3: Strategi Retensi",
-      visualCue: "Kurva retensi YouTube dengan penanda momen pattern-interrupt",
+      visualCue: "captivated viewer watching glowing studio screen with wide-eyed curiosity",
     },
     {
       label: "Bab 6: Demonstrasi & Alur Eksekusi",
@@ -540,7 +547,7 @@ const SCENE_BLUEPRINTS_BY_DURATION: Record<
       buildNarration: (topic) =>
         `Sekarang mari kita simulasikan langkah demi langkah ${topic}: mulai dari memilih 1 dari 3 alternatif hook, menyusun storyboard per scene, hingga sinkronisasi durasi.`,
       buildOnScreenText: () => "Bab 6 · Simulasi Eksekusi Nyata",
-      visualCue: "Walkthrough layar storyboard dan timeline scene secara berurutan",
+      visualCue: "creator reviewing notebook at sunny desk",
     },
     {
       label: "Bab 7: Studi Kasus & Analisis Hasil",
@@ -548,7 +555,7 @@ const SCENE_BLUEPRINTS_BY_DURATION: Record<
       buildNarration: (topic) =>
         `Pada studi kasus penerapan ${topic}, pendekatan terstruktur membantu menjaga konsistensi jadwal rilis sekaligus menurunkan tingkat revisi mendadak.`,
       buildOnScreenText: () => "Bab 7 · Analisis Studi Kasus",
-      visualCue: "Perbandingan metrik sebelum vs sesudah dalam format kartu data bersih",
+      visualCue: "creator comparing glowing positive breakthrough result on studio desk",
     },
     {
       label: "Bab 8: Kesalahan Fatal & Cara Menghindari",
@@ -556,7 +563,7 @@ const SCENE_BLUEPRINTS_BY_DURATION: Record<
       buildNarration: (topic) =>
         `Ada tiga jebakan umum di ${topic}: terlalu banyak pesan dalam satu scene, tidak ada visual anchor, dan melewatkan pemeriksaan QC akhir.`,
       buildOnScreenText: () => "Bab 8 · Hindari 3 Jebakan Ini",
-      visualCue: "Daftar peringatan dengan kontras warna merah vs solusi hijau",
+      visualCue: "alert person spotting glowing red warning obstacle and stepping onto safe lit path",
     },
     {
       label: "Bab 9: Rencana Aksi 7 Hari & Checklist",
@@ -564,7 +571,7 @@ const SCENE_BLUEPRINTS_BY_DURATION: Record<
       buildNarration: (topic) =>
         `Untuk langsung mempraktikkan ${topic}, mulai hari ini dengan membuat satu brief lengkap, kunci hook terbaik besok, dan lakukan evaluasi hasil di akhir minggu.`,
       buildOnScreenText: () => "Bab 9 · Rencana Aksi 7 Hari",
-      visualCue: "Timeline mingguan 7 hari yang ringkas dengan checklist siap pakai",
+      visualCue: "motivated creator marking daily progress on sunny wall calendar at morning desk",
     },
     {
       label: "Ringkasan Utama & CTA Penutup",
@@ -572,7 +579,7 @@ const SCENE_BLUEPRINTS_BY_DURATION: Record<
       buildNarration: (topic) =>
         `Tiga hal yang wajib kamu pegang soal ${topic}: mulai dari brief tajam, jaga struktur bab, dan cek QC sebelum rilis. Menurut kamu, langkah mana yang paling menantang? Tulis di komentar!`,
       buildOnScreenText: () => "3 Kunci · Tulis Pendapatmu",
-      visualCue: "End-screen YouTube Albet AI Studio dengan 3 poin rangkuman dan CTA",
+      visualCue: "smiling creator stepping toward bright window",
     },
   ],
 };
@@ -853,6 +860,98 @@ export function buildHookAlternatives(
         estimatedSeconds: hookSeconds,
       },
     ];
+  }
+
+  if (brief.slangStyleId && brief.slangStyleId !== "formal_netral") {
+    const slang = getSlangStylePreset(brief.slangStyleId);
+    if (slang.id === "tongkrongan_cerdas") {
+      return [
+        {
+          id: "hook_1_pertanyaan",
+          angle: "Tongkrongan Cerdas · Open Loop",
+          text: `Bentar, tahan dulu... jujur aja, pernah nggak sih kamu ngerasa udah maksimal soal ${topic}, tapi hasilnya tetep gitu-gitu aja?`,
+          estimatedSeconds: hookSeconds,
+        },
+        {
+          id: "hook_2_kontras",
+          angle: "Tongkrongan Cerdas · Biang Kerok",
+          text: `Plot twist-nya, biang kerok masalah ${topic} sering bukan di niat kamu—tapi di satu detail sepele yang jarang disadari.`,
+          estimatedSeconds: hookSeconds,
+        },
+        {
+          id: "hook_3_manfaat",
+          angle: "Tongkrongan Cerdas · Simpel Ngena",
+          text: `Dalam ${durationPhrase}, kita bedah ${topic} pakai cara yang simpel tapi ngena biar langsung bisa kamu praktikkan.`,
+          estimatedSeconds: hookSeconds,
+        },
+      ];
+    }
+    if (slang.id === "sarkas_halus") {
+      return [
+        {
+          id: "hook_1_pertanyaan",
+          angle: "Sarkas Halus · Tampar Lembut",
+          text: `Ngaku deh... kemarin baru janji mau benerin ${topic}, ujung-ujungnya balik lagi ke pola lama. Klasik banget, kan?`,
+          estimatedSeconds: hookSeconds,
+        },
+        {
+          id: "hook_2_kontras",
+          angle: "Sarkas Halus · Jebakan Klasik",
+          text: `Katanya pengen hasil beda di ${topic}, tapi cara mainnya masih sama persis—fix, ini jebakan yang bikin auto nyesel.`,
+          estimatedSeconds: hookSeconds,
+        },
+        {
+          id: "hook_3_manfaat",
+          angle: "Sarkas Halus · Realita Nyata",
+          text: `Realitanya nggak seindah teori: dalam ${durationPhrase} kita bongkar kesalahan ${topic} biar kamu nggak ikut boncos.`,
+          estimatedSeconds: hookSeconds,
+        },
+      ];
+    }
+    if (slang.id === "storyteller_malam") {
+      return [
+        {
+          id: "hook_1_pertanyaan",
+          angle: "Storyteller Malam · Penasaran",
+          text: `Bayangin deh... satu hal sepele soal ${topic} ternyata diam-diam ngubah cara banyak orang melangkah. Usut punya usut, ceritanya begini...`,
+          estimatedSeconds: hookSeconds,
+        },
+        {
+          id: "hook_2_kontras",
+          angle: "Storyteller Malam · Plot Twist",
+          text: `Eh, tunggu dulu... di balik ${topic} yang kelihatannya biasa aja, ada satu bagian yang bikin banyak orang nggak nyangka.`,
+          estimatedSeconds: hookSeconds,
+        },
+        {
+          id: "hook_3_manfaat",
+          angle: "Storyteller Malam · Bedah Alur",
+          text: `Dalam ${durationPhrase}, kita ikutin pelan-pelan alur di balik ${topic} supaya kamu dapat intinya tanpa ribet.`,
+          estimatedSeconds: hookSeconds,
+        },
+      ];
+    }
+    if (slang.id === "bestie_analogi") {
+      return [
+        {
+          id: "hook_1_pertanyaan",
+          angle: "Bestie Analogi · Receh Ngena",
+          text: `Gampangnya gini: ngadepin ${topic} tanpa pola itu ibarat HP kebuka 40 tab sekaligus—belum mulai, udah auto nge-lag!`,
+          estimatedSeconds: hookSeconds,
+        },
+        {
+          id: "hook_2_kontras",
+          angle: "Bestie Analogi · Jangan Salah Kaprah",
+          text: `Jangan salah kaprah dulu soal ${topic}—cara yang kelihatan ribet ternyata bisa dibikin enteng banget.`,
+          estimatedSeconds: hookSeconds,
+        },
+        {
+          id: "hook_3_manfaat",
+          angle: "Bestie Analogi · Gas Praktik",
+          text: `Dalam ${durationPhrase}, kita ubah ${topic} jadi langkah simpel biar kamu bisa langsung gas praktik hari ini!`,
+          estimatedSeconds: hookSeconds,
+        },
+      ];
+    }
   }
 
   return [

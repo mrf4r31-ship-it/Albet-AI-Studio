@@ -844,89 +844,364 @@ export function createThumbnailDocumentFromSpec(
   const isPortrait = spec.aspect === "9:16";
   const accent = spec.accentColor || "#facc15";
   const layers: ThumbnailLayer[] = [];
+  const subjectUrl = options.subjectImageUrl ?? spec.subjectImageUrl;
 
-  if (options.subjectImageUrl || spec.subjectImageUrl) {
-    layers.push(
-      createNewImageLayer(options.subjectImageUrl ?? spec.subjectImageUrl, {
-        name: "Subjek / Karakter",
-        x: isPortrait ? 0.5 : 0.76,
-        y: isPortrait ? 0.66 : 0.52,
-        width: isPortrait ? 0.58 : 0.34,
-        height: isPortrait ? 0.36 : 0.68,
-        tornPaperFrame: spec.archetype === "editorial_cutout",
-        outlineColor: accent,
-        outlineWidth: spec.archetype === "editorial_cutout" ? 0 : 6,
-      }),
-    );
-  }
+  if (spec.archetype === "depth_text_behind") {
+    // Teks raksasa di belakang bingkai subjek yang menonjol di depan
+    if (spec.badgeText.trim().length > 0) {
+      layers.push(
+        createNewTextLayer({
+          name: "Badge Pemicu",
+          text: spec.badgeText,
+          x: 0.5,
+          y: isPortrait ? 0.11 : 0.13,
+          fontSize: isPortrait ? 34 : 28,
+          fontStyle: "mono",
+          color: "#090c12",
+          strokeColor: "#090c12",
+          strokeWidth: 0,
+          bgColor: accent,
+          bgRadius: 10,
+          bgPaddingX: 24,
+          bgPaddingY: 10,
+          rotation: -1.2,
+          shadow: true,
+        }),
+      );
+    }
 
-  if (spec.badgeText.trim().length > 0) {
     layers.push(
       createNewTextLayer({
-        name: "Badge / Tag",
-        text: spec.badgeText,
-        x: isPortrait ? 0.5 : 0.24,
-        y: isPortrait ? 0.13 : 0.17,
-        fontSize: isPortrait ? 34 : 28,
-        fontStyle: "mono",
+        name: "Judul Raksasa (Belakang)",
+        text: spec.headlineTop || "TERNYATA SALAH!",
+        x: 0.5,
+        y: isPortrait ? 0.24 : 0.31,
+        fontSize: isPortrait ? 114 : 122,
+        fontStyle: "impact",
+        color: spec.headlineColor || "#ffffff",
+        strokeColor: "#05070e",
+        strokeWidth: 14,
+        shadow: true,
+      }),
+    );
+
+    layers.push(
+      createNewTextLayer({
+        name: "Sorotan Bawah (Belakang)",
+        text: spec.headlineAccent || "BONGKAR FAKTA",
+        x: 0.5,
+        y: isPortrait ? 0.37 : 0.5,
+        fontSize: isPortrait ? 96 : 102,
+        fontStyle: "impact",
         color: "#090c12",
         strokeColor: "#090c12",
         strokeWidth: 0,
         bgColor: accent,
-        bgRadius: 10,
+        bgRadius: 14,
+        bgPaddingX: 28,
+        bgPaddingY: 12,
+        rotation: -1.8,
+        shadow: true,
+      }),
+    );
+
+    if (subjectUrl) {
+      layers.push(
+        createNewImageLayer(subjectUrl, {
+          name: "Subjek Depan (Rim Glow)",
+          x: 0.5,
+          y: isPortrait ? 0.7 : 0.67,
+          width: isPortrait ? 0.56 : 0.34,
+          height: isPortrait ? 0.38 : 0.58,
+          tornPaperFrame: false,
+          outlineColor: accent,
+          outlineWidth: 7,
+          borderRadius: 24,
+        }),
+      );
+    }
+  } else if (spec.archetype === "split_vs") {
+    // Kontras Ekstrem Kiri (Bahaya/Salah) vs Kanan (Menang/Benar) + Badge VS
+    if (subjectUrl) {
+      layers.push(
+        createNewImageLayer(subjectUrl, {
+          name: "Subjek Kontras",
+          x: isPortrait ? 0.5 : 0.77,
+          y: isPortrait ? 0.72 : 0.54,
+          width: isPortrait ? 0.52 : 0.3,
+          height: isPortrait ? 0.32 : 0.62,
+          tornPaperFrame: false,
+          outlineColor: "#34d399",
+          outlineWidth: 6,
+          borderRadius: 20,
+        }),
+      );
+    }
+
+    if (spec.badgeText.trim().length > 0) {
+      layers.push(
+        createNewTextLayer({
+          name: "Badge Kontras",
+          text: spec.badgeText,
+          x: 0.5,
+          y: isPortrait ? 0.11 : 0.14,
+          fontSize: isPortrait ? 32 : 26,
+          fontStyle: "mono",
+          color: "#ffffff",
+          strokeColor: "#05070e",
+          strokeWidth: 0,
+          bgColor: "#e11d48",
+          bgRadius: 10,
+          bgPaddingX: 22,
+          bgPaddingY: 9,
+          shadow: true,
+        }),
+      );
+    }
+
+    layers.push(
+      createNewTextLayer({
+        name: "Sisi Kiri (Masalah / Salah)",
+        text: spec.headlineTop || "CARA SALAH ✕",
+        x: isPortrait ? 0.5 : 0.25,
+        y: isPortrait ? 0.26 : 0.48,
+        fontSize: isPortrait ? 86 : 84,
+        fontStyle: "impact",
+        color: "#ffffff",
+        strokeColor: "#05070e",
+        strokeWidth: 12,
+        bgColor: "#be123c",
+        bgRadius: 14,
         bgPaddingX: 22,
-        bgPaddingY: 10,
-        shadow: false,
+        bgPaddingY: 12,
+        rotation: -2.2,
+        shadow: true,
+      }),
+    );
+
+    layers.push(
+      createNewTextLayer({
+        name: "Badge VS Tengah",
+        text: "VS",
+        x: 0.5,
+        y: isPortrait ? 0.4 : 0.5,
+        fontSize: isPortrait ? 60 : 62,
+        fontStyle: "impact",
+        color: "#090c12",
+        strokeColor: "#ffffff",
+        strokeWidth: 4,
+        bgColor: "#facc15",
+        bgRadius: 99,
+        bgPaddingX: 24,
+        bgPaddingY: 14,
+        shadow: true,
+      }),
+    );
+
+    layers.push(
+      createNewTextLayer({
+        name: "Sisi Kanan (Solusi / Menang)",
+        text: spec.headlineAccent || "TRIK INI ✓",
+        x: isPortrait ? 0.5 : 0.75,
+        y: isPortrait ? 0.54 : 0.52,
+        fontSize: isPortrait ? 86 : 84,
+        fontStyle: "impact",
+        color: "#052e16",
+        strokeColor: "#052e16",
+        strokeWidth: 0,
+        bgColor: "#34d399",
+        bgRadius: 14,
+        bgPaddingX: 22,
+        bgPaddingY: 12,
+        rotation: 1.8,
+        shadow: true,
+      }),
+    );
+  } else if (spec.archetype === "proof_magnifier") {
+    // Misteri & Bukti Nyata: Lingkaran Fokus Merah/Neon + Panah Penunjuk + Headline Penasaran
+    if (subjectUrl) {
+      layers.push(
+        createNewImageLayer(subjectUrl, {
+          name: "Subjek Bukti",
+          x: isPortrait ? 0.5 : 0.74,
+          y: isPortrait ? 0.68 : 0.52,
+          width: isPortrait ? 0.58 : 0.36,
+          height: isPortrait ? 0.36 : 0.66,
+          tornPaperFrame: false,
+          outlineColor: accent,
+          outlineWidth: 6,
+          borderRadius: 20,
+        }),
+      );
+    }
+
+    layers.push(
+      createNewShapeLayer("circle_focus", {
+        name: "Lingkaran Sorot Misteri",
+        x: isPortrait ? 0.58 : 0.74,
+        y: isPortrait ? 0.66 : 0.48,
+        width: isPortrait ? 0.34 : 0.25,
+        height: isPortrait ? 0.22 : 0.42,
+        color: "#f43f5e",
+        strokeWidth: 11,
+        opacity: 0.98,
+      }),
+    );
+
+    if (spec.badgeText.trim().length > 0) {
+      layers.push(
+        createNewTextLayer({
+          name: "Badge Bukti",
+          text: spec.badgeText,
+          x: isPortrait ? 0.5 : 0.24,
+          y: isPortrait ? 0.12 : 0.16,
+          fontSize: isPortrait ? 34 : 28,
+          fontStyle: "mono",
+          color: "#090c12",
+          strokeColor: "#090c12",
+          strokeWidth: 0,
+          bgColor: accent,
+          bgRadius: 10,
+          bgPaddingX: 22,
+          bgPaddingY: 10,
+          rotation: -1.4,
+          shadow: true,
+        }),
+      );
+    }
+
+    layers.push(
+      createNewTextLayer({
+        name: "Judul Misteri (Baris 1)",
+        text: spec.headlineTop || "KENAPA BISA?!",
+        x: isPortrait ? 0.5 : 0.31,
+        y: isPortrait ? 0.25 : 0.36,
+        fontSize: isPortrait ? 94 : 98,
+        fontStyle: "impact",
+        color: spec.headlineColor || "#ffffff",
+        strokeColor: "#05070e",
+        strokeWidth: 13,
+        shadow: true,
+      }),
+    );
+
+    layers.push(
+      createNewTextLayer({
+        name: "Sorotan Penasaran (Baris 2)",
+        text: spec.headlineAccent || "EFEKNYA GILA!",
+        x: isPortrait ? 0.5 : 0.31,
+        y: isPortrait ? 0.38 : 0.56,
+        fontSize: isPortrait ? 86 : 90,
+        fontStyle: "impact",
+        color: "#090c12",
+        strokeColor: "#090c12",
+        strokeWidth: 0,
+        bgColor: accent,
+        bgRadius: 12,
+        bgPaddingX: 24,
+        bgPaddingY: 12,
+        rotation: -1.8,
+        shadow: true,
+      }),
+    );
+
+    layers.push(
+      createNewShapeLayer("arrow", {
+        name: "Panah Menuju Bukti",
+        x: isPortrait ? 0.45 : 0.53,
+        y: isPortrait ? 0.51 : 0.72,
+        width: 0.17,
+        height: 0.13,
+        color: "#facc15",
+        rotation: isPortrait ? 48 : -18,
+      }),
+    );
+  } else {
+    // editorial_cutout (Default High-CTR Curiosity Cutout)
+    if (subjectUrl) {
+      layers.push(
+        createNewImageLayer(subjectUrl, {
+          name: "Subjek / Karakter",
+          x: isPortrait ? 0.5 : 0.76,
+          y: isPortrait ? 0.66 : 0.52,
+          width: isPortrait ? 0.58 : 0.34,
+          height: isPortrait ? 0.36 : 0.68,
+          tornPaperFrame: true,
+          outlineColor: accent,
+          outlineWidth: 0,
+        }),
+      );
+    }
+
+    if (spec.badgeText.trim().length > 0) {
+      layers.push(
+        createNewTextLayer({
+          name: "Badge / Tag",
+          text: spec.badgeText,
+          x: isPortrait ? 0.5 : 0.24,
+          y: isPortrait ? 0.13 : 0.16,
+          fontSize: isPortrait ? 34 : 28,
+          fontStyle: "mono",
+          color: "#090c12",
+          strokeColor: "#090c12",
+          strokeWidth: 0,
+          bgColor: accent,
+          bgRadius: 10,
+          bgPaddingX: 22,
+          bgPaddingY: 10,
+          rotation: -1.5,
+          shadow: true,
+        }),
+      );
+    }
+
+    layers.push(
+      createNewTextLayer({
+        name: "Judul Utama (Baris 1)",
+        text: spec.headlineTop || "TERNYATA SALAH!",
+        x: isPortrait ? 0.5 : 0.33,
+        y: isPortrait ? 0.26 : 0.37,
+        fontSize: isPortrait ? 94 : 100,
+        fontStyle: "impact",
+        color: spec.headlineColor || "#ffffff",
+        strokeColor: "#05070e",
+        strokeWidth: 14,
+        shadow: true,
+      }),
+    );
+
+    layers.push(
+      createNewTextLayer({
+        name: "Sorotan Stabilo (Baris 2)",
+        text: spec.headlineAccent || "BONGKAR FAKTA",
+        x: isPortrait ? 0.5 : 0.33,
+        y: isPortrait ? 0.38 : 0.58,
+        fontSize: isPortrait ? 88 : 92,
+        fontStyle: "impact",
+        color: "#090c12",
+        strokeColor: "#090c12",
+        strokeWidth: 0,
+        bgColor: accent,
+        bgRadius: 12,
+        bgPaddingX: 26,
+        bgPaddingY: 12,
+        rotation: -2,
+        shadow: true,
+      }),
+    );
+
+    layers.push(
+      createNewShapeLayer("arrow", {
+        name: "Panah Penunjuk",
+        x: isPortrait ? 0.5 : 0.55,
+        y: isPortrait ? 0.49 : 0.74,
+        width: 0.17,
+        height: 0.13,
+        color: accent,
+        rotation: isPortrait ? 42 : -15,
       }),
     );
   }
-
-  layers.push(
-    createNewTextLayer({
-      name: "Judul Utama (Baris 1)",
-      text: spec.headlineTop || "STOP SALAH!",
-      x: isPortrait ? 0.5 : spec.archetype === "split_vs" ? 0.25 : 0.33,
-      y: isPortrait ? 0.26 : 0.38,
-      fontSize: isPortrait ? 92 : 96,
-      fontStyle: "impact",
-      color: spec.headlineColor || "#ffffff",
-      strokeColor: "#090c12",
-      strokeWidth: 12,
-      shadow: true,
-    }),
-  );
-
-  layers.push(
-    createNewTextLayer({
-      name: "Sorotan Stabilo (Baris 2)",
-      text: spec.headlineAccent || "INI CARANYA",
-      x: isPortrait ? 0.5 : spec.archetype === "split_vs" ? 0.74 : 0.33,
-      y: isPortrait ? 0.38 : 0.58,
-      fontSize: isPortrait ? 86 : 90,
-      fontStyle: "impact",
-      color: "#090c12",
-      strokeColor: "#090c12",
-      strokeWidth: 0,
-      bgColor: accent,
-      bgRadius: 12,
-      bgPaddingX: 24,
-      bgPaddingY: 12,
-      rotation: -1.5,
-      shadow: true,
-    }),
-  );
-
-  layers.push(
-    createNewShapeLayer("arrow", {
-      name: "Panah Penunjuk",
-      x: isPortrait ? 0.5 : 0.54,
-      y: isPortrait ? 0.48 : 0.74,
-      width: 0.16,
-      height: 0.12,
-      color: accent,
-      rotation: isPortrait ? 42 : -14,
-    }),
-  );
 
   return {
     aspect: spec.aspect,
@@ -937,11 +1212,17 @@ export function createThumbnailDocumentFromSpec(
       scale: 1,
       offsetX: 0,
       offsetY: 0,
-      brightness: 0.92,
-      contrast: 1.06,
+      brightness: 0.94,
+      contrast: 1.12,
       blur: 0,
-      scrimMode: isPortrait ? "bottom" : "left",
-      scrimOpacity: 0.58,
+      scrimMode:
+        spec.archetype === "split_vs" || spec.archetype === "depth_text_behind"
+          ? "radial"
+          : isPortrait
+            ? "bottom"
+            : "left",
+      scrimOpacity:
+        spec.archetype === "split_vs" ? 0.42 : 0.62,
     },
     layers,
     showSafeZone: spec.showSafeZone,
@@ -1084,6 +1365,23 @@ export function renderThumbnailDocument(
     ctx.restore();
   }
 
+  // 2.5 Dramatic Atmospheric Spotlight & Edge Depth (bikin thumbnail langsung pop di feed HP!)
+  ctx.save();
+  const spotlight = ctx.createRadialGradient(
+    width * 0.76,
+    height * 0.44,
+    Math.min(width, height) * 0.06,
+    width * 0.76,
+    height * 0.44,
+    Math.max(width, height) * 0.62,
+  );
+  spotlight.addColorStop(0, "rgba(250, 204, 21, 0.16)");
+  spotlight.addColorStop(0.55, "rgba(56, 189, 248, 0.06)");
+  spotlight.addColorStop(1, "rgba(0, 0, 0, 0)");
+  ctx.fillStyle = spotlight;
+  ctx.fillRect(0, 0, width, height);
+  ctx.restore();
+
   // 3. Directional / Radial Scrim untuk keterbacaan teks
   if (bg.scrimMode !== "none" && bg.scrimOpacity > 0.01) {
     const op = Math.max(0, Math.min(0.95, bg.scrimOpacity));
@@ -1198,15 +1496,57 @@ export function renderThumbnailDocument(
         ctx.roundRect(-w / 2, -h / 2, w, h, 14 * scaleFactor);
         ctx.fill();
       } else if (layer.shapeKind === "circle_focus") {
+        // Multi-ring curiosity magnifier glow (menarik mata langsung ke titik bukti/misteri!)
+        const rx = w / 2;
+        const ry = h / 2;
+        ctx.save();
+        // Lapisan sheen kaca halus di dalam lingkaran
+        const lensSheen = ctx.createRadialGradient(-rx * 0.25, -ry * 0.25, 4, 0, 0, Math.max(rx, ry));
+        lensSheen.addColorStop(0, "rgba(255,255,255,0.16)");
+        lensSheen.addColorStop(1, "rgba(255,255,255,0.0)");
+        ctx.fillStyle = lensSheen;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Dark outer contrast halo agar lingkaran kontras di latar terang maupun gelap
+        ctx.strokeStyle = "rgba(5, 7, 14, 0.85)";
+        ctx.lineWidth = Math.max(6, (layer.strokeWidth + 6) * scaleFactor);
+        ctx.beginPath();
+        ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Ring utama bercahaya
         ctx.strokeStyle = layer.color;
         ctx.lineWidth = Math.max(3, layer.strokeWidth * scaleFactor);
-        ctx.shadowColor = "rgba(0,0,0,0.55)";
-        ctx.shadowBlur = 14 * scaleFactor;
+        ctx.shadowColor = layer.color;
+        ctx.shadowBlur = 22 * scaleFactor;
         ctx.beginPath();
-        ctx.ellipse(0, 0, w / 2, h / 2, 0, 0, Math.PI * 2);
+        ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
         ctx.stroke();
+
+        // Ring aksen putih tipis bagian dalam
+        ctx.shadowBlur = 0;
+        ctx.strokeStyle = "rgba(255,255,255,0.65)";
+        ctx.lineWidth = Math.max(1.5, 2.5 * scaleFactor);
+        ctx.beginPath();
+        ctx.ellipse(0, 0, Math.max(8, rx - 7 * scaleFactor), Math.max(8, ry - 7 * scaleFactor), 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
       } else {
-        // arrow
+        // arrow dengan dark contrast under-stroke agar tajam di semua warna background
+        const arrowW = Math.max(4, layer.strokeWidth * scaleFactor);
+        drawImperfectArrow(
+          ctx,
+          -w * 0.45,
+          h * 0.35,
+          0,
+          -h * 0.35,
+          w * 0.45,
+          0,
+          "rgba(5, 7, 14, 0.88)",
+          arrowW + 7 * scaleFactor,
+        );
         drawImperfectArrow(
           ctx,
           -w * 0.45,
@@ -1216,7 +1556,7 @@ export function renderThumbnailDocument(
           w * 0.45,
           0,
           layer.color,
-          Math.max(4, layer.strokeWidth * scaleFactor),
+          arrowW,
         );
       }
     } else if (layer.kind === "text") {
@@ -1241,9 +1581,10 @@ export function renderThumbnailDocument(
       if (layer.bgColor) {
         ctx.save();
         if (layer.shadow) {
-          ctx.shadowColor = "rgba(0,0,0,0.48)";
-          ctx.shadowBlur = 18 * scaleFactor;
-          ctx.shadowOffsetY = 6 * scaleFactor;
+          ctx.shadowColor = "rgba(0,0,0,0.68)";
+          ctx.shadowBlur = 22 * scaleFactor;
+          ctx.shadowOffsetX = 4 * scaleFactor;
+          ctx.shadowOffsetY = 8 * scaleFactor;
         }
         ctx.fillStyle = layer.bgColor;
         ctx.beginPath();
@@ -1255,6 +1596,13 @@ export function renderThumbnailDocument(
           layer.bgRadius * scaleFactor,
         );
         ctx.fill();
+        // Border highlight halus agar pita stabilo/badge tampil tajam 3D
+        ctx.shadowBlur = 0;
+        ctx.shadowOffsetX = 0;
+        ctx.shadowOffsetY = 0;
+        ctx.strokeStyle = "rgba(255,255,255,0.28)";
+        ctx.lineWidth = Math.max(1.5, 2.5 * scaleFactor);
+        ctx.stroke();
         ctx.restore();
       }
 
@@ -1270,9 +1618,19 @@ export function renderThumbnailDocument(
         const line = lines[idx];
         const yPos = startY + idx * lineH;
 
+        // Hard 3D extrusion shadow untuk teks YouTube High-CTR (terbaca jelas di ukuran HP 160x90)
+        if (layer.shadow && !layer.bgColor) {
+          ctx.save();
+          ctx.fillStyle = "rgba(5, 7, 14, 0.92)";
+          const drop = Math.max(3, 6 * scaleFactor);
+          ctx.fillText(line, textX + drop * 0.65, yPos + drop);
+          ctx.restore();
+        }
+
         if (layer.strokeWidth > 0) {
           ctx.save();
           ctx.lineJoin = "round";
+          ctx.miterLimit = 2;
           ctx.lineWidth = layer.strokeWidth * scaleFactor;
           ctx.strokeStyle = layer.strokeColor;
           ctx.strokeText(line, textX, yPos);
@@ -1281,9 +1639,9 @@ export function renderThumbnailDocument(
 
         ctx.save();
         if (layer.shadow && !layer.bgColor) {
-          ctx.shadowColor = "rgba(0,0,0,0.72)";
-          ctx.shadowBlur = 16 * scaleFactor;
-          ctx.shadowOffsetY = 5 * scaleFactor;
+          ctx.shadowColor = "rgba(0,0,0,0.82)";
+          ctx.shadowBlur = 18 * scaleFactor;
+          ctx.shadowOffsetY = 6 * scaleFactor;
         }
         ctx.fillStyle = layer.color;
         ctx.fillText(line, textX, yPos);

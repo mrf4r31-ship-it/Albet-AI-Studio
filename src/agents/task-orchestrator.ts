@@ -10,10 +10,17 @@ import {
 } from "./anti-ai-rules.ts";
 import {
   DEFAULT_CINEMATIC_CONFIG,
+  isValidBgmPresetId,
   isValidFoleySfxType,
   isValidSceneLayoutType,
   normalizeCinematicConfig,
+  type BgmPresetId,
 } from "./cinematic-types.ts";
+import {
+  getSlangStylePreset,
+  isValidSlangStyleId,
+  type SlangStyleId,
+} from "./voice-style-presets.ts";
 import {
   getContentPresetById,
   isValidContentPresetId,
@@ -114,6 +121,8 @@ export interface ProductionBrief {
   productionMode?: StudioProductionMode;
   aspectRatio?: VideoAspectRatio;
   referenceStyleDna?: ReferenceStyleDna;
+  slangStyleId?: SlangStyleId;
+  bgmPreset?: BgmPresetId;
   autoPilot?: boolean;
   llmProvider?: LlmProviderId;
   projectId?: string;
@@ -130,6 +139,8 @@ export interface NormalizedProductionBrief {
   productionMode?: StudioProductionMode;
   aspectRatio?: VideoAspectRatio;
   referenceStyleDna?: ReferenceStyleDna;
+  slangStyleId?: SlangStyleId;
+  bgmPreset?: BgmPresetId;
   autoPilot?: boolean;
   llmProvider?: LlmProviderId;
 }
@@ -301,6 +312,12 @@ export function validateProductionBrief(
         : {}),
       ...(brief.referenceStyleDna
         ? { referenceStyleDna: brief.referenceStyleDna }
+        : {}),
+      ...(isValidSlangStyleId(brief.slangStyleId)
+        ? { slangStyleId: brief.slangStyleId }
+        : {}),
+      ...(isValidBgmPresetId(brief.bgmPreset)
+        ? { bgmPreset: brief.bgmPreset }
         : {}),
       ...(brief.autoPilot === true ? { autoPilot: true } : {}),
       ...(isValidLlmProviderId(brief.llmProvider)
@@ -545,9 +562,12 @@ export class TaskOrchestrator {
       normalized.aspectRatio ??
       refDna?.aspectRatio ??
       preset?.recommendedAspectRatio ??
-      (normalized.durationSeconds >= 180 ? "16:9" : "9:16");
+      "16:9";
 
     const hasExplicitAiImageStyle = Boolean(normalized.aiImageStyle);
+    const isDefaultAnimeMascotStyle =
+      normalized.aiImageStyle === "anime_ghibli" ||
+      (!hasExplicitAiImageStyle && !preset && !styleCat && !refDna);
     const isPaperCutoutPreset =
       preset?.id === "paper_cutout_explainer" ||
       refDna?.id === "paper_cutout_gegara";
@@ -555,96 +575,99 @@ export class TaskOrchestrator {
       preset?.id === "stickman_lowpoly_story" ||
       refDna?.id === "stickman_lowpoly_sejarah";
 
-    const initialArtifacts: ProjectArtifacts =
-      preset || styleCat || refDna || normalized.aspectRatio || hasExplicitAiImageStyle
-        ? {
-            mediaConfig: {
-              aspectRatio: resolvedAspectRatio,
-              ttsRate: hasExplicitAiImageStyle
-                ? 1.0
-                : (preset?.recommendedTtsRate ?? 1.0),
-              ttsEnabled: normalized.format === "voice",
-              showSubtitles: true,
-              voiceEngine: "edge_neural",
-              ...(preset?.recommendedGeminiVoice
-                ? { geminiVoiceName: preset.recommendedGeminiVoice }
-                : {}),
-              // Default suara Edge Neural selalu Ardi (id-ID-ArdiNeural); pengguna tetap bisa ganti manual kapan saja.
-              neuralVoiceId: DEFAULT_NEURAL_VOICE_ID,
-              cinematic: {
-                ...DEFAULT_CINEMATIC_CONFIG,
-                visualStyle: isPaperCutoutPreset
-                  ? "paper_cutout"
-                  : isStickmanLowPolyPreset
-                    ? "stickman_3d_lowpoly"
-                    : hasExplicitAiImageStyle
-                      ? "ai_illustration"
-                      : (styleCat?.visualStyle ??
-                        (preset?.id === "stickman_ai" ||
-                        preset?.id === "dongeng_anak" ||
-                        preset?.id === "komedi_storytime"
-                          ? "ai_illustration"
-                          : preset?.preferredLayout === "infographic_slide"
-                            ? "motion_editorial"
-                            : "pexels_broll")),
-                editingStyle: isPaperCutoutPreset
-                  ? "paper_cutout_gegara"
-                  : isStickmanLowPolyPreset
-                    ? "stickman_pop_3d"
-                    : hasExplicitAiImageStyle
+    const initialArtifacts: ProjectArtifacts = {
+      mediaConfig: {
+        aspectRatio: resolvedAspectRatio,
+        ttsRate: hasExplicitAiImageStyle
+          ? 1.0
+          : (preset?.recommendedTtsRate ?? 1.0),
+        ttsEnabled: normalized.format === "voice",
+        showSubtitles: true,
+        voiceEngine: "edge_neural",
+        ...(preset?.recommendedGeminiVoice
+          ? { geminiVoiceName: preset.recommendedGeminiVoice }
+          : {}),
+        // Default suara Edge Neural selalu Ardi (id-ID-ArdiNeural); pengguna tetap bisa ganti manual kapan saja.
+        neuralVoiceId: DEFAULT_NEURAL_VOICE_ID,
+        cinematic: {
+          ...DEFAULT_CINEMATIC_CONFIG,
+          visualStyle: isPaperCutoutPreset
+            ? "paper_cutout"
+            : isStickmanLowPolyPreset
+              ? "stickman_3d_lowpoly"
+              : hasExplicitAiImageStyle
+                ? "ai_illustration"
+                : (styleCat?.visualStyle ??
+                  (preset?.preferredLayout === "infographic_slide"
+                    ? "motion_editorial"
+                    : "ai_illustration")),
+          editingStyle: isPaperCutoutPreset
+            ? "paper_cutout_gegara"
+            : isStickmanLowPolyPreset
+              ? "stickman_pop_3d"
+              : isDefaultAnimeMascotStyle
+                ? "comic_mascot"
+                : hasExplicitAiImageStyle
+                  ? "story_illustration"
+                  : (styleCat?.editingStyle ??
+                    refDna?.editingStyle ??
+                    (preset?.id === "stickman_ai" || preset?.id === "dongeng_anak"
                       ? "story_illustration"
-                      : (styleCat?.editingStyle ??
-                        refDna?.editingStyle ??
-                        (preset?.id === "stickman_ai" || preset?.id === "dongeng_anak"
-                          ? "story_illustration"
-                          : preset?.id === "sejarah_biografi" ||
-                              preset?.id === "horor_misteri" ||
-                              preset?.id === "motivasi_filosofi"
-                            ? "cinematic_doc"
-                            : preset?.id === "animasi_edukasi" ||
-                                preset?.id === "bedah_kasus" ||
-                                preset?.id === "tutorial_howto"
-                              ? "vox_editorial"
-                              : "clean_viral")),
-                bgmPreset:
-                  preset?.bgmPreset ??
-                  refDna?.bgmPreset ??
-                  styleCat?.bgmPreset ??
-                  DEFAULT_CINEMATIC_CONFIG.bgmPreset,
-                colorGrade:
-                  preset?.colorGrade ??
-                  refDna?.colorGrade ??
-                  styleCat?.colorGrade ??
-                  DEFAULT_CINEMATIC_CONFIG.colorGrade,
-                subtitleStyle: isStickmanLowPolyPreset
-                  ? "word_pop_outline"
-                  : (preset?.recommendedSubtitleStyle ??
-                    refDna?.subtitleStyle ??
-                    styleCat?.subtitleStyle ??
-                    DEFAULT_CINEMATIC_CONFIG.subtitleStyle),
-                ...(hasExplicitAiImageStyle
-                  ? { puppetPreset: "none" as const }
-                  : preset?.puppetPreset
-                    ? { puppetPreset: preset.puppetPreset }
-                    : {}),
-                ...(preset?.visualFxProfile
-                  ? {
-                      handheldStrength: preset.visualFxProfile.handheldStrength,
-                      filmGrainStrength: preset.visualFxProfile.filmGrainStrength,
-                      chromaticImpact: preset.visualFxProfile.chromaticImpact,
-                      bgmVolume: preset.visualFxProfile.bgmVolume,
-                      sfxVolume: preset.visualFxProfile.sfxVolume,
-                      jCutOverlapMs: preset.visualFxProfile.jCutOverlapMs,
-                    }
-                  : {}),
-                illustrationsEnabled: true,
-                studioVoiceEq: true,
-                foleySfxEnabled: true,
-                bgmAutoDucking: true,
-              },
-            },
-          }
-        : {};
+                      : preset?.id === "sejarah_biografi" ||
+                          preset?.id === "horor_misteri" ||
+                          preset?.id === "motivasi_filosofi"
+                        ? "cinematic_doc"
+                        : preset?.id === "animasi_edukasi" ||
+                            preset?.id === "bedah_kasus" ||
+                            preset?.id === "tutorial_howto"
+                          ? "vox_editorial"
+                          : "comic_mascot")),
+          bgmPreset:
+            normalized.bgmPreset ??
+            preset?.bgmPreset ??
+            refDna?.bgmPreset ??
+            styleCat?.bgmPreset ??
+            (normalized.slangStyleId
+              ? getSlangStylePreset(normalized.slangStyleId).recommendedBgm
+              : DEFAULT_CINEMATIC_CONFIG.bgmPreset),
+          colorGrade:
+            preset?.colorGrade ??
+            refDna?.colorGrade ??
+            styleCat?.colorGrade ??
+            DEFAULT_CINEMATIC_CONFIG.colorGrade,
+          subtitleStyle: isStickmanLowPolyPreset
+            ? "word_pop_outline"
+            : (preset?.recommendedSubtitleStyle ??
+              refDna?.subtitleStyle ??
+              styleCat?.subtitleStyle ??
+              DEFAULT_CINEMATIC_CONFIG.subtitleStyle),
+          ...(hasExplicitAiImageStyle
+            ? {
+                puppetPreset:
+                  normalized.aiImageStyle === "anime_ghibli"
+                    ? ("chibi_comic" as const)
+                    : ("none" as const),
+              }
+            : preset?.puppetPreset
+              ? { puppetPreset: preset.puppetPreset }
+              : { puppetPreset: "chibi_comic" as const }),
+          ...(preset?.visualFxProfile
+            ? {
+                handheldStrength: preset.visualFxProfile.handheldStrength,
+                filmGrainStrength: preset.visualFxProfile.filmGrainStrength,
+                chromaticImpact: preset.visualFxProfile.chromaticImpact,
+                bgmVolume: preset.visualFxProfile.bgmVolume,
+                sfxVolume: preset.visualFxProfile.sfxVolume,
+                jCutOverlapMs: preset.visualFxProfile.jCutOverlapMs,
+              }
+            : {}),
+          illustrationsEnabled: true,
+          studioVoiceEq: true,
+          foleySfxEnabled: true,
+          bgmAutoDucking: true,
+        },
+      },
+    };
 
     this.projects.set(projectId, {
       projectId,

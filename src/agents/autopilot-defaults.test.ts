@@ -46,12 +46,15 @@ function createMemoryStorage(): AutoPilotStorageLike {
   };
 }
 
-test("Default rekomendasi Auto-Pilot menggunakan B-Roll HD, 9:16, 30d, dan tunggu cek CEO", () => {
+test("Default rekomendasi Auto-Pilot menggunakan Gambar AI (Anime 2D), 16:9, 180d, dan tunggu cek CEO", () => {
   const storage = createMemoryStorage();
   const defaults = getAutoPilotDefaults(storage);
-  assert(defaults.rawAssetSource === "broll", "Default aset mentahan wajib broll");
-  assert(defaults.aspectRatio === "9:16", "Default rasio wajib 9:16");
-  assert(defaults.durationSeconds === 30, "Default durasi wajib 30d");
+  assert(
+    defaults.rawAssetSource === "ai_illustration",
+    "Default aset mentahan wajib ai_illustration",
+  );
+  assert(defaults.aspectRatio === "16:9", "Default rasio wajib 16:9");
+  assert(defaults.durationSeconds === 180, "Default durasi wajib 180d");
   assert(defaults.autoPilotEnabled === true, "Default autoPilotEnabled wajib true");
   assert(defaults.autoRenderWebm === true, "Default autoRenderWebm wajib true");
   assert(
@@ -118,8 +121,12 @@ test("normalizeAutoPilotDefaults aman terhadap JSON korup atau field tidak valid
     tone: "ngawur",
     primeTimeSlot: "03:00",
   });
-  assert(cleaned.rawAssetSource === "broll", "Fallback rawAssetSource wajib broll");
-  assert(cleaned.durationSeconds === 30, "Fallback durationSeconds wajib 30");
+  assert(
+    cleaned.rawAssetSource === "ai_illustration",
+    "Fallback rawAssetSource wajib ai_illustration",
+  );
+  assert(cleaned.aspectRatio === "16:9", "Fallback aspectRatio wajib 16:9");
+  assert(cleaned.durationSeconds === 180, "Fallback durationSeconds wajib 180");
   assert(cleaned.tone === "edukatif", "Fallback tone wajib edukatif");
   assert(cleaned.primeTimeSlot === "18:30", "Fallback primeTimeSlot wajib 18:30");
 });

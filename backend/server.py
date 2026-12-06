@@ -26,22 +26,27 @@ from backend.pipeline import (
     check_system_capabilities,
     now_wib_iso,
 )
+from backend.autopilot_daemon import UnlimitedAutopilotEngine
 from backend.scheduler import SocialPublishScheduler
 
 pipeline = StudioPipeline()
 scheduler = SocialPublishScheduler(pipeline)
+autopilot = UnlimitedAutopilotEngine(pipeline, scheduler)
+if os.environ.get("ALBET_AUTOPILOT_AUTOSTART", "").strip() == "1":
+    autopilot.start_background_daemon()
 
 
 def get_status_payload() -> dict[str, Any]:
     blueprint = pipeline.load_blueprint()
     return {
         "studio_name": "Albet AI Studio",
-        "api_version": "v1.1",
+        "api_version": "v1.2",
         "server_time_wib": now_wib_iso(),
         "capabilities": check_system_capabilities(),
         "blueprint": blueprint,
         "employees": pipeline.get_employee_statuses(blueprint),
         "publish_queue": scheduler.load_queue(),
+        "autopilot": autopilot.get_status(),
         "activity_log": pipeline.activity_log[:30],
     }
 
@@ -249,6 +254,40 @@ try:
         processed = scheduler.process_due_jobs()
         return {"processed_count": len(processed), **get_status_payload()}
 
+    @app.get("/api/autopilot/status")
+    def api_autopilot_status() -> dict[str, Any]:
+        return autopilot.get_status()
+
+    @app.post("/api/autopilot/config")
+    def api_autopilot_config(payload: dict[str, Any]) -> dict[str, Any]:
+        autopilot.save_config(payload)
+        return autopilot.get_status()
+
+    @app.post("/api/autopilot/topics")
+    def api_autopilot_topics(payload: dict[str, Any]) -> dict[str, Any]:
+        topics = payload.get("topics") or []
+        if isinstance(topics, str):
+            topics = [line.strip() for line in topics.splitlines() if line.strip()]
+        autopilot.add_topics(list(topics))
+        return autopilot.get_status()
+
+    @app.post("/api/autopilot/start")
+    def api_autopilot_start() -> dict[str, Any]:
+        autopilot.save_config({"enabled": True})
+        autopilot.start_background_daemon()
+        return autopilot.get_status()
+
+    @app.post("/api/autopilot/stop")
+    def api_autopilot_stop() -> dict[str, Any]:
+        autopilot.save_config({"enabled": False})
+        autopilot.stop_background_daemon()
+        return autopilot.get_status()
+
+    @app.post("/api/autopilot/run-once")
+    def api_autopilot_run_once() -> dict[str, Any]:
+        result = autopilot.run_one_production_cycle(force=True)
+        return {"result": result, "autopilot": autopilot.get_status()}
+
 except ImportError:
     app = None
 
@@ -272,6 +311,9 @@ class _FallbackStudioHandler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         if path == "/api/status":
             self._send_json(200, get_status_payload())
+            return
+        if path == "/api/autopilot/status":
+            self._send_json(200, autopilot.get_status())
             return
         if path.startswith("/api/media/"):
             rel = path[len("/api/media/") :]
@@ -368,6 +410,31 @@ class _FallbackStudioHandler(BaseHTTPRequestHandler):
             if path == "/api/publish/run-due":
                 processed = scheduler.process_due_jobs()
                 self._send_json(200, {"processed_count": len(processed), **get_status_payload()})
+                return
+            if path == "/api/autopilot/config":
+                autopilot.save_config(body)
+                self._send_json(200, autopilot.get_status())
+                return
+            if path == "/api/autopilot/topics":
+                topics = body.get("topics") or []
+                if isinstance(topics, str):
+                    topics = [line.strip() for line in topics.splitlines() if line.strip()]
+                autopilot.add_topics(list(topics))
+                self._send_json(200, autopilot.get_status())
+                return
+            if path == "/api/autopilot/start":
+                autopilot.save_config({"enabled": True})
+                autopilot.start_background_daemon()
+                self._send_json(200, autopilot.get_status())
+                return
+            if path == "/api/autopilot/stop":
+                autopilot.save_config({"enabled": False})
+                autopilot.stop_background_daemon()
+                self._send_json(200, autopilot.get_status())
+                return
+            if path == "/api/autopilot/run-once":
+                result = autopilot.run_one_production_cycle(force=True)
+                self._send_json(200, {"result": result, "autopilot": autopilot.get_status()})
                 return
             self._send_json(404, {"error": f"Endpoint tidak ditemukan: {path}"})
         except ValueError as err:

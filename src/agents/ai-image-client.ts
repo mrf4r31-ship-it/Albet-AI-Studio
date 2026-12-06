@@ -473,7 +473,7 @@ export const AI_IMAGE_STYLE_PRESETS: readonly AiImageStylePreset[] = [
     description:
       "Kepala bulat putih + hoodie abu-abu + kaki stickman, garis tinta bersih, latar kamar/meja krem hangat ala explainer YouTube.",
     promptDirective:
-      "Minimalist 2D YouTube explainer webcomic illustration, round pure-white circular stickman head with simple black dot eyes, subtle eyebrows, minimal line mouth, wearing a muted grey pullover hoodie with thin black stick-figure legs, clean hand-drawn black ink outlines, flat muted pastel cel-shading on cozy warm cream-beige interior rooms, soft warm desk lamp lighting, no realism, no neon",
+      "Minimalist 2D YouTube explainer illustration, round pure-white circular stickman head with simple black dot eyes, subtle eyebrows, minimal line mouth, wearing a muted grey pullover hoodie with thin black stick-figure legs, clean hand-drawn black ink outlines, flat muted pastel cel-shading on cozy warm cream-beige interior rooms, soft warm desk lamp lighting, no realism, no neon",
   },
   {
     id: "stickman_moody_glow",
@@ -519,7 +519,7 @@ export const AI_IMAGE_STYLE_PRESETS: readonly AiImageStylePreset[] = [
     description:
       "Gambar tangan kapur putih & kuning di papan tulis hijau gelap bertekstur — cocok untuk edukasi, ekonomi, & kuliah singkat.",
     promptDirective:
-      "Hand-drawn white and warm yellow chalk sketch illustration on a dusty dark slate-green classroom chalkboard, expressive minimalist chalk stick figures and clean visual diagrams, authentic powdery chalk texture, nostalgic educational explainer aesthetic",
+      "Hand-drawn white and warm yellow chalk sketch illustration on a dusty dark slate-green classroom chalkboard, expressive minimalist chalk stick figure and one focused chalk illustration, authentic powdery chalk texture, nostalgic educational explainer aesthetic",
   },
   {
     id: "pixel_art_cozy",
@@ -531,7 +531,7 @@ export const AI_IMAGE_STYLE_PRESETS: readonly AiImageStylePreset[] = [
     description:
       "Pixel art 16-bit modern penuh detail di meja komputer malam, karakter hoodie ekspresif, jendela kota malam & pencahayaan hangat retro.",
     promptDirective:
-      "Razor-sharp crisp modern 16-bit pixel art storytelling illustration, expressive young character in a cobalt-blue hoodie at a wooden computer desk with glowing retro CRT/desktop monitor, wall clock, potted plant, coffee mug, and night city skyline outside window, ultra-clean defined pixel clusters, crisp hard pixel edges, high definition, rich warm-lamp vs cool-night-blue lighting, zero blur, no bokeh, no soft focus, no haze, indie adventure game cutscene aesthetic",
+      "Razor-sharp crisp modern 16-bit pixel art storytelling illustration, expressive pixel character in a cobalt-blue hoodie, ultra-clean defined pixel clusters, crisp hard pixel edges, high definition, rich warm-lamp vs cool-night-blue lighting, zero blur, no bokeh, no soft focus, no haze, indie adventure game single full-frame cutscene aesthetic",
   },
   {
     id: "anime_ghibli",
@@ -542,7 +542,7 @@ export const AI_IMAGE_STYLE_PRESETS: readonly AiImageStylePreset[] = [
     description:
       "Ilustrasi anime 2D lukisan tangan bergaya Studio Ghibli dengan langit awan lembut, cahaya golden-hour, dan suasana hangat penuh emosi.",
     promptDirective:
-      "Hand-painted 2D Studio Ghibli anime film still illustration, lush painterly backgrounds, warm golden-hour sunlight filtering through soft clouds, expressive Japanese anime cel-shading with delicate linework, serene nostalgic cinematic atmosphere",
+      "Hand-painted 2D Studio Ghibli anime film still illustration, lush painterly background, warm golden-hour sunlight filtering through soft clouds, expressive Japanese anime cel-shading with delicate linework, serene nostalgic cinematic atmosphere",
   },
   {
     id: "cartoon_2d",
@@ -575,7 +575,7 @@ export const AI_IMAGE_STYLE_PRESETS: readonly AiImageStylePreset[] = [
     description:
       "Ilustrasi kolase guntingan kertas berlapis dengan bayangan timbul halus & tekstur kraft — khas explainer YouTube viral ala Vox/Gegara.",
     promptDirective:
-      "Tactile layered paper-cutout collage illustration on warm textured kraft paper backdrop, crisp hand-cut colored paper shapes with subtle drop shadows, charming handcrafted editorial stop-motion collage aesthetic, rich paper grain",
+      "Tactile layered paper-cutout craft diorama illustration on warm textured kraft paper backdrop, crisp hand-cut colored paper shapes with subtle drop shadows, charming handcrafted editorial stop-motion paper-art aesthetic, rich paper grain",
   },
   {
     id: "editorial_kurzgesagt",
@@ -597,7 +597,7 @@ export const AI_IMAGE_STYLE_PRESETS: readonly AiImageStylePreset[] = [
     description:
       "Diorama 3D isometric bergaya clay/Pixar halus yang rapi, bersih, dan modern — cocok untuk bisnis, keuangan, & teknologi.",
     promptDirective:
-      "Stylized 3D isometric clay diorama illustration in Pixar miniature aesthetic, smooth matte soft-touch clay textures, clean rounded geometric props on a floating pastel stage, soft diffused studio rim lighting, crisp modern explainer look",
+      "Stylized 3D clay isometric diorama illustration in Pixar miniature aesthetic, smooth matte soft-touch clay textures, clean rounded geometric props on a floating pastel stage, soft diffused studio rim lighting, crisp modern explainer look",
   },
   {
     id: "noir_comic",
@@ -608,7 +608,7 @@ export const AI_IMAGE_STYLE_PRESETS: readonly AiImageStylePreset[] = [
     description:
       "Gaya novel grafis noir kontras tinggi dengan bayangan tinta dramatis & aksen merah/amber tajam untuk misteri atau kritik tajam.",
     promptDirective:
-      "Dark graphic novel noir 2D comic illustration, dramatic chiaroscuro heavy black ink shadows, moody charcoal-indigo palette with sharp crimson and warm amber rim lighting, subtle rain streaks, tense cinematic storytelling",
+      "Dark noir 2D dramatic film-still illustration, dramatic chiaroscuro heavy black ink shadows, moody charcoal-indigo palette with sharp crimson and warm amber rim lighting, subtle rain streaks, tense cinematic storytelling",
   },
   {
     id: "cyberpunk_neon",
@@ -619,7 +619,7 @@ export const AI_IMAGE_STYLE_PRESETS: readonly AiImageStylePreset[] = [
     description:
       "Gaya futuristik gelap penuh cahaya neon cyan & magenta — sangat cocok untuk topik AI, masa depan teknologi, crypto, & sains.",
     promptDirective:
-      "Stylized futuristic cyberpunk 2D digital illustration, glowing cyan and magenta neon rim lighting against rainy deep midnight cityscapes and holographic tech screens, crisp cel-shaded anime-sci-fi aesthetic, high visual drama",
+      "Stylized futuristic cyberpunk 2D digital illustration, glowing cyan and magenta neon rim lighting, crisp cel-shaded anime-sci-fi aesthetic, high visual drama",
   },
   {
     id: "cinematic",
@@ -634,7 +634,7 @@ export const AI_IMAGE_STYLE_PRESETS: readonly AiImageStylePreset[] = [
   },
 ] as const;
 
-export const DEFAULT_AI_IMAGE_STYLE: AiImageStyleId = "comic_opinion_2d";
+export const DEFAULT_AI_IMAGE_STYLE: AiImageStyleId = "anime_ghibli";
 export const PREFERRED_AI_IMAGE_STYLE_STORAGE_KEY =
   "albet_ai_studio_preferred_ai_image_style";
 
@@ -870,24 +870,36 @@ export interface ProjectVisualBible {
 
 const VISUAL_NARRATIVE_PATTERNS: readonly [RegExp, string][] = [
   [
+    /(investasi|saham|reksadana|obligasi|portofolio|dividen|crypto|kripto|bitcoin|trading|emas|aset)/i,
+    "modern investing workspace with glowing upward and downward financial chart monitor, notebook ledger, and golden coins on a tidy wooden desk",
+  ],
+  [
     /(guru|s\.pd|pendidik|mengajar|kelas|papan tulis|murid|sekolah|honorer)/i,
     "Indonesian teacher wearing brown batik shirt and black peci in a classroom with chalkboard and wooden desks",
   ],
   [
-    /(ijazah|gelar|sarjana|wisuda|kuliah|kampus|skripsi|dosen)/i,
-    "tired university graduate holding a framed diploma beside tall stacks of thesis books under a warm desk lamp",
+    /(ijazah|gelar|sarjana|wisuda|kuliah|kampus|skripsi|dosen|belajar|ujian)/i,
+    "focused university student surrounded by open study books and handwritten notes under a warm desk lamp",
   ],
   [
-    /(tukang masak|koki|dapur|cuci piring|makan bergizi|makanan|chef)/i,
-    "chef in crisp white uniform standing in a bright stainless-steel commercial kitchen with steaming pots",
+    /(tukang masak|koki|dapur|cuci piring|makan bergizi|makanan|chef|masak|kuliner|kopi|kafe)/i,
+    "warm Indonesian kitchen or cozy cafe counter with steaming home-cooked dishes, fresh ingredients, and warm ambient light",
   ],
   [
-    /(gaji|slip gaji|uang|murah|rupiah|amplop|honor|tunjangan|umk|miskin|kantong)/i,
-    "character looking down at a thin paycheck envelope and tiny stack of coins on a wooden table",
+    /(gaji|slip gaji|uang|murah|rupiah|amplop|honor|tunjangan|umk|umr|kantong|dompet)/i,
+    "relatable character examining a paycheck envelope, rupiah banknotes, and neatly stacked coins on a wooden table",
+  ],
+  [
+    /(utang|pinjol|cicilan|tagihan|hemat|frugal|tabung|menabung|celengan|finansial|keuangan|boros|budget)/i,
+    "character organizing monthly expense bills beside a clear glass savings jar and neat budget notebook under a focused desk lamp",
+  ],
+  [
+    /(bisnis|umkm|jualan|dagang|omzet|cuan|toko|warung|marketing|pelanggan|pasar|ekonomi|harga)/i,
+    "lively Indonesian small-business storefront or modern workspace with product packages, rising sales whiteboard, and warm sunlit interior",
   ],
   [
     /(timbangan|banding|lebih rendah|kalah|ketimpangan|tidak adil|harga diri)/i,
-    "giant antique brass balance scale dramatically contrasting two unequal symbolic objects",
+    "giant antique brass balance scale weighing two symbolic objects in dramatic balanced lighting",
   ],
   [
     /(pejabat|menteri|presiden|pemerintah|birokrasi|apbn|anggaran|dpr|kursi|negara)/i,
@@ -899,65 +911,274 @@ const VISUAL_NARRATIVE_PATTERNS: readonly [RegExp, string][] = [
   ],
   [
     /(lilin|api|bakar|pengorbanan|pahlawan|jasa)/i,
-    "tall melting wax candle glowing in a dark classroom symbolizing sacrifice",
+    "tall melting wax candle glowing in a dark classroom symbolizing quiet dedication",
   ],
   [
-    /(injak|sepatu|raksasa|tekanan|beban|batu|administrasi)/i,
-    "dramatic low-angle metaphor of a giant heavy stone burden or massive boot looming over a small desk",
+    /(injak|sepatu|raksasa|tekanan|beban|batu|administrasi|tumpukan|kewalahan)/i,
+    "dramatic low-angle scene of a character facing a towering heavy stone burden or overflowing pile of folders on a small desk",
   ],
   [
-    /(hp|ponsel|scroll|notifikasi|media sosial|tiktok|instagram|layar|algoritma)/i,
-    "person illuminated by glowing smartphone screen at night with floating notification bubbles around them",
+    /(hp|ponsel|smartphone|scroll|notifikasi|media sosial|sosmed|tiktok|instagram|youtube|layar|algoritma|begadang)/i,
+    "person illuminated by a glowing smartphone screen in a dim bedroom at night with soft floating light reflections",
   ],
   [
-    /(coding|koding|laptop|komputer|ai|robot|teknologi|aplikasi|desain|skill|bisnis|affiliate)/i,
-    "focused creator working on a glowing laptop at a modern study desk surrounded by digital tools and sketches",
+    /(coding|koding|program|laptop|komputer|ai|kecerdasan buatan|robot|teknologi|aplikasi|otomasi|desain|skill|affiliate|konten|kreator)/i,
+    "focused young creator working on a glowing laptop at a modern sunlit study desk with notebooks, coffee mug, and digital tools",
   ],
   [
-    /(otak|pikiran|stres|pusing|mental|fokus|kebiasaan|tidur|burnout)/i,
-    "expressive character holding their head in deep thought with swirling symbolic mind-map lines behind them",
+    /(produktivitas|manajemen waktu|waktu|jam|deadline|terlambat|menunda|prokrastinasi|jadwal|rutinitas|kebiasaan|habit|pagi)/i,
+    "organized modern desk with an analog wall clock, open daily planner, and warm morning sunlight streaming through a window",
   ],
   [
-    /(waktu|jam|deadline|terlambat|detik|menit|tahun)/i,
-    "oversized ticking clock casting dramatic shadows across a busy workspace",
+    /(otak|pikiran|stres|pusing|mental|fokus|overthinking|cemas|psikologi|tidur|burnout|lelah)/i,
+    "expressive character sitting thoughtfully by a window in quiet contemplation with gentle atmospheric light symbolizing mental clarity or stress",
   ],
   [
-    /(pasar|warung|toko|dagang|jualan|ekonomi|harga|investasi|saham|grafik)/i,
-    "busy Indonesian marketplace or rising financial chart board with expressive onlookers",
+    /(karir|kantor|pekerja|kerja|wawancara|interview|resign|freelance|remote)/i,
+    "young Indonesian professional at a bright modern office desk with laptop, coffee cup, and city skyline outside the window",
   ],
   [
-    /(sejarah|kerajaan|nusantara|kolonial|penjajah|perang|kemerdekaan|zaman dulu|abad)/i,
-    "atmospheric historical Indonesian archipelago scene with traditional wooden ships, ancient stone temples, and warm sepia sunlight",
+    /(sejarah|kerajaan|nusantara|kolonial|penjajah|perang|kemerdekaan|zaman dulu|abad|biografi|tokoh)/i,
+    "atmospheric historical Indonesian archipelago scene with traditional wooden ships, ancient stone architecture, and warm golden sunlight",
   ],
   [
-    /(sains|planet|bintang|bumi|angkasa|atom|energi|fisika|kimia|eksperimen|lab)/i,
-    "dramatic science illustration with glowing planets, laboratory glassware, and bright visual energy diagrams",
+    /(sains|planet|bintang|bumi|angkasa|atom|energi|fisika|kimia|eksperimen|lab|ilmiah)/i,
+    "dramatic science scene with glowing celestial globe, laboratory glassware, and bright luminous light rays",
   ],
   [
-    /(sehat|tidur|olahraga|lari|tubuh|jantung|dokter|rumah sakit|obat|gizi|makan)/i,
-    "relatable health and lifestyle scene showing daily body energy, balanced meal, or peaceful bedroom morning light",
+    /(sehat|olahraga|lari|gym|tubuh|jantung|dokter|rumah sakit|obat|gizi|diet)/i,
+    "energetic morning jogger in a sunlit tropical park or wholesome balanced meal on a bright wooden table",
   ],
   [
-    /(utang|pinjol|cicilan|tagihan|hemat|tabung|menabung|kaya|miskin|finansial)/i,
-    "character sorting bills and glowing savings jar beside a neat budget notebook under a focused desk lamp",
+    /(horor|seram|hantu|malam|gelap|lorong|pintu|bayangan|misteri|kamar kos|mencekam)/i,
+    "eerie dimly lit Indonesian corridor at night with a single warm flashlight beam and long atmospheric shadows",
   ],
   [
-    /(horor|seram|hantu|malam|gelap|lorong|pintu|bayangan|misteri|kamar kos)/i,
-    "eerie dimly lit Indonesian corridor at night with dramatic flashlight beam and long mysterious shadows",
+    /(alam|hutan|gunung|laut|pantai|hujan|banjir|sampah|lingkungan|iklim|desa|sawah)/i,
+    "scenic Indonesian landscape with lush green rice terraces, misty mountains, tropical clouds, and warm golden light",
   ],
   [
-    /(alam|hutan|gunung|laut|pantai|hujan|banjir|sampah|lingkungan|iklim)/i,
-    "expressive Indonesian nature landscape with lush green mountains, tropical rain clouds, and symbolic environmental storytelling",
+    /(teman|keluarga|orang tua|ibu|ayah|pasangan|hubungan|ngobrol|komunikasi|konflik|anak|parenting)/i,
+    "two expressive characters having a heartfelt conversation across a warm wooden table in a cozy Indonesian living room",
   ],
   [
-    /(teman|keluarga|orang tua|ibu|ayah|pasangan|hubungan|ngobrol|komunikasi|konflik)/i,
-    "two expressive characters having an emotional conversation across a warm wooden table in a cozy Indonesian living room",
+    /(youtube|subscriber|views|thumbnail|monetisasi|adsense|channel|niche|retensi|viral|fyp|engagement)/i,
+    "focused content creator at a studio desk with glowing video editing timeline monitor, condenser microphone, and rising audience wave backdrop",
   ],
   [
-    /(simpan|praktik|langkah|solusi|mulai|ubah|putus|gunting|bangkit|masa depan)/i,
-    "determined protagonist breaking free with confident posture stepping toward a bright open doorway of light",
+    /(psikologi|manipulasi|karisma|percaya diri|komunikasi|persuasi|stoik|ego|introvert|ekstrovert|kebiasaan buruk|dopamin)/i,
+    "expressive character standing in dramatic chiaroscuro light beside a reflective mirror or chess pieces symbolizing sharp psychological insight",
+  ],
+  [
+    /(rumah|properti|kpr|kos|apartemen|tanah|sewa|kontrakan|arsitektur)/i,
+    "warm Indonesian modern home facade with house keys, architectural blueprint, and glowing twilight windows",
+  ],
+  [
+    /(penipuan|scam|hacker|privasi|kebocoran data|keamanan|password|phishing|cyber)/i,
+    "dramatic dimly lit computer desk with glowing digital padlock shield and alert warning glow on screen",
+  ],
+  [
+    /(gula|puasa|kafein|nutrisi|kalori|berat badan|metabolisme|vitamin|air putih|minum)/i,
+    "vibrant clean kitchen table contrasting colorful fresh whole foods, clear glass of water, and warm morning sunlight",
+  ],
+  [
+    /(mobil|motor|listrik|ev|bensin|macet|transportasi|kereta|pesawat|bandara|travel|liburan)/i,
+    "vivid Indonesian city avenue or scenic open road at golden hour with sleek vehicle and glowing warm streetlights",
+  ],
+  [
+    /(e-commerce|ecommerce|dropship|marketplace|shopee|tokopedia|jualan online|packing|paket|kurir)/i,
+    "busy tidy home business studio stacked with neat shipping parcels, tape dispenser, and glowing order dashboard on laptop",
+  ],
+  [
+    /(simpan|praktik|langkah|solusi|mulai|ubah|putus|bangkit|sukses|berhasil|masa depan|strategi)/i,
+    "determined protagonist with confident posture stepping forward toward a sunlit open doorway or bright morning horizon",
   ],
 ];
+
+const ID_EN_VISUAL_GLOSSARY: readonly [RegExp, string][] = [
+  [/\b(investasi|saham|trading|dividen)\b/i, "stock market investing chart on wooden desk"],
+  [/\b(keuangan|finansial|uang|gaji|rupiah)\b/i, "personal finance bills and rupiah banknotes"],
+  [/\b(menabung|tabungan|hemat|frugal)\b/i, "clear glass savings jar and neat budget notebook"],
+  [/\b(utang|cicilan|tagihan|pinjol)\b/i, "stack of overdue bills under dim desk lamp"],
+  [/\b(bisnis|umkm|jualan|dagang|warung|toko|omzet)\b/i, "Indonesian small business storefront and goods"],
+  [/\b(produktivitas|fokus|kebiasaan|rutinitas)\b/i, "tidy focused productivity study desk"],
+  [/\b(waktu|deadline|menunda|jam)\b/i, "analog wall clock and open daily planner"],
+  [/\b(burnout|stres|overthinking|cemas|lelah)\b/i, "exhausted person resting head at cluttered desk"],
+  [/\b(belajar|kuliah|skripsi|ujian|sekolah|buku)\b/i, "open study textbooks under warm desk lamp"],
+  [/\b(guru|kelas|murid)\b/i, "Indonesian classroom chalkboard and wooden desks"],
+  [/\b(ai|robot|teknologi|coding|koding|laptop|komputer|otomasi)\b/i, "glowing modern laptop and futuristic tech desk"],
+  [/\b(youtube|konten|kreator|thumbnail|viral|algoritma)\b/i, "creator studio desk with microphone and video monitor"],
+  [/\b(hp|ponsel|sosmed|tiktok|instagram|scroll)\b/i, "glowing smartphone screen in dim bedroom at night"],
+  [/\b(tidur|begadang|kasur|kamar)\b/i, "cozy dimly lit bedroom at night"],
+  [/\b(olahraga|lari|gym|sehat|jantung)\b/i, "energetic morning park jogging in golden sunlight"],
+  [/\b(makan|masak|dapur|kopi|kafe|kuliner|gula|puasa|diet)\b/i, "warm cozy kitchen with fresh meal and steaming coffee"],
+  [/\b(sejarah|kerajaan|nusantara|perang|kemerdekaan)\b/i, "historical Indonesian heritage architecture at sunset"],
+  [/\b(horor|misteri|hantu|seram|lorong)\b/i, "shadowy night hallway with warm flashlight beam"],
+  [/\b(alam|gunung|laut|pantai|hutan|hujan|sawah|desa)\b/i, "scenic Indonesian tropical landscape and misty hills"],
+  [/\b(keluarga|teman|pasangan|hubungan|ibu|ayah|anak)\b/i, "warm family living room heartfelt conversation"],
+  [/\b(kantor|karir|kerja|pekerja|freelance)\b/i, "modern office workspace overlooking sunlit city"],
+  [/\b(rumah|properti|kpr|kos|apartemen)\b/i, "modern Indonesian house keys and sunlit home facade"],
+  [/\b(psikologi|otak|pikiran|dopamin|manipulasi|karisma)\b/i, "dramatic sunlit silhouette reflecting by glass window"],
+  [/\b(penipuan|scam|hacker|privasi|keamanan)\b/i, "dark computer workspace with glowing security padlock"],
+  [/\b(kucing|hewan|burung)\b/i, "expressive companion animal in cozy sunlit room"],
+  [/\b(mobil|motor|jalan|kota|macet|kereta|liburan)\b/i, "Indonesian city street at golden hour"],
+];
+
+const MULTI_PANEL_NOISE_PATTERNS: readonly RegExp[] = [
+  /\b(across\s+all\s+panels?|in\s+every\s+panel|every\s+single\s+panel(?:\s+of\s+the\s+series)?|multi[-\s]?panel|comic\s+strip|comic\s+panels?|webcomic|storyboard(?:\s+bersegmen|\s+frames?)?|split[-\s]?screen|collage|diptych|triptych|grid\s+layout|two[-\s]?sided\s+contrast)\b/gi,
+  /\b(end[-\s]?card|end[-\s]?screen|slot\s+video\s+rekomendasi|albet\s+ai\s+studio|daftar\s+isi\s+bab|roadmap\s+\d+\s+bab|visual\s+\d+\s+kartu|kartu\s+studi\s+kasus|kartu\s+metrik\s+utama|tampilan\s+lembar\s+kerja|walkthrough\s+layar\s+storyboard|diagram\s+alur(?:\s+produksi|\s+langkah|\s+\d+\s+pilar)?|kurva\s+retensi\s+youtube|daftar\s+periksa\s+\d+\s+poin|timeline\s+mingguan\s+\d+\s+hari|perbandingan\s+metrik\s+sebelum\s+vs\s+sesudah|daftar\s+peringatan\s+dengan\s+kontras|visual\s+pendukung\s+sinkron\s+narasi(?:\s+untuk)?|ringkasan\s+hasil\s+validasi|checklist\s+brief\s+terstruktur|infografik\s+tren\s+singkat)\b/gi,
+];
+
+const INDONESIAN_CUE_STOPWORDS =
+  /\b(yang|dan|dengan|untuk|pada|dari|dalam|akan|bisa|atau|tidak|masalah|umum|dampaknya|langkah|berulang|mudah|diikuti|muncul|bertahap|utama|penekanan|angka|kunci|sebelum|sesudah|lengkap|tampilan|bagian|bawah|layar|penanda|durasi|menit|detik|kontras|tinggi|warna|merah|hijau|solusi|peringatan|hasil|nyata|penerapan|ajakan|aksi|penutup|komentar|bab|pola|transisi|antar|penonton|dipadukan|contoh)\b/gi;
+
+/**
+ * Mendeteksi apakah visualCue masih didominasi Bahasa Indonesia / deskripsi UI abstrak
+ * agar tidak bocor mentah ke generator gambar berbahasa Inggris (FLUX/SDXL/Gemini).
+ */
+export function isIndonesianOrAbstractVisualCue(text: string | undefined): boolean {
+  const clean = (text ?? "").trim();
+  if (clean.length < 4) return true;
+  const matches = clean.match(INDONESIAN_CUE_STOPWORDS);
+  const words = clean.split(/\s+/).filter(Boolean);
+  if (!matches || words.length === 0) return false;
+  return matches.length >= 2 || matches.length / words.length >= 0.3;
+}
+
+export const AI_IMAGE_NEGATIVE_PROMPT =
+  "multi-panel, comic strip, comic panels, comic grid, split screen, diptych, triptych, collage, storyboard, borders, frame, letterbox bars, text, words, letters, numbers, gibberish, typography, captions, speech bubbles, watermark, logo, signature, deformed hands, extra fingers, mutated fingers, fused fingers, missing limbs, extra limbs, mutated anatomy, distorted face, asymmetric eyes, cross-eyed, doubled head, cropped head, cut off head, blurry, out of focus, muddy details, lowres, jpeg artifacts, worst quality, bad anatomy";
+
+export function buildAiImageNegativePrompt(styleId?: AiImageStyleId): string {
+  const isStickman =
+    styleId === "stickman" ||
+    styleId === "comic_opinion_2d" ||
+    styleId === "stickman_moody_glow" ||
+    styleId === "stickman_spotlight" ||
+    styleId === "chalkboard_sketch";
+  if (isStickman) {
+    return `${AI_IMAGE_NEGATIVE_PROMPT}, photorealistic skin, 3d render, messy overlapping lines, extra heads, floating detached limbs`;
+  }
+  if (styleId === "pixel_art_cozy") {
+    return `${AI_IMAGE_NEGATIVE_PROMPT}, blurry anti-aliasing, soft airbrush, bokeh blur, mixels, smudged pixels, photorealistic`;
+  }
+  return AI_IMAGE_NEGATIVE_PROMPT;
+}
+
+/**
+ * Membersihkan frasa pemicu multi-panel/komik grid/UI meta agar FLUX & model AI lain
+ * selalu merender tepat 1 panel ilustrasi tunggal yang utuh.
+ */
+export function sanitizeSingleFrameVisualText(text: string | undefined): string {
+  if (!text) {
+    return "";
+  }
+  let cleaned = text;
+  for (const pattern of MULTI_PANEL_NOISE_PATTERNS) {
+    cleaned = cleaned.replace(pattern, " ");
+  }
+  return cleaned
+    .replace(/\bpanels\b/gi, "scene")
+    .replace(/\bpanel\b/gi, "scene")
+    .replace(/\s*[,;—–-]\s*[,;—–-]+\s*/g, ", ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * Mengekstrak konteks visual Bahasa Inggris yang konkret langsung dari judul topik video
+ * sehingga setiap scene (termasuk scene bridging/transisi) tetap sinkron dengan topik utama.
+ */
+export function extractTopicVisualContext(topic?: string): string {
+  const cleanTopic = sanitizeSingleFrameVisualText(topic);
+  if (!cleanTopic) {
+    return "";
+  }
+  const lower = cleanTopic.toLowerCase();
+  const matched: string[] = [];
+
+  for (const [pattern, visualDesc] of VISUAL_NARRATIVE_PATTERNS) {
+    if (pattern.test(lower)) {
+      matched.push(visualDesc);
+      if (matched.length >= 2) {
+        break;
+      }
+    }
+  }
+
+  if (matched.length === 0) {
+    for (const [pattern, enTerm] of ID_EN_VISUAL_GLOSSARY) {
+      if (pattern.test(lower) && !matched.includes(enTerm)) {
+        matched.push(enTerm);
+        if (matched.length >= 3) {
+          break;
+        }
+      }
+    }
+  }
+
+  return matched.join(", ");
+}
+
+function resolveTopicCharacterArchetype(fullContext: string): string {
+  if (/(guru|s\.pd|pendidik|honorer|sekolah|mengajar)/.test(fullContext)) {
+    return "Indonesian teacher wearing a brown batik shirt in a sunlit classroom";
+  }
+  if (/(investasi|saham|keuangan|finansial|gaji|utang|tabung|menabung|bisnis|umkm|ekonomi|cuan)/.test(fullContext)) {
+    return "young Indonesian professional in smart-casual shirt managing personal finances and growth plans";
+  }
+  if (/(pejabat|polisi|hoegeng|menteri|presiden|korupsi|dpr|hukum|pengadilan)/.test(fullContext)) {
+    return "principled Indonesian official in classic dark formal attire inside a grand wood-paneled hall";
+  }
+  if (/(sarjana|mahasiswa|kampus|skripsi|kuliah|ijazah|belajar|ujian)/.test(fullContext)) {
+    return "young Indonesian university student in casual collared shirt at a cozy study desk";
+  }
+  if (/(masak|dapur|koki|chef|kuliner|makanan|kopi|kafe)/.test(fullContext)) {
+    return "warm Indonesian home cook or barista in a sunlit cozy kitchen";
+  }
+  if (/(sehat|olahraga|lari|gym|dokter|gizi|tubuh|jantung)/.test(fullContext)) {
+    return "energetic young Indonesian adult in activewear enjoying a healthy morning routine";
+  }
+  if (/(sejarah|kerajaan|nusantara|kolonial|perang|kemerdekaan|zaman dulu|biografi)/.test(fullContext)) {
+    return "authentic Indonesian historical figure in traditional Nusantara attire";
+  }
+  if (/(horor|misteri|hantu|seram|mencekam|lorong)/.test(fullContext)) {
+    return "lone Indonesian observer holding a warm flashlight in a shadowy quiet setting";
+  }
+  if (/(kantor|pekerja|kerja|karir|produktivitas|coding|koding|ai|teknologi|laptop|kreator)/.test(fullContext)) {
+    return "focused young Indonesian creator in casual modern shirt at a tidy workspace";
+  }
+  if (/(alam|hutan|gunung|laut|pantai|desa|sawah|lingkungan)/.test(fullContext)) {
+    return "young Indonesian traveler admiring a scenic tropical landscape";
+  }
+  if (/(keluarga|orang tua|ibu|ayah|pasangan|teman|hubungan)/.test(fullContext)) {
+    return "warm Indonesian family members or close friends sharing a meaningful moment";
+  }
+  return "relatable young Indonesian protagonist in modern everyday attire";
+}
+
+function resolveSceneMomentVisualCue(
+  scene: Pick<ScriptScene, "sceneNumber" | "label" | "narration" | "visualCue"> & {
+    onScreenText?: string;
+  },
+): string {
+  const combined = `${scene.label} ${scene.onScreenText ?? ""} ${scene.narration}`.toLowerCase();
+  if (/(masalah|hambatan|jebakan|kesalahan|gagal|bahaya|risiko|menanti|peringatan|rugi|terhambat|kacau)/.test(combined)) {
+    return "tense dramatic moment showing a concrete obstacle or critical mistake unfolding";
+  }
+  if (/(bridging|bab|selanjutnya|berikutnya|transisi|tahap|pilar|langkah|strategi|cara|tips|solusi|praktik)/.test(combined)) {
+    return "focused purposeful moment demonstrating a clear practical action step";
+  }
+  if (/(studi kasus|bukti|hasil|berhasil|sukses|perubahan|payoff|terbukti|keuntungan|ringkasan)/.test(combined)) {
+    return "uplifting breakthrough moment showing tangible positive progress and clarity";
+  }
+  if (/(hook|pembuka|kenapa|mengapa|rahasia|fakta|ternyata|pernah)/.test(combined)) {
+    return "captivating opening storytelling moment sparking curiosity immediately";
+  }
+  if (/(cta|penutup|komentar|simpan|kesimpulan|mulai hari ini)/.test(combined)) {
+    return "inspiring closing moment looking optimistically toward a bright horizon";
+  }
+  return "";
+}
 
 export type AiImageDensityMode = "standard" | "dynamic" | "dense";
 
@@ -994,10 +1215,10 @@ export const AI_IMAGE_DENSITY_OPTIONS: readonly AiImageDensityOption[] = [
 export const DEFAULT_AI_IMAGE_DENSITY: AiImageDensityMode = "standard";
 
 const BEAT_SHOT_PROGRESSION: readonly string[] = [
-  "wide establishing storytelling frame introducing the scene and environment",
-  "expressive medium action shot zooming in on the character reacting to this exact narrative point",
+  "wide establishing storytelling shot introducing the unified scene and environment",
+  "expressive medium action shot focusing on the character reacting to this exact narrative point",
   "dramatic symbolic close-up highlighting the concrete object, data contrast, or metaphor in the narration",
-  "dynamic emotional payoff / angle-shift reveal panel pushing the story forward",
+  "dynamic emotional payoff angle-shift composition pushing the story forward",
 ] as const;
 
 export function resolveTargetBeatsForScene(
@@ -1140,14 +1361,31 @@ export function buildSceneVisualBeats(
         (beatIndex + Math.max(0, scene.sceneNumber - 1)) %
           BEAT_SHOT_PROGRESSION.length
       ];
-    const beatVisualCue =
-      beatIndex === 0
-        ? baseCue || matchedForBeat.join(", ") || scene.label
-        : matchedForBeat.length > 0
-          ? matchedForBeat.join(", combined with ")
-          : baseCue
-            ? `${baseCue} — visual beat ${beatIndex + 1} focusing on "${compactPromptSegment(beatNarration, 75)}"`
-            : compactPromptSegment(beatNarration, 90);
+    const beatVisualCue = (() => {
+      const cleanBaseCue =
+        baseCue && !isIndonesianOrAbstractVisualCue(baseCue) ? baseCue : "";
+      if (beatIndex === 0) {
+        return cleanBaseCue || matchedForBeat.join(", ") || extractTopicVisualContext(options.topic) || "expressive storytelling moment";
+      }
+      if (matchedForBeat.length > 0) {
+        return matchedForBeat.join(", paired with ");
+      }
+      const glossaryForBeat: string[] = [];
+      for (const [pattern, enTerm] of ID_EN_VISUAL_GLOSSARY) {
+        if (pattern.test(lowerBeat) && !glossaryForBeat.includes(enTerm)) {
+          glossaryForBeat.push(enTerm);
+          if (glossaryForBeat.length >= 2) break;
+        }
+      }
+      if (glossaryForBeat.length > 0) {
+        return glossaryForBeat.join(" and ");
+      }
+      const topicEn = extractTopicVisualContext(options.topic);
+      if (cleanBaseCue) {
+        return `${cleanBaseCue}, continuing the story beat with clear expressive detail`;
+      }
+      return topicEn || "expressive character reacting clearly to the unfolding topic moment";
+    })();
 
     return {
       sceneNumber: scene.sceneNumber,
@@ -1169,17 +1407,18 @@ const EMOTION_VISUAL_MOOD_MAP: Record<string, string> = {
 };
 
 const PANEL_SHOT_CYCLE: readonly string[] = [
-  "establishing wide editorial shot showing full environment",
+  "establishing wide editorial shot showing full unified environment",
   "medium storytelling shot focusing on character action and key props",
   "dramatic symbolic close-up highlighting the core visual metaphor",
-  "two-sided contrast composition comparing opposite situations clearly",
+  "balanced single-scene depth composition with clear foreground subject and atmospheric background",
   "over-the-shoulder perspective drawing viewer into the character's view",
   "dynamic low-angle dramatic reveal shot with strong depth",
 ] as const;
 
 /**
- * Menyusun 1 Visual Series Bible terkunci untuk seluruh video agar Scene 1..N
- * memakai garis tinta, palet warna, pencahayaan, dan tokoh utama yang SERAGAM.
+ * Menyusun 1 Visual Bible terkunci untuk seluruh video agar Scene 1..N
+ * memakai garis tinta, palet warna, pencahayaan, dan tokoh utama yang SERAGAM
+ * tanpa kata pemicu multi-panel/komik grid.
  */
 export function buildProjectVisualBible(input: {
   topic?: string;
@@ -1190,9 +1429,9 @@ export function buildProjectVisualBible(input: {
     const customStyle = getCustomAiImageStyleById(input.styleId);
     if (customStyle) {
       return {
-        styleLock: `${customStyle.promptDirective}, strictly identical rendering style, brushwork, line weight, and character design consistency across every single panel of the series`,
-        protagonistAnchor: customStyle.protagonistAnchor,
-        colorPaletteLock: customStyle.colorPaletteLock,
+        styleLock: `${sanitizeSingleFrameVisualText(customStyle.promptDirective)}, consistent single-scene rendering style, brushwork, and line weight`,
+        protagonistAnchor: sanitizeSingleFrameVisualText(customStyle.protagonistAnchor),
+        colorPaletteLock: sanitizeSingleFrameVisualText(customStyle.colorPaletteLock),
       };
     }
   }
@@ -1205,114 +1444,105 @@ export function buildProjectVisualBible(input: {
     .join(" ")
     .toLowerCase();
 
-  let protagonistAnchor =
-    "consistent recurring young Indonesian protagonist in modern everyday attire with the same face shape, hairstyle, and comic proportions in every panel";
+  const topicArchetype = resolveTopicCharacterArchetype(fullContext);
+
+  let protagonistAnchor = `single cohesive visual subject: ${topicArchetype} with natural expressive posture`;
   if (style.id === "comic_opinion_2d") {
     protagonistAnchor =
-      "EXACT same minimalist 2D stickman-hoodie character in every panel: big pure-white blank circular head (no hair, no nose) with simple black dot eyes, subtle curved eyebrows, minimal line mouth, wearing a relaxed muted grey pullover hoodie with thin black stick-figure legs and simple oval stick feet";
+      "minimalist 2D stickman-hoodie character: big pure-white blank circular head (no hair, no nose) with simple black dot eyes, subtle curved eyebrows, minimal line mouth, wearing a relaxed muted grey pullover hoodie with thin black stick-figure legs";
   } else if (style.id === "stickman_moody_glow") {
     protagonistAnchor =
-      "EXACT same minimalist 2D stickman character in every panel: round cream-shaded blank head with simple expressive eyebrows and dot eyes, slim dark-outlined stick figure body illuminated softly by a warm glowing amber lightbulb on the floor in a dark smoky charcoal room";
+      "minimalist 2D stickman character: round cream-shaded blank head with simple expressive eyebrows and dot eyes, slim dark-outlined stick figure illuminated softly by a warm glowing amber lightbulb on the floor in a dark smoky charcoal room";
   } else if (style.id === "stickman_spotlight") {
     protagonistAnchor =
-      "EXACT same minimalist 2D dark-editorial stickman in every panel: clean matte cream circular head with dot eyes and bold black outline, slim solid charcoal-black stick body seated under a sharp conical warm beige overhead spotlight beam while faint silhouetted crowds walk behind";
-  } else if (style.id === "pixel_art_cozy") {
+      "minimalist 2D dark-editorial stickman: clean matte cream circular head with dot eyes and bold black outline, slim solid charcoal-black stick figure seated under a sharp conical warm beige overhead spotlight beam with faint silhouetted figures in the distance";
+  } else if (style.id === "stickman") {
     protagonistAnchor =
-      "EXACT same crisp 16-bit pixel art young protagonist in every panel: shoulder-length brown pixel hair, expressive large pixel eyes, wearing a cozy blue pullover hoodie with white drawstrings at a warm wooden computer desk at night";
-  } else if (style.id === "anime_ghibli") {
-    protagonistAnchor =
-      "EXACT same warm Studio Ghibli 2D anime protagonist across all panels: expressive young character with windswept dark hair, casual jacket over cream shirt, gentle hand-painted cel shading";
-  } else if (style.id === "isometric_3d") {
-    protagonistAnchor =
-      "EXACT same cute stylized 3D Pixar-clay miniature character in every panel: smooth rounded matte clay head, oversized expressive eyes, soft pastel sweater on a miniature isometric diorama";
-  } else if (style.id === "noir_comic") {
-    protagonistAnchor =
-      "EXACT same dramatic graphic-novel noir observer across all panels: silhouetted figure in structured dark trench coat with sharp high-contrast ink rim lighting";
-  } else if (style.id === "watercolor_book") {
-    protagonistAnchor =
-      "EXACT same gentle illustrated storybook character across all panels: hand-inked fine contour lines with soft translucent watercolor washes and warm expressive posture";
+      "expressive minimalist hand-drawn black-ink stickman character with clear emotional posture and simple topic-relevant props on clean off-white paper";
   } else if (style.id === "chalkboard_sketch") {
     protagonistAnchor =
-      "EXACT same expressive white-chalk stick figure drawn on a dusty dark green classroom chalkboard with subtle yellow chalk highlights across all panels";
+      "expressive white-chalk stick figure and clean topic-relevant chalk props drawn on a dusty dark green classroom chalkboard with subtle yellow chalk highlights";
+  } else if (style.id === "pixel_art_cozy") {
+    protagonistAnchor = `crisp 16-bit pixel art character (${topicArchetype}) with expressive pixel eyes and cozy blue pullover hoodie, rendered with razor-sharp pixel clusters`;
+  } else if (style.id === "anime_ghibli") {
+    protagonistAnchor = `warm Studio Ghibli 2D anime character (${topicArchetype}) with expressive eyes, natural windswept dark hair, and gentle hand-painted cel shading`;
+  } else if (style.id === "cartoon_2d") {
+    protagonistAnchor = `friendly 2D storybook cartoon character (${topicArchetype}) with expressive face, clean rounded outlines, and warm cel-shaded colors`;
+  } else if (style.id === "isometric_3d") {
+    protagonistAnchor = `cute stylized 3D clay miniature character (${topicArchetype}) with smooth matte clay textures and expressive eyes on a miniature isometric diorama`;
+  } else if (style.id === "noir_comic") {
+    protagonistAnchor = `dramatic noir 2D observer (${topicArchetype}) with stark chiaroscuro ink shadows and sharp crimson-amber rim lighting`;
+  } else if (style.id === "watercolor_book") {
+    protagonistAnchor = `gentle illustrated watercolor storybook character (${topicArchetype}) with fine ink contour lines and soft translucent pastel washes`;
   } else if (style.id === "paper_cutout_craft") {
-    protagonistAnchor =
-      "EXACT same handcrafted layered paper-cutout character made of colored matte cardstock with crisp cut edges and soft drop shadow across all panels";
+    protagonistAnchor = `handcrafted layered paper-cutout character (${topicArchetype}) made of colored matte cardstock with crisp cut edges and soft drop shadow`;
   } else if (style.id === "cyberpunk_neon") {
-    protagonistAnchor =
-      "EXACT same stylized futuristic young tech protagonist in dark techwear jacket with glowing cyan collar trim and crisp anime-cyberpunk cel shading across all panels";
-  } else if (/(guru|s\.pd|pendidik|honorer|sekolah)/.test(fullContext)) {
-    protagonistAnchor =
-      "consistent recurring protagonist across all panels: Indonesian teacher wearing a brown batik shirt and black peci with expressive 2D comic face";
-  } else if (/(pejabat|polisi|hoegeng|menteri|presiden|korupsi|dpr|hukum)/.test(fullContext)) {
-    protagonistAnchor =
-      "consistent recurring visual world across all panels: Indonesian public officials in classic dark suits or uniforms inside wood-paneled halls and courtrooms";
-  } else if (/(sarjana|mahasiswa|kampus|skripsi|kuliah|ijazah)/.test(fullContext)) {
-    protagonistAnchor =
-      "consistent recurring protagonist across all panels: young Indonesian university student/graduate with messy dark hair and collared shirt in warm moody rooms";
-  } else if (/(bisnis|kantor|gaji|pekerja|kerja|karir|produktivitas)/.test(fullContext)) {
-    protagonistAnchor =
-      "consistent recurring protagonist across all panels: young Indonesian office worker in casual collared shirt at relatable modern workspaces";
+    protagonistAnchor = `stylized futuristic cyberpunk character (${topicArchetype}) in sleek dark techwear with glowing cyan-magenta rim lighting`;
+  } else if (style.id === "editorial_kurzgesagt") {
+    protagonistAnchor = `clean flat-vector geometric character and symbolic props representing ${topicArchetype} in crisp Kurzgesagt educational style`;
+  } else if (style.id === "cinematic") {
+    protagonistAnchor = `photorealistic cinematic subject (${topicArchetype}) captured on 35mm film lens with natural human expression`;
   }
 
   let colorPaletteLock =
-    "unified matte warm-amber, deep slate-blue, and muted cream color palette across all scenes";
+    "unified matte warm-amber, deep slate-blue, and muted cream color palette";
   if (style.id === "comic_opinion_2d") {
     colorPaletteLock =
-      "IDENTICAL cozy muted pastel webcomic palette across all panels: warm cream-beige walls (#E8DFC8), soft taupe wood (#A68C72), muted dusty slate-blue (#708FAD), grey hoodie (#9CA3AF), warm beige lamp glow (#E6C387), crisp uniform hand-drawn black ink outlines, flat soft cel-shading";
+      "cozy muted pastel palette: warm cream-beige walls (#E8DFC8), soft taupe wood (#A68C72), muted dusty slate-blue (#708FAD), grey hoodie (#9CA3AF), warm beige lamp glow (#E6C387), crisp uniform hand-drawn black ink outlines, flat soft cel-shading";
   } else if (style.id === "stickman_moody_glow") {
     colorPaletteLock =
-      "IDENTICAL moody dark smoky charcoal palette across all panels: deep dusty charcoal (#14191F), smoky dark slate (#222A33), warm glowing amber-gold lightbulb light (#F5B863), soft warm cream-brown rim highlights (#C9A87C), subtle grainy chalk shading";
+      "moody dark smoky charcoal palette: deep dusty charcoal (#14191F), smoky dark slate (#222A33), warm glowing amber-gold lightbulb light (#F5B863), soft warm cream-brown rim highlights (#C9A87C), subtle grainy chalk shading";
   } else if (style.id === "stickman_spotlight") {
     colorPaletteLock =
-      "IDENTICAL dark-editorial spotlight palette across all panels: muted dark blue-slate background (#1E2D3B), silhouette slate (#15202B), sharp warm beige-cream conical spotlight (#C7C0A8), cream stickman head (#ECE3C8), solid charcoal ink lines (#18212A)";
+      "dark-editorial spotlight palette: muted dark blue-slate background (#1E2D3B), silhouette slate (#15202B), sharp warm beige-cream conical spotlight (#C7C0A8), cream stickman head (#ECE3C8), solid charcoal ink lines (#18212A)";
   } else if (style.id === "pixel_art_cozy") {
     colorPaletteLock =
-      "IDENTICAL ultra-sharp 16-bit retro pixel art palette across all panels: deep night navy room (#1E294A), warm oak desk wood (#9B6743), cozy cobalt-blue hoodie (#3B82C4), soft cream monitor light (#E2E8F0), warm amber lamp accents (#E5A95C), razor-sharp crisp pixel clusters, zero blur, no depth-of-field haze";
+      "ultra-sharp 16-bit retro pixel art palette: deep night navy (#1E294A), warm oak wood (#9B6743), cozy cobalt-blue (#3B82C4), soft cream highlight (#E2E8F0), warm amber lamp accents (#E5A95C), razor-sharp crisp pixel clusters, zero blur";
   } else if (style.id === "stickman") {
     colorPaletteLock =
-      "IDENTICAL warm off-white sketchbook paper background, uniform bold black ink strokes, and subtle yellow-cyan highlighter accents in every panel";
+      "warm off-white sketchbook paper background, uniform bold black ink strokes, and subtle yellow-cyan highlighter accents";
   } else if (style.id === "editorial_kurzgesagt") {
     colorPaletteLock =
-      "IDENTICAL deep navy slate background with clean geometric flat-vector cyan, violet, and warm amber accents across all panels";
+      "deep navy slate background with clean geometric flat-vector cyan, violet, and warm amber accents";
   } else if (style.id === "cartoon_2d") {
     colorPaletteLock =
-      "IDENTICAL warm storybook cel-shaded palette with soft rounded ink outlines and cheerful pastel-warm lighting in every panel";
+      "warm storybook cel-shaded palette with soft rounded ink outlines and cheerful pastel-warm lighting";
   } else if (style.id === "cinematic") {
     colorPaletteLock =
-      "IDENTICAL cinematic teal-and-amber film color grading, consistent 35mm lens depth of field, and atmospheric volumetric lighting across every scene";
+      "cinematic teal-and-amber film color grading, consistent 35mm lens depth of field, and atmospheric volumetric lighting";
   } else if (style.id === "anime_ghibli") {
     colorPaletteLock =
-      "IDENTICAL Studio Ghibli golden-hour palette across all panels: warm cerulean sky (#7CC3E8), sunlit cream clouds (#FFF6DF), lush sage-emerald hills (#5EA36B), and golden amber rim light (#F5B863)";
+      "Studio Ghibli golden-hour palette: warm cerulean sky (#7CC3E8), sunlit cream clouds (#FFF6DF), lush sage-emerald tones (#5EA36B), and warm golden amber rim light (#F5B863)";
   } else if (style.id === "isometric_3d") {
     colorPaletteLock =
-      "IDENTICAL soft pastel 3D clay studio palette across all panels: clean warm off-white cyclorama (#F4F1EA), mint teal (#6FD4C1), coral peach (#F59684), soft lavender (#A79BF2), and plush ambient occlusion shadows";
+      "soft pastel 3D clay studio palette: clean warm off-white cyclorama (#F4F1EA), mint teal (#6FD4C1), coral peach (#F59684), soft lavender (#A79BF2), and plush ambient occlusion shadows";
   } else if (style.id === "noir_comic") {
     colorPaletteLock =
-      "IDENTICAL Sin-City graphic novel noir palette across all panels: deep ink charcoal (#0D1117), cold midnight slate (#1E293B), stark chalk white highlights (#F8FAFC), and a single selective crimson-amber accent (#E11D48 / #F59E0B)";
+      "high-contrast noir palette: deep ink charcoal (#0D1117), cold midnight slate (#1E293B), stark chalk white highlights (#F8FAFC), and selective crimson-amber rim accents (#E11D48 / #F59E0B)";
   } else if (style.id === "watercolor_book") {
     colorPaletteLock =
-      "IDENTICAL warm storybook watercolor palette across all panels: cold-press cream paper (#FDF8EF), soft sage green (#8BB08F), muted terracotta (#D98A6C), dusty sky blue (#8FB2CC), and delicate sepia-ink outlines";
+      "warm storybook watercolor palette: cold-press cream paper (#FDF8EF), soft sage green (#8BB08F), muted terracotta (#D98A6C), dusty sky blue (#8FB2CC), and delicate sepia-ink outlines";
   } else if (style.id === "chalkboard_sketch") {
     colorPaletteLock =
-      "IDENTICAL classroom chalkboard palette across all panels: dusty dark slate-green board (#182924), powdery chalk white (#F4F1E8), warm chalk yellow accents (#FACC15), and muted chalk coral (#FCA5A5)";
+      "classroom chalkboard palette: dusty dark slate-green board (#182924), powdery chalk white (#F4F1E8), warm chalk yellow accents (#FACC15), and muted chalk coral (#FCA5A5)";
   } else if (style.id === "paper_cutout_craft") {
     colorPaletteLock =
-      "IDENTICAL tactile paper-collage palette across all panels: warm textured kraft cream (#E9DEC9), terracotta coral (#D97757), deep editorial navy (#2B4C7E), and mustard ochre (#E5B84B) with realistic paper drop shadows";
+      "tactile layered paper-craft palette: warm textured kraft cream (#E9DEC9), terracotta coral (#D97757), deep editorial navy (#2B4C7E), and mustard ochre (#E5B84B) with realistic paper drop shadows";
   } else if (style.id === "cyberpunk_neon") {
     colorPaletteLock =
-      "IDENTICAL neon cyberpunk palette across all panels: deep midnight indigo (#0B0F29), electric cyan glow (#06B6D4), vibrant neon magenta (#EC4899), and sleek dark chrome reflections";
+      "neon cyberpunk palette: deep midnight indigo (#0B0F29), electric cyan glow (#06B6D4), vibrant neon magenta (#EC4899), and sleek dark chrome reflections";
   }
 
   return {
-    styleLock: `${style.promptDirective}, strictly identical rendering style, brushwork, line weight, and character design consistency across every single panel of the series`,
+    styleLock: `${style.promptDirective}, cohesive single-frame rendering style, consistent brushwork and line weight`,
     protagonistAnchor,
     colorPaletteLock,
   };
 }
 
 /**
- * Menerjemahkan narasi Bahasa Indonesia & visualCue menjadi deskripsi adegan visual konkret
- * Bahasa Inggris yang langsung dipahami model FLUX / Pollinations / Gemini Image.
+ * Menerjemahkan topik utama + narasi Bahasa Indonesia & visualCue menjadi deskripsi adegan visual konkret
+ * Bahasa Inggris yang langsung dipahami model FLUX / Pollinations / Gemini Image dan sinkron 100% dengan topik.
  */
 export function extractNarrativeVisualDirectives(
   scene: Pick<ScriptScene, "sceneNumber" | "label" | "narration" | "visualCue" | "voiceEmotion"> & {
@@ -1320,35 +1550,73 @@ export function extractNarrativeVisualDirectives(
   },
   topic?: string,
 ): { concreteScene: string; moodLighting: string; shotType: string } {
-  const combined = `${scene.label} ${scene.onScreenText ?? ""} ${scene.narration} ${scene.visualCue}`.toLowerCase();
-  const matchedVisuals: string[] = [];
+  const sanitizedCue = sanitizeSingleFrameVisualText(scene.visualCue);
+  const cueIsCleanEnglish =
+    sanitizedCue.length >= 4 && !isIndonesianOrAbstractVisualCue(sanitizedCue);
+  const sceneCombined = `${scene.label} ${scene.onScreenText ?? ""} ${scene.narration} ${sanitizedCue}`.toLowerCase();
+  const topicVisualContext = extractTopicVisualContext(topic);
+  const matchedSceneVisuals: string[] = [];
 
   for (const [pattern, visualDesc] of VISUAL_NARRATIVE_PATTERNS) {
-    if (pattern.test(combined)) {
-      matchedVisuals.push(visualDesc);
-      if (matchedVisuals.length >= 2) {
+    if (pattern.test(sceneCombined)) {
+      matchedSceneVisuals.push(visualDesc);
+      if (matchedSceneVisuals.length >= 2) {
         break;
       }
     }
   }
 
-  const cue = compactPromptSegment(scene.visualCue, 150);
+  // Terjemahkan kata benda kunci Bahasa Indonesia di narasi scene jika pola utama belum menangkapnya
+  if (matchedSceneVisuals.length === 0) {
+    for (const [pattern, enTerm] of ID_EN_VISUAL_GLOSSARY) {
+      if (pattern.test(sceneCombined) && !matchedSceneVisuals.includes(enTerm)) {
+        matchedSceneVisuals.push(enTerm);
+        if (matchedSceneVisuals.length >= 2) {
+          break;
+        }
+      }
+    }
+  }
+
+  const cue = cueIsCleanEnglish ? compactPromptSegment(sanitizedCue, 140) : "";
+  const momentCue = resolveSceneMomentVisualCue(scene);
   const concreteParts: string[] = [];
+
   if (cue) {
     concreteParts.push(cue);
   }
-  if (matchedVisuals.length > 0) {
-    concreteParts.push(matchedVisuals.join(", combined with "));
+  if (matchedSceneVisuals.length > 0) {
+    // Hindari bentrok 2 lokasi berbeda: jika cue bahasa Inggris sudah detail, ambil 1 visual narasi paling cocok saja
+    const primaryMatch = cue ? matchedSceneVisuals.slice(0, 1) : matchedSceneVisuals;
+    const filteredMatch = primaryMatch.filter(
+      (desc) => !cue || !cue.toLowerCase().includes(desc.slice(0, 22).toLowerCase()),
+    );
+    if (filteredMatch.length > 0) {
+      concreteParts.push(filteredMatch.join(", combined with "));
+    }
+  }
+  if (
+    topicVisualContext &&
+    !concreteParts.some((part) =>
+      part.toLowerCase().includes(topicVisualContext.slice(0, 24).toLowerCase()),
+    )
+  ) {
+    concreteParts.push(`grounded in the visual world of ${topicVisualContext}`);
+  }
+  if (momentCue && concreteParts.length <= 2) {
+    concreteParts.push(momentCue);
   }
   if (concreteParts.length === 0 && topic) {
-    concreteParts.push(`expressive visual scene illustrating ${compactPromptSegment(topic, 70)}`);
+    concreteParts.push(
+      `expressive visual storytelling scene depicting ${compactPromptSegment(sanitizeSingleFrameVisualText(topic), 80)}`,
+    );
   }
 
   const moodLighting =
     (scene.voiceEmotion && EMOTION_VISUAL_MOOD_MAP[scene.voiceEmotion]) ||
     EMOTION_VISUAL_MOOD_MAP.conversational;
 
-  const shotIdx = Math.max(0, (scene.sceneNumber - 1)) % PANEL_SHOT_CYCLE.length;
+  const shotIdx = Math.max(0, scene.sceneNumber - 1) % PANEL_SHOT_CYCLE.length;
   const shotType = PANEL_SHOT_CYCLE[shotIdx];
 
   return {
@@ -1390,23 +1658,47 @@ export function buildAiImagePrompt(input: {
       scenes: [input.scene],
     });
   const narrativeVisual = extractNarrativeVisualDirectives(input.scene, input.topic);
-  const topic = compactPromptSegment(input.topic, 55);
-  const concreteAction = compactPromptSegment(narrativeVisual.concreteScene, 145);
+  const topic = compactPromptSegment(sanitizeSingleFrameVisualText(input.topic), 65);
+  const concreteAction = compactPromptSegment(narrativeVisual.concreteScene, 210);
   const effectiveShot = compactPromptSegment(
-    input.shotDirectiveOverride?.trim() || narrativeVisual.shotType,
-    65,
+    sanitizeSingleFrameVisualText(
+      input.shotDirectiveOverride?.trim() || narrativeVisual.shotType,
+    ),
+    75,
   );
-  const compactStyle = compactPromptSegment(style.promptDirective, 150);
-  const compactPalette = compactPromptSegment(bible.colorPaletteLock, 95);
-  const compactProtagonist = compactPromptSegment(bible.protagonistAnchor, 95);
+  const compactStyle = compactPromptSegment(
+    sanitizeSingleFrameVisualText(style.promptDirective),
+    155,
+  );
+  const compactPalette = compactPromptSegment(
+    sanitizeSingleFrameVisualText(bible.colorPaletteLock),
+    105,
+  );
+  const compactProtagonist = compactPromptSegment(
+    sanitizeSingleFrameVisualText(bible.protagonistAnchor),
+    115,
+  );
+  const compactMood = compactPromptSegment(narrativeVisual.moodLighting, 65);
+
+  const isStickmanStyle =
+    style.id === "stickman" ||
+    style.id === "comic_opinion_2d" ||
+    style.id === "stickman_moody_glow" ||
+    style.id === "stickman_spotlight" ||
+    style.id === "chalkboard_sketch";
+  const qualityClarityDirective = isStickmanStyle
+    ? "Visual definition: clean uniform line weight, well-proportioned circular head and tidy stick limbs, crisp uncluttered foreground-background separation, sharp edges"
+    : "Visual definition: sharp well-defined subject silhouette, clean well-proportioned anatomy with natural five-finger hands, coherent single-perspective background, crisp focal details, balanced contrast";
 
   return [
-    `${compactStyle}.`,
-    `Consistent series palette: ${compactPalette}.`,
-    `Recurring character (${topic || "story"}): ${compactProtagonist}.`,
-    `Scene: ${concreteAction}.`,
-    `Framing: ${framing}, full-bleed edge-to-edge composition with comfortable headroom above character's head, ${effectiveShot}, ${compactPromptSegment(narrativeVisual.moodLighting, 60)}.`,
-    "Negative: no text, no words, no letters, no speech bubbles, no borders, no frames, no letterbox bars, no watermark.",
+    `Single full-bleed standalone ${framing} illustration, one unified continuous scene filling the entire frame edge-to-edge.`,
+    `Art style: ${compactStyle}.`,
+    `Topic & scene (${topic || "story"}): ${concreteAction}.`,
+    `Main subject: ${compactProtagonist}.`,
+    `Color & lighting: ${compactPalette}, ${compactMood}.`,
+    `${qualityClarityDirective}.`,
+    `Composition: ${effectiveShot}, clear rule-of-thirds focal point, comfortable headroom above character's head, unobstructed lower third.`,
+    "Strict single-image rules: strictly one continuous image only; no multi-panel layout, no comic strip, no comic grid, no split screen, no diptych, no collage, no storyboard frames, no borders, no frames, no letterbox bars, no text, no words, no letters, no speech bubbles, no watermark, no deformed hands or extra limbs.",
   ]
     .filter(Boolean)
     .join(" ");
@@ -1428,6 +1720,7 @@ export function buildPollinationsImageUrl(
     height: String(options.height),
     seed: String(options.seed),
     nologo: options.nologo === false ? "false" : "true",
+    enhance: "false",
     model: options.model?.trim() || DEFAULT_POLLINATIONS_MODEL,
   });
   return `${POLLINATIONS_IMAGE_BASE_URL}/${encodedPrompt}?${params.toString()}`;
@@ -1520,11 +1813,13 @@ export function buildSceneAiImageCacheKey(input: {
   sceneNumber: number;
   visualCue: string;
   narration: string;
+  topic?: string;
   styleId: AiImageStyleId;
   aspectRatio: VideoAspectRatio;
   variantOffset?: number;
 }): string {
-  return `${input.sceneNumber}|${input.styleId}|${input.aspectRatio}|v:${input.variantOffset ?? 0}|${input.visualCue.trim()}|${input.narration.trim()}`;
+  const topicSig = (input.topic ?? "").replace(/\s+/g, " ").trim().toLowerCase().slice(0, 64);
+  return `single_v2|${input.sceneNumber}|${input.styleId}|${input.aspectRatio}|v:${input.variantOffset ?? 0}|${topicSig}|${input.visualCue.trim()}|${input.narration.trim()}`;
 }
 
 function buildSlotKey(projectId: string, sceneNumber: number): string {
@@ -1668,9 +1963,61 @@ function createTimedAbortController(
   };
 }
 
+export function isValidImageBytesSignature(bytes: Uint8Array): boolean {
+  if (bytes.byteLength < 8) {
+    return false;
+  }
+  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  if (
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47
+  ) {
+    return true;
+  }
+  // JPEG: FF D8 FF
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return true;
+  }
+  // WebP: RIFF....WEBP
+  if (
+    bytes.byteLength >= 12 &&
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50
+  ) {
+    return true;
+  }
+  // GIF: GIF87a / GIF89a
+  if (
+    bytes[0] === 0x47 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x38
+  ) {
+    return true;
+  }
+  // SVG text signature (reject HTML error pages like <!DOCTYPE html> or <html>)
+  const head = new TextDecoder("utf-8", { fatal: false })
+    .decode(bytes.subarray(0, Math.min(200, bytes.byteLength)))
+    .trimStart()
+    .toLowerCase();
+  if (head.startsWith("<svg") || (head.startsWith("<?xml") && head.includes("<svg"))) {
+    return true;
+  }
+  return false;
+}
+
 async function fetchProxiedAiImage(input: {
   provider: "pollinations" | "huggingface" | "cloudflare" | "aihorde" | "custom";
   prompt: string;
+  negativePrompt?: string;
   width: number;
   height: number;
   seed: number;
@@ -1696,6 +2043,7 @@ async function fetchProxiedAiImage(input: {
       body: JSON.stringify({
         provider: input.provider,
         prompt: input.prompt,
+        ...(input.negativePrompt ? { negativePrompt: input.negativePrompt } : {}),
         width: input.width,
         height: input.height,
         seed: input.seed,
@@ -1752,6 +2100,15 @@ async function fetchProxiedAiImage(input: {
       });
     }
 
+    const rawBytes = new Uint8Array(await rawBlob.arrayBuffer());
+    if (!isValidImageBytesSignature(rawBytes)) {
+      throw new AiImageClientError({
+        code: `${input.provider.toUpperCase()}_CORRUPT_IMAGE`,
+        message: `Layanan ${input.provider} mengembalikan berkas gambar tidak valid/rusak. Sistem otomatis mencoba jalur cadangan.`,
+        retryable: true,
+      });
+    }
+
     const mimeType =
       rawBlob.type && rawBlob.type.toLowerCase().startsWith("image/")
         ? rawBlob.type
@@ -1759,10 +2116,7 @@ async function fetchProxiedAiImage(input: {
           ? rawContentType.split(";")[0].trim()
           : "image/jpeg";
 
-    const blob =
-      rawBlob.type === mimeType
-        ? rawBlob
-        : new Blob([await rawBlob.arrayBuffer()], { type: mimeType });
+    const blob = new Blob([rawBytes], { type: mimeType });
 
     const modelHeader = response.headers.get("x-albet-image-model")?.trim();
     const modelUsed =
@@ -1806,6 +2160,7 @@ function isLocalhostEndpointUrl(urlStr: string): boolean {
 async function fetchLocalDirectAiImage(input: {
   endpointUrl: string;
   prompt: string;
+  negativePrompt?: string;
   width: number;
   height: number;
   seed: number;
@@ -1835,11 +2190,11 @@ async function fetchLocalDirectAiImage(input: {
     const body = isA1111
       ? {
           prompt: input.prompt,
-          negative_prompt:
-            "text, words, letters, watermark, borders, frame, letterbox, blurry, low quality",
+          negative_prompt: input.negativePrompt || AI_IMAGE_NEGATIVE_PROMPT,
           width: Math.max(256, Math.round((input.width * a1111Scale) / 8) * 8),
           height: Math.max(256, Math.round((input.height * a1111Scale) / 8) * 8),
-          steps: 20,
+          steps: 24,
+          cfg_scale: 7,
           seed: input.seed,
         }
       : {
@@ -2108,6 +2463,16 @@ async function fetchPollinationsImage(input: {
       });
     }
 
+    const rawBytes = new Uint8Array(await rawBlob.arrayBuffer());
+    if (!isValidImageBytesSignature(rawBytes)) {
+      throw new AiImageClientError({
+        code: "POLLINATIONS_CORRUPT_IMAGE",
+        message:
+          "Pollinations.ai mengembalikan respons bukan gambar yang valid. Sistem otomatis mencoba jalur cadangan.",
+        retryable: true,
+      });
+    }
+
     const mimeType =
       rawBlob.type && rawBlob.type.toLowerCase().startsWith("image/")
         ? rawBlob.type
@@ -2115,10 +2480,7 @@ async function fetchPollinationsImage(input: {
           ? rawContentType.split(";")[0].trim()
           : "image/jpeg";
 
-    const blob =
-      rawBlob.type === mimeType
-        ? rawBlob
-        : new Blob([await rawBlob.arrayBuffer()], { type: mimeType });
+    const blob = new Blob([rawBytes], { type: mimeType });
 
     return {
       blob,
@@ -3957,6 +4319,7 @@ export async function generateSceneAiImage(
     sceneNumber: cacheSlotNumber,
     visualCue: scene.visualCue,
     narration: scene.narration,
+    topic: options.topic,
     styleId,
     aspectRatio,
     variantOffset,
@@ -4043,6 +4406,7 @@ export async function generateSceneAiImage(
     beatCount: options.beatCount,
     shotDirectiveOverride: options.shotDirectiveOverride,
   });
+  const negativePrompt = buildAiImageNegativePrompt(styleId);
   const timeoutMs = options.timeoutMs ?? DEFAULT_IMAGE_TIMEOUT_MS;
   const pollinationsModel =
     options.pollinationsModel?.trim() || DEFAULT_POLLINATIONS_MODEL;
@@ -4109,6 +4473,7 @@ export async function generateSceneAiImage(
         ? await fetchLocalDirectAiImage({
             endpointUrl: customEndpointUrl,
             prompt,
+            negativePrompt,
             width: dimensions.width,
             height: dimensions.height,
             seed,
@@ -4122,6 +4487,7 @@ export async function generateSceneAiImage(
             provider: "custom",
             endpointUrl: customEndpointUrl,
             prompt,
+            negativePrompt,
             width: dimensions.width,
             height: dimensions.height,
             seed,
@@ -4165,6 +4531,7 @@ export async function generateSceneAiImage(
       const cfRes = await fetchProxiedAiImage({
         provider: "cloudflare",
         prompt,
+        negativePrompt,
         width: dimensions.width,
         height: dimensions.height,
         seed,
@@ -4205,6 +4572,7 @@ export async function generateSceneAiImage(
       const pollProxyRes = await fetchProxiedAiImage({
         provider: "pollinations",
         prompt,
+        negativePrompt,
         width: dimensions.width,
         height: dimensions.height,
         seed,
@@ -4244,6 +4612,7 @@ export async function generateSceneAiImage(
       const hfRes = await fetchProxiedAiImage({
         provider: "huggingface",
         prompt,
+        negativePrompt,
         width: dimensions.width,
         height: dimensions.height,
         seed,
@@ -4318,6 +4687,7 @@ export async function generateSceneAiImage(
         const pollProxyFree = await fetchProxiedAiImage({
           provider: "pollinations",
           prompt,
+          negativePrompt,
           width: dimensions.width,
           height: dimensions.height,
           seed,
@@ -4411,6 +4781,7 @@ export async function generateSceneAiImage(
       const hordeRes = await fetchProxiedAiImage({
         provider: "aihorde",
         prompt,
+        negativePrompt,
         width: dimensions.width,
         height: dimensions.height,
         seed,

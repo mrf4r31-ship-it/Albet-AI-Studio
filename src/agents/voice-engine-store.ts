@@ -524,7 +524,7 @@ export function resolveDefaultVoicePreferences(
 }
 
 export function buildDefaultWorkspaceMediaConfig(
-  durationSeconds: number,
+  _durationSeconds: number,
   persisted?: WorkspaceMediaConfig,
   storage?: GeminiStorageLike | null,
   options: Omit<SafeVoiceEngineOptions, "storage"> = {},
@@ -537,8 +537,7 @@ export function buildDefaultWorkspaceMediaConfig(
   const ttsVoiceURI = persisted?.ttsVoiceURI ?? defaults.webSpeechVoiceURI;
 
   return {
-    aspectRatio:
-      persisted?.aspectRatio ?? (durationSeconds >= 180 ? "16:9" : "9:16"),
+    aspectRatio: persisted?.aspectRatio ?? "16:9",
     ttsRate: clampNeuralTtsRate(persisted?.ttsRate ?? defaults.ttsRate),
     ...(ttsVoiceURI ? { ttsVoiceURI } : {}),
     ttsEnabled: persisted?.ttsEnabled ?? true,

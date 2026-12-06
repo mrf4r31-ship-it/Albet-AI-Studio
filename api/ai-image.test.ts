@@ -1,4 +1,6 @@
 import {
+  DEFAULT_NEGATIVE_PROMPT,
+  isValidRasterImageBuffer,
   parseCloudflareCredentialPool,
   resolveAiHordeDimensions,
   splitKeyPool,
@@ -82,6 +84,26 @@ runCase("resolveAiHordeDimensions menjaga resolusi 0-kudos (<= 262.144 px & keli
   assert(
     landKey.width === 768 && landKey.height === 512,
     `Dimensi dengan API Key pribadi harus 768x512: ${JSON.stringify(landKey)}`,
+  );
+});
+
+runCase("isValidRasterImageBuffer memvalidasi magic bytes PNG/JPEG/WebP dan menolak HTML/JSON palsu", () => {
+  const pngBuf = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00]);
+  const jpgBuf = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46]);
+  const webpBuf = Buffer.from("RIFF1234WEBP", "ascii");
+  const htmlErrBuf = Buffer.from("<!DOCTYPE html><html>502 Bad Gateway</html>", "utf8");
+  const jsonErrBuf = Buffer.from('{"error":"rate limit"}', "utf8");
+
+  assert(isValidRasterImageBuffer(pngBuf) === true, "PNG valid harus lulus");
+  assert(isValidRasterImageBuffer(jpgBuf) === true, "JPEG valid harus lulus");
+  assert(isValidRasterImageBuffer(webpBuf) === true, "WebP valid harus lulus");
+  assert(isValidRasterImageBuffer(htmlErrBuf) === false, "Halaman error HTML harus ditolak");
+  assert(isValidRasterImageBuffer(jsonErrBuf) === false, "Respons error JSON harus ditolak");
+  assert(
+    DEFAULT_NEGATIVE_PROMPT.includes("deformed hands") &&
+      DEFAULT_NEGATIVE_PROMPT.includes("extra fingers") &&
+      DEFAULT_NEGATIVE_PROMPT.includes("multi-panel"),
+    "DEFAULT_NEGATIVE_PROMPT wajib memblokir bug anatomi & multi-panel",
   );
 });
 

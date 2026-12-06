@@ -81,6 +81,7 @@ import {
   AI_IMAGE_STYLE_GROUPS,
   AI_IMAGE_STYLE_PRESETS,
   DEFAULT_AI_IMAGE_DENSITY,
+  DEFAULT_AI_IMAGE_STYLE,
   aiImageAssetToSceneVisual,
   buildProjectVisualBible,
   buildSceneVisualBeats,
@@ -783,14 +784,7 @@ function StoryboardEditorWorkspace({
     if (firstMedia?.source === "ai_generated") {
       return "ai_image";
     }
-    if (
-      record.context?.brief.aiImageStyle ||
-      record.context?.brief.productionMode === "full_ai" ||
-      mediaConfig.cinematic?.visualStyle === "ai_illustration"
-    ) {
-      return "ai_image";
-    }
-    return hasPixabayApiKey() ? "pixabay_video" : "ai_image";
+    return "ai_image";
   });
   const [aiImageDensity, setAiImageDensity] = useState<AiImageDensityMode>(
     DEFAULT_AI_IMAGE_DENSITY,
@@ -815,14 +809,14 @@ function StoryboardEditorWorkspace({
         styleId: getVideoStyleCategoryById(briefStyleCat).aiImageStyle,
       };
     }
-    return { projectId: record.projectId, styleId: "comic_opinion_2d" };
+    return { projectId: record.projectId, styleId: DEFAULT_AI_IMAGE_STYLE };
   });
   const aiImageStyle: AiImageStyleId =
     aiImageStyleByProject.projectId === record.projectId
       ? aiImageStyleByProject.styleId
       : (record.context?.brief.aiImageStyle ??
         getPreferredAiImageStyle() ??
-        "comic_opinion_2d");
+        DEFAULT_AI_IMAGE_STYLE);
   const setAiImageStyle = (nextStyle: AiImageStyleId) => {
     setAiImageStyleByProject({ projectId: record.projectId, styleId: nextStyle });
     savePreferredAiImageStyle(nextStyle);
@@ -3555,14 +3549,10 @@ function StoryboardEditorWorkspace({
         workingScenes = updatedScenes;
         setDraftScenes(workingScenes);
       } else {
-        const targetStyle = isComicMascotMode
-          ? "comic_opinion_2d"
-          : (briefAiStyle ??
-            aiImageStyle ??
-            resolveDefaultAiImageStyleForPreset(
-              activeContentPreset?.id,
-              record.topic,
-            ));
+        const targetStyle =
+          briefAiStyle ??
+          aiImageStyle ??
+          DEFAULT_AI_IMAGE_STYLE;
         const targetImageAspect =
           isComicMascotMode && mediaConfig.cinematic?.brandMascot?.viralLetterboxFrame
             ? "16:9"
@@ -3880,11 +3870,9 @@ function StoryboardEditorWorkspace({
         const targetArtStyle: AiImageStyleId =
           briefAiStyle ??
           aiImageStyle ??
-          resolveDefaultAiImageStyleForPreset(
-            activeContentPreset?.id,
-            record.topic,
-          );
+          DEFAULT_AI_IMAGE_STYLE;
         const prefersAiIllustration =
+          illustrationCategory === "ai_image" ||
           Boolean(briefAiStyle) ||
           record.context?.brief.productionMode === "full_ai" ||
           latestConfig.cinematic?.visualStyle === "ai_illustration" ||
@@ -3952,13 +3940,23 @@ function StoryboardEditorWorkspace({
                 : scene;
             });
             visualsUpdated = true;
+            const normalizedCurrentCinematic = normalizeCinematicConfig(
+              latestConfig.cinematic,
+            );
+            const keepMascotOverlay =
+              normalizedCurrentCinematic.puppetPreset === "chibi_comic" ||
+              normalizedCurrentCinematic.editingStyle === "comic_mascot";
             effectiveMediaConfig = {
               ...latestConfig,
               cinematic: {
-                ...normalizeCinematicConfig(latestConfig.cinematic),
+                ...normalizedCurrentCinematic,
                 visualStyle: "ai_illustration",
-                editingStyle: "story_illustration",
-                puppetPreset: "none",
+                editingStyle: keepMascotOverlay
+                  ? "comic_mascot"
+                  : normalizedCurrentCinematic.editingStyle,
+                puppetPreset: keepMascotOverlay
+                  ? "chibi_comic"
+                  : normalizedCurrentCinematic.puppetPreset,
               },
             };
             mediaConfigRef.current = effectiveMediaConfig;
@@ -5221,7 +5219,7 @@ function StoryboardEditorWorkspace({
         onGenerateComicAiVisuals={(useLetterbox16x9) =>
           void handleGenerateAllAiIllustrations(
             true,
-            "comic_opinion_2d",
+            aiImageStyle,
             useLetterbox16x9 ? "16:9" : mediaConfig.aspectRatio,
             aiImageDensity,
           )
