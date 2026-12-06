@@ -158,9 +158,47 @@ class TestAutopilotMachine(unittest.TestCase):
         self.assertTrue((proj_dir / "blueprint.json").exists())
         scene_files = list((proj_dir / "scenes").glob("scene_*.*"))
         self.assertGreaterEqual(len(scene_files), 4)
+        self.assertEqual(rec["video_style"], "cinematic_storytelling")
 
         # Bersihkan folder test output agar workspace tetap rapi
         shutil.rmtree(proj_dir, ignore_errors=True)
+
+    def test_chibi_mascot_overlay_and_karaoke_ass_generation(self) -> None:
+        from backend.headless_renderer import _build_scene_karaoke_ass, _compact_pollinations_prompt
+        from backend.mascot_overlay import build_chibi_mascot_animation_apng, render_chibi_mascot_frame
+
+        frame = render_chibi_mascot_frame(size_w=320, size_h=410, emotion="enthusiastic", mouth_level=0.8)
+        self.assertEqual(frame.size, (320, 410))
+        self.assertEqual(frame.mode, "RGBA")
+
+        apng_path = build_chibi_mascot_animation_apng(
+            self._tmp / "mascot_test.png",
+            emotion="curious",
+            facing_dir=-1,
+            channel_name="ALBET STUDIO",
+            size_w=260,
+            size_h=332,
+        )
+        self.assertIsNotNone(apng_path)
+        assert apng_path is not None
+        self.assertTrue(apng_path.exists())
+        self.assertTrue(is_valid_raster_image_bytes(apng_path.read_bytes()))
+
+        ass_path = _build_scene_karaoke_ass(
+            self._tmp / "karaoke_test.ass",
+            "Ini contoh subtitle karaoke kuning yang sinkron dengan narasi Ghibli",
+            duration_sec=6.0,
+            width=1920,
+            height=1080,
+        )
+        ass_text = ass_path.read_text(encoding="utf-8")
+        self.assertIn("Style: Karaoke", ass_text)
+        self.assertIn("&H0047E0FD", ass_text)
+        self.assertIn("\\k", ass_text)
+
+        compact = _compact_pollinations_prompt("Single full-bleed standalone 16:9 widescreen illustration. Art style: Studio Ghibli warm golden hour. " + ("detail " * 100))
+        self.assertLessEqual(len(compact), 460)
+        self.assertIn("no text", compact.lower())
 
 
 if __name__ == "__main__":

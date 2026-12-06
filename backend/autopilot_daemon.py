@@ -58,8 +58,8 @@ DEFAULT_AUTOPILOT_CONFIG: dict[str, Any] = {
     "min_qc_score": 8.0,
     "youtube_visibility": "public",  # "public" | "private" | "unlisted"
     "publish_mode": "scheduled",  # "scheduled" (slot prime-time WIB) | "immediate"
-    "rotate_styles": True,
-    "default_video_style": "cinematic_storytelling",
+    "rotate_styles": False,
+    "default_video_style": "cinematic_storytelling",  # Kunci ke Anime Studio Ghibli 2D Hangat + Maskot Chibi!
 }
 
 CURIOSITY_TOPIC_TEMPLATES: tuple[str, ...] = (

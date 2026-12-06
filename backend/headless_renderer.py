@@ -18,6 +18,7 @@ import re
 import shutil
 import struct
 import subprocess
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -52,8 +53,9 @@ STYLE_PROMPT_MAP: dict[str, str] = {
         "crisp foreground subject and clean atmospheric depth"
     ),
     "cinematic_storytelling": (
-        "Hand-painted 2D Studio Ghibli anime film still illustration, lush painterly background, "
-        "warm golden-hour rim lighting, expressive cel-shading with delicate linework"
+        "Hand-painted 2D Studio Ghibli anime film still illustration, lush warm painterly background, "
+        "warm golden-hour sunlight filtering through soft sunlit cream clouds, cerulean sky and lush sage-emerald tones, "
+        "expressive Japanese anime cel-shading with delicate linework, serene nostalgic warm cinematic atmosphere"
     ),
     "whiteboard_doodle": (
         "Expressive hand-drawn minimalist black ink stickman character illustration on crisp warm "
@@ -258,16 +260,25 @@ def build_curiosity_thumbnail_prompt(
             f"leaving completely clean dark uncluttered negative space on the {'upper half' if is_portrait else 'left 45%'} for giant headline typography, "
             "face and subject completely unobstructed on the right side"
         )
+    lighting_note = (
+        "Warm golden-hour Studio Ghibli sunlight, soft glowing amber rim light, rich cozy hand-painted anime color palette readable at tiny phone size"
+        if video_style == "cinematic_storytelling"
+        else "Ultra-crisp focus, vibrant golden-amber and electric-cyan studio rim lighting, high color saturation and micro-contrast readable at tiny phone size"
+    )
     return (
         f"Single full-bleed {'9:16 vertical' if is_portrait else '16:9 widescreen'} YouTube thumbnail artwork. "
         f"{comp}. Art style: {thumb_style}. "
-        "Ultra-crisp focus, vibrant golden-amber and electric-cyan studio rim lighting, high color saturation and micro-contrast readable at tiny phone size, "
+        f"{lighting_note}, "
         "clean accurate anatomy and hands, zero blur, zero dark muddy shadows, strictly zero text, zero letters, zero words, zero numbers, zero logos, zero watermarks."
     )
 
 
+_CF_QUOTA_EXHAUSTED = False
+
+
 def _fetch_cloudflare_ai_image(prompt: str, width: int, height: int, seed: int) -> bytes | None:
-    if os.environ.get("ALBET_OFFLINE_RENDER", "").strip() == "1":
+    global _CF_QUOTA_EXHAUSTED
+    if _CF_QUOTA_EXHAUSTED or os.environ.get("ALBET_OFFLINE_RENDER", "").strip() == "1":
         return None
     account_id = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
     api_token = os.environ.get("CLOUDFLARE_API_TOKEN", "").strip()
@@ -350,9 +361,48 @@ def _fetch_cloudflare_ai_image(prompt: str, width: int, height: int, seed: int) 
                             return img_bytes
                 elif is_valid_raster_image_bytes(raw):
                     return raw
+        except urllib.error.HTTPError as exc:
+            if exc.code == 429:
+                _CF_QUOTA_EXHAUSTED = True
+                return None
+            continue
         except Exception:
             continue
     return None
+
+
+def _trim_pollinations_border_and_watermark(raw: bytes) -> bytes:
+    """Pangkas tepi tipis 3% & pojok kanan-bawah 10% agar bebas watermark pollinations.ai & full-bleed."""
+    try:
+        from io import BytesIO
+        from PIL import Image  # type: ignore
+
+        with Image.open(BytesIO(raw)) as img:
+            w, h = img.size
+            if w < 200 or h < 200:
+                return raw
+            cropped = img.crop((int(w * 0.03), int(h * 0.03), int(w * 0.97), int(h * 0.89)))
+            resized = cropped.resize((w, h), Image.Resampling.LANCZOS).convert("RGB")
+            out = BytesIO()
+            resized.save(out, format="JPEG", quality=92, optimize=True)
+            return out.getvalue()
+    except Exception:
+        return raw
+
+
+def _compact_pollinations_prompt(prompt: str) -> str:
+    clean = re.sub(
+        r"^Single full-bleed standalone\s+(?:16:9 widescreen|9:16 vertical)\s+(?:illustration|YouTube thumbnail artwork)[^.]*\.\s*",
+        "",
+        (prompt or "").strip(),
+        flags=re.I,
+    )
+    clean = re.sub(r"\s+", " ", clean).strip()
+    if len(clean) > 420:
+        clean = clean[:420].rsplit(" ", 1)[0]
+    if "no text" not in clean.lower():
+        clean = f"{clean}, no text, no watermark"
+    return clean
 
 
 def _fetch_pollinations_image(prompt: str, width: int, height: int, seed: int) -> bytes | None:
@@ -360,36 +410,41 @@ def _fetch_pollinations_image(prompt: str, width: int, height: int, seed: int) -
         return None
     w = min(1024, max(512, width))
     h = min(1024, max(512, height))
-    encoded = urllib.parse.quote(prompt[:980], safe="")
+    compact = _compact_pollinations_prompt(prompt)
+    encoded = urllib.parse.quote(compact, safe="")
     api_key = os.environ.get("POLLINATIONS_API_KEY", "").strip()
     bases = (
         [("https://gen.pollinations.ai/image", True), ("https://image.pollinations.ai/prompt", False)]
         if api_key
         else [("https://image.pollinations.ai/prompt", False)]
     )
+    models = ("flux", "turbo") if api_key else ("turbo",)
     for base_url, use_auth in bases:
-        for model in ("flux", "turbo"):
-            query = urllib.parse.urlencode(
-                {
-                    "width": w,
-                    "height": h,
-                    "seed": seed,
-                    "model": model,
-                    "nologo": "true",
-                    "enhance": "false",
-                }
-            )
-            headers = {"Accept": "image/*,*/*;q=0.8", "User-Agent": "AlbetAIStudio/1.2"}
-            if use_auth and api_key:
-                headers["Authorization"] = f"Bearer {api_key}"
-            req = urllib.request.Request(f"{base_url}/{encoded}?{query}", headers=headers, method="GET")
-            try:
-                with urllib.request.urlopen(req, timeout=22) as resp:
-                    raw = resp.read()
-                    if is_valid_raster_image_bytes(raw):
-                        return raw
-            except Exception:
-                continue
+        for model in models:
+            for attempt in range(2):
+                query = urllib.parse.urlencode(
+                    {
+                        "width": w,
+                        "height": h,
+                        "seed": seed + attempt,
+                        "model": model,
+                        "nologo": "true",
+                        "enhance": "false",
+                    }
+                )
+                headers = {"Accept": "image/*,*/*;q=0.8", "User-Agent": "AlbetAIStudio/1.3"}
+                if use_auth and api_key:
+                    headers["Authorization"] = f"Bearer {api_key}"
+                req = urllib.request.Request(f"{base_url}/{encoded}?{query}", headers=headers, method="GET")
+                try:
+                    with urllib.request.urlopen(req, timeout=40) as resp:
+                        raw = resp.read()
+                        if is_valid_raster_image_bytes(raw):
+                            return _trim_pollinations_border_and_watermark(raw)
+                except Exception:
+                    if attempt == 0:
+                        time.sleep(2.0)
+                    continue
     return None
 
 
@@ -452,11 +507,124 @@ def _fetch_huggingface_image(prompt: str, width: int, height: int) -> bytes | No
     return None
 
 
+def _fetch_aihorde_image(prompt: str, aspect_ratio: str, seed: int) -> bytes | None:
+    """
+    AI Horde (https://aihorde.net/api/v2) — persis provider gratis unlimited di Vercel (`api/ai-image.ts`).
+    Menggunakan anonymous key resmi `0000000000` (atau AI_HORDE_API_KEY) tanpa kuota harian & tanpa watermark.
+    """
+    if os.environ.get("ALBET_OFFLINE_RENDER", "").strip() == "1":
+        return None
+    api_key = os.environ.get("AI_HORDE_API_KEY", "").strip() or "0000000000"
+    is_anon = api_key == "0000000000"
+    if aspect_ratio == "9:16":
+        w, h = (384, 576) if is_anon else (576, 1024)
+    else:
+        w, h = (576, 384) if is_anon else (1024, 576)
+    steps = 16 if is_anon else 20
+
+    headers = {
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+        "apikey": api_key,
+        "Client-Agent": "AlbetAIStudio:5.0:https://albet-ai-studio.vercel.app",
+        "User-Agent": "AlbetAIStudio/5.0",
+    }
+    payload = {
+        "prompt": f"{prompt[:820]} ### {NEGATIVE_PROMPT_DEFAULT[:420]}",
+        "params": {
+            "width": w,
+            "height": h,
+            "steps": steps,
+            "cfg_scale": 7,
+            "sampler_name": "k_euler_a",
+            "karras": True,
+            "seed": str(seed),
+            "n": 1,
+        },
+        "nsfw": False,
+        "censor_nsfw": True,
+        "trusted_workers": False,
+        "slow_workers": True,
+        "r2": True,
+    }
+    try:
+        req = urllib.request.Request(
+            "https://aihorde.net/api/v2/generate/async",
+            data=json.dumps(payload).encode("utf-8"),
+            headers=headers,
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            submitted = json.loads(resp.read().decode("utf-8", errors="replace"))
+        job_id = str(submitted.get("id") or "").strip()
+        if not job_id:
+            return None
+    except Exception:
+        return None
+
+    deadline = time.time() + 90.0
+    check_headers = {
+        "Accept": "application/json",
+        "Client-Agent": "AlbetAIStudio:5.0:https://albet-ai-studio.vercel.app",
+        "User-Agent": "AlbetAIStudio/5.0",
+    }
+    while time.time() < deadline:
+        time.sleep(2.0)
+        try:
+            creq = urllib.request.Request(
+                f"https://aihorde.net/api/v2/generate/check/{urllib.parse.quote(job_id)}",
+                headers=check_headers,
+                method="GET",
+            )
+            with urllib.request.urlopen(creq, timeout=12) as cresp:
+                cjson = json.loads(cresp.read().decode("utf-8", errors="replace"))
+        except Exception:
+            continue
+        if cjson.get("faulted") or cjson.get("is_possible") is False:
+            return None
+        if cjson.get("done"):
+            try:
+                sreq = urllib.request.Request(
+                    f"https://aihorde.net/api/v2/generate/status/{urllib.parse.quote(job_id)}",
+                    headers=check_headers,
+                    method="GET",
+                )
+                with urllib.request.urlopen(sreq, timeout=15) as sresp:
+                    sjson = json.loads(sresp.read().decode("utf-8", errors="replace"))
+                gens = sjson.get("generations") or []
+                img_ref = str((gens[0] if gens else {}).get("img") or "").strip()
+                if not img_ref:
+                    return None
+                if img_ref.startswith("http"):
+                    ireq = urllib.request.Request(img_ref, headers={"User-Agent": "AlbetAIStudio/5.0"}, method="GET")
+                    with urllib.request.urlopen(ireq, timeout=20) as iresp:
+                        raw = iresp.read()
+                else:
+                    raw = base64.b64decode(img_ref)
+                if not is_valid_raster_image_bytes(raw):
+                    return None
+                # Konversi WebP AI Horde ke JPEG 93% agar kompatibel penuh dengan FFmpeg/Pillow
+                try:
+                    from io import BytesIO
+                    from PIL import Image  # type: ignore
+
+                    with Image.open(BytesIO(raw)) as im:
+                        out = BytesIO()
+                        im.convert("RGB").save(out, format="JPEG", quality=93, optimize=True)
+                        return out.getvalue()
+                except Exception:
+                    return raw
+            except Exception:
+                return None
+    return None
+
+
 def fetch_best_ai_image_bytes(prompt: str, width: int, height: int, aspect_ratio: str, seed: int) -> bytes | None:
-    """Mencoba Cloudflare Workers AI -> HuggingFace -> Pollinations -> Gemini Image dengan validasi magic bytes."""
+    """Mencoba Cloudflare Workers AI -> HuggingFace -> AI Horde (Gratis Unlimited Vercel) -> Pollinations -> Gemini Image."""
     for fn in (
         lambda: _fetch_cloudflare_ai_image(prompt, width, height, seed),
         lambda: _fetch_huggingface_image(prompt, width, height),
+        lambda: _fetch_aihorde_image(prompt, aspect_ratio, seed),
         lambda: _fetch_pollinations_image(prompt, width, height, seed),
         lambda: _fetch_gemini_image(prompt, aspect_ratio),
     ):
@@ -837,6 +1005,8 @@ def generate_project_scene_images(
             out_path = scenes_dir / f"scene_{idx:02d}{ext}"
             out_path.write_bytes(img_bytes)
             scene["is_ai_illustration"] = True
+            if os.environ.get("ALBET_OFFLINE_RENDER", "").strip() != "1":
+                time.sleep(0.8)
         else:
             palette_shift = ((idx * 23) % 60, (idx * 37) % 80, 140 + (idx * 19) % 90)
             _write_minimal_gradient_png(
@@ -891,26 +1061,97 @@ def _probe_audio_duration_sec(audio_path: Path | None) -> float | None:
     return None
 
 
+def _build_scene_karaoke_ass(
+    ass_path: Path,
+    narration: str,
+    duration_sec: float,
+    width: int,
+    height: int,
+    words_per_chunk: int = 5,
+) -> Path:
+    """
+    Menghasilkan subtitle ASS word-by-word karaoke kuning (#FDE047) di dalam pill gelap rapi
+    identik dengan gaya kinetic subtitle Vercel (`video-canvas-renderer.ts`).
+    """
+    words = [w.strip() for w in re.split(r"\s+", (narration or "").strip()) if w.strip()]
+    if not words:
+        words = ["ALBET AI STUDIO"]
+    chunks = [words[i : i + words_per_chunk] for i in range(0, len(words), words_per_chunk)]
+    total_chars = sum(max(2, len(w)) for w in words) or 1
+
+    def _ass_ts(sec: float) -> str:
+        s = max(0.0, sec)
+        h = int(s // 3600)
+        m = int((s % 3600) // 60)
+        rem = s % 60.0
+        return f"{h}:{m:02d}:{rem:05.2f}"
+
+    font_size = 54 if width >= height else 52
+    margin_v = int(height * 0.085)
+    margin_lr = int(width * 0.22) if width >= height else int(width * 0.10)
+
+    header = "\n".join(
+        [
+            "[Script Info]",
+            "ScriptType: v4.00+",
+            f"PlayResX: {width}",
+            f"PlayResY: {height}",
+            "ScaledBorderAndShadow: yes",
+            "",
+            "[V4+ Styles]",
+            "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
+            # PrimaryColour = kuning aktif (#FDE047 -> &H0047E0FD), SecondaryColour = putih (#F8FAFC -> &H00FCFAF8), BorderStyle=3 pill gelap mulus tanpa seam
+            f"Style: Karaoke,Arial,{font_size},&H0047E0FD,&H00FCFAF8,&H001A1009,&H00000000,-1,0,0,0,100,100,0,0,3,16,0,2,{margin_lr},{margin_lr},{margin_v},1",
+            "",
+            "[Events]",
+            "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
+        ]
+    )
+
+    events: list[str] = []
+    cursor = 0.0
+    for chunk in chunks:
+        chunk_chars = sum(max(2, len(w)) for w in chunk)
+        chunk_dur = max(0.6, duration_sec * (chunk_chars / total_chars))
+        start_t = cursor
+        end_t = min(duration_sec, cursor + chunk_dur)
+        cursor = end_t
+        kara_parts: list[str] = []
+        for w in chunk:
+            w_dur_cs = max(8, int(round((chunk_dur * (max(2, len(w)) / max(1, chunk_chars))) * 100)))
+            safe_w = w.replace("{", "").replace("}", "").replace("\\", "")
+            kara_parts.append(f"{{\\k{w_dur_cs}}}{safe_w}")
+        events.append(f"Dialogue: 0,{_ass_ts(start_t)},{_ass_ts(end_t)},Karaoke,,0,0,0,,{' '.join(kara_parts)}")
+
+    ass_path.parent.mkdir(parents=True, exist_ok=True)
+    ass_path.write_text(header + "\n" + "\n".join(events) + "\n", encoding="utf-8")
+    return ass_path
+
+
 def render_headless_mp4_from_scenes(
     blueprint: dict[str, Any],
     scene_image_paths: list[Path],
     master_full: Path,
 ) -> bool:
     """
-    Merender video MP4 HD sungguhan dari ilustrasi AI per scene + gerak Ken Burns bergantian +
-    teks layar safe-zone + sinkronisasi durasi audio master (-14 LUFS) menggunakan FFmpeg.
+    Merender video MP4 HD identik dengan Vercel:
+    - Ilustrasi AI Studio Ghibli hangat 16:9 / 9:16 + gerak Ken Burns bergantian
+    - Maskot Chibi Comic animasi lip-sync & kedipan mata (bergantian kanan/kiri!)
+    - Subtitle karaoke word-by-word kuning (#FDE047) sinkron narasi
+    - Progress bar tipis ungu-cyan di tepi bawah + audio master -14 LUFS!
     """
+    from backend.mascot_overlay import build_chibi_mascot_animation_apng
+
     ffmpeg_bin = resolve_ffmpeg_bin()
     if not ffmpeg_bin or not scene_image_paths:
         return False
 
     res = blueprint["config"]["resolution"]
     w, h, fps = int(res["width"]), int(res["height"]), int(res.get("fps", 30))
+    is_portrait = h > w
     scenes = blueprint.get("scenes", [])
     temp_dir = master_full.parent / "_clips"
     temp_dir.mkdir(parents=True, exist_ok=True)
-    font_path = _find_system_bold_font()
-    font_opt = f":fontfile='{font_path.replace(':', '\\:')}'" if font_path else ""
 
     audio_rel = blueprint.get("audio", {}).get("vo_path") or blueprint.get("audio", {}).get("bgm_path")
     audio_full = (ROOT_DIR / audio_rel) if audio_rel else None
@@ -930,49 +1171,109 @@ def render_headless_mp4_from_scenes(
     else:
         synced_durs = raw_durs
 
+    total_video_dur = max(1.0, sum(synced_durs))
+    phase_to_emotion = {
+        "hook": "curious",
+        "data_proof": "empathetic",
+        "retention": "authoritative",
+        "payoff": "enthusiastic",
+        "cta": "conversational",
+    }
+    mascot_w = int(w * (0.34 if is_portrait else 0.24))
+    mascot_h = int(mascot_w * 1.28)
+    mascot_channel = os.environ.get("ALBET_MASCOT_CHANNEL_NAME", "ALBET STUDIO").strip() or "ALBET STUDIO"
+    show_mascot = os.environ.get("ALBET_ENABLE_MASCOT", "1").strip() != "0"
+
     clip_paths: list[Path] = []
+    elapsed_so_far = 0.0
     for idx, (scene, img_path, dur) in enumerate(zip(scenes, scene_image_paths, synced_durs), start=1):
         frames = max(30, int(round(dur * fps)))
         clip_path = temp_dir / f"clip_{idx:02d}.mp4"
-        on_screen = _escape_ffmpeg_drawtext(str(scene.get("on_screen_text", "")).upper())
-        # Variasi gerak Ken Burns antar scene (zoom-in / zoom-out halus) agar video terasa hidup!
-        if idx % 2 == 1:
-            zp = f"zoompan=z='min(zoom+0.0006,1.10)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s={w}x{h}:fps={fps}"
-        else:
-            zp = f"zoompan=z='if(eq(on,1),1.10,max(zoom-0.0006,1.0))':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s={w}x{h}:fps={fps}"
-        vf_chain = [
-            f"scale={int(w * 1.14)}:{int(h * 1.14)}:force_original_aspect_ratio=increase,crop={int(w * 1.14)}:{int(h * 1.14)}",
-            zp,
-            f"drawbox=x=0:y={int(h * 0.76)}:w={w}:h={int(h * 0.24)}:color=0x060A12@0.66:t=fill",
-        ]
-        if on_screen:
-            fsize = 54 if w >= h else 52
-            vf_chain.append(
-                f"drawtext=expansion=none:text='{on_screen}'{font_opt}:fontsize={fsize}:fontcolor=white:"
-                f"borderw=5:bordercolor=0x05070E:shadowx=3:shadowy=4:shadowcolor=0x05070E@0.88:"
-                f"x=(w-text_w)/2:y={int(h * 0.82)}"
+
+        # 1) Siapkan subtitle ASS karaoke word-by-word sinkron narasi
+        ass_file = _build_scene_karaoke_ass(
+            temp_dir / f"sub_{idx:02d}.ass",
+            str(scene.get("narration") or scene.get("on_screen_text") or ""),
+            dur,
+            w,
+            h,
+            words_per_chunk=3 if is_portrait else 5,
+        )
+        ass_escaped = ass_file.resolve().as_posix().replace(":", "\\:")
+
+        # 2) Siapkan Maskot Chibi Comic animasi lip-sync (bergantian sisi kanan/kiri seperti Vercel!)
+        scene_index = idx - 1
+        on_left = (scene_index % 3) == 1
+        facing_dir = 1 if on_left else -1
+        emotion = phase_to_emotion.get(str(scene.get("phase") or "retention"), "conversational")
+        mascot_apng = (
+            build_chibi_mascot_animation_apng(
+                temp_dir / f"mascot_{idx:02d}.png",
+                emotion=emotion,
+                facing_dir=facing_dir,
+                channel_name=mascot_channel,
+                size_w=mascot_w,
+                size_h=mascot_h,
             )
-        cmd = [
-            ffmpeg_bin,
-            "-y",
-            "-loop",
-            "1",
-            "-i",
-            str(img_path),
-            "-t",
-            f"{dur:.2f}",
-            "-vf",
-            ",".join(vf_chain),
-            "-c:v",
-            "libx264",
-            "-preset",
-            "veryfast",
-            "-pix_fmt",
-            "yuv420p",
-            "-an",
-            str(clip_path),
-        ]
-        proc = subprocess.run(cmd, capture_output=True, timeout=120, check=False)
+            if show_mascot
+            else None
+        )
+
+        # 3) Variasi gerak Ken Burns halus antar scene
+        if idx % 2 == 1:
+            zp = f"zoompan=z='min(zoom+0.0005,1.08)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s={w}x{h}:fps={fps}"
+        else:
+            zp = f"zoompan=z='if(eq(on,1),1.08,max(zoom-0.0005,1.0))':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s={w}x{h}:fps={fps}"
+
+        # Progress bar tipis cyan di tepi bawah (animasi mulus via color+overlay, persis Vercel!)
+        prog_start = int(w * (elapsed_so_far / total_video_dur))
+        prog_end = int(w * ((elapsed_so_far + dur) / total_video_dur))
+        prog_delta = max(1, prog_end - prog_start)
+        elapsed_so_far += dur
+
+        base_chain = (
+            f"[0:v]scale={int(w * 1.12)}:{int(h * 1.12)}:force_original_aspect_ratio=increase,"
+            f"crop={int(w * 1.12)}:{int(h * 1.12)},{zp},"
+            f"subtitles=filename='{ass_escaped}'[bgsub]"
+        )
+        pbar_src = f"color=c=0x38BDF8@0.95:s={w}x6:r={fps}[pbar]"
+        pbar_overlay = f"overlay=x='-{w}+{prog_start}+{prog_delta}*min(1,t/{dur:.2f})':y={h - 6}:shortest=1[vout]"
+
+        cmd = [ffmpeg_bin, "-y", "-loop", "1", "-i", str(img_path)]
+        if mascot_apng and mascot_apng.exists():
+            cmd.extend(["-ignore_loop", "0", "-i", str(mascot_apng)])
+            mx = int(w * (0.02 if on_left else 0.74)) if not is_portrait else int(w * (0.02 if on_left else 0.64))
+            my = int(h - mascot_h - int(h * 0.01))
+            filter_complex = (
+                f"{base_chain};{pbar_src};"
+                f"[bgsub][1:v]overlay={mx}:{my}:shortest=1,"
+                f"drawbox=x=0:y={h - 6}:w={w}:h=6:color=0xFFFFFF@0.12:t=fill[withbar];"
+                f"[withbar][pbar]{pbar_overlay}"
+            )
+            cmd.extend(["-filter_complex", filter_complex, "-map", "[vout]"])
+        else:
+            filter_complex = (
+                f"{base_chain};{pbar_src};"
+                f"[bgsub]drawbox=x=0:y={h - 6}:w={w}:h=6:color=0xFFFFFF@0.12:t=fill[withbar];"
+                f"[withbar][pbar]{pbar_overlay}"
+            )
+            cmd.extend(["-filter_complex", filter_complex, "-map", "[vout]"])
+
+        cmd.extend(
+            [
+                "-t",
+                f"{dur:.2f}",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "veryfast",
+                "-pix_fmt",
+                "yuv420p",
+                "-an",
+                str(clip_path),
+            ]
+        )
+        proc = subprocess.run(cmd, capture_output=True, timeout=150, check=False)
         if proc.returncode == 0 and clip_path.exists() and clip_path.stat().st_size > 1000:
             clip_paths.append(clip_path)
 

@@ -399,8 +399,8 @@ def _build_research_and_scenes(
             "viral_angle": sanitize_direct_copy(str(gemini_data.get("viral_angle") or clean_theme)),
             "hook_formula": "Pernyataan kontras langsung 3 detik pertama (Gemini AI)",
             "contrast_metrics": metrics[:3],
-            "thumbnail_hook_top": str(gemini_data.get("thumbnail_hook_top") or "").strip()[:18],
-            "thumbnail_hook_accent": str(gemini_data.get("thumbnail_hook_accent") or "").strip()[:18],
+            "thumbnail_hook_top": _trim_title_word_boundary(str(gemini_data.get("thumbnail_hook_top") or "").strip(), 22),
+            "thumbnail_hook_accent": _trim_title_word_boundary(str(gemini_data.get("thumbnail_hook_accent") or "").strip(), 22),
             "thumbnail_visual_prompt": str(gemini_data.get("thumbnail_visual_prompt") or "").strip()[:260],
         }
         scenes: list[dict[str, Any]] = []
