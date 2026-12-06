@@ -17,6 +17,7 @@ import argparse
 import json
 import os
 import re
+import signal
 import threading
 import time
 import urllib.request
@@ -39,6 +40,7 @@ AUTOPILOT_CONFIG_PATH = WORKSPACE_DIR / "autopilot_config.json"
 TOPIC_QUEUE_PATH = WORKSPACE_DIR / "topic_queue.json"
 PUBLISHED_TOPICS_PATH = WORKSPACE_DIR / "published_topics.json"
 AUTOPILOT_HISTORY_PATH = WORKSPACE_DIR / "autopilot_history.json"
+AUTOPILOT_PID_PATH = WORKSPACE_DIR / "autopilot_24h.pid"
 
 PRIME_SLOTS_WIB: tuple[tuple[int, int], ...] = ((12, 0), (18, 30), (20, 0))
 
@@ -413,7 +415,12 @@ class UnlimitedAutopilotEngine:
         while not self._stop_event.is_set():
             try:
                 # 1) Selalu cek antrean jadwal upload YouTube yang sudah jatuh tempo WIB
-                self.scheduler.process_due_jobs()
+                due_jobs = self.scheduler.process_due_jobs()
+                if due_jobs:
+                    print(
+                        f"[{now_wib_iso()}] [SCHEDULER] Mengeksekusi {len(due_jobs)} jadwal upload jatuh tempo.",
+                        flush=True,
+                    )
 
                 # 2) Jika autopilot aktif dan interval sudah tercapai, produksi video berikutnya
                 cfg = self.load_config()
@@ -421,11 +428,30 @@ class UnlimitedAutopilotEngine:
                     interval_sec = int(cfg.get("interval_minutes", 240)) * 60
                     elapsed = time.time() - self._last_cycle_at
                     if self._last_cycle_at == 0.0 or elapsed >= interval_sec:
-                        if self.count_produced_today() < int(cfg.get("max_videos_per_day", 3)):
-                            self.run_one_production_cycle(force=False)
+                        produced_today = self.count_produced_today()
+                        max_day = int(cfg.get("max_videos_per_day", 3))
+                        if produced_today < max_day:
+                            print(
+                                f"[{now_wib_iso()}] [AUTOPILOT] Memulai produksi video ({produced_today + 1}/{max_day} hari ini)...",
+                                flush=True,
+                            )
+                            res = self.run_one_production_cycle(force=False)
+                            rec = res.get("record") or {}
+                            if res.get("ok") and rec:
+                                print(
+                                    f"[{now_wib_iso()}] [SELESAI] {rec.get('project_id')} | Gaya: {rec.get('video_style')} | "
+                                    f"QC: {rec.get('qc_score')}/10 | Status: {rec.get('publish_status')} | Jadwal WIB: {rec.get('scheduled_at_wib')}",
+                                    flush=True,
+                                )
+                            elif not res.get("skipped"):
+                                print(
+                                    f"[{now_wib_iso()}] [PERINGATAN] Siklus gagal: {res.get('error')}",
+                                    flush=True,
+                                )
                 poll_sec = max(15, int(cfg.get("publish_poll_seconds", 60)))
             except Exception as exc:
                 self._last_error = str(exc)
+                print(f"[{now_wib_iso()}] [ERROR] Loop daemon: {exc}", flush=True)
                 poll_sec = 60
             self._stop_event.wait(poll_sec)
 
@@ -459,6 +485,32 @@ class UnlimitedAutopilotEngine:
         }
 
 
+def _is_pid_alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    if os.name == "nt":
+        try:
+            import ctypes
+
+            handle = ctypes.windll.kernel32.OpenProcess(0x1000, False, pid)
+            if not handle:
+                return False
+            try:
+                exit_code = ctypes.c_ulong()
+                if ctypes.windll.kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code)):
+                    return exit_code.value == 259  # STILL_ACTIVE
+                return False
+            finally:
+                ctypes.windll.kernel32.CloseHandle(handle)
+        except Exception:
+            return False
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Albet AI Studio 24/7 Unlimited Content Machine Daemon")
     parser.add_argument("--once", action="store_true", help="Jalankan 1 siklus produksi + cek upload due lalu keluar.")
@@ -476,15 +528,54 @@ def main() -> None:
         return
 
     if args.daemon:
+        WORKSPACE_DIR.mkdir(parents=True, exist_ok=True)
+        if AUTOPILOT_PID_PATH.exists():
+            try:
+                old_pid = int(AUTOPILOT_PID_PATH.read_text(encoding="utf-8").strip())
+                if old_pid != os.getpid() and _is_pid_alive(old_pid):
+                    print(
+                        f"[{now_wib_iso()}] Mesin Albet AI Studio 24/7 sudah aktif (PID {old_pid}). Tidak membuat duplikat.",
+                        flush=True,
+                    )
+                    return
+            except Exception:
+                pass
+
+        AUTOPILOT_PID_PATH.write_text(str(os.getpid()), encoding="utf-8")
         engine.save_config({"enabled": True})
-        print(f"[{now_wib_iso()}] Albet AI Studio 24/7 Daemon aktif (CTRL+C untuk berhenti).")
+        cfg = engine.load_config()
+        print(
+            f"[{now_wib_iso()}] Albet AI Studio 24/7 Daemon AKTIF (PID {os.getpid()}) | "
+            f"Gaya: {cfg.get('default_video_style')} | Target: {cfg.get('max_videos_per_day')} video/hari | "
+            f"Mode: {cfg.get('publish_mode')} ({cfg.get('youtube_visibility')}).",
+            flush=True,
+        )
+
+        stop_flag = threading.Event()
+
+        def _handle_term(signum: int, frame: Any) -> None:  # noqa: ARG001
+            stop_flag.set()
+
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            try:
+                signal.signal(sig, _handle_term)
+            except Exception:
+                pass
+
         engine.start_background_daemon()
         try:
-            while True:
-                time.sleep(5)
+            while not stop_flag.is_set():
+                time.sleep(2)
         except KeyboardInterrupt:
+            pass
+        finally:
             engine.stop_background_daemon()
-            print("Daemon dihentikan.")
+            try:
+                if AUTOPILOT_PID_PATH.exists() and AUTOPILOT_PID_PATH.read_text(encoding="utf-8").strip() == str(os.getpid()):
+                    AUTOPILOT_PID_PATH.unlink(missing_ok=True)
+            except Exception:
+                pass
+            print(f"[{now_wib_iso()}] Daemon Albet AI Studio 24/7 dihentikan dengan aman.", flush=True)
         return
 
     # Default / --once
