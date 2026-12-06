@@ -537,55 +537,97 @@ def _find_system_bold_font() -> str | None:
 
 
 def build_curiosity_thumbnail_variants(theme: str, narration: str = "") -> list[dict[str, str]]:
-    """Menyusun 3 variasi hook thumbnail High-CTR pemicu rasa penasaran (max 4 kata, kata inti niche akurat)."""
-    combined = f"{theme} {narration}"
-    raw_words = [w for w in re.sub(r"[^\w\s]", " ", theme).split() if len(w) >= 2]
-    meaningful = [w for w in raw_words if w.lower() not in ID_STOPWORDS and not w.isdigit()]
-    # Pertahankan kata pendek penting seperti AI, EV, YT bila ada
+    """Menyusun 3 variasi hook thumbnail High-CTR yang JELAS, spesifik topik, dan bebas ambigu."""
+    clean_theme = re.sub(r"\s+", " ", (theme or "")).strip()
+    topic_lower = clean_theme.lower()
+    raw_words = [w for w in re.sub(r"[^\w\s]", " ", clean_theme).split() if len(w) >= 2]
+    non_subject = ID_STOPWORDS | {"fakta", "pahit", "manis", "alasan", "jebakan", "panduan"}
+    meaningful = [w for w in raw_words if w.lower() not in non_subject and not w.isdigit()]
     meaningful = [w for w in meaningful if len(w) >= 3 or w.upper() in {"AI", "EV", "YT", "IG", "UI", "UX", "HP"}]
-    core = (meaningful[0] if meaningful else "KONTEN").upper()[:12]
+    core = (meaningful[0] if meaningful else "TOPIK").upper()[:12]
     second = (meaningful[1] if len(meaningful) > 1 else "").upper()[:10]
-    nums = re.findall(r"\b\d+(?:[.,]\d+)?\s*(?:%|x|menit|detik|jam|hari|juta|ribu)\b", combined, re.I)
-    main_num = nums[0].strip().upper()[:10] if nums else ""
 
-    lower = combined.lower()
-    if re.search(r"(gaji|uang|investasi|saham|utang|hemat|frugal|bisnis|cuan)", lower):
+    year_m = re.search(r"\b(20[2-3]\d)\b", clean_theme)
+    year_tok = year_m.group(1) if year_m else ""
+    unit_m = re.search(r"\b(\d+(?:[.,]\d+)?\s*(?:menit|detik|jam|hari|%|x|juta|ribu))\b", clean_theme, re.I)
+    main_num = unit_m.group(1).strip().upper()[:10] if unit_m else ""
+    list_m = re.search(
+        r"\b(\d{1,2})\s+(fakta(?:\s+pahit|\s+gelap)?|kesalahan(?:\s+fatal)?|alasan|tanda|kebiasaan|cara|rahasia|langkah)\b",
+        clean_theme,
+        re.I,
+    )
+    list_badge = " ".join(f"{list_m.group(1)} {list_m.group(2)}".upper().split()[:3])[:16] if list_m else ""
+
+    subject = f"{core} {year_tok}".strip() if year_tok and core != year_tok else (f"{core} {second}".strip() if second else core)
+    subject = subject[:18]
+
+    if re.search(r"(fakta\s+pahit|pahit|kenyataan|realita|krisis|indonesia|negara|rakyat|sosial|pendidikan)", topic_lower):
+        return [
+            {
+                "variant_id": "thumb-a",
+                "archetype": "editorial_cutout",
+                "badge": list_badge or "FAKTA PAHIT",
+                "headline_top": subject,
+                "headline_accent": "BIKIN KAGET!",
+                "hook_text": f"{subject} BIKIN KAGET!"[:38],
+                "accent_hex": "#facc15",
+            },
+            {
+                "variant_id": "thumb-b",
+                "archetype": "split_vs",
+                "badge": "JANJI VS REALITA",
+                "headline_top": "YANG DIKIRA",
+                "headline_accent": f"REALITA {year_tok}" if year_tok else "REALITANYA!",
+                "hook_text": f"YANG DIKIRA VS REALITA {year_tok or ''}".strip()[:38],
+                "accent_hex": "#f43f5e",
+            },
+            {
+                "variant_id": "thumb-c",
+                "archetype": "proof_magnifier",
+                "badge": "WAJIB SIAP-SIAP",
+                "headline_top": f"NASIB {year_tok}?" if year_tok else f"{core}?",
+                "headline_accent": "DATA ASLINYA!",
+                "hook_text": f"NASIB {year_tok or core}? DATA ASLINYA!"[:38],
+                "accent_hex": "#22d3ee",
+            },
+        ]
+
+    if re.search(r"(gaji|uang|investasi|saham|utang|hemat|frugal|bisnis|cuan)", topic_lower):
         shock_top, shock_badge = "TERNYATA BOCOR!", "BONGKAR FAKTA"
-    elif re.search(r"(youtube|viral|konten|ai|algoritma|coding|teknologi|automasi|otomasi)", lower):
+    elif re.search(r"(youtube|viral|konten|ai|algoritma|coding|teknologi|automasi|otomasi)", topic_lower):
         shock_top, shock_badge = "STOP CARA INI!", "TRIK RAHASIA"
-    elif re.search(r"(kesalahan|jebakan|bahaya|rugi|gagal|burnout|stres|penipuan)", lower):
+    elif re.search(r"(kesalahan|jebakan|bahaya|rugi|gagal|burnout|stres|penipuan)", topic_lower):
         shock_top, shock_badge = "STOP SEKARANG!", "JANGAN KENA"
     else:
-        shock_top, shock_badge = "90% SALAH!", "JARANG TAHU"
+        shock_top, shock_badge = "STOP CARA LAMA!", "JARANG TAHU"
 
     var_a_top = f"CUMA {main_num}?" if main_num else shock_top
-    var_a_acc = f"{core} {second}".strip() if second else f"{core} TERBONGKAR!"
     return [
         {
             "variant_id": "thumb-a",
             "archetype": "editorial_cutout",
-            "badge": f"FAKTA {main_num}".strip() if main_num else shock_badge,
+            "badge": list_badge or (f"FAKTA {main_num}".strip() if main_num else shock_badge),
             "headline_top": var_a_top[:18],
-            "headline_accent": var_a_acc[:18],
-            "hook_text": f"{var_a_top} {var_a_acc}"[:36],
+            "headline_accent": subject,
+            "hook_text": f"{var_a_top} {subject}"[:38],
             "accent_hex": "#facc15",
         },
         {
             "variant_id": "thumb-b",
             "archetype": "split_vs",
-            "badge": "BEDANYA JAUH",
-            "headline_top": f"{core} SALAH"[:16],
-            "headline_accent": f"{second or core} CEPAT"[:16],
-            "hook_text": f"{core} SALAH VS {second or core} CEPAT"[:36],
+            "badge": "SALAH VS BENAR",
+            "headline_top": "CARA LAMA",
+            "headline_accent": "TRIK BARU",
+            "hook_text": f"CARA LAMA VS TRIK BARU {core}"[:38],
             "accent_hex": "#f43f5e",
         },
         {
             "variant_id": "thumb-c",
             "archetype": "proof_magnifier",
             "badge": "BUKTI NYATA",
-            "headline_top": f"RAHASIA {core}"[:16],
-            "headline_accent": f"{main_num} NYATA!" if main_num else "EFEKNYA GILA!",
-            "hook_text": f"RAHASIA {core} EFEKNYA GILA!"[:36],
+            "headline_top": f"RAHASIA {core}"[:18],
+            "headline_accent": "HASIL NYATA!",
+            "hook_text": f"RAHASIA {core} HASIL NYATA!"[:38],
             "accent_hex": "#22d3ee",
         },
     ]

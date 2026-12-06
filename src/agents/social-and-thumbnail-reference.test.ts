@@ -495,6 +495,28 @@ await runCase(
           curiosityPrompt.toLowerCase().includes("paycheck")),
       `Prompt thumbnail penasaran harus sinkron topik & bebas teks: ${curiosityPrompt}`,
     );
+
+    // Regression test: topik listicle "3 fakta pahit Indonesia 2026" TIDAK BOLEH menghasilkan teks ambigu "CUMA 3 ?" atau "PAHIT CUAN"!
+    const bitterPkg = buildSeoThumbnailPackage({
+      topic: "3 fakta pahit Indonesia 2026",
+      narration: "Ekonomi dan gaji masyarakat menghadapi tantangan besar di 2026.",
+      aspect: "16:9",
+      backgroundImageUrl: "blob:mock-bg",
+    });
+    const allBitterTexts = bitterPkg.variations
+      .map((v) => `${v.spec.badgeText} ${v.spec.headlineTop} ${v.spec.headlineAccent}`)
+      .join(" | ");
+    assert(
+      !allBitterTexts.includes("CUMA 3") &&
+        !allBitterTexts.includes("PAHIT CUAN") &&
+        !allBitterTexts.includes("3 BIKIN KAGET"),
+      `Teks thumbnail tidak boleh ambigu/ngaco: ${allBitterTexts}`,
+    );
+    assert(
+      bitterPkg.variations[0].spec.headlineTop.includes("INDONESIA") &&
+        bitterPkg.variations[0].spec.headlineTop.includes("2026"),
+      `Variasi A harus memuat subjek nyata "INDONESIA 2026", aktual: ${bitterPkg.variations[0].spec.headlineTop}`,
+    );
   },
 );
 

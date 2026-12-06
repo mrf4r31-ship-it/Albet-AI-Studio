@@ -194,81 +194,166 @@ function toCompactHook(words: readonly string[], maxWords = 2, maxChars = 16): s
   return joined.slice(0, maxChars).trim();
 }
 
-function detectCuriosityAngle(
+const GENERIC_NON_SUBJECT_WORDS = new Set([
+  "fakta",
+  "pahit",
+  "manis",
+  "cara",
+  "tips",
+  "trik",
+  "rahasia",
+  "kesalahan",
+  "fatal",
+  "alasan",
+  "tanda",
+  "langkah",
+  "strategi",
+  "panduan",
+  "metode",
+  "kebiasaan",
+  "kecil",
+  "besar",
+  "orang",
+  "gagal",
+  "sukses",
+  "cepat",
+  "ampuh",
+  "efektif",
+  "nyata",
+  "terbesar",
+  "tersembunyi",
+  "jarang",
+  "disadari",
+  "dibahas",
+  "perbandingan",
+  "eksperimen",
+  "bedah",
+  "stop",
+  "jangan",
+  "lakukan",
+  "kenapa",
+  "mengapa",
+  "bagaimana",
+  "ternyata",
+  "bikin",
+  "membuat",
+  "mengatur",
+  "anti",
+  "tanpa",
+  "untuk",
+  "pemula",
+  "hari",
+  "sehari",
+  "praktis",
+  "lengkap",
+]);
+
+interface ParsedTopicElements {
+  /** Subjek nyata topik (mis. "INDONESIA 2026", "GAJI 5 JUTA", "KONTEN YOUTUBE") */
+  subjectPhrase: string;
+  /** Kata inti subjek utama (mis. "INDONESIA", "GAJI", "YOUTUBE") */
+  subjectCore: string;
+  /** Tahun bila ada di topik (mis. "2026") */
+  yearToken: string | null;
+  /** Angka + satuan waktu/nilai yang bermakna utuh (mis. "15 MENIT", "90%", "5 JUTA") */
+  unitMetric: string | null;
+  /** Frasa jumlah daftar utuh (mis. "3 FAKTA PAHIT", "5 KESALAHAN") — TIDAK PERNAH dipisah jadi "CUMA 3 ?" */
+  listPhrase: string | null;
+  /** Kategori psikologi topik */
+  category:
+    | "bitter_truth"
+    | "finance"
+    | "warning"
+    | "productivity"
+    | "tech_creator"
+    | "mystery_history"
+    | "general";
+}
+
+function parseTopicForClearThumbnail(
   topic: string,
   narration: string,
-): {
-  shockPrefix: string;
-  shockBadge: string;
-  vsLeftLabel: string;
-  vsRightLabel: string;
-  mysteryHook: string;
-  mysteryPayoff: string;
-} {
-  const combined = `${topic} ${narration}`.toLowerCase();
-  if (/(gaji|uang|kaya|investasi|saham|utang|hemat|frugal|bisnis|cuan|ekonomi|finansial|rupiah)/.test(combined)) {
-    return {
-      shockPrefix: "TERNYATA BOCOR!",
-      shockBadge: "BONGKAR FAKTA",
-      vsLeftLabel: "SALAH ✕",
-      vsRightLabel: "CUAN ✓",
-      mysteryHook: "RAHASIA",
-      mysteryPayoff: "DISEMBUNYIKAN!",
-    };
+): ParsedTopicElements {
+  const cleanTopic = topic.replace(/\s+/g, " ").trim();
+  const topicLower = cleanTopic.toLowerCase();
+  const combinedLower = `${topicLower} ${narration.toLowerCase()}`;
+
+  const yearMatch = cleanTopic.match(/\b(20[2-3]\d)\b/);
+  const yearToken = yearMatch ? yearMatch[1] : null;
+
+  // Hanya ambil angka yang memiliki SATUAN jelas (menit/jam/hari/%/x/juta/ribu/rp), BUKAN angka jumlah daftar polos seperti "3" atau tahun "2026"!
+  const unitMatch = cleanTopic.match(
+    /\b(\d+(?:[.,]\d+)?\s*(?:menit|detik|jam|hari|minggu|bulan|%|x|ribu|juta|miliar))\b/i,
+  );
+  const unitMetric = unitMatch ? unitMatch[1].replace(/\s+/g, " ").toUpperCase() : null;
+
+  // Deteksi frasa listicle utuh seperti "3 fakta pahit", "5 kesalahan fatal", "7 tanda"
+  const listMatch = cleanTopic.match(
+    /\b(\d{1,2})\s+(fakta(?:\s+pahit|\s+gelap|\s+unik|\s+aneh)?|kesalahan(?:\s+fatal)?|alasan|tanda|kebiasaan|cara|rahasia|langkah|jebakan)\b/i,
+  );
+  const listPhrase = listMatch
+    ? `${listMatch[1]} ${listMatch[2]}`
+        .toUpperCase()
+        .split(/\s+/)
+        .slice(0, 3)
+        .join(" ")
+    : null;
+
+  // Ekstrak kata subjek NYATA (hindari kata generik seperti "fakta", "pahit", "cara", angka polos)
+  const topicWords = normalizeWords(cleanTopic);
+  const subjectWords = topicWords.filter((w) => {
+    const low = w.toLowerCase();
+    if (ID_STOPWORDS.has(low) || GENERIC_NON_SUBJECT_WORDS.has(low)) return false;
+    if (/^\d+$/.test(w)) return false;
+    return w.length >= 2;
+  });
+
+  const subjectCore = (
+    subjectWords[0] ??
+    topicWords.find((w) => !ID_STOPWORDS.has(w.toLowerCase()) && !/^\d+$/.test(w)) ??
+    "TOPIK"
+  ).toUpperCase();
+
+  const secondSubject = subjectWords[1]?.toUpperCase() ?? null;
+  const subjectPhrase = (() => {
+    if (yearToken && subjectCore !== yearToken) {
+      return toCompactHook([subjectCore, yearToken], 2, 18);
+    }
+    if (secondSubject) {
+      return toCompactHook([subjectCore, secondSubject], 2, 18);
+    }
+    return toCompactHook([subjectCore], 1, 18);
+  })();
+
+  // Klasifikasi topik berdasarkan JUDUL TOPIK dulu agar tidak meleset gara-gara 1 kata di narasi!
+  let category: ParsedTopicElements["category"] = "general";
+  if (/(fakta\s+pahit|pahit|kenyataan|realita|krisis|indonesia|negara|ekonomi\s+ri|rakyat|sosial|pendidikan|pengangguran|phk|kemiskinan)/.test(topicLower)) {
+    category = "bitter_truth";
+  } else if (/(gaji|uang|kaya|investasi|saham|utang|hemat|frugal|bisnis|cuan|finansial|rupiah|tabung|menabung)/.test(topicLower)) {
+    category = "finance";
+  } else if (/(waktu|menit|jam|fokus|belajar|produktivitas|otak|tidur|kebiasaan|habit)/.test(topicLower)) {
+    category = "productivity";
+  } else if (/(kesalahan|jebakan|bahaya|rugi|gagal|salah|penipuan|scam|burnout|stres|racun|rusak|stop)/.test(topicLower)) {
+    category = "warning";
+  } else if (/(youtube|viral|konten|ai|algoritma|coding|teknologi|automasi|otomasi|affiliate|tiktok)/.test(topicLower)) {
+    category = "tech_creator";
+  } else if (/(sejarah|misteri|horor|sains|tersembunyi|konspirasi|aneh|eksperimen)/.test(combinedLower)) {
+    category = "mystery_history";
   }
-  if (/(kesalahan|jebakan|bahaya|rugi|gagal|salah|penipuan|scam|burnout|stres|racun|rusak)/.test(combined)) {
-    return {
-      shockPrefix: "STOP SEKARANG!",
-      shockBadge: "JANGAN KENA",
-      vsLeftLabel: "JEBAKAN ✕",
-      vsRightLabel: "AMAN ✓",
-      mysteryHook: "EFEKNYA",
-      mysteryPayoff: "BIKIN KAGET!",
-    };
-  }
-  if (/(waktu|menit|jam|cepat|fokus|belajar|produktivitas|otak|tidur|kebiasaan|habit)/.test(combined)) {
-    return {
-      shockPrefix: "90% SALAH!",
-      shockBadge: "JARANG TAHU",
-      vsLeftLabel: "CAPEK ✕",
-      vsRightLabel: "CEPAT ✓",
-      mysteryHook: "KENAPA",
-      mysteryPayoff: "EFEKNYA GILA?",
-    };
-  }
-  if (/(sejarah|misteri|horor|fakta|sains|tersembunyi|konspirasi|aneh|eksperimen)/.test(combined)) {
-    return {
-      shockPrefix: "TERBONGKAR!",
-      shockBadge: "FAKTA ANEH",
-      vsLeftLabel: "MITOS ✕",
-      vsRightLabel: "NYATA ✓",
-      mysteryHook: "KENAPA",
-      mysteryPayoff: "BISA GINI?!",
-    };
-  }
-  if (/(youtube|viral|konten|ai|algoritma|coding|teknologi|affiliate|tiktok)/.test(combined)) {
-    return {
-      shockPrefix: "TERNYATA INI!",
-      shockBadge: "TRIK RAHASIA",
-      vsLeftLabel: "SEPI ✕",
-      vsRightLabel: "MELEDAK ✓",
-      mysteryHook: "RAHASIA",
-      mysteryPayoff: "JARANG DIBAHAS",
-    };
-  }
+
   return {
-    shockPrefix: "TERNYATA SALAH!",
-    shockBadge: "JARANG TAHU",
-    vsLeftLabel: "SALAH ✕",
-    vsRightLabel: "BENAR ✓",
-    mysteryHook: "KENAPA",
-    mysteryPayoff: "BARU TAHU?!",
+    subjectPhrase,
+    subjectCore,
+    yearToken,
+    unitMetric,
+    listPhrase,
+    category,
   };
 }
 
 /**
- * Menyusun paket lengkap 3 Variasi Thumbnail Penasaran & Relevan Topik (A/B/C) + Unsur SEO
- * (Keyword Utama, Nama File SEO, Alt-Text, Judul Pendamping Anti-Duplikat, Visual Hook, & Tag SEO).
+ * Menyusun paket lengkap 3 Variasi Thumbnail JELAS, SPESIFIK TOPIK, & PENASARAN (A/B/C) + Unsur SEO.
+ * Menjamin TIDAK PERNAH membuat teks ambigu seperti "CUMA 3 ?" atau gabungan kata ngaco seperti "PAHIT CUAN".
  */
 export function buildSeoThumbnailPackage(input: {
   topic: string;
@@ -279,40 +364,126 @@ export function buildSeoThumbnailPackage(input: {
   const topic = input.topic.trim() || "Strategi Produktivitas Kerja Cepat";
   const narration = input.narration ?? "";
   const aspect: ThumbnailAspect = input.aspect ?? "16:9";
-  const { primaryKeyword, secondaryKeywords, numbers } =
-    extractThumbnailSeoKeywords(topic, narration);
-  const angle = detectCuriosityAngle(topic, narration);
-
-  const keyTokens = primaryKeyword
-    .split(" ")
-    .filter((w) => w.length >= 2)
-    .map((w) => w.toUpperCase());
-  const secondaryTokens = secondaryKeywords.map((w) => w.toUpperCase());
-  const mainNum = numbers[0]?.toUpperCase();
-  const coreWord = keyTokens[0] ?? secondaryTokens[0] ?? "FAKTA";
-  const secondWord = keyTokens[1] ?? secondaryTokens[1] ?? "";
-
-  // Variasi A: Curiosity Shock + Keyword Inti (Editorial Cutout — klik penasaran tertinggi)
-  const varATop = mainNum
-    ? toCompactHook(["CUMA", mainNum, "?"], 3, 16)
-    : toCompactHook([angle.shockPrefix], 2, 16);
-  const varAAccent = mainNum
-    ? toCompactHook([coreWord, "TERBONGKAR!"], 2, 16)
-    : toCompactHook([coreWord, secondWord || "TERBONGKAR!"], 2, 16);
-
-  // Variasi B: Kontras Ekstrem Masalah vs Solusi (Split VS)
-  const varBTop = toCompactHook([coreWord, angle.vsLeftLabel], 2, 16);
-  const varBAccent = toCompactHook(
-    [secondWord || "TRIK", angle.vsRightLabel],
-    2,
-    16,
+  const { primaryKeyword, secondaryKeywords } = extractThumbnailSeoKeywords(
+    topic,
+    narration,
   );
+  const parsed = parseTopicForClearThumbnail(topic, narration);
 
-  // Variasi C: Open-Loop Misteri & Bukti Mengejutkan (Proof Magnifier)
-  const varCTop = toCompactHook([angle.mysteryHook, coreWord], 2, 16);
-  const varCAccent = mainNum
-    ? toCompactHook([mainNum, "BIKIN KAGET!"], 3, 16)
-    : toCompactHook([angle.mysteryPayoff], 2, 16);
+  const sub = parsed.subjectPhrase; // mis. "INDONESIA 2026" atau "KONTEN YOUTUBE"
+  const yr = parsed.yearToken;
+  const metric = parsed.unitMetric; // mis. "15 MENIT", "5 JUTA", "90%"
+  const listBadge = parsed.listPhrase; // mis. "3 FAKTA PAHIT", "5 KESALAHAN"
+
+  // Bangun 3 variasi kalimat UTUH, JELAS maknanya, 100% selaras topik, & kuat curiosity gap-nya!
+  let varA: { badge: string; top: string; accent: string };
+  let varB: { badge: string; top: string; accent: string };
+  let varC: { badge: string; top: string; accent: string };
+
+  if (parsed.category === "bitter_truth") {
+    varA = {
+      badge: listBadge || "FAKTA PAHIT",
+      top: sub, // mis. "INDONESIA 2026"
+      accent: "BIKIN KAGET!", // Jelas: "3 FAKTA PAHIT | INDONESIA 2026 BIKIN KAGET!"
+    };
+    varB = {
+      badge: "JANJI VS REALITA",
+      top: "YANG DIKIRA ✕",
+      accent: yr ? `REALITA ${yr} ✓` : "REALITANYA! ✓",
+    };
+    varC = {
+      badge: "WAJIB SIAP-SIAP",
+      top: yr ? `NASIB ${yr}?` : `${parsed.subjectCore}?`,
+      accent: "DATA ASLINYA!",
+    };
+  } else if (parsed.category === "finance") {
+    varA = {
+      badge: listBadge || (metric ? `DATA ${metric}` : "BONGKAR FAKTA"),
+      top: metric ? `${parsed.subjectCore} ${metric}` : sub,
+      accent: "TERNYATA BOCOR!",
+    };
+    varB = {
+      badge: "BEDANYA JAUH",
+      top: "CARA BOROS ✕",
+      accent: "TRIK HEMAT ✓",
+    };
+    varC = {
+      badge: "BUKTI NYATA",
+      top: `RAHASIA ${parsed.subjectCore}`,
+      accent: "CEPAT NAIK!",
+    };
+  } else if (parsed.category === "warning") {
+    varA = {
+      badge: listBadge || "JANGAN KENA",
+      top: metric ? `CUMA ${metric}?` : "STOP CARA INI!",
+      accent: sub,
+    };
+    varB = {
+      badge: "SALAH VS BENAR",
+      top: "CARA LAMA ✕",
+      accent: "SOLUSI AMAN ✓",
+    };
+    varC = {
+      badge: "DAMPAK NYATA",
+      top: `JEBAKAN ${parsed.subjectCore}`,
+      accent: "BIKIN RUGI!",
+    };
+  } else if (parsed.category === "tech_creator") {
+    varA = {
+      badge: listBadge || "TRIK RAHASIA",
+      top: metric ? `CUMA ${metric}?` : "TERNYATA INI!",
+      accent: sub,
+    };
+    varB = {
+      badge: "BEDANYA JAUH",
+      top: "CARA LAMA ✕",
+      accent: "TRIK BARU ✓",
+    };
+    varC = {
+      badge: "BUKTI NYATA",
+      top: `RAHASIA ${parsed.subjectCore}`,
+      accent: "HASIL MELEDAK!",
+    };
+  } else if (parsed.category === "productivity") {
+    varA = {
+      badge: listBadge || (metric ? `FAKTA ${metric}` : "JARANG TAHU"),
+      top: metric ? `CUMA ${metric}?` : "STOP CARA LAMA!",
+      accent: sub,
+    };
+    varB = {
+      badge: "SALAH VS BENAR",
+      top: "CAPEK DOANG ✕",
+      accent: "FOKUS CEPAT ✓",
+    };
+    varC = {
+      badge: "BUKTI NYATA",
+      top: `EFEK ${metric || parsed.subjectCore}`,
+      accent: "BERUBAH TOTAL!",
+    };
+  } else {
+    varA = {
+      badge: listBadge || "JARANG DIBAHAS",
+      top: sub,
+      accent: "BIKIN KAGET!",
+    };
+    varB = {
+      badge: "MITOS VS FAKTA",
+      top: "MITOS LAMA ✕",
+      accent: "FAKTA NYATA ✓",
+    };
+    varC = {
+      badge: "BUKTI NYATA",
+      top: `RAHASIA ${parsed.subjectCore}`,
+      accent: "TERBONGKAR!",
+    };
+  }
+
+  const varATop = toCompactHook([varA.top], 3, 18);
+  const varAAccent = toCompactHook([varA.accent], 3, 18);
+  const varBTop = toCompactHook([varB.top], 3, 18);
+  const varBAccent = toCompactHook([varB.accent], 3, 18);
+  const varCTop = toCompactHook([varC.top], 3, 18);
+  const varCAccent = toCompactHook([varC.accent], 3, 18);
 
   const makeSpec = (
     archetype: ThumbnailArchetype,
@@ -334,12 +505,9 @@ export function buildSeoThumbnailPackage(input: {
   });
 
   const cleanTopicTitle = topic.length > 66 ? `${topic.slice(0, 63).trim()}...` : topic;
-  const companionTitleA = `${cleanTopicTitle} (${mainNum ? `Fakta ${mainNum} yang Jarang Dibahas` : "Fakta Mengejutkan!"})`;
+  const companionTitleA = `${cleanTopicTitle} (${listBadge ? "Bongkar Fakta Nyata" : metric ? `Bukti ${metric}` : "Fakta Mengejutkan!"})`;
   const companionTitleB = `Jangan Salah Lagi! ${cleanTopicTitle}`;
-  const companionTitleC = `Ternyata Ini Rahasia ${primaryKeyword
-    .split(" ")
-    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
-    .join(" ")} — ${cleanTopicTitle}`;
+  const companionTitleC = `Ternyata Ini Realita ${sub}: ${cleanTopicTitle}`;
 
   const variations: [
     ThumbnailSeoVariation,
@@ -348,51 +516,51 @@ export function buildSeoThumbnailPackage(input: {
   ] = [
     {
       id: "A",
-      angleLabel: "A · Kejutan & Curiosity Gap",
+      angleLabel: "A · Kejutan & Fakta Jelas",
       ctrTrigger:
-        "Memicu penasaran seketika lewat kontras fakta tersembunyi + keyword inti",
+        "Langsung menyebut subjek nyata topik + pemicu penasaran tanpa ambigu",
       spec: makeSpec(
         "editorial_cutout",
         varATop,
         varAAccent,
-        mainNum ? `FAKTA ${mainNum}`.slice(0, 14) : angle.shockBadge,
+        varA.badge.slice(0, 16),
         "#facc15",
       ),
       companionTitle: companionTitleA.slice(0, 95),
       visualHookDirective:
-        "dramatic wide-eyed shocked expressive character on the right reacting to a glowing surprising topic prop, intense warm-golden and cool-cyan rim lighting, high micro-contrast, clean dark negative space on left for bold typography",
+        "dramatic wide-eyed shocked expressive character positioned strictly on the right half reacting to a vivid glowing topic prop, intense warm-golden and cool-cyan rim lighting, clean dark uncluttered negative space on the left half for bold typography",
     },
     {
       id: "B",
-      angleLabel: "B · Kontras Ekstrem (Salah vs Benar)",
+      angleLabel: "B · Kontras Ekspektasi vs Realita",
       ctrTrigger:
-        "Dual-kontras visual merah vs hijau yang memaksa penonton cek mana yang benar",
+        "Perbandingan tegas kiri vs kanan yang langsung dipahami dalam 1 detik",
       spec: makeSpec(
         "split_vs",
         varBTop,
         varBAccent,
-        "BEDANYA JAUH",
+        varB.badge.slice(0, 16),
         "#f43f5e",
       ),
       companionTitle: companionTitleB.slice(0, 95),
       visualHookDirective:
-        "dramatic dual-lighting contrast scene: left half bathed in tense crimson-red shadows showing struggle and chaos, right half illuminated in vibrant golden-emerald clarity showing breakthrough triumph, high-energy YouTube comparison thumbnail",
+        "dramatic dual-lighting contrast scene: left half bathed in tense crimson-red shadows showing struggle and illusion, right half illuminated in vibrant golden-emerald clarity showing reality and breakthrough, high-energy YouTube comparison thumbnail",
     },
     {
       id: "C",
-      angleLabel: "C · Misteri & Bukti Mengejutkan",
+      angleLabel: "C · Misteri & Bukti Nyata",
       ctrTrigger:
-        "Sorotan lingkaran fokus + pertanyaan terbuka yang bikin penonton wajib klik",
+        "Sorotan lingkaran fokus + pertanyaan spesifik topik yang bikin wajib klik",
       spec: makeSpec(
         "proof_magnifier",
         varCTop,
         varCAccent,
-        "BUKTI NYATA",
+        varC.badge.slice(0, 16),
         "#22d3ee",
       ),
       companionTitle: companionTitleC.slice(0, 95),
       visualHookDirective:
-        "mysterious dramatic close-up spotlight illuminating a single intriguing glowing topic clue object on the right side against deep moody dark shadows, curious silhouette peering in, intense cinematic suspense thumbnail lighting",
+        "mysterious dramatic spotlight illuminating a single intriguing glowing topic clue object strictly on the right half against deep moody dark shadows, clean dark negative space on left half, intense cinematic suspense thumbnail lighting",
     },
   ];
 
