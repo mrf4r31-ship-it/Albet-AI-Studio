@@ -27,6 +27,7 @@ from backend.headless_renderer import (
     generate_project_scene_images,
     render_curiosity_thumbnail_png,
     render_headless_mp4_from_scenes,
+    resolve_ai_target_dimensions,
     resolve_ffmpeg_bin,
 )
 
@@ -312,45 +313,54 @@ def analyze_reference_video(reference_path: str | None) -> dict[str, Any]:
     return dna
 
 
+GEMINI_SCRIPT_MODELS: tuple[str, ...] = (
+    "gemini-3.5-flash",
+    "gemini-3.5-flash-lite",
+    "gemini-flash-latest",
+    "gemini-3-flash-preview",
+)
+
+
 def _try_gemini_scenes(theme: str, video_style: str, fmt: str) -> dict[str, Any] | None:
-    """Panggil Gemini REST API bila GEMINI_API_KEY dikonfigurasi di .env backend."""
+    """Panggil Gemini REST API (model 3.5/latest) untuk menghasilkan naskah mendalam + visual_prompt per scene + hook thumbnail."""
     if os.environ.get("ALBET_OFFLINE_RENDER", "").strip() == "1":
         return None
     api_key = os.environ.get("GEMINI_API_KEY", "").strip()
     if not api_key:
         return None
+    target_scenes = "5-6 scene (30-45 detik)" if fmt == "reels" else "6-8 scene (55-80 detik)"
     prompt = (
-        f"Buat skrip konten video Indonesia untuk topik: '{theme}'. "
-        f"Format: {'Reels/Shorts 9:16 (25-35 detik)' if fmt == 'reels' else 'YouTube 16:9 (45-60 detik)'}. "
-        f"Gaya visual: {video_style}. "
-        "ATURAN WAJIB: Dilarang keras memakai kalimat antitesis klise seperti 'bukan hanya... tapi...', "
-        "'bukan sekadar... melainkan...', atau 'bukan karena... tapi karena...'. "
-        "Gunakan pernyataan langsung yang tegas, ekspresif, dan alami seperti kreator berbicara di depan kamera. "
-        "Kembalikan JSON valid dengan struktur: "
-        '{"viral_angle": str, "contrast_metrics": [{"label": str, "value": number, "unit": str, "context": str}], '
+        f"Kamu adalah scriptwriter YouTube viral kelas atas Indonesia. Buat naskah video mendalam, tajam, dan penuh contoh konkret untuk topik: '{theme}'. "
+        f"Format: {'YouTube Shorts 9:16' if fmt == 'reels' else 'YouTube Reguler 16:9'}, jumlah {target_scenes}, gaya visual: {video_style}. "
+        "ATURAN WAJIB:\n"
+        "1. DILARANG KERAS memakai klise AI ('bukan hanya... tapi...', 'bukan sekadar... melainkan...', 'di era digital saat ini', 'tidak dapat dipungkiri', 'halo guys').\n"
+        "2. Tulis narasi Bahasa Indonesia lisan yang mengalir hangat, tajam, penuh data/contoh nyata dan hook penasaran kuat di 3 detik pertama.\n"
+        "3. Setiap scene WAJIB memiliki `visual_prompt` dalam Bahasa Inggris konkret (12-22 kata) yang secara harfiah menggambarkan adegan narasi tersebut (1 adegan tunggal, subjek + aksi + objek nyata + pencahayaan, tanpa teks/split-screen).\n"
+        "4. Sertakan juga `thumbnail_hook_top` (2-3 kata CAPS memicu penasaran), `thumbnail_hook_accent` (2-3 kata CAPS memuat keyword topik), dan `thumbnail_visual_prompt` (Bahasa Inggris konkret untuk latar thumbnail penasaran di sisi kanan frame).\n"
+        "Kembalikan HANYA JSON valid dengan struktur:\n"
+        '{"viral_angle": str, "thumbnail_hook_top": str, "thumbnail_hook_accent": str, "thumbnail_visual_prompt": str, '
+        '"contrast_metrics": [{"label": str, "value": number, "unit": str, "context": str}], '
         '"scenes": [{"phase": "hook|retention|data_proof|payoff|cta", "duration_sec": number, '
-        '"narration": str, "on_screen_text": str, "highlight_words": [str]}]}.'
-    )
-    url = (
-        "https://generativelanguage.googleapis.com/v1beta/models/"
-        f"gemini-2.0-flash:generateContent?key={api_key}"
+        '"narration": str, "on_screen_text": str, "visual_prompt": str, "highlight_words": [str]}]}.'
     )
     body = json.dumps(
         {
             "contents": [{"parts": [{"text": prompt}]}],
-            "generationConfig": {"responseMimeType": "application/json", "temperature": 0.7},
+            "generationConfig": {"responseMimeType": "application/json", "temperature": 0.75},
         }
     ).encode("utf-8")
-    req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST")
-    try:
-        with urllib.request.urlopen(req, timeout=20) as resp:
-            payload = json.loads(resp.read().decode("utf-8"))
-        text = payload["candidates"][0]["content"]["parts"][0]["text"]
-        parsed = json.loads(text)
-        if isinstance(parsed, dict) and isinstance(parsed.get("scenes"), list) and len(parsed["scenes"]) >= 3:
-            return parsed
-    except Exception:
-        return None
+    for model_id in GEMINI_SCRIPT_MODELS:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_id}:generateContent?key={api_key}"
+        req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=28) as resp:
+                payload = json.loads(resp.read().decode("utf-8"))
+            text = payload["candidates"][0]["content"]["parts"][0]["text"]
+            parsed = json.loads(text)
+            if isinstance(parsed, dict) and isinstance(parsed.get("scenes"), list) and len(parsed["scenes"]) >= 3:
+                return parsed
+        except Exception:
+            continue
     return None
 
 
@@ -389,13 +399,17 @@ def _build_research_and_scenes(
             "viral_angle": sanitize_direct_copy(str(gemini_data.get("viral_angle") or clean_theme)),
             "hook_formula": "Pernyataan kontras langsung 3 detik pertama (Gemini AI)",
             "contrast_metrics": metrics[:3],
+            "thumbnail_hook_top": str(gemini_data.get("thumbnail_hook_top") or "").strip()[:18],
+            "thumbnail_hook_accent": str(gemini_data.get("thumbnail_hook_accent") or "").strip()[:18],
+            "thumbnail_visual_prompt": str(gemini_data.get("thumbnail_visual_prompt") or "").strip()[:260],
         }
         scenes: list[dict[str, Any]] = []
         cursor = 0.0
-        for idx, raw in enumerate(gemini_data["scenes"][:6]):
-            dur = max(2.8, min(14.0, float(raw.get("duration_sec") or 5.0)))
+        for idx, raw in enumerate(gemini_data["scenes"][:8]):
+            dur = max(3.5, min(16.0, float(raw.get("duration_sec") or 7.5)))
             narration = sanitize_direct_copy(str(raw.get("narration") or clean_theme))
-            on_screen = clamp_on_screen_words(str(raw.get("on_screen_text") or narration), 6 if fmt == "reels" else 8)
+            on_screen = clamp_on_screen_words(str(raw.get("on_screen_text") or narration), 6 if fmt == "reels" else 7)
+            visual_prompt = str(raw.get("visual_prompt") or "").strip()[:240]
             highlights = [str(w) for w in (raw.get("highlight_words") or narration.split()[:3])[:4]]
             phase = str(raw.get("phase") or ("hook" if idx == 0 else "payoff"))
             if phase not in ("hook", "retention", "data_proof", "payoff", "cta"):
@@ -408,6 +422,7 @@ def _build_research_and_scenes(
                     "end_sec": round(cursor + dur, 2),
                     "narration": narration,
                     "on_screen_text": on_screen,
+                    "visual_prompt": visual_prompt,
                     "highlight_words": highlights,
                     "visual_component": components_cycle[idx % len(components_cycle)],
                     "visual_payload": {
@@ -709,10 +724,10 @@ async def _synthesize_edge_tts(text: str, voice_id: str, output_path: Path) -> b
 
         output_path.parent.mkdir(parents=True, exist_ok=True)
         communicate = edge_tts.Communicate(text=text, voice=voice_id)
-        await asyncio.wait_for(communicate.save(str(output_path)), timeout=90)
-        return output_path.exists() and output_path.stat().st_size > 100
+        await asyncio.wait_for(communicate.save(str(output_path)), timeout=150)
+        return output_path.exists() and output_path.stat().st_size > 1000
     except Exception:
-        return False
+        return output_path.exists() and output_path.stat().st_size > 5000
 
 
 def run_audio_engineer(blueprint: dict[str, Any]) -> dict[str, Any]:
@@ -734,7 +749,9 @@ def run_audio_engineer(blueprint: dict[str, Any]) -> dict[str, Any]:
             with ThreadPoolExecutor(max_workers=1) as pool:
                 synthesized = pool.submit(
                     lambda: asyncio.run(_synthesize_edge_tts(full_narration, voice_id, vo_full))
-                ).result(timeout=95)
+                ).result(timeout=155)
+        if not synthesized and vo_full.exists() and vo_full.stat().st_size > 5000:
+            synthesized = True
 
     word_timestamps = _estimate_word_timestamps(blueprint["scenes"])
     if synthesized and _module_exists("faster_whisper"):
@@ -798,29 +815,40 @@ def _project_output_dir(blueprint: dict[str, Any]) -> Path:
 
 
 def run_thumbnail_designer(blueprint: dict[str, Any]) -> dict[str, Any]:
-    """Karyawan 5: Thumbnail Designer (3 varian sampul penasaran High-CTR PNG nyata)."""
+    """Karyawan 5: Thumbnail Designer (3 varian sampul penasaran High-CTR PNG nyata 16:9 / 9:16)."""
     version_slug = blueprint["version"].replace(".", "_")
     proj_dir = _project_output_dir(blueprint)
     theme = str(blueprint["config"].get("theme", "Konten Edukasi"))
     video_style = str(blueprint["config"].get("video_style", "cinematic_storytelling"))
     aspect_ratio = str(blueprint["config"].get("aspect_ratio", "16:9"))
     narration = " ".join(str(s.get("narration", "")) for s in blueprint.get("scenes", []))
+    research = blueprint.get("research_notes") or {}
     variants = build_curiosity_thumbnail_variants(theme, narration)
 
-    # Hasilkan 1 latar AI penasaran bersih (bebas teks) untuk dikomposisi ke 3 varian PNG
+    # Jika Gemini menghasilkan hook thumbnail penasaran khusus untuk video ini, terapkan pada Varian A!
+    gem_top = _trim_title_word_boundary(str(research.get("thumbnail_hook_top") or "").strip().upper(), 22)
+    gem_acc = _trim_title_word_boundary(str(research.get("thumbnail_hook_accent") or "").strip().upper(), 22)
+    gem_vis = str(research.get("thumbnail_visual_prompt") or "").strip()
+    if gem_top and gem_acc and len(gem_top) >= 4 and len(gem_acc) >= 4:
+        variants[0]["headline_top"] = gem_top
+        variants[0]["headline_accent"] = gem_acc
+        variants[0]["hook_text"] = _trim_title_word_boundary(f"{gem_top} {gem_acc}", 40)
+
+    # Hasilkan latar AI 16:9 / 9:16 NATIVE (1024x576 / 576x1024) dengan subjek di kanan & teks aman di kiri!
     bg_path = proj_dir / f"thumb_bg_{version_slug}.png"
-    res = blueprint["config"]["resolution"]
+    img_w, img_h = resolve_ai_target_dimensions(aspect_ratio)
     thumb_prompt = build_curiosity_thumbnail_prompt(
         theme=theme,
         narration=narration,
         video_style=video_style,
         aspect_ratio=aspect_ratio,
         archetype="editorial_cutout",
+        custom_visual_prompt=gem_vis,
     )
     bg_bytes = fetch_best_ai_image_bytes(
         thumb_prompt,
-        min(1024, int(res["width"])),
-        min(1024, int(res["height"])),
+        img_w,
+        img_h,
         aspect_ratio,
         seed=abs(hash(f"{blueprint.get('project_id')}:thumb")) % 2_000_000_000 + 1,
     )
@@ -975,7 +1003,7 @@ def run_qc_inspector(blueprint: dict[str, Any]) -> dict[str, Any]:
     # Ekstrak 5 keyframe PNG jika master MP4 dan FFmpeg tersedia
     checked_frames: list[str] = []
     master_rel = blueprint.get("master_video_path")
-    ffmpeg_bin = shutil.which("ffmpeg")
+    ffmpeg_bin = resolve_ffmpeg_bin()
     if master_rel and ffmpeg_bin and (ROOT_DIR / master_rel).exists():
         total_sec = max(5.0, float(blueprint["scenes"][-1]["end_sec"]))
         for idx in range(5):
@@ -1010,6 +1038,16 @@ def run_qc_inspector(blueprint: dict[str, Any]) -> dict[str, Any]:
     if not master_rel:
         issues.append("FFmpeg belum terpasang di PATH lokal: ekspor MP4 backend ditangguhkan (gunakan ekspor browser atau instal FFmpeg).")
         score -= 0.6
+
+    # Guard kualitas visual: jangan pernah loloskan upload otomatis jika scene AI jatuh ke kotak gradien polos
+    is_offline = os.environ.get("ALBET_OFFLINE_RENDER", "").strip() == "1"
+    if not is_offline and blueprint["config"].get("production_mode") == "full_ai":
+        fallback_scenes = [s["scene_id"] for s in blueprint["scenes"] if s.get("is_ai_illustration") is False]
+        if fallback_scenes:
+            issues.append(
+                f"Ilustrasi AI gagal termuat pada {', '.join(fallback_scenes)} (fallback gradien polos) — video ditahan dari auto-publish."
+            )
+            score = min(score, 6.5)
 
     # Re-verify after auto-heal
     post_heal_cliches = any(detect_ai_cliches(s["narration"]) for s in blueprint["scenes"])

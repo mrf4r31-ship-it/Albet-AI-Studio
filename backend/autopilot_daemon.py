@@ -106,35 +106,38 @@ def _generate_topics_with_gemini(pillars: list[str], existing_keys: set[str], co
         f"Pilar niche: {', '.join(pillars[:6])}. "
         'Kembalikan HANYA JSON array string murni tanpa markdown, contoh: ["Judul 1", "Judul 2"].'
     )
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key}"
-    req = urllib.request.Request(
-        url,
-        data=json.dumps(
-            {
-                "contents": [{"parts": [{"text": prompt}]}],
-                "generationConfig": {"temperature": 0.9, "responseMimeType": "application/json"},
-            }
-        ).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=22) as resp:
-            payload = json.loads(resp.read().decode("utf-8"))
-            text = payload["candidates"][0]["content"]["parts"][0]["text"]
-            parsed = json.loads(text)
-            if not isinstance(parsed, list):
-                return []
-            fresh: list[str] = []
-            for item in parsed:
-                cleaned = sanitize_direct_copy(str(item).strip())
-                key = _normalize_topic_key(cleaned)
-                if len(cleaned) >= 8 and key not in existing_keys:
-                    existing_keys.add(key)
-                    fresh.append(cleaned)
-            return fresh
-    except Exception:
-        return []
+    for model_id in ("gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-flash-latest"):
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_id}:generateContent?key={api_key}"
+        req = urllib.request.Request(
+            url,
+            data=json.dumps(
+                {
+                    "contents": [{"parts": [{"text": prompt}]}],
+                    "generationConfig": {"temperature": 0.9, "responseMimeType": "application/json"},
+                }
+            ).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=22) as resp:
+                payload = json.loads(resp.read().decode("utf-8"))
+                text = payload["candidates"][0]["content"]["parts"][0]["text"]
+                parsed = json.loads(text)
+                if not isinstance(parsed, list):
+                    continue
+                fresh: list[str] = []
+                for item in parsed:
+                    cleaned = sanitize_direct_copy(str(item).strip())
+                    key = _normalize_topic_key(cleaned)
+                    if len(cleaned) >= 8 and key not in existing_keys:
+                        existing_keys.add(key)
+                        fresh.append(cleaned)
+                if fresh:
+                    return fresh
+        except Exception:
+            continue
+    return []
 
 
 def next_available_prime_slot_wib(existing_queue: list[dict[str, Any]]) -> str:

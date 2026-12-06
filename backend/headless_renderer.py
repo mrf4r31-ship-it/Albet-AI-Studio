@@ -178,6 +178,11 @@ def extract_topic_visual_english(text: str) -> str:
     return "expressive young Indonesian creator in a warm modern studio surrounded by glowing topic-relevant props"
 
 
+def resolve_ai_target_dimensions(aspect_ratio: str) -> tuple[int, int]:
+    """Menjaga rasio asli 16:9 (1024x576) atau 9:16 (576x1024) agar ilustrasi tidak terpotong 1:1."""
+    return (576, 1024) if aspect_ratio == "9:16" else (1024, 576)
+
+
 def build_scene_illustration_prompt(
     theme: str,
     scene: dict[str, Any],
@@ -186,13 +191,15 @@ def build_scene_illustration_prompt(
 ) -> str:
     style_desc = STYLE_PROMPT_MAP.get(video_style, STYLE_PROMPT_MAP["cinematic_storytelling"])
     framing = "9:16 vertical portrait" if aspect_ratio == "9:16" else "16:9 widescreen"
+    custom_en = str(scene.get("visual_prompt") or "").strip()
     scene_text = f"{theme} {scene.get('narration', '')} {scene.get('on_screen_text', '')}"
-    visual_world = extract_topic_visual_english(scene_text)
-    scene_type = str(scene.get("scene_type", "retention"))
+    visual_world = custom_en if len(custom_en) >= 12 else extract_topic_visual_english(scene_text)
+    scene_type = str(scene.get("phase") or scene.get("scene_type") or "retention")
     mood = {
-        "hook": "dramatic curiosity spotlight lighting, wide-eyed expressive realization, high contrast",
-        "retention": "clear focused storytelling medium shot, balanced warm key light and cool shadows",
-        "payoff": "uplifting golden breakthrough lighting, triumphant confident posture, clear resolution",
+        "hook": "dramatic curiosity spotlight lighting, wide-eyed expressive realization, rich vibrant contrast",
+        "data_proof": "clear dramatic editorial lighting highlighting key visual contrast, sharp storytelling composition",
+        "retention": "clear focused storytelling medium shot, balanced warm golden key light and cool slate shadows",
+        "payoff": "uplifting golden breakthrough lighting, triumphant confident posture, bright resolution",
         "cta": "warm inviting eye-level framing looking optimistically toward a bright sunlit horizon",
     }.get(scene_type, "balanced cinematic editorial lighting")
 
@@ -200,7 +207,7 @@ def build_scene_illustration_prompt(
     clarity = (
         "clean uniform ink line thickness, well-proportioned circular stickman head and neat limbs, crisp edges"
         if is_stickman
-        else "sharp well-defined subject silhouette, clean accurate human anatomy with five-finger hands, coherent single-perspective background, crisp focal details"
+        else "sharp well-defined subject silhouette, clean accurate human anatomy with five-finger hands, coherent single-perspective background, crisp vivid details"
     )
     return (
         f"Single full-bleed standalone {framing} illustration, one unified continuous scene filling the frame edge-to-edge. "
@@ -219,31 +226,43 @@ def build_curiosity_thumbnail_prompt(
     video_style: str,
     aspect_ratio: str,
     archetype: str = "editorial_cutout",
+    custom_visual_prompt: str = "",
 ) -> str:
-    style_desc = STYLE_PROMPT_MAP.get(video_style, STYLE_PROMPT_MAP["cinematic_storytelling"])
-    visual_world = extract_topic_visual_english(f"{theme} {narration}")
+    # Pakai gaya ilustrasi stylized super tajam (hindari gaya foto webcam gelap/buram!)
+    thumb_style = (
+        STYLE_PROMPT_MAP.get(video_style)
+        if video_style in ("illustration_3d", "cartoon_2d", "cinematic_storytelling", "motion_graph")
+        else STYLE_PROMPT_MAP["cinematic_storytelling"]
+    )
+    visual_world = (
+        custom_visual_prompt.strip()
+        if len(custom_visual_prompt.strip()) >= 12
+        else extract_topic_visual_english(f"{theme} {narration}")
+    )
     is_portrait = aspect_ratio == "9:16"
     if archetype == "split_vs":
         comp = (
-            "dramatic high-contrast dual-lighting YouTube thumbnail composition: left half bathed in tense "
-            "crimson-red shadows showing struggle, right half glowing in vibrant golden-emerald clarity showing breakthrough"
+            "dramatic high-contrast dual-lighting YouTube thumbnail illustration: left half bathed in tense "
+            "crimson-red shadows showing chaos, right half glowing in vibrant golden-emerald clarity showing triumph"
         )
     elif archetype == "proof_magnifier":
         comp = (
-            f"high-suspense mystery YouTube thumbnail composition: dramatic spotlight beam illuminating an intriguing "
-            f"glowing key object of {visual_world} on the {'lower center' if is_portrait else 'right third'}, sparking intense curiosity"
+            f"high-suspense mystery YouTube thumbnail illustration: dramatic golden spotlight illuminating an intriguing "
+            f"glowing focal object of {visual_world} positioned cleanly on the {'lower half' if is_portrait else 'far right half of the frame'}, "
+            f"leaving completely clean dark empty background space on the {'upper half' if is_portrait else 'left 45% of the frame'}"
         )
     else:
         comp = (
-            f"high-CTR YouTube thumbnail composition: expressive wide-eyed shocked or amazed protagonist reacting to "
-            f"a vivid glowing focal object of {visual_world} on the {'lower half' if is_portrait else 'right 45%'}, "
-            f"leaving clean dark uncluttered negative space on the {'upper half' if is_portrait else 'left 45%'} for giant headline text"
+            f"high-CTR YouTube thumbnail illustration: expressive wide-eyed amazed character and vivid glowing focal object of {visual_world} "
+            f"positioned STRICTLY on the {'lower half' if is_portrait else 'right half (x > 52%)'} of the frame, "
+            f"leaving completely clean dark uncluttered negative space on the {'upper half' if is_portrait else 'left 45%'} for giant headline typography, "
+            "face and subject completely unobstructed on the right side"
         )
     return (
         f"Single full-bleed {'9:16 vertical' if is_portrait else '16:9 widescreen'} YouTube thumbnail artwork. "
-        f"{comp}. Art style: {style_desc}. "
-        "Ultra-vibrant studio rim lighting, bold micro-contrast readable at tiny mobile size, sharp silhouette, "
-        "clean accurate anatomy and hands, strictly zero text, zero letters, zero words, zero numbers, zero logos, zero watermarks."
+        f"{comp}. Art style: {thumb_style}. "
+        "Ultra-crisp focus, vibrant golden-amber and electric-cyan studio rim lighting, high color saturation and micro-contrast readable at tiny phone size, "
+        "clean accurate anatomy and hands, zero blur, zero dark muddy shadows, strictly zero text, zero letters, zero words, zero numbers, zero logos, zero watermarks."
     )
 
 
@@ -256,38 +275,70 @@ def _fetch_cloudflare_ai_image(prompt: str, width: int, height: int, seed: int) 
         return None
     w = max(256, min(1024, (width // 8) * 8))
     h = max(256, min(1024, (height // 8) * 8))
-    # Prioritaskan FLUX.1-schnell (4 steps, ~2 detik/gambar) lalu SDXL agar semua scene cepat & bebas timeout!
+    # Prioritaskan FLUX.2 Klein 4B & Leonardo Lucid Origin (native 16:9 1024x576, ultra tajam!) lalu FLUX.1-schnell
     models = (
+        "@cf/black-forest-labs/flux-2-klein-4b",
+        "@cf/leonardo/lucid-origin",
         "@cf/black-forest-labs/flux-1-schnell",
-        "@cf/stabilityai/stable-diffusion-xl-base-1.0",
     )
     for model_id in models:
         url = f"https://api.cloudflare.com/client/v4/accounts/{urllib.parse.quote(account_id)}/ai/run/{model_id}"
-        payload: dict[str, Any] = (
-            {"prompt": prompt[:950], "steps": 4, "seed": seed}
-            if "flux" in model_id
-            else {
-                "prompt": prompt[:950],
-                "negative_prompt": NEGATIVE_PROMPT_DEFAULT,
+        if "flux-2" in model_id:
+            boundary = "albet_cf_flux2_boundary"
+            fields = [
+                ("prompt", prompt[:980]),
+                ("width", str(w)),
+                ("height", str(h)),
+                ("steps", "4"),
+                ("seed", str(seed)),
+            ]
+            body_parts = [
+                f'--{boundary}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'
+                for k, v in fields
+            ]
+            body_parts.append(f"--{boundary}--\r\n")
+            req = urllib.request.Request(
+                url,
+                data="".join(body_parts).encode("utf-8"),
+                headers={
+                    "Authorization": f"Bearer {api_token}",
+                    "Content-Type": f"multipart/form-data; boundary={boundary}",
+                    "Accept": "application/json,image/png,image/jpeg,*/*",
+                },
+                method="POST",
+            )
+        elif "leonardo/" in model_id:
+            payload = {
+                "prompt": prompt[:980],
                 "width": w,
                 "height": h,
                 "num_steps": 20,
-                "guidance": 7.5,
                 "seed": seed,
             }
-        )
-        req = urllib.request.Request(
-            url,
-            data=json.dumps(payload).encode("utf-8"),
-            headers={
-                "Authorization": f"Bearer {api_token}",
-                "Content-Type": "application/json",
-                "Accept": "application/json,image/png,image/jpeg,*/*",
-            },
-            method="POST",
-        )
+            req = urllib.request.Request(
+                url,
+                data=json.dumps(payload).encode("utf-8"),
+                headers={
+                    "Authorization": f"Bearer {api_token}",
+                    "Content-Type": "application/json",
+                    "Accept": "application/json,image/png,image/jpeg,*/*",
+                },
+                method="POST",
+            )
+        else:
+            payload = {"prompt": prompt[:980], "steps": 4, "seed": seed}
+            req = urllib.request.Request(
+                url,
+                data=json.dumps(payload).encode("utf-8"),
+                headers={
+                    "Authorization": f"Bearer {api_token}",
+                    "Content-Type": "application/json",
+                    "Accept": "application/json,image/png,image/jpeg,*/*",
+                },
+                method="POST",
+            )
         try:
-            with urllib.request.urlopen(req, timeout=25) as resp:
+            with urllib.request.urlopen(req, timeout=30) as resp:
                 ct = (resp.headers.get("Content-Type") or "").lower()
                 raw = resp.read()
                 if "json" in ct:
@@ -346,7 +397,7 @@ def _fetch_gemini_image(prompt: str, aspect_ratio: str) -> bytes | None:
     api_key = os.environ.get("GEMINI_API_KEY", "").strip()
     if not api_key or os.environ.get("ALBET_OFFLINE_RENDER", "").strip() == "1":
         return None
-    for model in ("gemini-2.5-flash-image", "gemini-2.0-flash-exp-image-generation"):
+    for model in ("gemini-3.1-flash-image", "gemini-3.1-flash-lite-image", "gemini-2.5-flash-image"):
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
         gen_cfg: dict[str, Any] = (
             {"responseModalities": ["TEXT", "IMAGE"]}
@@ -724,15 +775,13 @@ def generate_project_scene_images(
     blueprint: dict[str, Any],
     project_dir: Path,
 ) -> list[Path]:
-    """Menghasilkan 1 ilustrasi AI terdefinisi per scene di folder terisolasi proyek."""
+    """Menghasilkan 1 ilustrasi AI 16:9 / 9:16 HD terdefinisi per scene di folder terisolasi proyek."""
     scenes_dir = project_dir / "scenes"
     scenes_dir.mkdir(parents=True, exist_ok=True)
-    res = blueprint["config"]["resolution"]
     aspect_ratio = blueprint["config"].get("aspect_ratio", "16:9")
     video_style = blueprint["config"].get("video_style", "cinematic_storytelling")
     theme = blueprint["config"].get("theme", "Konten Edukasi")
-    img_w = min(1024, int(res["width"]))
-    img_h = min(1024, int(res["height"]))
+    img_w, img_h = resolve_ai_target_dimensions(aspect_ratio)
 
     saved_paths: list[Path] = []
     for idx, scene in enumerate(blueprint.get("scenes", []), start=1):
@@ -745,19 +794,59 @@ def generate_project_scene_images(
             ext = ".jpg" if img_bytes[:3] == b"\xff\xd8\xff" else ".png"
             out_path = scenes_dir / f"scene_{idx:02d}{ext}"
             out_path.write_bytes(img_bytes)
+            scene["is_ai_illustration"] = True
         else:
             palette_shift = ((idx * 23) % 60, (idx * 37) % 80, 140 + (idx * 19) % 90)
             _write_minimal_gradient_png(
                 out_path,
-                480 if aspect_ratio != "9:16" else 270,
-                270 if aspect_ratio != "9:16" else 480,
+                320 if aspect_ratio != "9:16" else 180,
+                180 if aspect_ratio != "9:16" else 320,
                 (11, 16, 30),
                 (22, 32, 56),
                 palette_shift,
             )
+            scene["is_ai_illustration"] = False
         scene["image_path"] = out_path.relative_to(ROOT_DIR).as_posix()
         saved_paths.append(out_path)
     return saved_paths
+
+
+def _probe_audio_duration_sec(audio_path: Path | None) -> float | None:
+    if not audio_path or not audio_path.exists():
+        return None
+    if audio_path.suffix.lower() == ".wav":
+        try:
+            import wave
+
+            with wave.open(str(audio_path), "rb") as wf:
+                frames = wf.getnframes()
+                rate = wf.getframerate()
+                if rate > 0 and frames > 0:
+                    return frames / float(rate)
+        except Exception:
+            pass
+    ffprobe_bin = shutil.which("ffprobe")
+    if not ffprobe_bin:
+        ffmpeg_bin = resolve_ffmpeg_bin()
+        if ffmpeg_bin:
+            cand = Path(ffmpeg_bin).with_name("ffprobe.exe")
+            if cand.is_file():
+                ffprobe_bin = str(cand)
+    if ffprobe_bin:
+        try:
+            proc = subprocess.run(
+                [ffprobe_bin, "-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", str(audio_path)],
+                capture_output=True,
+                text=True,
+                timeout=10,
+                check=False,
+            )
+            val = float((proc.stdout or "").strip())
+            if val > 1.0:
+                return val
+        except Exception:
+            pass
+    return None
 
 
 def render_headless_mp4_from_scenes(
@@ -766,8 +855,8 @@ def render_headless_mp4_from_scenes(
     master_full: Path,
 ) -> bool:
     """
-    Merender video MP4 sungguhan dari ilustrasi AI per scene + gerak Ken Burns halus +
-    teks layar safe-zone + audio master (-14 LUFS) menggunakan FFmpeg.
+    Merender video MP4 HD sungguhan dari ilustrasi AI per scene + gerak Ken Burns bergantian +
+    teks layar safe-zone + sinkronisasi durasi audio master (-14 LUFS) menggunakan FFmpeg.
     """
     ffmpeg_bin = resolve_ffmpeg_bin()
     if not ffmpeg_bin or not scene_image_paths:
@@ -781,24 +870,45 @@ def render_headless_mp4_from_scenes(
     font_path = _find_system_bold_font()
     font_opt = f":fontfile='{font_path.replace(':', '\\:')}'" if font_path else ""
 
+    audio_rel = blueprint.get("audio", {}).get("vo_path") or blueprint.get("audio", {}).get("bgm_path")
+    audio_full = (ROOT_DIR / audio_rel) if audio_rel else None
+    real_audio_dur = _probe_audio_duration_sec(audio_full) if blueprint.get("audio", {}).get("vo_path") else None
+
+    # Sinkronkan durasi tiap scene secara proporsional ke durasi asli voiceover agar narasi & gambar pas 100%!
+    raw_durs = [max(2.5, float(sc.get("end_sec", 4.0)) - float(sc.get("start_sec", 0.0))) for sc in scenes]
+    total_raw = sum(raw_durs) or 1.0
+    if real_audio_dur and real_audio_dur > 4.0:
+        scale_t = real_audio_dur / total_raw
+        synced_durs = [max(2.2, d * scale_t) for d in raw_durs]
+        cursor = 0.0
+        for sc, sd in zip(scenes, synced_durs):
+            sc["start_sec"] = round(cursor, 2)
+            sc["end_sec"] = round(cursor + sd, 2)
+            cursor += sd
+    else:
+        synced_durs = raw_durs
+
     clip_paths: list[Path] = []
-    for idx, (scene, img_path) in enumerate(zip(scenes, scene_image_paths), start=1):
-        dur = max(2.0, float(scene.get("end_sec", 4.0)) - float(scene.get("start_sec", 0.0)))
+    for idx, (scene, img_path, dur) in enumerate(zip(scenes, scene_image_paths, synced_durs), start=1):
         frames = max(30, int(round(dur * fps)))
         clip_path = temp_dir / f"clip_{idx:02d}.mp4"
         on_screen = _escape_ffmpeg_drawtext(str(scene.get("on_screen_text", "")).upper())
-        # Smooth Ken Burns zoompan + dark bottom readability band + safe-zone kinetic caption
+        # Variasi gerak Ken Burns antar scene (zoom-in / zoom-out halus) agar video terasa hidup!
+        if idx % 2 == 1:
+            zp = f"zoompan=z='min(zoom+0.0006,1.10)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s={w}x{h}:fps={fps}"
+        else:
+            zp = f"zoompan=z='if(eq(on,1),1.10,max(zoom-0.0006,1.0))':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s={w}x{h}:fps={fps}"
         vf_chain = [
-            f"scale={int(w * 1.16)}:{int(h * 1.16)}:force_original_aspect_ratio=increase,crop={int(w * 1.16)}:{int(h * 1.16)}",
-            f"zoompan=z='min(zoom+0.0007,1.12)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s={w}x{h}:fps={fps}",
-            f"drawbox=x=0:y={int(h * 0.74)}:w={w}:h={int(h * 0.26)}:color=0x060A12@0.58:t=fill",
+            f"scale={int(w * 1.14)}:{int(h * 1.14)}:force_original_aspect_ratio=increase,crop={int(w * 1.14)}:{int(h * 1.14)}",
+            zp,
+            f"drawbox=x=0:y={int(h * 0.76)}:w={w}:h={int(h * 0.24)}:color=0x060A12@0.66:t=fill",
         ]
         if on_screen:
-            fsize = 56 if w >= h else 54
+            fsize = 54 if w >= h else 52
             vf_chain.append(
                 f"drawtext=expansion=none:text='{on_screen}'{font_opt}:fontsize={fsize}:fontcolor=white:"
-                f"borderw=5:bordercolor=0x05070E:shadowx=3:shadowy=4:shadowcolor=0x05070E@0.85:"
-                f"x=(w-text_w)/2:y={int(h * 0.80)}"
+                f"borderw=5:bordercolor=0x05070E:shadowx=3:shadowy=4:shadowcolor=0x05070E@0.88:"
+                f"x=(w-text_w)/2:y={int(h * 0.82)}"
             )
         cmd = [
             ffmpeg_bin,
@@ -836,6 +946,7 @@ def render_headless_mp4_from_scenes(
     audio_rel = blueprint.get("audio", {}).get("vo_path") or blueprint.get("audio", {}).get("bgm_path")
     audio_full = (ROOT_DIR / audio_rel) if audio_rel else None
 
+    has_vo = bool(blueprint.get("audio", {}).get("vo_path"))
     mux_cmd = [
         ffmpeg_bin,
         "-y",
@@ -847,17 +958,16 @@ def render_headless_mp4_from_scenes(
         str(concat_list),
     ]
     if audio_full and audio_full.exists():
+        if not has_vo:
+            # Loop BGM agar tidak memotong durasi video menjadi 8 detik saat hanya pakai BGM
+            mux_cmd.extend(["-stream_loop", "-1"])
         mux_cmd.extend(["-i", str(audio_full), "-c:a", "aac", "-b:a", "192k", "-shortest"])
     else:
         mux_cmd.extend(["-an"])
     mux_cmd.extend(
         [
             "-c:v",
-            "libx264",
-            "-preset",
-            "veryfast",
-            "-pix_fmt",
-            "yuv420p",
+            "copy",
             "-movflags",
             "+faststart",
             str(master_full),
