@@ -62,6 +62,11 @@ class TestAutopilotMachine(unittest.TestCase):
         self.assertEqual(len(variants), 3)
         self.assertEqual(variants[1]["archetype"], "split_vs")
         self.assertEqual(variants[2]["archetype"], "proof_magnifier")
+        self.assertIn("GAJI", variants[0]["headline_top"])
+        self.assertNotIn("MENGATUR", variants[0]["headline_top"])
+        self.assertEqual(variants[0]["mascot_emotion"], "shocked")
+        self.assertEqual(variants[1]["mascot_emotion"], "authoritative")
+        self.assertEqual(variants[2]["mascot_emotion"], "curious")
 
         thumb_prompt = build_curiosity_thumbnail_prompt(
             theme="Cara Mengatur Gaji 5 Juta Anti Bocor Halus",
@@ -73,10 +78,11 @@ class TestAutopilotMachine(unittest.TestCase):
         self.assertIn("zero text", thumb_prompt.lower())
         self.assertIn("negative space", thumb_prompt.lower())
 
-        png_out = self._tmp / "thumb_test.png"
-        render_curiosity_thumbnail_png(png_out, variants[0], bg_image_path=None, aspect_ratio="16:9")
-        self.assertTrue(png_out.exists())
-        self.assertTrue(is_valid_raster_image_bytes(png_out.read_bytes()))
+        for idx, var in enumerate(variants):
+            png_out = self._tmp / f"thumb_test_{idx}.png"
+            render_curiosity_thumbnail_png(png_out, var, bg_image_path=None, aspect_ratio="16:9")
+            self.assertTrue(png_out.exists())
+            self.assertTrue(is_valid_raster_image_bytes(png_out.read_bytes()))
 
     def test_youtube_resumable_upload_and_auto_thumbnail(self) -> None:
         fake_video = self._tmp / "master.mp4"

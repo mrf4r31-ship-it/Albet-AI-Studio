@@ -108,6 +108,7 @@ const FONT_STYLE_OPTIONS: readonly { id: ThumbnailFontStyle; label: string }[] =
 
 const SCRIM_OPTIONS: readonly { id: ThumbnailScrimMode; label: string }[] = [
   { id: "left", label: "Gelap Kiri" },
+  { id: "split_vs", label: "Split VS (Merah vs Hijau)" },
   { id: "bottom", label: "Gelap Bawah" },
   { id: "radial", label: "Vignette Tepi" },
   { id: "none", label: "Tanpa Gelap" },

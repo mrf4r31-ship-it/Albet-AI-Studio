@@ -704,30 +704,61 @@ def _find_system_bold_font() -> str | None:
     return None
 
 
+def _trim_words_clean(text: str, max_chars: int) -> str:
+    """Memotong frasa thumbnail secara ketat di batas kata (tidak pernah memotong tengah kata)."""
+    clean = re.sub(r"\s+", " ", (text or "")).strip()
+    if len(clean) <= max_chars:
+        return clean
+    words = clean.split(" ")
+    kept: list[str] = []
+    for w in words:
+        candidate = " ".join(kept + [w])
+        if len(candidate) <= max_chars:
+            kept.append(w)
+        else:
+            break
+    if kept:
+        return " ".join(kept)
+    return words[0][:max_chars].strip()
+
+
 def build_curiosity_thumbnail_variants(theme: str, narration: str = "") -> list[dict[str, str]]:
-    """Menyusun 3 variasi hook thumbnail High-CTR yang JELAS, spesifik topik, dan bebas ambigu."""
+    """Menyusun 3 variasi hook thumbnail High-CTR (2–4 kata tajam, bebas ambigu, anti-duplikat judul) + ekspresi maskot."""
     clean_theme = re.sub(r"\s+", " ", (theme or "")).strip()
     topic_lower = clean_theme.lower()
     raw_words = [w for w in re.sub(r"[^\w\s]", " ", clean_theme).split() if len(w) >= 2]
-    non_subject = ID_STOPWORDS | {"fakta", "pahit", "manis", "alasan", "jebakan", "panduan"}
+    non_subject = ID_STOPWORDS | {
+        "fakta", "pahit", "manis", "alasan", "jebakan", "panduan", "cara", "tips", "trik",
+        "rahasia", "kesalahan", "fatal", "langkah", "strategi", "metode", "kebiasaan",
+        "mengatur", "membuat", "menjadi", "mengelola", "menghindari", "mengatasi", "mengubah",
+        "anti", "tanpa", "bocor", "halus", "cepat", "mudah", "praktis", "efektif", "nyata",
+        "sehari", "pemula", "orang", "gagal", "sukses", "kecil", "besar", "ampuh", "lengkap",
+    }
     meaningful = [w for w in raw_words if w.lower() not in non_subject and not w.isdigit()]
     meaningful = [w for w in meaningful if len(w) >= 3 or w.upper() in {"AI", "EV", "YT", "IG", "UI", "UX", "HP"}]
-    core = (meaningful[0] if meaningful else "TOPIK").upper()[:12]
-    second = (meaningful[1] if len(meaningful) > 1 else "").upper()[:10]
+    core = _trim_words_clean((meaningful[0] if meaningful else "TOPIK").upper(), 12)
+    second = _trim_words_clean((meaningful[1] if len(meaningful) > 1 else "").upper(), 10)
 
     year_m = re.search(r"\b(20[2-3]\d)\b", clean_theme)
     year_tok = year_m.group(1) if year_m else ""
     unit_m = re.search(r"\b(\d+(?:[.,]\d+)?\s*(?:menit|detik|jam|hari|%|x|juta|ribu))\b", clean_theme, re.I)
-    main_num = unit_m.group(1).strip().upper()[:10] if unit_m else ""
+    main_num = _trim_words_clean(unit_m.group(1).strip().upper(), 10) if unit_m else ""
     list_m = re.search(
         r"\b(\d{1,2})\s+(fakta(?:\s+pahit|\s+gelap)?|kesalahan(?:\s+fatal)?|alasan|tanda|kebiasaan|cara|rahasia|langkah)\b",
         clean_theme,
         re.I,
     )
-    list_badge = " ".join(f"{list_m.group(1)} {list_m.group(2)}".upper().split()[:3])[:16] if list_m else ""
+    list_badge = _trim_words_clean(" ".join(f"{list_m.group(1)} {list_m.group(2)}".upper().split()[:3]), 15) if list_m else ""
 
-    subject = f"{core} {year_tok}".strip() if year_tok and core != year_tok else (f"{core} {second}".strip() if second else core)
-    subject = subject[:18]
+    if year_tok and core != year_tok:
+        subject = f"{core} {year_tok}".strip()
+    elif main_num and core not in main_num:
+        subject = f"{core} {main_num}".strip()
+    elif second and second not in main_num:
+        subject = f"{core} {second}".strip()
+    else:
+        subject = core
+    subject = _trim_words_clean(subject, 16)
 
     if re.search(r"(fakta\s+pahit|pahit|kenyataan|realita|krisis|indonesia|negara|rakyat|sosial|pendidikan)", topic_lower):
         return [
@@ -737,8 +768,9 @@ def build_curiosity_thumbnail_variants(theme: str, narration: str = "") -> list[
                 "badge": list_badge or "FAKTA PAHIT",
                 "headline_top": subject,
                 "headline_accent": "BIKIN KAGET!",
-                "hook_text": f"{subject} BIKIN KAGET!"[:38],
+                "hook_text": _trim_words_clean(f"{subject} BIKIN KAGET!", 36),
                 "accent_hex": "#facc15",
+                "mascot_emotion": "shocked",
             },
             {
                 "variant_id": "thumb-b",
@@ -746,39 +778,74 @@ def build_curiosity_thumbnail_variants(theme: str, narration: str = "") -> list[
                 "badge": "JANJI VS REALITA",
                 "headline_top": "YANG DIKIRA",
                 "headline_accent": f"REALITA {year_tok}" if year_tok else "REALITANYA!",
-                "hook_text": f"YANG DIKIRA VS REALITA {year_tok or ''}".strip()[:38],
+                "hook_text": _trim_words_clean(f"YANG DIKIRA VS REALITA {year_tok or ''}", 36),
                 "accent_hex": "#f43f5e",
+                "mascot_emotion": "authoritative",
             },
             {
                 "variant_id": "thumb-c",
                 "archetype": "proof_magnifier",
-                "badge": "WAJIB SIAP-SIAP",
+                "badge": "WAJIB TAHU",
                 "headline_top": f"NASIB {year_tok}?" if year_tok else f"{core}?",
                 "headline_accent": "DATA ASLINYA!",
-                "hook_text": f"NASIB {year_tok or core}? DATA ASLINYA!"[:38],
+                "hook_text": _trim_words_clean(f"NASIB {year_tok or core}? DATA ASLINYA!", 36),
                 "accent_hex": "#22d3ee",
+                "mascot_emotion": "curious",
             },
         ]
 
     if re.search(r"(gaji|uang|investasi|saham|utang|hemat|frugal|bisnis|cuan)", topic_lower):
-        shock_top, shock_badge = "TERNYATA BOCOR!", "BONGKAR FAKTA"
-    elif re.search(r"(youtube|viral|konten|ai|algoritma|coding|teknologi|automasi|otomasi)", topic_lower):
-        shock_top, shock_badge = "STOP CARA INI!", "TRIK RAHASIA"
-    elif re.search(r"(kesalahan|jebakan|bahaya|rugi|gagal|burnout|stres|penipuan)", topic_lower):
-        shock_top, shock_badge = "STOP SEKARANG!", "JANGAN KENA"
-    else:
-        shock_top, shock_badge = "STOP CARA LAMA!", "JARANG TAHU"
+        return [
+            {
+                "variant_id": "thumb-a",
+                "archetype": "editorial_cutout",
+                "badge": list_badge or "BONGKAR FAKTA",
+                "headline_top": subject,
+                "headline_accent": "TERNYATA BOCOR!",
+                "hook_text": _trim_words_clean(f"{subject} TERNYATA BOCOR!", 36),
+                "accent_hex": "#facc15",
+                "mascot_emotion": "shocked",
+            },
+            {
+                "variant_id": "thumb-b",
+                "archetype": "split_vs",
+                "badge": "SALAH VS BENAR",
+                "headline_top": "CARA BOROS",
+                "headline_accent": "TRIK HEMAT",
+                "hook_text": _trim_words_clean(f"CARA BOROS VS TRIK HEMAT {core}", 36),
+                "accent_hex": "#f43f5e",
+                "mascot_emotion": "authoritative",
+            },
+            {
+                "variant_id": "thumb-c",
+                "archetype": "proof_magnifier",
+                "badge": "BUKTI NYATA",
+                "headline_top": _trim_words_clean(f"RAHASIA {core}", 16),
+                "headline_accent": "CEPAT NAIK!",
+                "hook_text": _trim_words_clean(f"RAHASIA {core} CEPAT NAIK!", 36),
+                "accent_hex": "#22d3ee",
+                "mascot_emotion": "curious",
+            },
+        ]
 
-    var_a_top = f"CUMA {main_num}?" if main_num else shock_top
+    if re.search(r"(youtube|viral|konten|ai|algoritma|coding|teknologi|automasi|otomasi)", topic_lower):
+        shock_top, shock_badge, emo_a = "STOP CARA INI!", "TRIK RAHASIA", "idea"
+    elif re.search(r"(kesalahan|jebakan|bahaya|rugi|gagal|burnout|stres|penipuan)", topic_lower):
+        shock_top, shock_badge, emo_a = "STOP SEKARANG!", "JANGAN KENA", "shocked"
+    else:
+        shock_top, shock_badge, emo_a = "STOP CARA LAMA!", "JARANG TAHU", "idea"
+
+    var_a_top = _trim_words_clean(f"CUMA {main_num}?" if main_num else shock_top, 16)
     return [
         {
             "variant_id": "thumb-a",
             "archetype": "editorial_cutout",
-            "badge": list_badge or (f"FAKTA {main_num}".strip() if main_num else shock_badge),
-            "headline_top": var_a_top[:18],
+            "badge": list_badge or (_trim_words_clean(f"FAKTA {main_num}", 15) if main_num else shock_badge),
+            "headline_top": var_a_top,
             "headline_accent": subject,
-            "hook_text": f"{var_a_top} {subject}"[:38],
+            "hook_text": _trim_words_clean(f"{var_a_top} {subject}", 36),
             "accent_hex": "#facc15",
+            "mascot_emotion": emo_a,
         },
         {
             "variant_id": "thumb-b",
@@ -786,17 +853,19 @@ def build_curiosity_thumbnail_variants(theme: str, narration: str = "") -> list[
             "badge": "SALAH VS BENAR",
             "headline_top": "CARA LAMA",
             "headline_accent": "TRIK BARU",
-            "hook_text": f"CARA LAMA VS TRIK BARU {core}"[:38],
+            "hook_text": _trim_words_clean(f"CARA LAMA VS TRIK BARU {core}", 36),
             "accent_hex": "#f43f5e",
+            "mascot_emotion": "authoritative",
         },
         {
             "variant_id": "thumb-c",
             "archetype": "proof_magnifier",
             "badge": "BUKTI NYATA",
-            "headline_top": f"RAHASIA {core}"[:18],
+            "headline_top": _trim_words_clean(f"RAHASIA {core}", 16),
             "headline_accent": "HASIL NYATA!",
-            "hook_text": f"RAHASIA {core} HASIL NYATA!"[:38],
+            "hook_text": _trim_words_clean(f"RAHASIA {core} HASIL NYATA!", 36),
             "accent_hex": "#22d3ee",
+            "mascot_emotion": "curious",
         },
     ]
 
@@ -816,22 +885,194 @@ def _fit_pillow_font(draw: Any, text: str, font_path: str | None, max_width: int
     return ImageFont.truetype(font_path, min_size)
 
 
+def _draw_tilted_ribbon_rgba(
+    text: str,
+    font: Any,
+    bg_rgb: tuple[int, int, int],
+    fg_rgb: tuple[int, int, int],
+    angle_deg: float = -2.4,
+    pad_x: int = 34,
+    pad_y: int = 20,
+    radius: int = 18,
+    outline_rgba: tuple[int, int, int, int] = (255, 255, 255, 115),
+) -> Any:
+    """Merender pita stabilo miring bergaya pro YouTube dengan drop shadow lembut & centering presisi."""
+    from PIL import Image, ImageDraw, ImageFilter  # type: ignore
+
+    tmp = Image.new("RGBA", (10, 10), (0, 0, 0, 0))
+    td = ImageDraw.Draw(tmp)
+    tb = td.textbbox((0, 0), text, font=font)
+    tw, th = tb[2] - tb[0], tb[3] - tb[1]
+    bw, bh = tw + pad_x * 2, th + pad_y * 2
+    margin = 44
+    box_img = Image.new("RGBA", (bw + margin * 2, bh + margin * 2), (0, 0, 0, 0))
+
+    # Drop shadow lembut di lapisan terpisah
+    shad = Image.new("RGBA", box_img.size, (0, 0, 0, 0))
+    sd = ImageDraw.Draw(shad)
+    sd.rounded_rectangle(
+        [margin + 8, margin + 12, margin + bw + 8, margin + bh + 12],
+        radius=radius,
+        fill=(4, 6, 14, 215),
+    )
+    shad = shad.filter(ImageFilter.GaussianBlur(radius=9))
+    box_img = Image.alpha_composite(box_img, shad)
+
+    # Pita warna utama + tepi terang tipis + teks kontras
+    bd = ImageDraw.Draw(box_img)
+    bd.rounded_rectangle(
+        [margin, margin, margin + bw, margin + bh],
+        radius=radius,
+        fill=bg_rgb + (255,),
+        outline=outline_rgba,
+        width=4,
+    )
+    tx = margin + (bw - tw) // 2 - tb[0]
+    ty = margin + (bh - th) // 2 - tb[1]
+    bd.text((tx, ty), text, font=font, fill=fg_rgb + (255,))
+
+    if abs(angle_deg) > 0.05:
+        box_img = box_img.rotate(angle_deg, resample=Image.Resampling.BICUBIC, expand=True)
+    return box_img
+
+
+def _safe_alpha_paste(canvas: Any, overlay: Any, x: int, y: int) -> Any:
+    """Menggabungkan overlay RGBA pada posisi (x, y) walau sebagian koordinat negatif/keluar batas."""
+    from PIL import Image  # type: ignore
+
+    layer = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
+    layer.paste(overlay, (int(x), int(y)), overlay)
+    return Image.alpha_composite(canvas, layer)
+
+
+def _composite_anime_host_with_rim_glow(
+    canvas: Any,
+    emotion: str,
+    rim_rgb: tuple[int, int, int],
+    target_cx: int,
+    target_bottom_y: int,
+    mascot_w: int,
+    mascot_h: int,
+    facing_dir: int = -1,
+) -> Any:
+    """Memasang Maskot Host Anime 2D v3.0 bust-up dengan rim-light studio glow agar langsung POP dari background."""
+    from PIL import Image, ImageDraw, ImageFilter  # type: ignore
+
+    try:
+        from backend.mascot_overlay import render_chibi_mascot_frame
+    except Exception:
+        return canvas
+
+    width, height = canvas.size
+    mouth_open = 0.72 if emotion in {"shocked", "enthusiastic", "idea"} else 0.32
+    sprite = render_chibi_mascot_frame(
+        size_w=mascot_w,
+        size_h=mascot_h,
+        emotion=emotion,
+        mouth_level=mouth_open,
+        phase_t=0.35,
+        facing_dir=facing_dir,
+        channel_name="ALBET STUDIO",
+    )
+
+    paste_x = target_cx - mascot_w // 2
+    paste_y = target_bottom_y - mascot_h
+
+    # 1. Cahaya latar belakang radial hangat/neon (rim atmosphere di belakang karakter)
+    halo = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    hd = ImageDraw.Draw(halo)
+    hx = target_cx
+    hy = paste_y + int(mascot_h * 0.40)
+    hr = int(mascot_w * 0.62)
+    hd.ellipse([hx - hr, hy - hr, hx + hr, hy + hr], fill=rim_rgb + (135,))
+    hd.ellipse(
+        [hx - int(hr * 0.58), hy - int(hr * 0.58), hx + int(hr * 0.58), hy + int(hr * 0.58)],
+        fill=(255, 248, 220, 120),
+    )
+    halo = halo.filter(ImageFilter.GaussianBlur(radius=62))
+    canvas = Image.alpha_composite(canvas, halo)
+
+    # 2. Sticker Rim-Light Glow persis mengikuti siluet maskot (memisahkan karakter dari latar ramai!)
+    alpha_mask = sprite.split()[3]
+    rim_layer = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    rim_tint = Image.new("RGBA", sprite.size, rim_rgb + (230,))
+    rim_tint.putalpha(alpha_mask)
+    rim_layer.paste(rim_tint, (paste_x, paste_y), rim_tint)
+    rim_layer = rim_layer.filter(ImageFilter.GaussianBlur(radius=14))
+    canvas = Image.alpha_composite(canvas, rim_layer)
+
+    # 3. Drop shadow lembut di belakang karakter
+    sh_layer = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    sh_tint = Image.new("RGBA", sprite.size, (4, 7, 16, 175))
+    sh_tint.putalpha(alpha_mask)
+    sh_layer.paste(sh_tint, (paste_x - 10, paste_y + 10), sh_tint)
+    sh_layer = sh_layer.filter(ImageFilter.GaussianBlur(radius=16))
+    canvas = Image.alpha_composite(canvas, sh_layer)
+
+    # 4. Maskot Anime 2D v3.0 tajam di depan
+    fg_layer = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    fg_layer.paste(sprite, (paste_x, paste_y), sprite)
+    return Image.alpha_composite(canvas, fg_layer)
+
+
+def _draw_curved_arrow_overlay(
+    width: int,
+    height: int,
+    p0: tuple[float, float],
+    p1: tuple[float, float],
+    p2: tuple[float, float],
+    color_rgb: tuple[int, int, int],
+    stroke_w: int = 12,
+) -> Any:
+    """Menggambar 1 panah melengkung organik (Bezier kuadrat) ber-outline gelap agar kontras di 160x90 px."""
+    import math
+    from PIL import Image, ImageDraw  # type: ignore
+
+    layer = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    d = ImageDraw.Draw(layer)
+    pts: list[tuple[float, float]] = []
+    steps = 28
+    for i in range(steps + 1):
+        t = i / steps
+        mt = 1.0 - t
+        x = mt * mt * p0[0] + 2 * mt * t * p1[0] + t * t * p2[0]
+        y = mt * mt * p0[1] + 2 * mt * t * p1[1] + t * t * p2[1]
+        pts.append((x, y))
+
+    # Under-stroke gelap untuk kontras maksimal
+    d.line(pts, fill=(5, 7, 14, 240), width=stroke_w + 10, joint="curve")
+    d.line(pts, fill=color_rgb + (255,), width=stroke_w, joint="curve")
+
+    # Kepala panah tegas
+    ang = math.atan2(p2[1] - pts[-3][1], p2[0] - pts[-3][0])
+    head_len = stroke_w * 3.1
+    left_pt = (p2[0] - head_len * math.cos(ang - 0.52), p2[1] - head_len * math.sin(ang - 0.52))
+    right_pt = (p2[0] - head_len * math.cos(ang + 0.52), p2[1] - head_len * math.sin(ang + 0.52))
+    tip_pt = (p2[0] + stroke_w * 0.9 * math.cos(ang), p2[1] + stroke_w * 0.9 * math.sin(ang))
+    d.polygon([tip_pt, left_pt, right_pt], fill=color_rgb + (255,), outline=(5, 7, 14, 245))
+    return layer
+
+
 def render_curiosity_thumbnail_png(
     output_path: Path,
     variant: dict[str, str],
     bg_image_path: Path | None,
     aspect_ratio: str = "16:9",
 ) -> Path:
-    """Merender Thumbnail Penasaran ke berkas PNG nyata (Pillow -> FFmpeg -> Stdlib PNG)."""
+    """Merender Thumbnail YouTube Pro (8 Prinsip High-CTR: Rule of Thirds, Safe-Zone 10:24, Rim-Light Anime Host v3.0, Tipografi 160x90 px)."""
     width, height = (1080, 1920) if aspect_ratio == "9:16" else (1280, 720)
+    is_portrait = aspect_ratio == "9:16"
     output_path.parent.mkdir(parents=True, exist_ok=True)
     accent_rgb = _hex_to_rgb(variant.get("accent_hex", "#facc15"))
-    top_text = (variant.get("headline_top") or "TERNYATA SALAH!").upper()
-    acc_text = (variant.get("headline_accent") or "BONGKAR FAKTA").upper()
-    badge_text = (variant.get("badge") or "JARANG TAHU").upper()
+    top_text = _trim_words_clean((variant.get("headline_top") or "TERNYATA SALAH!").upper(), 18)
+    acc_text = _trim_words_clean((variant.get("headline_accent") or "BONGKAR FAKTA").upper(), 18)
+    badge_text = _trim_words_clean((variant.get("badge") or "WAJIB TAHU").upper(), 16)
     archetype = variant.get("archetype", "editorial_cutout")
+    mascot_emotion = variant.get("mascot_emotion") or (
+        "authoritative" if archetype == "split_vs" else ("curious" if archetype == "proof_magnifier" else "shocked")
+    )
 
-    # Jalur 1: Pillow (tipografi 3D auto-fit + vertical centering presisi + focal visual kanan!)
+    # Jalur 1: Pillow Pro YouTube Designer Engine
     try:
         from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont  # type: ignore
 
@@ -849,102 +1090,232 @@ def render_curiosity_thumbnail_png(
                 top = (canvas.height - new_h) // 2
                 canvas = canvas.crop((0, top, canvas.width, top + new_h))
             canvas = canvas.resize((width, height), Image.Resampling.LANCZOS)
-            canvas = ImageEnhance.Contrast(canvas).enhance(1.14)
+            # Kontras & saturasi hangat bergaya YouTube HD
+            canvas = ImageEnhance.Contrast(canvas).enhance(1.16)
+            canvas = ImageEnhance.Color(canvas).enhance(1.12)
+
+            # Soft-blur hanya pada sisi kiri teks (Rule of 3 visual cleanliness)
+            if not is_portrait:
+                blurred_left = canvas.filter(ImageFilter.GaussianBlur(radius=5))
+                mask = Image.new("L", (width, height), 0)
+                md = ImageDraw.Draw(mask)
+                fade_end = int(width * 0.56)
+                for x in range(fade_end):
+                    a = int(220 * (1.0 - (x / max(1, fade_end)) ** 1.35))
+                    md.line([(x, 0), (x, height)], fill=a)
+                canvas = Image.composite(blurred_left, canvas, mask)
         else:
-            # Latar gradien studio dramatis + spotlight neon kanan (agar tidak pernah kosong gelap!)
-            canvas = Image.new("RGBA", (width, height), (9, 13, 26, 255))
+            # Latar gradien sinematik hangat + atmosfer bokeh (tidak pernah datar polos)
+            canvas = Image.new("RGBA", (width, height), (10, 15, 30, 255))
             bg_draw = ImageDraw.Draw(canvas)
             for y in range(0, height, 2):
                 t = y / max(1, height)
-                r = int(9 + 14 * t)
-                g = int(14 + 18 * t)
-                b = int(30 + 28 * t)
+                r = int(10 + 18 * t)
+                g = int(15 + 22 * t)
+                b = int(32 + 34 * t)
                 bg_draw.rectangle([0, y, width, y + 2], fill=(r, g, b, 255))
-            # Glow spotlight dramatis di kanan
-            glow_layer = Image.new("RGBA", (width, height), (0, 0, 0, 0))
-            g_draw = ImageDraw.Draw(glow_layer)
-            gx, gy = int(width * 0.77), int(height * 0.48)
-            gr = int(min(width, height) * 0.42)
-            g_draw.ellipse([gx - gr, gy - gr, gx + gr, gy + gr], fill=accent_rgb + (92,))
-            g_draw.ellipse([gx - int(gr * 0.55), gy - int(gr * 0.55), gx + int(gr * 0.55), gy + int(gr * 0.55)], fill=(56, 189, 248, 80))
-            glow_layer = glow_layer.filter(ImageFilter.GaussianBlur(radius=65))
-            canvas = Image.alpha_composite(canvas, glow_layer)
 
-        # Directional dark scrim kiri untuk kontras teks maksimal
-        scrim = Image.new("RGBA", (width, height), (0, 0, 0, 0))
-        s_draw = ImageDraw.Draw(scrim)
-        scrim_w = int(width * (0.95 if aspect_ratio == "9:16" else 0.70))
-        for x in range(scrim_w):
-            alpha = int(215 * (1.0 - (x / max(1, scrim_w)) ** 1.4))
-            s_draw.line([(x, 0), (x, height)], fill=(5, 8, 16, alpha))
-        canvas = Image.alpha_composite(canvas, scrim)
-        draw = ImageDraw.Draw(canvas)
+        # 1. Atmospheric Scrim & Archetype Lighting
+        if archetype == "split_vs" and not is_portrait:
+            # Kontras Ekstrem: Kiri Merah Crimson (Masalah) vs Kanan Emas-Emerald (Solusi)
+            split_layer = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+            sd = ImageDraw.Draw(split_layer)
+            top_split = int(width * 0.55)
+            bot_split = int(width * 0.47)
+            sd.polygon([(0, 0), (top_split, 0), (bot_split, height), (0, height)], fill=(120, 12, 36, 178))
+            sd.polygon([(top_split, 0), (width, 0), (width, height), (bot_split, height)], fill=(6, 95, 70, 132))
+            # Garis slash pemisah diagonal bercahaya
+            sd.line([(top_split, 0), (bot_split, height)], fill=(10, 12, 22, 230), width=18)
+            sd.line([(top_split, 0), (bot_split, height)], fill=(250, 248, 240, 245), width=8)
+            canvas = Image.alpha_composite(canvas, split_layer)
 
-        font_path = _find_system_bold_font()
-        f_badge = ImageFont.truetype(font_path, 30) if font_path else ImageFont.load_default()
-        left_safe_w = int(width * 0.52) if aspect_ratio != "9:16" else int(width * 0.84)
-        f_head = _fit_pillow_font(draw, top_text, font_path, left_safe_w, 98 if aspect_ratio != "9:16" else 88, 52)
-        f_acc = _fit_pillow_font(draw, acc_text, font_path, left_safe_w - 24, 90 if aspect_ratio != "9:16" else 82, 48)
+            # Scrim gelap tipis kiri agar headline merah/putih super tajam
+            scrim = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+            s_draw = ImageDraw.Draw(scrim)
+            for x in range(int(width * 0.56)):
+                alpha = int(130 * (1.0 - (x / max(1, int(width * 0.56))) ** 1.3))
+                s_draw.line([(x, 0), (x, height)], fill=(6, 8, 16, alpha))
+            canvas = Image.alpha_composite(canvas, scrim)
+        else:
+            # Directional cinema scrim kiri→kanan (0.88 → 0.0 di 62% lebar) agar teks meledak kontrasnya
+            scrim = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+            s_draw = ImageDraw.Draw(scrim)
+            if is_portrait:
+                scrim_h = int(height * 0.58)
+                for y in range(scrim_h):
+                    alpha = int(225 * (1.0 - (y / max(1, scrim_h)) ** 1.45))
+                    s_draw.line([(0, y), (width, y)], fill=(5, 8, 18, alpha))
+            else:
+                scrim_w = int(width * 0.65)
+                for x in range(scrim_w):
+                    alpha = int(228 * (1.0 - (x / max(1, scrim_w)) ** 1.35))
+                    s_draw.line([(x, 0), (x, height)], fill=(5, 8, 18, alpha))
+            canvas = Image.alpha_composite(canvas, scrim)
 
-        # Kartu misteri / focal curiosity di sisi kanan bila tidak ada gambar latar AI
-        if not has_real_bg and aspect_ratio != "9:16":
-            card_x0, card_y0 = int(width * 0.63), int(height * 0.14)
-            card_x1, card_y1 = int(width * 0.94), int(height * 0.86)
-            draw.rounded_rectangle([card_x0 - 8, card_y0 - 8, card_x1 + 8, card_y1 + 8], radius=30, fill=(248, 250, 252, 235))
-            draw.rounded_rectangle([card_x0, card_y0, card_x1, card_y1], radius=24, fill=(15, 23, 42, 255), outline=accent_rgb + (255,), width=5)
-            # Ikon tanda tanya raksasa bercahaya pemicu penasaran
-            f_q = ImageFont.truetype(font_path, 250) if font_path else ImageFont.load_default()
-            q_txt = "VS" if archetype == "split_vs" else "?"
-            qb = draw.textbbox((0, 0), q_txt, font=f_q)
-            q_cx = (card_x0 + card_x1) // 2 - (qb[2] - qb[0]) // 2 - qb[0]
-            q_cy = (card_y0 + card_y1) // 2 - (qb[3] - qb[1]) // 2 - qb[1] - 18
-            draw.text((q_cx + 6, q_cy + 10), q_txt, font=f_q, fill=(5, 7, 14, 220))
-            draw.text((q_cx, q_cy), q_txt, font=f_q, fill=accent_rgb + (255,))
-            # Panah penunjuk kontras dari teks ke kartu misteri kanan
-            draw.line([(int(width * 0.44), int(height * 0.74)), (int(width * 0.60), int(height * 0.62))], fill=(5, 7, 14, 240), width=18)
-            draw.line([(int(width * 0.44), int(height * 0.74)), (int(width * 0.60), int(height * 0.62))], fill=accent_rgb + (255,), width=10)
-            draw.polygon(
-                [
-                    (int(width * 0.615), int(height * 0.608)),
-                    (int(width * 0.568), int(height * 0.605)),
-                    (int(width * 0.592), int(height * 0.658)),
-                ],
-                fill=accent_rgb + (255,),
+        # 2. Subjek Fokus Ekspresif: 2D Anime Host v3.0 (Bust-Up) dengan Rim-Light Studio Glow
+        # Posisi tepat di Rule of Thirds kanan (wajah aman di y=18%..56%, 100% BEBAS zona durasi YT 10:24 di pojok kanan bawah!)
+        rim_color = (52, 211, 153) if archetype == "split_vs" else ((56, 189, 248) if archetype == "proof_magnifier" else (251, 191, 36))
+        if is_portrait:
+            canvas = _composite_anime_host_with_rim_glow(
+                canvas,
+                emotion=mascot_emotion,
+                rim_rgb=rim_color,
+                target_cx=int(width * 0.50),
+                target_bottom_y=int(height * 0.99),
+                mascot_w=int(width * 0.64),
+                mascot_h=int(width * 0.64 * 1.28),
+                facing_dir=-1,
+            )
+        else:
+            mascot_cx = int(width * (0.79 if archetype == "split_vs" else 0.77))
+            mascot_w = int(width * (0.37 if archetype == "split_vs" else 0.43))
+            mascot_h = int(mascot_w * 1.24)
+            mascot_bot = int(height * (1.14 if archetype == "split_vs" else 1.07))
+            canvas = _composite_anime_host_with_rim_glow(
+                canvas,
+                emotion=mascot_emotion,
+                rim_rgb=rim_color,
+                target_cx=mascot_cx,
+                target_bottom_y=mascot_bot,
+                mascot_w=mascot_w,
+                mascot_h=mascot_h,
+                facing_dir=-1,
             )
 
-        pad_x = 72
-        # Badge pill atas (presisi vertical-centered dengan kompensasi bbox[1]!)
-        b_box = draw.textbbox((0, 0), badge_text, font=f_badge)
-        b_tw, b_th = b_box[2] - b_box[0], b_box[3] - b_box[1]
-        bw, bh = b_tw + 44, b_th + 24
-        by0 = int(height * 0.14)
-        draw.rounded_rectangle([pad_x, by0, pad_x + bw, by0 + bh], radius=12, fill=accent_rgb + (255,))
-        draw.text((pad_x + (bw - b_tw) // 2 - b_box[0], by0 + (bh - b_th) // 2 - b_box[1]), badge_text, font=f_badge, fill=(9, 12, 18, 255))
+        # 3. Lingkaran Sorot Misteri (khusus proof_magnifier — membingkai ikon "?" tepat tanpa menyentuh mata/poni!)
+        if archetype == "proof_magnifier" and not is_portrait:
+            ring_layer = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+            rd = ImageDraw.Draw(ring_layer)
+            cx, cy, r = int(width * 0.618), int(height * 0.395), int(height * 0.105)
+            rd.ellipse([cx - r - 5, cy - r - 5, cx + r + 5, cy + r + 5], outline=(5, 7, 14, 225), width=16)
+            rd.ellipse([cx - r, cy - r, cx + r, cy + r], outline=(244, 63, 94, 255), width=9)
+            rd.ellipse([cx - r + 6, cy - r + 6, cx + r - 6, cy + r - 6], outline=(255, 255, 255, 175), width=3)
+            canvas = Image.alpha_composite(canvas, ring_layer)
 
-        # Headline baris 1 (3D drop shadow + stroke tebal)
-        y1 = int(height * 0.28)
-        h_box = draw.textbbox((0, 0), top_text, font=f_head)
-        draw.text((pad_x + 6, y1 + 8 - h_box[1]), top_text, font=f_head, fill=(5, 7, 14, 240))
-        draw.text((pad_x, y1 - h_box[1]), top_text, font=f_head, fill=(255, 255, 255, 255), stroke_width=8, stroke_fill=(5, 7, 14, 255))
+        # 4. Tipografi Raksasa Mobile-First (Terbaca Tajam di 160x90 px HP!)
+        draw = ImageDraw.Draw(canvas)
+        font_path = _find_system_bold_font()
 
-        # Headline baris 2 (pita stabilo kontras tinggi, presisi centered tanpa nempel border bawah!)
-        y2 = int(height * 0.49)
-        a_box = draw.textbbox((0, 0), acc_text, font=f_acc)
-        a_tw, a_th = a_box[2] - a_box[0], a_box[3] - a_box[1]
-        aw, ah = a_tw + 52, a_th + 36
-        draw.rounded_rectangle([pad_x - 8, y2, pad_x - 8 + aw, y2 + ah], radius=16, fill=accent_rgb + (255,), outline=(255, 255, 255, 90), width=3)
-        draw.text(
-            (pad_x - 8 + (aw - a_tw) // 2 - a_box[0], y2 + (ah - a_th) // 2 - a_box[1]),
-            acc_text,
-            font=f_acc,
-            fill=(9, 12, 18, 255),
-        )
+        if archetype == "split_vs" and not is_portrait:
+            # Layout VS Pro:
+            # Kiri (Zona Merah): Badge + Ikon X vektor merah + Teks Masalah Raksasa
+            # Tengah: Lingkaran VS emas menyala tepat di garis diagonal
+            # Kanan (Zona Hijau): Pita Menang hijau-emas dengan ikon centang vektor tepat di atas maskot (100% bebas wajah & zona 10:24!)
+            left_max_w = int(width * 0.39)
+            pad_x = 54
 
-        # Lingkaran sorot misteri untuk proof_magnifier
-        if archetype == "proof_magnifier":
-            cx, cy, r = int(width * 0.78), int(height * 0.50), int(min(width, height) * 0.23)
-            draw.ellipse([cx - r - 6, cy - r - 6, cx + r + 6, cy + r + 6], outline=(5, 7, 14, 230), width=18)
-            draw.ellipse([cx - r, cy - r, cx + r, cy + r], outline=(244, 63, 94, 255), width=10)
+            # Badge kompak kiri atas
+            f_badge = _fit_pillow_font(draw, badge_text, font_path, left_max_w - 20, 32, 22)
+            badge_img = _draw_tilted_ribbon_rgba(
+                badge_text, f_badge, bg_rgb=(225, 29, 72), fg_rgb=(255, 255, 255), angle_deg=-1.5, pad_x=22, pad_y=11, radius=10
+            )
+            canvas = _safe_alpha_paste(canvas, badge_img, pad_x - 36, int(height * 0.08) - 34)
+
+            # Ikon silang vektor X merah tajam (bebas masalah missing Unicode glyph di Impact!)
+            icon_layer = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+            idraw = ImageDraw.Draw(icon_layer)
+            ix, iy, ir = pad_x + 42, int(height * 0.32), 34
+            idraw.ellipse([ix - ir - 5, iy - ir - 5, ix + ir + 5, iy + ir + 5], fill=(5, 7, 14, 235))
+            idraw.ellipse([ix - ir, iy - ir, ix + ir, iy + ir], fill=(225, 29, 72, 255), outline=(255, 255, 255, 235), width=4)
+            idraw.line([(ix - 15, iy - 15), (ix + 15, iy + 15)], fill=(255, 255, 255, 255), width=9)
+            idraw.line([(ix + 15, iy - 15), (ix - 15, iy + 15)], fill=(255, 255, 255, 255), width=9)
+            canvas = Image.alpha_composite(canvas, icon_layer)
+
+            # Sisi Kiri (Merah): Teks Masalah Raksasa (bersih dari simbol Unicode box!)
+            clean_left = re.sub(r"[✕✓✗✔×]", "", top_text).strip() or "CARA LAMA"
+            draw = ImageDraw.Draw(canvas)
+            f_left = _fit_pillow_font(draw, clean_left, font_path, left_max_w, 102, 54)
+            lb = draw.textbbox((0, 0), clean_left, font=f_left)
+            ly = int(height * 0.44)
+            draw.text((pad_x + 7, ly + 10 - lb[1]), clean_left, font=f_left, fill=(5, 7, 14, 240))
+            draw.text((pad_x, ly - lb[1]), clean_left, font=f_left, fill=(255, 255, 255, 255), stroke_width=10, stroke_fill=(5, 7, 14, 255))
+
+            # Sisi Kanan Atas (Hijau): Pita Menang (Solusi) di atas kepala maskot + Ikon Centang Vektor Hijau!
+            clean_right = re.sub(r"[✕✓✗✔×]", "", acc_text).strip() or "TRIK BARU"
+            right_max_w = int(width * 0.36)
+            f_right = _fit_pillow_font(draw, clean_right, font_path, right_max_w, 76, 46)
+            win_ribbon = _draw_tilted_ribbon_rgba(
+                clean_right, f_right, bg_rgb=(52, 211, 153), fg_rgb=(5, 32, 18), angle_deg=1.8, pad_x=28, pad_y=16, radius=16
+            )
+            rx_ribbon = int(width * 0.61) - 38
+            ry_ribbon = int(height * 0.08) - 38
+            canvas = _safe_alpha_paste(canvas, win_ribbon, rx_ribbon, ry_ribbon)
+
+            # Ikon centang vektor hijau tajam di sebelah kiri pita menang
+            chk_layer = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+            cd = ImageDraw.Draw(chk_layer)
+            cx2, cy2, cr2 = int(width * 0.595), int(height * 0.145), 28
+            cd.ellipse([cx2 - cr2 - 4, cy2 - cr2 - 4, cx2 + cr2 + 4, cy2 + cr2 + 4], fill=(5, 7, 14, 235))
+            cd.ellipse([cx2 - cr2, cy2 - cr2, cx2 + cr2, cy2 + cr2], fill=(16, 185, 129, 255), outline=(255, 255, 255, 240), width=4)
+            cd.line([(cx2 - 13, cy2 + 1), (cx2 - 3, cy2 + 11), (cx2 + 14, cy2 - 11)], fill=(255, 255, 255, 255), width=7, joint="curve")
+            canvas = Image.alpha_composite(canvas, chk_layer)
+
+            # Badge lingkaran "VS" bercahaya tepat di garis diagonal pemisah
+            vs_layer = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+            vd = ImageDraw.Draw(vs_layer)
+            vx, vy, vr = int(width * 0.51), int(height * 0.50), 58
+            vd.ellipse([vx - vr - 6, vy - vr - 6, vx + vr + 6, vy + vr + 6], fill=(5, 7, 14, 235))
+            vd.ellipse([vx - vr, vy - vr, vx + vr, vy + vr], fill=(250, 204, 21, 255), outline=(255, 255, 255, 240), width=5)
+            f_vs = ImageFont.truetype(font_path, 58) if font_path else ImageFont.load_default()
+            vb = vd.textbbox((0, 0), "VS", font=f_vs)
+            vd.text(
+                (vx - (vb[2] - vb[0]) // 2 - vb[0], vy - (vb[3] - vb[1]) // 2 - vb[1] - 2),
+                "VS",
+                font=f_vs,
+                fill=(9, 12, 18, 255),
+            )
+            canvas = Image.alpha_composite(canvas, vs_layer)
+        else:
+            # Layout Standar Pro (editorial_cutout & proof_magnifier):
+            # Kiri 46%: Badge ringkas + Headline Raksasa Putih (stroke 10px + 3D shadow) + Pita Stabilo Miring (-2.4°)
+            pad_x = 64 if not is_portrait else 70
+            left_safe_w = int(width * 0.48) if not is_portrait else int(width * 0.86)
+
+            f_badge = _fit_pillow_font(draw, badge_text, font_path, int(left_safe_w * 0.72), 34 if not is_portrait else 38, 24)
+            badge_img = _draw_tilted_ribbon_rgba(
+                badge_text, f_badge, bg_rgb=accent_rgb, fg_rgb=(9, 12, 18), angle_deg=-1.4, pad_x=22, pad_y=11, radius=10
+            )
+            by0 = int(height * (0.11 if not is_portrait else 0.08))
+            canvas = _safe_alpha_paste(canvas, badge_img, pad_x - 40, by0 - 38)
+
+            # Headline baris 1: Putih Raksasa dengan 3D Extrusion Shadow + Stroke Tebal
+            draw = ImageDraw.Draw(canvas)
+            f_head = _fit_pillow_font(draw, top_text, font_path, left_safe_w, 118 if not is_portrait else 104, 58)
+            h_box = draw.textbbox((0, 0), top_text, font=f_head)
+            h_th = h_box[3] - h_box[1]
+            y1 = int(height * (0.27 if not is_portrait else 0.18))
+            # Soft shadow layer + hard extrusion
+            draw.text((pad_x + 8, y1 + 11 - h_box[1]), top_text, font=f_head, fill=(4, 6, 14, 240))
+            draw.text((pad_x, y1 - h_box[1]), top_text, font=f_head, fill=(255, 255, 255, 255), stroke_width=10, stroke_fill=(5, 7, 14, 255))
+
+            # Headline baris 2: Pita Stabilo Miring (-2.4°) Kontras Ekstrem
+            f_acc = _fit_pillow_font(draw, acc_text, font_path, left_safe_w - 36, 102 if not is_portrait else 92, 52)
+            ribbon_img = _draw_tilted_ribbon_rgba(
+                acc_text, f_acc, bg_rgb=accent_rgb, fg_rgb=(9, 12, 18), angle_deg=-2.4, pad_x=30, pad_y=20, radius=16
+            )
+            y2 = y1 + h_th + (42 if not is_portrait else 38)
+            canvas = _safe_alpha_paste(canvas, ribbon_img, pad_x - 44, y2 - 38)
+
+            # 1 Panah melengkung organik menunjuk ke reaksi Maskot Anime (hanya di landscape, jauh dari zona 10:24!)
+            if not is_portrait:
+                arrow_end = (width * 0.59, height * 0.56) if archetype == "editorial_cutout" else (width * 0.56, height * 0.44)
+                arrow_layer = _draw_curved_arrow_overlay(
+                    width,
+                    height,
+                    p0=(width * 0.30, height * 0.80),
+                    p1=(width * 0.46, height * 0.84),
+                    p2=arrow_end,
+                    color_rgb=accent_rgb,
+                    stroke_w=12,
+                )
+                canvas = Image.alpha_composite(canvas, arrow_layer)
+
+        # Vignette tepi sinematik halus (memfokuskan mata ke tengah & kanan)
+        vig = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+        vd = ImageDraw.Draw(vig)
+        border = int(min(width, height) * 0.015)
+        vd.rectangle([0, 0, width - 1, height - 1], outline=(5, 8, 16, 110), width=border)
+        canvas = Image.alpha_composite(canvas, vig)
 
         canvas.convert("RGB").save(str(output_path), format="PNG", optimize=True)
         if output_path.exists() and is_valid_raster_image_bytes(output_path.read_bytes()):

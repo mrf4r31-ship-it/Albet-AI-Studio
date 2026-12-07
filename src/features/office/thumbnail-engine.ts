@@ -1,4 +1,8 @@
 import { drawFilmGrain, drawHandHighlighter } from "./fx-organic.ts";
+import {
+  drawChibiComicMascot,
+  type AnimeHostExpression,
+} from "./puppet-engine.ts";
 
 export type ThumbnailAspect = "16:9" | "9:16";
 export type ThumbnailArchetype =
@@ -21,6 +25,8 @@ export interface ThumbnailSpec {
   customBgSecondary?: string;
   headlineColor?: string;
   referenceLabel?: string;
+  /** Ekspresi otomatis Maskot Anime Host v3.0 saat tidak ada foto subjek kustom */
+  mascotEmotion?: AnimeHostExpression;
 }
 
 export const THUMBNAIL_ARCHETYPE_OPTIONS: readonly {
@@ -617,7 +623,14 @@ function drawYouTubeSafeZoneOverlay(
 // ============================================================================
 
 export type ThumbnailFontStyle = "impact" | "sans" | "comic" | "mono";
-export type ThumbnailScrimMode = "none" | "left" | "bottom" | "radial";
+export type ThumbnailScrimMode = "none" | "left" | "bottom" | "radial" | "split_vs";
+
+export interface ThumbnailMascotPreset {
+  expression: AnimeHostExpression;
+  facingDir?: 1 | -1;
+  rimColor?: string;
+  channelName?: string;
+}
 
 export interface ThumbnailBackgroundLayer {
   imageUrl?: string;
@@ -662,12 +675,16 @@ export interface ThumbnailTextLayer extends ThumbnailBaseLayer {
   uppercase: boolean;
   align: "left" | "center" | "right";
   shadow: boolean;
+  /** Batas lebar relatif terhadap lebar kanvas (0.2..0.95) agar auto-fit tidak menabrak subjek */
+  maxWidthRatio?: number;
 }
 
 export interface ThumbnailImageLayer extends ThumbnailBaseLayer {
   kind: "image";
   imageUrl?: string;
   placeholderLabel?: string;
+  /** Bila diisi dan imageUrl kosong, otomatis merender Maskot Anime Host v3.0 dengan rim-light glow */
+  mascotPreset?: ThumbnailMascotPreset;
   /** Lebar ter-normalisasi terhadap lebar kanvas (0.08..1.0) */
   width: number;
   /** Tinggi ter-normalisasi terhadap tinggi kanvas (0.08..1.0) */
@@ -766,6 +783,7 @@ export function createNewTextLayer(
     uppercase: partial.uppercase ?? true,
     align: partial.align ?? "center",
     shadow: partial.shadow ?? true,
+    maxWidthRatio: partial.maxWidthRatio,
   };
 }
 
@@ -784,6 +802,7 @@ export function createNewImageLayer(
     rotation: partial.rotation ?? 0,
     imageUrl,
     placeholderLabel: partial.placeholderLabel ?? "UPLOAD GAMBAR / KARAKTER",
+    mascotPreset: partial.mascotPreset,
     width: partial.width ?? 0.36,
     height: partial.height ?? 0.68,
     fit: partial.fit ?? "cover",
@@ -845,16 +864,55 @@ export function createThumbnailDocumentFromSpec(
   const accent = spec.accentColor || "#facc15";
   const layers: ThumbnailLayer[] = [];
   const subjectUrl = options.subjectImageUrl ?? spec.subjectImageUrl;
+  const resolvedEmotion: AnimeHostExpression =
+    spec.mascotEmotion ??
+    (spec.archetype === "split_vs"
+      ? "authoritative"
+      : spec.archetype === "proof_magnifier"
+        ? "curious"
+        : "shocked");
+
+  const createAutoHostLayer = (cfg: {
+    name: string;
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    rimColor: string;
+    tornPaperFrame?: boolean;
+    outlineColor?: string;
+    outlineWidth?: number;
+    borderRadius?: number;
+  }): ThumbnailImageLayer =>
+    createNewImageLayer(subjectUrl, {
+      name: subjectUrl ? cfg.name : "Maskot Anime Host (Auto)",
+      x: cfg.x,
+      y: cfg.y,
+      width: cfg.width,
+      height: cfg.height,
+      tornPaperFrame: subjectUrl ? (cfg.tornPaperFrame ?? false) : false,
+      outlineColor: subjectUrl ? (cfg.outlineColor ?? cfg.rimColor) : undefined,
+      outlineWidth: subjectUrl ? (cfg.outlineWidth ?? 6) : 0,
+      borderRadius: cfg.borderRadius ?? 22,
+      mascotPreset: subjectUrl
+        ? undefined
+        : {
+            expression: resolvedEmotion,
+            facingDir: -1,
+            rimColor: cfg.rimColor,
+            channelName: "ALBET STUDIO",
+          },
+    });
 
   if (spec.archetype === "depth_text_behind") {
-    // Teks raksasa di belakang bingkai subjek yang menonjol di depan
+    // Teks raksasa di belakang bingkai subjek/maskot yang menonjol di depan
     if (spec.badgeText.trim().length > 0) {
       layers.push(
         createNewTextLayer({
           name: "Badge Pemicu",
           text: spec.badgeText,
           x: 0.5,
-          y: isPortrait ? 0.11 : 0.13,
+          y: isPortrait ? 0.11 : 0.12,
           fontSize: isPortrait ? 34 : 28,
           fontStyle: "mono",
           color: "#090c12",
@@ -864,8 +922,9 @@ export function createThumbnailDocumentFromSpec(
           bgRadius: 10,
           bgPaddingX: 24,
           bgPaddingY: 10,
-          rotation: -1.2,
+          rotation: -1.4,
           shadow: true,
+          maxWidthRatio: 0.56,
         }),
       );
     }
@@ -875,13 +934,14 @@ export function createThumbnailDocumentFromSpec(
         name: "Judul Raksasa (Belakang)",
         text: spec.headlineTop || "TERNYATA SALAH!",
         x: 0.5,
-        y: isPortrait ? 0.24 : 0.31,
-        fontSize: isPortrait ? 114 : 122,
+        y: isPortrait ? 0.23 : 0.29,
+        fontSize: isPortrait ? 114 : 124,
         fontStyle: "impact",
         color: spec.headlineColor || "#ffffff",
         strokeColor: "#05070e",
         strokeWidth: 14,
         shadow: true,
+        maxWidthRatio: 0.88,
       }),
     );
 
@@ -890,7 +950,7 @@ export function createThumbnailDocumentFromSpec(
         name: "Sorotan Bawah (Belakang)",
         text: spec.headlineAccent || "BONGKAR FAKTA",
         x: 0.5,
-        y: isPortrait ? 0.37 : 0.5,
+        y: isPortrait ? 0.36 : 0.48,
         fontSize: isPortrait ? 96 : 102,
         fontStyle: "impact",
         color: "#090c12",
@@ -900,52 +960,49 @@ export function createThumbnailDocumentFromSpec(
         bgRadius: 14,
         bgPaddingX: 28,
         bgPaddingY: 12,
-        rotation: -1.8,
+        rotation: -2.0,
         shadow: true,
+        maxWidthRatio: 0.82,
       }),
     );
 
-    if (subjectUrl) {
-      layers.push(
-        createNewImageLayer(subjectUrl, {
-          name: "Subjek Depan (Rim Glow)",
-          x: 0.5,
-          y: isPortrait ? 0.7 : 0.67,
-          width: isPortrait ? 0.56 : 0.34,
-          height: isPortrait ? 0.38 : 0.58,
-          tornPaperFrame: false,
-          outlineColor: accent,
-          outlineWidth: 7,
-          borderRadius: 24,
-        }),
-      );
-    }
+    layers.push(
+      createAutoHostLayer({
+        name: "Subjek Depan (Rim Glow)",
+        x: 0.5,
+        y: isPortrait ? 0.72 : 0.69,
+        width: isPortrait ? 0.6 : 0.38,
+        height: isPortrait ? 0.42 : 0.72,
+        rimColor: accent,
+        outlineColor: accent,
+        outlineWidth: 7,
+        borderRadius: 24,
+      }),
+    );
   } else if (spec.archetype === "split_vs") {
-    // Kontras Ekstrem Kiri (Bahaya/Salah) vs Kanan (Menang/Benar) + Badge VS
-    if (subjectUrl) {
-      layers.push(
-        createNewImageLayer(subjectUrl, {
-          name: "Subjek Kontras",
-          x: isPortrait ? 0.5 : 0.77,
-          y: isPortrait ? 0.72 : 0.54,
-          width: isPortrait ? 0.52 : 0.3,
-          height: isPortrait ? 0.32 : 0.62,
-          tornPaperFrame: false,
-          outlineColor: "#34d399",
-          outlineWidth: 6,
-          borderRadius: 20,
-        }),
-      );
-    }
+    // Kontras Ekstrem Kiri (Merah Crimson / Masalah) vs Kanan (Hijau Emerald / Solusi) + Badge VS + Anime Host Kanan
+    layers.push(
+      createAutoHostLayer({
+        name: "Subjek Kontras",
+        x: isPortrait ? 0.5 : 0.79,
+        y: isPortrait ? 0.76 : 0.68,
+        width: isPortrait ? 0.56 : 0.36,
+        height: isPortrait ? 0.38 : 0.74,
+        rimColor: "#34d399",
+        outlineColor: "#34d399",
+        outlineWidth: 6,
+        borderRadius: 20,
+      }),
+    );
 
     if (spec.badgeText.trim().length > 0) {
       layers.push(
         createNewTextLayer({
           name: "Badge Kontras",
           text: spec.badgeText,
-          x: 0.5,
-          y: isPortrait ? 0.11 : 0.14,
-          fontSize: isPortrait ? 32 : 26,
+          x: isPortrait ? 0.5 : 0.22,
+          y: isPortrait ? 0.1 : 0.14,
+          fontSize: isPortrait ? 32 : 27,
           fontStyle: "mono",
           color: "#ffffff",
           strokeColor: "#05070e",
@@ -954,7 +1011,9 @@ export function createThumbnailDocumentFromSpec(
           bgRadius: 10,
           bgPaddingX: 22,
           bgPaddingY: 9,
+          rotation: -1.5,
           shadow: true,
+          maxWidthRatio: 0.4,
         }),
       );
     }
@@ -962,20 +1021,17 @@ export function createThumbnailDocumentFromSpec(
     layers.push(
       createNewTextLayer({
         name: "Sisi Kiri (Masalah / Salah)",
-        text: spec.headlineTop || "CARA SALAH ✕",
-        x: isPortrait ? 0.5 : 0.25,
-        y: isPortrait ? 0.26 : 0.48,
-        fontSize: isPortrait ? 86 : 84,
+        text: spec.headlineTop || "CARA LAMA",
+        x: isPortrait ? 0.5 : 0.23,
+        y: isPortrait ? 0.25 : 0.48,
+        fontSize: isPortrait ? 88 : 94,
         fontStyle: "impact",
         color: "#ffffff",
         strokeColor: "#05070e",
-        strokeWidth: 12,
-        bgColor: "#be123c",
-        bgRadius: 14,
-        bgPaddingX: 22,
-        bgPaddingY: 12,
-        rotation: -2.2,
+        strokeWidth: 14,
+        rotation: -1.2,
         shadow: true,
+        maxWidthRatio: isPortrait ? 0.84 : 0.39,
       }),
     );
 
@@ -983,8 +1039,8 @@ export function createThumbnailDocumentFromSpec(
       createNewTextLayer({
         name: "Badge VS Tengah",
         text: "VS",
-        x: 0.5,
-        y: isPortrait ? 0.4 : 0.5,
+        x: 0.51,
+        y: isPortrait ? 0.39 : 0.5,
         fontSize: isPortrait ? 60 : 62,
         fontStyle: "impact",
         color: "#090c12",
@@ -1001,49 +1057,48 @@ export function createThumbnailDocumentFromSpec(
     layers.push(
       createNewTextLayer({
         name: "Sisi Kanan (Solusi / Menang)",
-        text: spec.headlineAccent || "TRIK INI ✓",
-        x: isPortrait ? 0.5 : 0.75,
-        y: isPortrait ? 0.54 : 0.52,
-        fontSize: isPortrait ? 86 : 84,
+        text: spec.headlineAccent || "TRIK BARU",
+        x: isPortrait ? 0.5 : 0.77,
+        y: isPortrait ? 0.52 : 0.17,
+        fontSize: isPortrait ? 86 : 76,
         fontStyle: "impact",
         color: "#052e16",
         strokeColor: "#052e16",
         strokeWidth: 0,
         bgColor: "#34d399",
         bgRadius: 14,
-        bgPaddingX: 22,
+        bgPaddingX: 24,
         bgPaddingY: 12,
         rotation: 1.8,
         shadow: true,
+        maxWidthRatio: isPortrait ? 0.82 : 0.36,
       }),
     );
   } else if (spec.archetype === "proof_magnifier") {
-    // Misteri & Bukti Nyata: Lingkaran Fokus Merah/Neon + Panah Penunjuk + Headline Penasaran
-    if (subjectUrl) {
-      layers.push(
-        createNewImageLayer(subjectUrl, {
-          name: "Subjek Bukti",
-          x: isPortrait ? 0.5 : 0.74,
-          y: isPortrait ? 0.68 : 0.52,
-          width: isPortrait ? 0.58 : 0.36,
-          height: isPortrait ? 0.36 : 0.66,
-          tornPaperFrame: false,
-          outlineColor: accent,
-          outlineWidth: 6,
-          borderRadius: 20,
-        }),
-      );
-    }
+    // Misteri & Bukti Nyata: Anime Host Curious + Lingkaran Fokus Merah framing "?" + Panah Penunjuk + Headline Raksasa
+    layers.push(
+      createAutoHostLayer({
+        name: "Subjek Bukti",
+        x: isPortrait ? 0.5 : 0.77,
+        y: isPortrait ? 0.74 : 0.62,
+        width: isPortrait ? 0.6 : 0.42,
+        height: isPortrait ? 0.42 : 0.84,
+        rimColor: "#38bdf8",
+        outlineColor: accent,
+        outlineWidth: 6,
+        borderRadius: 20,
+      }),
+    );
 
     layers.push(
       createNewShapeLayer("circle_focus", {
         name: "Lingkaran Sorot Misteri",
-        x: isPortrait ? 0.58 : 0.74,
-        y: isPortrait ? 0.66 : 0.48,
-        width: isPortrait ? 0.34 : 0.25,
-        height: isPortrait ? 0.22 : 0.42,
+        x: isPortrait ? 0.34 : 0.615,
+        y: isPortrait ? 0.6 : 0.39,
+        width: isPortrait ? 0.24 : 0.15,
+        height: isPortrait ? 0.14 : 0.26,
         color: "#f43f5e",
-        strokeWidth: 11,
+        strokeWidth: 10,
         opacity: 0.98,
       }),
     );
@@ -1053,8 +1108,8 @@ export function createThumbnailDocumentFromSpec(
         createNewTextLayer({
           name: "Badge Bukti",
           text: spec.badgeText,
-          x: isPortrait ? 0.5 : 0.24,
-          y: isPortrait ? 0.12 : 0.16,
+          x: isPortrait ? 0.5 : 0.22,
+          y: isPortrait ? 0.1 : 0.15,
           fontSize: isPortrait ? 34 : 28,
           fontStyle: "mono",
           color: "#090c12",
@@ -1066,6 +1121,7 @@ export function createThumbnailDocumentFromSpec(
           bgPaddingY: 10,
           rotation: -1.4,
           shadow: true,
+          maxWidthRatio: 0.42,
         }),
       );
     }
@@ -1074,14 +1130,15 @@ export function createThumbnailDocumentFromSpec(
       createNewTextLayer({
         name: "Judul Misteri (Baris 1)",
         text: spec.headlineTop || "KENAPA BISA?!",
-        x: isPortrait ? 0.5 : 0.31,
-        y: isPortrait ? 0.25 : 0.36,
-        fontSize: isPortrait ? 94 : 98,
+        x: isPortrait ? 0.5 : 0.27,
+        y: isPortrait ? 0.23 : 0.35,
+        fontSize: isPortrait ? 96 : 108,
         fontStyle: "impact",
         color: spec.headlineColor || "#ffffff",
         strokeColor: "#05070e",
-        strokeWidth: 13,
+        strokeWidth: 14,
         shadow: true,
+        maxWidthRatio: isPortrait ? 0.86 : 0.45,
       }),
     );
 
@@ -1089,68 +1146,69 @@ export function createThumbnailDocumentFromSpec(
       createNewTextLayer({
         name: "Sorotan Penasaran (Baris 2)",
         text: spec.headlineAccent || "EFEKNYA GILA!",
-        x: isPortrait ? 0.5 : 0.31,
-        y: isPortrait ? 0.38 : 0.56,
-        fontSize: isPortrait ? 86 : 90,
+        x: isPortrait ? 0.5 : 0.27,
+        y: isPortrait ? 0.36 : 0.57,
+        fontSize: isPortrait ? 88 : 94,
         fontStyle: "impact",
         color: "#090c12",
         strokeColor: "#090c12",
         strokeWidth: 0,
         bgColor: accent,
-        bgRadius: 12,
-        bgPaddingX: 24,
-        bgPaddingY: 12,
-        rotation: -1.8,
+        bgRadius: 14,
+        bgPaddingX: 26,
+        bgPaddingY: 13,
+        rotation: -2.4,
         shadow: true,
+        maxWidthRatio: isPortrait ? 0.82 : 0.44,
       }),
     );
 
     layers.push(
       createNewShapeLayer("arrow", {
         name: "Panah Menuju Bukti",
-        x: isPortrait ? 0.45 : 0.53,
-        y: isPortrait ? 0.51 : 0.72,
-        width: 0.17,
+        x: isPortrait ? 0.44 : 0.48,
+        y: isPortrait ? 0.49 : 0.72,
+        width: 0.16,
         height: 0.13,
-        color: "#facc15",
-        rotation: isPortrait ? 48 : -18,
+        color: accent,
+        rotation: isPortrait ? 48 : -24,
       }),
     );
   } else {
-    // editorial_cutout (Default High-CTR Curiosity Cutout)
-    if (subjectUrl) {
-      layers.push(
-        createNewImageLayer(subjectUrl, {
-          name: "Subjek / Karakter",
-          x: isPortrait ? 0.5 : 0.76,
-          y: isPortrait ? 0.66 : 0.52,
-          width: isPortrait ? 0.58 : 0.34,
-          height: isPortrait ? 0.36 : 0.68,
-          tornPaperFrame: true,
-          outlineColor: accent,
-          outlineWidth: 0,
-        }),
-      );
-    }
+    // editorial_cutout (Default High-CTR Pro YouTube: Rule of Thirds + Rim-Light Anime Host + Giant Impact + Tilted Stabilo Ribbon)
+    layers.push(
+      createAutoHostLayer({
+        name: "Subjek / Karakter",
+        x: isPortrait ? 0.5 : 0.77,
+        y: isPortrait ? 0.74 : 0.62,
+        width: isPortrait ? 0.6 : 0.42,
+        height: isPortrait ? 0.42 : 0.84,
+        rimColor: "#fbbf24",
+        tornPaperFrame: true,
+        outlineColor: accent,
+        outlineWidth: 0,
+      }),
+    );
 
     if (spec.badgeText.trim().length > 0) {
       layers.push(
         createNewTextLayer({
           name: "Badge / Tag",
           text: spec.badgeText,
-          x: isPortrait ? 0.5 : 0.22,
-          y: isPortrait ? 0.13 : 0.16,
-          fontSize: isPortrait ? 34 : 26,
+          x: isPortrait ? 0.5 : 0.21,
+          y: isPortrait ? 0.1 : 0.15,
+          fontSize: isPortrait ? 34 : 28,
           fontStyle: "mono",
           color: "#090c12",
           strokeColor: "#090c12",
           strokeWidth: 0,
           bgColor: accent,
           bgRadius: 10,
-          bgPaddingX: 20,
+          bgPaddingX: 22,
           bgPaddingY: 9,
-          rotation: -1.2,
+          rotation: -1.4,
           shadow: true,
+          maxWidthRatio: 0.42,
         }),
       );
     }
@@ -1159,14 +1217,15 @@ export function createThumbnailDocumentFromSpec(
       createNewTextLayer({
         name: "Judul Utama (Baris 1)",
         text: spec.headlineTop || "INDONESIA 2026",
-        x: isPortrait ? 0.5 : 0.29,
-        y: isPortrait ? 0.26 : 0.37,
-        fontSize: isPortrait ? 90 : 88,
+        x: isPortrait ? 0.5 : 0.27,
+        y: isPortrait ? 0.23 : 0.35,
+        fontSize: isPortrait ? 96 : 112,
         fontStyle: "impact",
         color: spec.headlineColor || "#ffffff",
         strokeColor: "#05070e",
-        strokeWidth: 13,
+        strokeWidth: 14,
         shadow: true,
+        maxWidthRatio: isPortrait ? 0.86 : 0.46,
       }),
     );
 
@@ -1174,31 +1233,32 @@ export function createThumbnailDocumentFromSpec(
       createNewTextLayer({
         name: "Sorotan Stabilo (Baris 2)",
         text: spec.headlineAccent || "BIKIN KAGET!",
-        x: isPortrait ? 0.5 : 0.29,
-        y: isPortrait ? 0.38 : 0.57,
-        fontSize: isPortrait ? 84 : 80,
+        x: isPortrait ? 0.5 : 0.27,
+        y: isPortrait ? 0.36 : 0.57,
+        fontSize: isPortrait ? 86 : 94,
         fontStyle: "impact",
         color: "#090c12",
         strokeColor: "#090c12",
         strokeWidth: 0,
         bgColor: accent,
-        bgRadius: 12,
-        bgPaddingX: 22,
-        bgPaddingY: 11,
-        rotation: -1.6,
+        bgRadius: 14,
+        bgPaddingX: 26,
+        bgPaddingY: 13,
+        rotation: -2.4,
         shadow: true,
+        maxWidthRatio: isPortrait ? 0.82 : 0.44,
       }),
     );
 
     layers.push(
       createNewShapeLayer("arrow", {
         name: "Panah Penunjuk",
-        x: isPortrait ? 0.5 : 0.52,
-        y: isPortrait ? 0.49 : 0.74,
-        width: 0.15,
+        x: isPortrait ? 0.5 : 0.49,
+        y: isPortrait ? 0.49 : 0.76,
+        width: 0.16,
         height: 0.11,
         color: accent,
-        rotation: isPortrait ? 42 : -15,
+        rotation: isPortrait ? 42 : -18,
       }),
     );
   }
@@ -1212,17 +1272,19 @@ export function createThumbnailDocumentFromSpec(
       scale: 1,
       offsetX: 0,
       offsetY: 0,
-      brightness: 0.94,
-      contrast: 1.12,
+      brightness: 0.96,
+      contrast: 1.15,
       blur: 0,
       scrimMode:
-        spec.archetype === "split_vs" || spec.archetype === "depth_text_behind"
-          ? "radial"
-          : isPortrait
-            ? "bottom"
-            : "left",
+        spec.archetype === "split_vs"
+          ? "split_vs"
+          : spec.archetype === "depth_text_behind"
+            ? "radial"
+            : isPortrait
+              ? "bottom"
+              : "left",
       scrimOpacity:
-        spec.archetype === "split_vs" ? 0.42 : 0.62,
+        spec.archetype === "split_vs" ? 0.62 : 0.82,
     },
     layers,
     showSafeZone: spec.showSafeZone,
@@ -1400,6 +1462,42 @@ export function renderThumbnailDocument(
       scrim.addColorStop(1, `rgba(6, 10, 18, ${op.toFixed(2)})`);
       ctx.fillStyle = scrim;
       ctx.fillRect(0, 0, width, height);
+    } else if (bg.scrimMode === "split_vs") {
+      // Split VS Pro Lighting: Merah Crimson Kiri vs Emas-Emerald Kanan + Garis Diagonal Tajam
+      const topSplit = width * 0.55;
+      const botSplit = width * 0.47;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(topSplit, 0);
+      ctx.lineTo(botSplit, height);
+      ctx.lineTo(0, height);
+      ctx.closePath();
+      ctx.fillStyle = `rgba(128, 14, 42, ${(op * 1.05).toFixed(2)})`;
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.moveTo(topSplit, 0);
+      ctx.lineTo(width, 0);
+      ctx.lineTo(width, height);
+      ctx.lineTo(botSplit, height);
+      ctx.closePath();
+      ctx.fillStyle = `rgba(6, 95, 70, ${(op * 0.78).toFixed(2)})`;
+      ctx.fill();
+
+      // Garis diagonal pemisah bercahaya
+      ctx.strokeStyle = "rgba(8, 12, 22, 0.92)";
+      ctx.lineWidth = Math.max(10, 16 * scaleFactor);
+      ctx.beginPath();
+      ctx.moveTo(topSplit, 0);
+      ctx.lineTo(botSplit, height);
+      ctx.stroke();
+
+      ctx.strokeStyle = "#f8fafc";
+      ctx.lineWidth = Math.max(4, 7 * scaleFactor);
+      ctx.beginPath();
+      ctx.moveTo(topSplit, 0);
+      ctx.lineTo(botSplit, height);
+      ctx.stroke();
     } else if (bg.scrimMode === "radial") {
       const scrim = ctx.createRadialGradient(
         width * 0.5,
@@ -1435,56 +1533,107 @@ export function renderThumbnailDocument(
       const h = Math.max(36, layer.height * height);
       const halfW = w / 2;
       const halfH = h / 2;
-
-      if (layer.tornPaperFrame) {
-        drawTornPaperFrame(ctx, -halfW - 10, -halfH - 10, w + 20, h + 20);
-      } else if (layer.outlineColor && layer.outlineWidth > 0) {
-        ctx.save();
-        ctx.shadowColor = "rgba(0,0,0,0.48)";
-        ctx.shadowBlur = 22 * scaleFactor;
-        ctx.shadowOffsetY = 8 * scaleFactor;
-        ctx.beginPath();
-        ctx.roundRect(-halfW, -halfH, w, h, layer.borderRadius * scaleFactor);
-        ctx.strokeStyle = layer.outlineColor;
-        ctx.lineWidth = layer.outlineWidth * scaleFactor * 2;
-        ctx.stroke();
-        ctx.restore();
-      }
-
-      ctx.save();
-      ctx.beginPath();
-      ctx.roundRect(-halfW, -halfH, w, h, layer.borderRadius * scaleFactor);
-      ctx.clip();
-
       const img = layer.imageUrl ? loadedImages.get(layer.imageUrl) : undefined;
-      if (img && img.naturalWidth > 0 && img.naturalHeight > 0) {
+      const useAutoMascot = !(img && img.naturalWidth > 0 && img.naturalHeight > 0) && Boolean(layer.mascotPreset);
+
+      if (useAutoMascot && layer.mascotPreset) {
+        // Maskot Anime Host v3.0 Bust-Up dengan Rim-Light Studio Halo (tanpa kotak border kaku!)
+        const rimColor = layer.mascotPreset.rimColor || "#fbbf24";
+        ctx.save();
+        const haloR = Math.max(w, h) * 0.62;
+        const halo = ctx.createRadialGradient(0, -h * 0.08, haloR * 0.08, 0, -h * 0.08, haloR);
+        halo.addColorStop(0, `${rimColor}88`);
+        halo.addColorStop(0.5, `${rimColor}33`);
+        halo.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.fillStyle = halo;
+        ctx.beginPath();
+        ctx.arc(0, -h * 0.08, haloR, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
+        ctx.save();
         if (layer.flipX) {
           ctx.scale(-1, 1);
         }
-        if (layer.fit === "contain") {
-          const ir = img.naturalWidth / Math.max(1, img.naturalHeight);
-          const br = w / Math.max(1, h);
-          let dw = w;
-          let dh = h;
-          if (ir > br) {
-            dh = w / ir;
-          } else {
-            dw = h * ir;
-          }
-          ctx.drawImage(img, -dw / 2, -dh / 2, dw, dh);
-        } else {
-          drawCoverImage(ctx, img, -halfW, -halfH, w, h);
-        }
+        ctx.shadowColor = rimColor;
+        ctx.shadowBlur = 24 * scaleFactor;
+        const mouthLv =
+          layer.mascotPreset.expression === "shocked" ||
+          layer.mascotPreset.expression === "enthusiastic" ||
+          layer.mascotPreset.expression === "idea"
+            ? 0.72
+            : 0.34;
+        drawChibiComicMascot(ctx, {
+          width,
+          height,
+          isPortrait: doc.aspect === "9:16",
+          elapsedSec: 0.4,
+          sceneElapsedSec: 2,
+          sceneIndex: 0,
+          mouthLevel: mouthLv,
+          emotion: "conversational",
+          brandMascot: {
+            channelName: layer.mascotPreset.channelName || "ALBET STUDIO",
+          },
+          overrideAnchor: {
+            anchorX: 0,
+            anchorY: halfH,
+            heightPx: Math.min(h * 0.94, w * 1.18),
+            facingDir: layer.mascotPreset.facingDir ?? -1,
+            expressionOverride: layer.mascotPreset.expression,
+          },
+        });
+        ctx.restore();
       } else {
-        ctx.fillStyle = "rgba(15, 23, 42, 0.88)";
-        ctx.fillRect(-halfW, -halfH, w, h);
-        ctx.fillStyle = "#94a3b8";
-        ctx.font = `700 ${Math.round(22 * scaleFactor)}px Inter, system-ui, sans-serif`;
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        ctx.fillText(layer.placeholderLabel ?? "GAMBAR", 0, 0, w * 0.85);
+        if (layer.tornPaperFrame) {
+          drawTornPaperFrame(ctx, -halfW - 10, -halfH - 10, w + 20, h + 20);
+        } else if (layer.outlineColor && layer.outlineWidth > 0) {
+          ctx.save();
+          ctx.shadowColor = "rgba(0,0,0,0.48)";
+          ctx.shadowBlur = 22 * scaleFactor;
+          ctx.shadowOffsetY = 8 * scaleFactor;
+          ctx.beginPath();
+          ctx.roundRect(-halfW, -halfH, w, h, layer.borderRadius * scaleFactor);
+          ctx.strokeStyle = layer.outlineColor;
+          ctx.lineWidth = layer.outlineWidth * scaleFactor * 2;
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.roundRect(-halfW, -halfH, w, h, layer.borderRadius * scaleFactor);
+        ctx.clip();
+
+        if (img && img.naturalWidth > 0 && img.naturalHeight > 0) {
+          if (layer.flipX) {
+            ctx.scale(-1, 1);
+          }
+          if (layer.fit === "contain") {
+            const ir = img.naturalWidth / Math.max(1, img.naturalHeight);
+            const br = w / Math.max(1, h);
+            let dw = w;
+            let dh = h;
+            if (ir > br) {
+              dh = w / ir;
+            } else {
+              dw = h * ir;
+            }
+            ctx.drawImage(img, -dw / 2, -dh / 2, dw, dh);
+          } else {
+            drawCoverImage(ctx, img, -halfW, -halfH, w, h);
+          }
+        } else {
+          ctx.fillStyle = "rgba(15, 23, 42, 0.88)";
+          ctx.fillRect(-halfW, -halfH, w, h);
+          ctx.fillStyle = "#94a3b8";
+          ctx.font = `700 ${Math.round(22 * scaleFactor)}px Inter, system-ui, sans-serif`;
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(layer.placeholderLabel ?? "GAMBAR", 0, 0, w * 0.85);
+        }
+        ctx.restore();
       }
-      ctx.restore();
     } else if (layer.kind === "shape") {
       const w = Math.max(24, layer.width * width);
       const h = Math.max(24, layer.height * height);
@@ -1560,12 +1709,25 @@ export function renderThumbnailDocument(
         );
       }
     } else if (layer.kind === "text") {
-      const fontPx = Math.max(16, Math.round(layer.fontSize * scaleFactor));
+      let fontPx = Math.max(16, Math.round(layer.fontSize * scaleFactor));
       const displayText = layer.uppercase ? layer.text.toUpperCase() : layer.text;
       const lines = (displayText || " ").split("\n");
+      const fontStack = resolveThumbnailFontStack(layer.fontStyle);
+
+      // Auto-fit proporsional bila layer memiliki maxWidthRatio agar judul raksasa tidak menabrak Maskot Anime
+      if (layer.maxWidthRatio && layer.maxWidthRatio > 0.15) {
+        const maxAllowedW = width * layer.maxWidthRatio - (layer.bgColor ? layer.bgPaddingX * 2 * scaleFactor : 0);
+        while (fontPx > Math.round(28 * scaleFactor)) {
+          ctx.font = `900 ${fontPx}px ${fontStack}`;
+          const widest = Math.max(...lines.map((l) => ctx.measureText(l || " ").width));
+          if (widest <= maxAllowedW) break;
+          fontPx -= Math.max(2, Math.round(4 * scaleFactor));
+        }
+      }
+
       const lineH = fontPx * 1.15;
 
-      ctx.font = `900 ${fontPx}px ${resolveThumbnailFontStack(layer.fontStyle)}`;
+      ctx.font = `900 ${fontPx}px ${fontStack}`;
       ctx.textAlign = layer.align;
       ctx.textBaseline = "middle";
 

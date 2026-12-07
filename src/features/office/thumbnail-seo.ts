@@ -4,6 +4,7 @@ import type {
   ThumbnailDocument,
   ThumbnailSpec,
 } from "./thumbnail-engine.ts";
+import type { AnimeHostExpression } from "./puppet-engine.ts";
 
 export interface ThumbnailSeoVariation {
   id: "A" | "B" | "C";
@@ -181,17 +182,27 @@ export function buildSeoThumbnailFilename(
   return `${baseSlug || "albet-ai-studio"}-${formatTag}-thumbnail-${variationId.toLowerCase()}.png`;
 }
 
-function toCompactHook(words: readonly string[], maxWords = 2, maxChars = 16): string {
-  const joined = words
-    .filter(Boolean)
-    .slice(0, maxWords)
+function toCompactHook(words: readonly string[], maxWords = 3, maxChars = 16): string {
+  const tokens = words
     .join(" ")
-    .toUpperCase()
-    .trim();
-  if (joined.length <= maxChars) {
-    return joined;
+    .replace(/\s+/g, " ")
+    .trim()
+    .split(" ")
+    .filter(Boolean)
+    .slice(0, maxWords);
+  const kept: string[] = [];
+  for (const tok of tokens) {
+    const candidate = [...kept, tok].join(" ").toUpperCase();
+    if (candidate.length <= maxChars) {
+      kept.push(tok.toUpperCase());
+    } else {
+      break;
+    }
   }
-  return joined.slice(0, maxChars).trim();
+  if (kept.length > 0) {
+    return kept.join(" ");
+  }
+  return (tokens[0] ?? "").toUpperCase().slice(0, maxChars).trim();
 }
 
 const GENERIC_NON_SUBJECT_WORDS = new Set([
@@ -491,6 +502,7 @@ export function buildSeoThumbnailPackage(input: {
     headlineAccent: string,
     badgeText: string,
     accentColor: string,
+    mascotEmotion: AnimeHostExpression,
   ): ThumbnailSpec => ({
     aspect,
     archetype,
@@ -498,11 +510,19 @@ export function buildSeoThumbnailPackage(input: {
     headlineAccent,
     badgeText,
     accentColor,
+    mascotEmotion,
     showSafeZone: false,
     ...(input.backgroundImageUrl
       ? { backgroundImageUrl: input.backgroundImageUrl }
       : {}),
   });
+
+  const varAEmotion: AnimeHostExpression =
+    parsed.category === "bitter_truth" ||
+    parsed.category === "finance" ||
+    parsed.category === "warning"
+      ? "shocked"
+      : "idea";
 
   const cleanTopicTitle = topic.length > 66 ? `${topic.slice(0, 63).trim()}...` : topic;
   const companionTitleA = `${cleanTopicTitle} (${listBadge ? "Bongkar Fakta Nyata" : metric ? `Bukti ${metric}` : "Fakta Mengejutkan!"})`;
@@ -518,29 +538,31 @@ export function buildSeoThumbnailPackage(input: {
       id: "A",
       angleLabel: "A · Kejutan & Fakta Jelas",
       ctrTrigger:
-        "Langsung menyebut subjek nyata topik + pemicu penasaran tanpa ambigu",
+        "Langsung menyebut subjek nyata topik + ekspresi kaget/ide + pemicu penasaran tanpa ambigu",
       spec: makeSpec(
         "editorial_cutout",
         varATop,
         varAAccent,
         varA.badge.slice(0, 16),
         "#facc15",
+        varAEmotion,
       ),
       companionTitle: companionTitleA.slice(0, 95),
       visualHookDirective:
-        "dramatic wide-eyed shocked expressive character positioned strictly on the right half reacting to a vivid glowing topic prop, intense warm-golden and cool-cyan rim lighting, clean dark uncluttered negative space on the left half for bold typography",
+        "dramatic Studio Ghibli warm golden-hour scene with a vivid topic prop glowing on the right half, clean dark uncluttered negative space on the left half for bold YouTube typography",
     },
     {
       id: "B",
       angleLabel: "B · Kontras Ekspektasi vs Realita",
       ctrTrigger:
-        "Perbandingan tegas kiri vs kanan yang langsung dipahami dalam 1 detik",
+        "Perbandingan diagonal merah vs hijau yang langsung dipahami dalam 1 detik",
       spec: makeSpec(
         "split_vs",
         varBTop,
         varBAccent,
         varB.badge.slice(0, 16),
         "#f43f5e",
+        "authoritative",
       ),
       companionTitle: companionTitleB.slice(0, 95),
       visualHookDirective:
@@ -550,13 +572,14 @@ export function buildSeoThumbnailPackage(input: {
       id: "C",
       angleLabel: "C · Misteri & Bukti Nyata",
       ctrTrigger:
-        "Sorotan lingkaran fokus + pertanyaan spesifik topik yang bikin wajib klik",
+        "Sorotan lingkaran fokus + ekspresi penasaran + pertanyaan spesifik topik yang bikin wajib klik",
       spec: makeSpec(
         "proof_magnifier",
         varCTop,
         varCAccent,
         varC.badge.slice(0, 16),
         "#22d3ee",
+        "curious",
       ),
       companionTitle: companionTitleC.slice(0, 95),
       visualHookDirective:
@@ -629,15 +652,24 @@ export function evaluateThumbnailSeoScore(
     titleWords.size > 0 ? overlapCount / Math.max(1, titleWords.size) : 0;
   const notFullDuplicate = combinedLower.length > 0 && overlapRatio < 0.85;
 
-  // 4. Visual Relevan Terpasang (20 poin)
+  // 4. Visual Relevan / Maskot Ekspresif Terpasang (20 poin)
   const hasVisualLayer =
     Boolean(doc.background.imageUrl) ||
-    doc.layers.some((l) => l.visible && l.kind === "image" && Boolean(l.imageUrl));
+    doc.layers.some(
+      (l) =>
+        l.visible &&
+        l.kind === "image" &&
+        (Boolean(l.imageUrl) || Boolean(l.mascotPreset)),
+    );
 
-  // 5. Kontras Scrim & Safe-Zone Durasi YouTube (15 poin)
+  // 5. Kontras Scrim & Bebas Zona Durasi YouTube 10:24 (pojok kanan bawah x > 78%, y > 78%) (15 poin)
+  const textBlockedByDuration = doc.layers.some(
+    (l) => l.visible && l.kind === "text" && l.x > 0.78 && l.y > 0.78,
+  );
   const hasGoodContrast =
-    doc.background.scrimMode !== "none" ||
-    doc.layers.some((l) => l.visible && l.kind === "text" && l.strokeWidth >= 6);
+    !textBlockedByDuration &&
+    (doc.background.scrimMode !== "none" ||
+      doc.layers.some((l) => l.visible && l.kind === "text" && l.strokeWidth >= 6));
 
   const checks: ThumbnailSeoAuditCheck[] = [
     {

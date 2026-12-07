@@ -101,6 +101,16 @@ export function computeNaturalBlinkAmount(elapsedSec: number): number {
  * - 6 pose ekspresi dinamis otomatis mengikuti emosi naskah (VoiceEmotion)
  * - Lip-sync real-time mengikuti RMS audio asli + kedipan mata natural + spring pop-in masuk scene
  */
+export type AnimeHostExpression =
+  | "shocked"
+  | "idea"
+  | "curious"
+  | "authoritative"
+  | "enthusiastic"
+  | "happy"
+  | "wink"
+  | "worried";
+
 export function drawChibiComicMascot(
   ctx: CanvasRenderingContext2D,
   params: {
@@ -113,6 +123,14 @@ export function drawChibiComicMascot(
     mouthLevel: number;
     emotion: VoiceEmotion;
     brandMascot?: Partial<BrandMascotConfig> | null;
+    /** Opsional untuk Thumbnail Pro: penempatan & skala kustom tanpa animasi masuk */
+    overrideAnchor?: {
+      anchorX: number;
+      anchorY: number;
+      heightPx: number;
+      facingDir?: 1 | -1;
+      expressionOverride?: AnimeHostExpression;
+    };
   },
 ): void {
   const {
@@ -124,15 +142,16 @@ export function drawChibiComicMascot(
     sceneIndex = 0,
     mouthLevel,
     emotion,
+    overrideAnchor,
   } = params;
   const mascot = normalizeBrandMascotConfig(
     params.brandMascot ?? DEFAULT_BRAND_MASCOT_CONFIG,
   );
   const level = Math.max(0, Math.min(1, mouthLevel));
-  const blinkAmount = computeNaturalBlinkAmount(elapsedSec);
+  const blinkAmount = overrideAnchor ? 0 : computeNaturalBlinkAmount(elapsedSec);
 
   // Spring pop-in halus di 0.35 detik pertama saat masuk scene baru
-  const enterT = Math.max(0, Math.min(1, sceneElapsedSec / 0.35));
+  const enterT = overrideAnchor ? 1 : Math.max(0, Math.min(1, sceneElapsedSec / 0.35));
   const popScale =
     enterT < 1
       ? 0.72 + Math.sin(enterT * Math.PI * 0.68) * 0.34
@@ -141,24 +160,31 @@ export function drawChibiComicMascot(
 
   // Bergantian posisi kanan/kiri secara cerdas agar komposisi antar scene dinamis namun tetap konsisten
   const onLeftSide = sceneIndex % 3 === 1;
-  const facingDir = onLeftSide ? 1 : -1;
+  const facingDir = overrideAnchor?.facingDir ?? (onLeftSide ? 1 : -1);
 
-  const baseH = isPortrait
-    ? Math.min(height * 0.30, width * 0.42, 240)
-    : Math.min(height * 0.50, width * 0.23, 290);
+  const baseH = overrideAnchor
+    ? overrideAnchor.heightPx
+    : isPortrait
+      ? Math.min(height * 0.30, width * 0.42, 240)
+      : Math.min(height * 0.50, width * 0.23, 290);
   const unit = baseH / 182;
-  const anchorX = onLeftSide
-    ? width * (isPortrait ? 0.20 : 0.14)
-    : width * (isPortrait ? 0.80 : 0.86);
-  const anchorY = height * (isPortrait ? 0.95 : 0.995);
+  const anchorX =
+    overrideAnchor?.anchorX ??
+    (onLeftSide
+      ? width * (isPortrait ? 0.20 : 0.14)
+      : width * (isPortrait ? 0.80 : 0.86));
+  const anchorY =
+    overrideAnchor?.anchorY ?? height * (isPortrait ? 0.95 : 0.995);
 
   // Napas halus + hentakan mikro saat berbicara (sinkron volume suara!)
-  const breatheY = Math.sin(elapsedSec * 2.4) * 1.8 * unit;
-  const talkBounceY =
-    -level * 3.6 * unit * Math.abs(Math.sin(elapsedSec * 9.0));
-  const headTilt =
-    Math.sin(elapsedSec * 1.7) * 0.022 +
-    Math.sin(elapsedSec * 5.8) * 0.038 * level;
+  const breatheY = overrideAnchor ? 0 : Math.sin(elapsedSec * 2.4) * 1.8 * unit;
+  const talkBounceY = overrideAnchor
+    ? 0
+    : -level * 3.6 * unit * Math.abs(Math.sin(elapsedSec * 9.0));
+  const headTilt = overrideAnchor
+    ? 0
+    : Math.sin(elapsedSec * 1.7) * 0.022 +
+      Math.sin(elapsedSec * 5.8) * 0.038 * level;
 
   const ink = "#1A1B2E";
   const skin = "#FFE2C6";
@@ -175,21 +201,24 @@ export function drawChibiComicMascot(
   const hairShine = "rgba(196, 218, 255, 0.36)";
   const inkW = Math.max(1.8, 2.3 * unit);
 
-  // 8 ekspresi anime hidup (otomatis berubah sesuai emosi scene & ritme bicara!)
-  const isAngryOrAuth = emotion === "authoritative";
-  const isEmpathetic = emotion === "empathetic";
-  const isShocked = isEmpathetic && (sceneIndex % 2 === 0 || level > 0.65);
-  const isWorried = isEmpathetic && !isShocked;
-  const isCurious = emotion === "curious";
-  const isIdeaEureka = isCurious && (sceneElapsedSec % 5.5 > 3.2);
-  const isEnthusiastic = emotion === "enthusiastic";
-  const isHappyArcEyes =
-    (isEnthusiastic && Math.sin(elapsedSec * 1.4) > 0.45) ||
-    (emotion === "conversational" && level > 0.35 && Math.sin(elapsedSec * 1.1) > 0.72);
-  const isPlayfulWink =
-    !isHappyArcEyes &&
-    emotion === "conversational" &&
-    elapsedSec % 6.2 > 5.75;
+  // 8 ekspresi anime hidup (otomatis berubah sesuai emosi scene atau override thumbnail!)
+  const expr = overrideAnchor?.expressionOverride;
+  const isAngryOrAuth = expr ? expr === "authoritative" : emotion === "authoritative";
+  const isEmpathetic = expr ? expr === "shocked" || expr === "worried" : emotion === "empathetic";
+  const isShocked = expr ? expr === "shocked" : isEmpathetic && (sceneIndex % 2 === 0 || level > 0.65);
+  const isWorried = expr ? expr === "worried" : isEmpathetic && !isShocked;
+  const isCurious = expr ? expr === "curious" || expr === "idea" : emotion === "curious";
+  const isIdeaEureka = expr ? expr === "idea" : isCurious && (sceneElapsedSec % 5.5 > 3.2);
+  const isEnthusiastic = expr ? expr === "enthusiastic" || expr === "happy" : emotion === "enthusiastic";
+  const isHappyArcEyes = expr
+    ? expr === "happy"
+    : (isEnthusiastic && Math.sin(elapsedSec * 1.4) > 0.45) ||
+      (emotion === "conversational" && level > 0.35 && Math.sin(elapsedSec * 1.1) > 0.72);
+  const isPlayfulWink = expr
+    ? expr === "wink"
+    : !isHappyArcEyes &&
+      emotion === "conversational" &&
+      elapsedSec % 6.2 > 5.75;
 
   const gestureWave = Math.sin(elapsedSec * 8.0) * 5.2 * unit * Math.max(0.25, level);
   const hy = -126 * unit;
