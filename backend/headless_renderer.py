@@ -964,7 +964,8 @@ def _composite_anime_host_with_rim_glow(
         return canvas
 
     width, height = canvas.size
-    mouth_open = 0.72 if emotion in {"shocked", "enthusiastic", "idea"} else 0.32
+    # Pertahankan senyum tipis cool smirk karismatik di thumbnail YouTube (bersih & berwibawa!)
+    mouth_open = 0.0
     sprite = render_chibi_mascot_frame(
         size_w=mascot_w,
         size_h=mascot_h,
@@ -1186,7 +1187,7 @@ def render_curiosity_thumbnail_png(
         if archetype == "proof_magnifier" and not is_portrait:
             ring_layer = Image.new("RGBA", (width, height), (0, 0, 0, 0))
             rd = ImageDraw.Draw(ring_layer)
-            cx, cy, r = int(width * 0.698), int(height * 0.382), int(height * 0.082)
+            cx, cy, r = int(width * 0.635), int(height * 0.328), int(height * 0.075)
             rd.ellipse([cx - r - 5, cy - r - 5, cx + r + 5, cy + r + 5], outline=(5, 7, 14, 225), width=15)
             rd.ellipse([cx - r, cy - r, cx + r, cy + r], outline=(244, 63, 94, 255), width=9)
             rd.ellipse([cx - r + 6, cy - r + 6, cx + r - 6, cy + r - 6], outline=(255, 255, 255, 175), width=3)

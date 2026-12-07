@@ -46,6 +46,218 @@ MANHWA_MASCOT_MOTION_STRENGTH = 0.40  # Rentang ideal 0.30–0.50 agar wajah & t
 MANHWA_MASCOT_FPS = 24
 MANHWA_MASCOT_CHROMA_KEY_HEX = "#00B140"
 
+_ASSET_DIR = Path(__file__).resolve().parent / "assets"
+_MANHWA_SPRITE_CACHE: dict[str, Any] = {}
+
+
+def _load_manhwa_master_sprite(facing_dir: int) -> Any | None:
+    """Memuat & men-cache cutout RGBA resolusi tinggi Maskot Korean Manhwa v4.0 (left/right)."""
+    key = "left" if facing_dir < 0 else "right"
+    if key in _MANHWA_SPRITE_CACHE:
+        return _MANHWA_SPRITE_CACHE[key]
+    asset_path = _ASSET_DIR / f"mascot-manhwa-{key}.png"
+    if not asset_path.exists():
+        return None
+    try:
+        from PIL import Image  # type: ignore
+
+        im = Image.open(asset_path).convert("RGBA")
+        _MANHWA_SPRITE_CACHE[key] = im
+        return im
+    except Exception:
+        return None
+
+
+def _render_manhwa_master_rig_frame(
+    base_sprite: Any,
+    size_w: int,
+    size_h: int,
+    emotion: str,
+    mouth_level: float,
+    blink_amt: float,
+    facing_dir: int,
+    bounce_px: float,
+    phase_t: float,
+    chroma_bg_hex: str | None,
+) -> Any:
+    """
+    Live2D-style 24fps Rig di atas cutout masterpiece Korean Manhwa v4.0:
+    - Subtle breathing (skala vertikal mikro 1.0..1.012 jangkar bawah, teks ALBET STUDIO tetap tajam!)
+    - Smooth natural eye-blink (kelopak mata turun mulus tepat di koordinat mata safir)
+    - Real-time lip-sync mouth (default mempertahankan smirk asli, saat bicara terbuka proporsional)
+    - Micro sway & aksen emosi minimalis (curious '?', idea spark, charismatic wink)
+    """
+    from PIL import Image, ImageDraw, ImageFilter, ImageFont  # type: ignore
+
+    sw, sh = base_sprite.size
+    work = base_sprite.copy()
+    draw = ImageDraw.Draw(work)
+
+    emo = (emotion or "conversational").lower()
+    is_curious = emo == "curious"
+    is_idea = emo == "idea"
+    is_wink = emo == "wink"
+    is_shocked = emo in {"shocked", "surprised"}
+
+    # Koordinat terkalibrasi dari referensi 764x1024 (otomatis cermin saat facing_dir < 0)
+    if facing_dir >= 0:
+        eye_boxes = [
+            (0.382, 0.259, 0.474, 0.291),  # Mata kiri (viewer left)
+            (0.525, 0.258, 0.615, 0.290),  # Mata kanan (viewer right)
+        ]
+        mouth_cx = 0.502
+    else:
+        eye_boxes = [
+            (1.0 - 0.615, 0.258, 1.0 - 0.525, 0.290),
+            (1.0 - 0.474, 0.259, 1.0 - 0.382, 0.291),
+        ]
+        mouth_cx = 1.0 - 0.502
+    mouth_cy = 0.360
+
+    # 1. Seamless Live2D Eye Blink / Charismatic Wink (HANYA mengganti piksel bola mata terang; poni rambut gelap TETAP di depan!)
+    wpx = work.load()
+    ink_eye = (15, 19, 32, 255)
+
+    for idx_e, (ex0_r, ey0_r, ex1_r, ey1_r) in enumerate(eye_boxes):
+        is_wink_eye = is_wink and ((facing_dir < 0 and idx_e == 0) or (facing_dir >= 0 and idx_e == 1))
+        e_blink = 1.0 if is_wink_eye else blink_amt
+        if e_blink > 0.08:
+            x0, y0 = int(ex0_r * sw), int(ey0_r * sh)
+            x1, y1 = int(ex1_r * sw), int(ey1_r * sh)
+            ey_h = max(1, y1 - y0)
+            drop_y = int(y0 + ey_h * min(1.0, e_blink * 1.08))
+            # Ambil sampel warna kulit kelopak presis dari pipi tepat di bawah mata (tidak pernah terlalu gelap!)
+            sample_y = min(sh - 1, y1 + int(sh * 0.014))
+            sample_x = max(0, min(sw - 1, (x0 + x1) // 2))
+            sr, sg, sb, _ = wpx[sample_x, sample_y]
+            lid_col = (min(255, int(sr * 0.98)), min(255, int(sg * 0.97)), min(255, int(sb * 0.96)), 255)
+
+            # Ganti HANYA piksel terang mata (sklera putih / iris biru safir) di area kelopak turun — poni rambut hitam tetap utuh!
+            cx_e = (x0 + x1) * 0.5
+            rx_e = max(1.0, (x1 - x0) * 0.52)
+            cy_e = (y0 + y1) * 0.52
+            ry_e = max(1.0, ey_h * 0.56)
+            for py_i in range(max(0, y0), min(sh, drop_y + 2)):
+                for px_i in range(max(0, x0 - 1), min(sw, x1 + 2)):
+                    # Cek masuk dalam kontur almond mata
+                    nx = (px_i - cx_e) / rx_e
+                    ny = (py_i - cy_e) / ry_e
+                    if nx * nx + ny * ny <= 1.15:
+                        r, g, b, a = wpx[px_i, py_i]
+                        # Abaikan piksel tinta rambut/alis gelap (luma rendah); timpa sklera/iris biru/tepi mata
+                        is_eye_or_lash_interior = (r > 105 or g > 105 or b > 120) or (py_i > y0 + ey_h * 0.30 and py_i < drop_y - 1)
+                        if a > 120 and is_eye_or_lash_interior:
+                            wpx[px_i, py_i] = lid_col
+
+            # Gambar garis bulu mata melengkung rapi di tepi kelopak yang turun
+            lash_pts = _quad_pts(
+                (x0 + 2, drop_y - 1.0),
+                ((x0 + x1) * 0.5, drop_y + (2.4 if e_blink > 0.72 else -1.2)),
+                (x1 - 2, drop_y - 1.0),
+                12,
+            )
+            _draw_thick_curve(draw, lash_pts, ink_eye, max(3, int(round(sw * 0.0072))))
+
+    # 2. Real-Time Lip-Sync Mouth (saat diam/jeda = 100% mempertahankan smirk asli!)
+    ml = max(0.0, min(1.0, float(mouth_level)))
+    if ml >= 0.08:
+        mcx, mcy = mouth_cx * sw, mouth_cy * sh
+        # Sampel warna kulit dagu tepat di atas mulut agar tambalan 100% menyatu (NOL cincin kecoklatan!)
+        sx_m = max(0, min(sw - 1, int(mcx)))
+        sy_m = max(0, min(sh - 1, int(mcy - sh * 0.019)))
+        mr, mg, mb, _ = wpx[sx_m, sy_m]
+        skin_mouth_match = (mr, mg, mb, 255)
+
+        # Gunakan transparent-skin (mr, mg, mb, 0) bukan black-transparent agar GaussianBlur 100% bebas halo abu-abu!
+        patch = Image.new("RGBA", (sw, sh), (mr, mg, mb, 0))
+        pd = ImageDraw.Draw(patch)
+        pw = sw * 0.056
+        ph = sh * 0.011
+        pd.ellipse([mcx - pw, mcy - ph, mcx + pw, mcy + ph], fill=skin_mouth_match)
+        patch = patch.filter(ImageFilter.GaussianBlur(radius=2.2))
+        work = Image.alpha_composite(work, patch)
+        draw = ImageDraw.Draw(work)
+
+        # Mulut berbicara Korean Manhwa proporsional ramping mengikuti amplitudo suara (ml)
+        mw = sw * (0.023 + ml * 0.017)
+        mh = sh * (0.005 + ml * 0.013)
+        m_pts = [
+            (mcx - mw, mcy - mh * 0.15),
+            (mcx - mw * 0.42, mcy - mh * 0.80),
+            (mcx + mw * 0.42, mcy - mh * 0.80),
+            (mcx + mw, mcy - mh * 0.15),
+            (mcx + mw * 0.56, mcy + mh * 0.90),
+            (mcx - mw * 0.56, mcy + mh * 0.90),
+        ]
+        _draw_poly_with_outline(draw, m_pts, (108, 34, 48, 255), (26, 22, 34, 255), max(2, int(round(sw * 0.0048))))
+        if ml > 0.28:
+            teeth = [
+                (mcx - mw * 0.54, mcy - mh * 0.64),
+                (mcx + mw * 0.54, mcy - mh * 0.64),
+                (mcx + mw * 0.44, mcy - mh * 0.12),
+                (mcx - mw * 0.44, mcy - mh * 0.12),
+            ]
+            draw.polygon(teeth, fill=(252, 252, 255, 255))
+        if ml > 0.52:
+            tongue = [
+                (mcx - mw * 0.34, mcy + mh * 0.32),
+                (mcx + mw * 0.34, mcy + mh * 0.32),
+                (mcx + mw * 0.26, mcy + mh * 0.78),
+                (mcx - mw * 0.26, mcy + mh * 0.78),
+            ]
+            draw.polygon(tongue, fill=(182, 72, 86, 255))
+
+    # 3. Subtle Breathing (skala mikro vertikal dari bawah) + Micro Sway (24fps fluid, teks hoodie tetap tajam!)
+    breath_scale = 1.0 + math.sin(phase_t * math.pi * 2.0) * 0.011
+    sway_x = math.sin(phase_t * math.pi * 2.0 - 0.5) * max(1.0, size_w * 0.006)
+    tilt_deg = math.sin(phase_t * math.pi * 2.0 + 0.3) * 0.55
+
+    # Skala proporsional muat rapi di (size_w, size_h) dengan jangkar bawah
+    fit_scale = min((size_w * 0.96) / sw, (size_h * 0.98) / sh)
+    target_w = max(16, int(round(sw * fit_scale)))
+    target_h = max(16, int(round(sh * fit_scale * breath_scale)))
+    resized = work.resize((target_w, target_h), Image.Resampling.LANCZOS)
+    if abs(tilt_deg) > 0.08:
+        resized = resized.rotate(tilt_deg, resample=Image.Resampling.BICUBIC, expand=True)
+
+    bg_fill = _hex_rgba(chroma_bg_hex, 255) if chroma_bg_hex else (0, 0, 0, 0)
+    out = Image.new("RGBA", (size_w, size_h), bg_fill)
+    px = int(round((size_w - resized.width) / 2.0 + sway_x))
+    py = int(round(size_h - resized.height + bounce_px + 2))
+    layer = Image.new("RGBA", (size_w, size_h), (0, 0, 0, 0))
+    layer.paste(resized, (px, py), resized)
+    out = Image.alpha_composite(out, layer)
+
+    # 4. Aksen Emosi Minimalis Elegan (Curious "?" / Idea Spark)
+    if is_curious or is_idea:
+        od = ImageDraw.Draw(out)
+        font_fp = _find_bold_font()
+        em_bob = math.sin(phase_t * math.pi * 2.0) * 2.5
+        ex_m = int(size_w * (0.20 if facing_dir < 0 else 0.80))
+        ey_m = int(size_h * 0.24 + em_bob)
+        if is_curious:
+            f_q = ImageFont.truetype(font_fp, max(22, int(size_w * 0.11))) if font_fp else ImageFont.load_default()
+            tb = od.textbbox((0, 0), "?", font=f_q)
+            od.text(
+                (ex_m - (tb[2] - tb[0]) / 2 - tb[0], ey_m - (tb[3] - tb[1]) / 2 - tb[1]),
+                "?",
+                font=f_q,
+                fill=(56, 189, 248, 255),
+                stroke_width=max(3, int(size_w * 0.015)),
+                stroke_fill=(15, 20, 34, 255),
+            )
+        elif is_idea:
+            sr = max(10.0, size_w * 0.055)
+            star = [
+                (ex_m, ey_m - sr), (ex_m + sr * 0.22, ey_m - sr * 0.22),
+                (ex_m + sr, ey_m), (ex_m + sr * 0.22, ey_m + sr * 0.22),
+                (ex_m, ey_m + sr), (ex_m - sr * 0.22, ey_m + sr * 0.22),
+                (ex_m - sr, ey_m), (ex_m - sr * 0.22, ey_m - sr * 0.22),
+            ]
+            od.polygon(star, fill=(250, 204, 21, 255), outline=(15, 20, 34, 255))
+
+    return out
+
 
 def get_manhwa_mascot_prompt_pack(
     channel_name: str = "ALBET STUDIO",
@@ -262,11 +474,32 @@ def render_chibi_mascot_frame(
     chroma_bg_hex: str | None = None,
 ) -> Any:
     """
-    Merender 1 frame PIL.Image RGBA transparan (atau chroma key bila chroma_bg_hex diisi) 2x supersampled
-    untuk Maskot Pria Muda Korean Manhwa v4.0 (waist-up three-quarter view, bahu bidang, hoodie ALBET STUDIO,
-    jaket dark teal disampirkan di bahu, mata safir bercahaya, senyum tipis karismatik, tangan 5 jari).
+    Merender 1 frame PIL.Image RGBA transparan (atau chroma key bila chroma_bg_hex diisi)
+    untuk Maskot Pria Muda Korean Manhwa v4.0 (Live2D-style rig di atas cutout masterpiece bila aset tersedia,
+    dengan fallback prosedural 2x supersampled bila aset belum ada).
     """
     from PIL import Image, ImageDraw, ImageFont  # type: ignore
+
+    blink_amt_norm = float(blink) if isinstance(blink, (int, float)) and not isinstance(blink, bool) else (1.0 if blink else 0.0)
+    blink_amt_norm = max(0.0, min(1.0, blink_amt_norm))
+
+    # Jalur Utama: Cutout Masterpiece Korean Manhwa v4.0 + Live2D-style Blink, Lip-Sync & Subtle Breathing
+    clean_brand_chk = (channel_name or "ALBET STUDIO").strip().upper()
+    if clean_brand_chk in {"", "ALBET STUDIO"}:
+        master_sprite = _load_manhwa_master_sprite(facing_dir)
+        if master_sprite is not None:
+            return _render_manhwa_master_rig_frame(
+                base_sprite=master_sprite,
+                size_w=size_w,
+                size_h=size_h,
+                emotion=emotion,
+                mouth_level=mouth_level,
+                blink_amt=blink_amt_norm,
+                facing_dir=facing_dir,
+                bounce_px=bounce_px,
+                phase_t=phase_t,
+                chroma_bg_hex=chroma_bg_hex,
+            )
 
     ss = 2
     W, H = size_w * ss, size_h * ss

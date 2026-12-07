@@ -114,6 +114,264 @@ export type AnimeHostExpression =
   | "wink"
   | "worried";
 
+const MANHWA_MASTER_ASSETS = {
+  left: "/assets/mascot-manhwa-left.png",
+  right: "/assets/mascot-manhwa-right.png",
+} as const;
+
+const manhwaMasterCache: {
+  left: HTMLImageElement | null;
+  right: HTMLImageElement | null;
+  started: boolean;
+} = {
+  left: null,
+  right: null,
+  started: false,
+};
+
+let manhwaPreloadPromise: Promise<void> | null = null;
+
+/**
+ * Memuat aset cutout RGBA Masterpiece Korean Manhwa v4.0 (kiri & kanan) di browser secara paralel.
+ * Aman dipanggil di SSR / Node.js test runner (langsung resolve tanpa error).
+ */
+export function preloadManhwaMascotSprites(): Promise<void> {
+  if (typeof window === "undefined" || typeof Image === "undefined") {
+    return Promise.resolve();
+  }
+  if (manhwaPreloadPromise) {
+    return manhwaPreloadPromise;
+  }
+  manhwaMasterCache.started = true;
+  const loadSide = (side: "left" | "right"): Promise<void> =>
+    new Promise((resolve) => {
+      const img = new Image();
+      img.decoding = "async";
+      img.onload = () => {
+        manhwaMasterCache[side] = img;
+        resolve();
+      };
+      img.onerror = () => resolve();
+      img.src = MANHWA_MASTER_ASSETS[side];
+    });
+  manhwaPreloadPromise = Promise.all([loadSide("left"), loadSide("right")]).then(() => undefined);
+  return manhwaPreloadPromise;
+}
+
+function getLoadedManhwaMasterSprite(facingDir: number): HTMLImageElement | null {
+  if (typeof window === "undefined" || typeof Image === "undefined") {
+    return null;
+  }
+  if (!manhwaMasterCache.started) {
+    void preloadManhwaMascotSprites();
+  }
+  const img = facingDir < 0 ? manhwaMasterCache.left : manhwaMasterCache.right;
+  if (img && img.complete && img.naturalWidth > 0 && img.naturalHeight > 0) {
+    return img;
+  }
+  return null;
+}
+
+function drawManhwaMasterSpriteRig(
+  ctx: CanvasRenderingContext2D,
+  sprite: HTMLImageElement,
+  params: {
+    anchorX: number;
+    anchorY: number;
+    heightPx: number;
+    facingDir: number;
+    elapsedSec: number;
+    popScale: number;
+    popOffsetY: number;
+    mouthLevel: number;
+    blinkAmt: number;
+    isCurious: boolean;
+    isIdea: boolean;
+    isWink: boolean;
+    isStaticThumbnail: boolean;
+  },
+): void {
+  const {
+    anchorX,
+    anchorY,
+    heightPx,
+    facingDir,
+    elapsedSec,
+    popScale,
+    popOffsetY,
+    mouthLevel,
+    blinkAmt,
+    isCurious,
+    isIdea,
+    isWink,
+    isStaticThumbnail,
+  } = params;
+
+  const aspect = sprite.naturalWidth / Math.max(1, sprite.naturalHeight);
+  const baseH = heightPx * 1.12;
+  const baseW = baseH * aspect;
+
+  // Live2D-style subtle breathing + calm weight sway (teks ALBET STUDIO tetap tajam & stabil!)
+  const breathScale = isStaticThumbnail ? 1 : 1 + Math.sin(elapsedSec * 2.1) * 0.011;
+  const swayX = isStaticThumbnail ? 0 : Math.sin(elapsedSec * 1.65 - 0.5) * Math.max(1.2, baseW * 0.006);
+  const tiltRad = isStaticThumbnail ? 0 : (Math.sin(elapsedSec * 1.55 + 0.3) * 0.52 * Math.PI) / 180;
+
+  ctx.save();
+  ctx.translate(anchorX + swayX, anchorY + popOffsetY);
+  ctx.scale(popScale, popScale);
+  ctx.rotate(tiltRad);
+  ctx.scale(1, breathScale);
+
+  const drawX = -baseW / 2;
+  const drawY = -baseH;
+  ctx.drawImage(sprite, drawX, drawY, baseW, baseH);
+
+  // Koordinat terkalibrasi persis dari referensi 764x1024 (mirror otomatis saat facingDir < 0)
+  const eyeBoxes: readonly [number, number, number, number][] =
+    facingDir >= 0
+      ? [
+          [0.382, 0.259, 0.474, 0.291],
+          [0.525, 0.258, 0.615, 0.29],
+        ]
+      : [
+          [1 - 0.615, 0.258, 1 - 0.525, 0.29],
+          [1 - 0.474, 0.259, 1 - 0.382, 0.291],
+        ];
+  const mouthCxRatio = facingDir >= 0 ? 0.502 : 1 - 0.502;
+  const mouthCyRatio = 0.36;
+
+  // 1. Natural Eye Blink / Charismatic Wink (kelopak ramping pas di dalam rongga mata, tidak menutup poni!)
+  for (let i = 0; i < eyeBoxes.length; i += 1) {
+    const [ex0R, ey0R, ex1R, ey1R] = eyeBoxes[i];
+    const isWinkEye = isWink && ((facingDir < 0 && i === 0) || (facingDir >= 0 && i === 1));
+    const eBlink = isWinkEye ? 1 : blinkAmt;
+    if (eBlink > 0.08) {
+      const x0 = drawX + ex0R * baseW;
+      const y0 = drawY + ey0R * baseH;
+      const x1 = drawX + ex1R * baseW;
+      const y1 = drawY + ey1R * baseH;
+      const eyH = y1 - y0;
+      const dropY = y0 + eyH * Math.min(1, eBlink * 1.06);
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.ellipse((x0 + x1) * 0.5, (y0 + y1) * 0.53, (x1 - x0) * 0.49, eyH * 0.52, 0, 0, Math.PI * 2);
+      ctx.clip();
+      ctx.fillStyle = "#F5D7C3";
+      ctx.fillRect(x0 - 2, y0 - 2, x1 - x0 + 4, dropY - y0 + 2);
+      ctx.restore();
+
+      ctx.strokeStyle = "#0F1320";
+      ctx.lineWidth = Math.max(1.8, baseW * 0.0075);
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(x0 + 2, dropY - 0.5);
+      ctx.quadraticCurveTo(
+        (x0 + x1) * 0.5,
+        dropY + (eBlink > 0.72 ? 2.4 : -1.2),
+        x1 - 2,
+        dropY - 0.5,
+      );
+      ctx.stroke();
+    }
+  }
+
+  // 2. Real-Time Lip-Sync Mouth (saat diam/thumbnail = 100% mempertahankan smirk asli!)
+  const ml = Math.max(0, Math.min(1, mouthLevel));
+  if (ml >= 0.08 && !isStaticThumbnail) {
+    const mcx = drawX + mouthCxRatio * baseW;
+    const mcy = drawY + mouthCyRatio * baseH;
+    const pw = baseW * 0.058;
+    const ph = baseH * 0.013;
+
+    // Tambalan warna kulit radial-feathered (nol halo gelap!)
+    const skinGrad = ctx.createRadialGradient(mcx, mcy, pw * 0.25, mcx, mcy, pw);
+    skinGrad.addColorStop(0, "rgba(247, 217, 198, 1)");
+    skinGrad.addColorStop(0.75, "rgba(247, 217, 198, 0.96)");
+    skinGrad.addColorStop(1, "rgba(247, 217, 198, 0)");
+    ctx.save();
+    ctx.translate(mcx, mcy);
+    ctx.scale(1, ph / Math.max(1, pw));
+    ctx.beginPath();
+    ctx.arc(0, 0, pw, 0, Math.PI * 2);
+    ctx.fillStyle = skinGrad;
+    ctx.fill();
+    ctx.restore();
+
+    // Mulut berbicara Korean Manhwa proporsional mengikuti suara
+    const mw = baseW * (0.023 + ml * 0.017);
+    const mh = baseH * (0.005 + ml * 0.013);
+    ctx.beginPath();
+    ctx.moveTo(mcx - mw, mcy - mh * 0.15);
+    ctx.lineTo(mcx - mw * 0.42, mcy - mh * 0.8);
+    ctx.lineTo(mcx + mw * 0.42, mcy - mh * 0.8);
+    ctx.lineTo(mcx + mw, mcy - mh * 0.15);
+    ctx.lineTo(mcx + mw * 0.56, mcy + mh * 0.9);
+    ctx.lineTo(mcx - mw * 0.56, mcy + mh * 0.9);
+    ctx.closePath();
+    ctx.fillStyle = "#6C2230";
+    ctx.fill();
+    ctx.strokeStyle = "#1A1622";
+    ctx.lineWidth = Math.max(1.2, baseW * 0.0045);
+    ctx.stroke();
+
+    if (ml > 0.28) {
+      ctx.beginPath();
+      ctx.moveTo(mcx - mw * 0.54, mcy - mh * 0.64);
+      ctx.lineTo(mcx + mw * 0.54, mcy - mh * 0.64);
+      ctx.lineTo(mcx + mw * 0.44, mcy - mh * 0.12);
+      ctx.lineTo(mcx - mw * 0.44, mcy - mh * 0.12);
+      ctx.closePath();
+      ctx.fillStyle = "#FCFCFF";
+      ctx.fill();
+    }
+    if (ml > 0.52) {
+      ctx.beginPath();
+      ctx.moveTo(mcx - mw * 0.34, mcy + mh * 0.32);
+      ctx.lineTo(mcx + mw * 0.34, mcy + mh * 0.32);
+      ctx.lineTo(mcx + mw * 0.26, mcy + mh * 0.78);
+      ctx.lineTo(mcx - mw * 0.26, mcy + mh * 0.78);
+      ctx.closePath();
+      ctx.fillStyle = "#B64856";
+      ctx.fill();
+    }
+  }
+
+  // 3. Aksen Emosi Minimalis Elegan (Curious "?" / Idea Spark)
+  const emBob = isStaticThumbnail ? 0 : Math.sin(elapsedSec * 2.4) * 3;
+  const exM = drawX + baseW * (facingDir < 0 ? 0.18 : 0.82);
+  const eyM = drawY + baseH * 0.23 + emBob;
+  if (isCurious) {
+    ctx.fillStyle = "#38BDF8";
+    ctx.strokeStyle = "#0F1422";
+    ctx.lineWidth = Math.max(2.2, baseW * 0.015);
+    ctx.font = `900 ${Math.max(18, Math.round(baseW * 0.12))}px Inter, system-ui, sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.strokeText("?", exM, eyM);
+    ctx.fillText("?", exM, eyM);
+  } else if (isIdea) {
+    const sr = Math.max(9, baseW * 0.055);
+    ctx.beginPath();
+    ctx.moveTo(exM, eyM - sr);
+    ctx.lineTo(exM + sr * 0.22, eyM - sr * 0.22);
+    ctx.lineTo(exM + sr, eyM);
+    ctx.lineTo(exM + sr * 0.22, eyM + sr * 0.22);
+    ctx.lineTo(exM, eyM + sr);
+    ctx.lineTo(exM - sr * 0.22, eyM + sr * 0.22);
+    ctx.lineTo(exM - sr, eyM);
+    ctx.lineTo(exM - sr * 0.22, eyM - sr * 0.22);
+    ctx.closePath();
+    ctx.fillStyle = "#FACC15";
+    ctx.fill();
+    ctx.strokeStyle = "#0F1422";
+    ctx.lineWidth = Math.max(1.4, baseW * 0.008);
+    ctx.stroke();
+  }
+
+  ctx.restore();
+}
+
 function drawCanvasTaperedLimb(
   ctx: CanvasRenderingContext2D,
   ax: number,
@@ -384,6 +642,30 @@ export function drawChibiComicMascot(
   const isEnth = expr ? expr === "enthusiastic" : emotion === "enthusiastic";
   const isHappy = expr ? expr === "happy" : emotion === "enthusiastic" && Math.sin(elapsedSec * 1.4) > 0.6;
   const isWink = expr ? expr === "wink" : !isHappy && emotion === "conversational" && elapsedSec % 6.5 > 6.1;
+
+  // Jalur Utama Browser/Vercel: Cutout Masterpiece Korean Manhwa v4.0 + Live2D-style Blink, Lip-Sync & Subtle Breathing
+  const cleanChannel = (mascot.channelName || "ALBET STUDIO").trim().toUpperCase();
+  if (cleanChannel === "" || cleanChannel === "ALBET STUDIO") {
+    const masterSprite = getLoadedManhwaMasterSprite(facingDir);
+    if (masterSprite) {
+      drawManhwaMasterSpriteRig(ctx, masterSprite, {
+        anchorX,
+        anchorY,
+        heightPx: baseH,
+        facingDir,
+        elapsedSec,
+        popScale,
+        popOffsetY,
+        mouthLevel: level,
+        blinkAmt,
+        isCurious,
+        isIdea,
+        isWink,
+        isStaticThumbnail: Boolean(overrideAnchor),
+      });
+      return;
+    }
+  }
 
   const hy = -144;
   const turn = d * 3.6;

@@ -67,6 +67,7 @@ import {
   type ThumbnailSeoVariation,
 } from "./thumbnail-seo.ts";
 import { triggerUrlDownload } from "./session-video-store.ts";
+import { preloadManhwaMascotSprites } from "./puppet-engine.ts";
 import {
   THUMBNAIL_ACCENT_PALETTE,
   THUMBNAIL_ARCHETYPE_OPTIONS,
@@ -304,6 +305,19 @@ export function ThumbnailLab({
       return hist.slice(0, -1);
     });
   };
+
+  // Preload aset cutout RGBA Maskot Korean Manhwa v4.0 agar kanvas langsung me-render versi masterpiece
+  useEffect(() => {
+    let active = true;
+    void preloadManhwaMascotSprites().then(() => {
+      if (active) {
+        setImageCacheVersion((v) => v + 1);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Bersihkan seluruh Object URL saat unmount
   useEffect(() => {

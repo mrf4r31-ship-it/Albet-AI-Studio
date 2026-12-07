@@ -147,7 +147,13 @@ import {
   drawPaperCutoutScene,
   drawStickmanLowPoly3DScene,
 } from "./procedural-explainer-renderer.ts";
-import { drawProceduralPuppet } from "./puppet-engine.ts";
+import {
+  drawProceduralPuppet,
+  preloadManhwaMascotSprites,
+} from "./puppet-engine.ts";
+if (typeof window !== "undefined") {
+  void preloadManhwaMascotSprites();
+}
 import { ReferenceStyleClonerModal } from "./ReferenceStyleClonerModal.tsx";
 import {
   computeSyncedInfographicStep,

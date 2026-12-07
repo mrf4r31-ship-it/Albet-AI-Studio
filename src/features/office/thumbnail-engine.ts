@@ -1093,10 +1093,10 @@ export function createThumbnailDocumentFromSpec(
     layers.push(
       createNewShapeLayer("circle_focus", {
         name: "Lingkaran Sorot Misteri",
-        x: isPortrait ? 0.34 : 0.698,
-        y: isPortrait ? 0.6 : 0.382,
-        width: isPortrait ? 0.24 : 0.125,
-        height: isPortrait ? 0.14 : 0.22,
+        x: isPortrait ? 0.34 : 0.635,
+        y: isPortrait ? 0.6 : 0.328,
+        width: isPortrait ? 0.24 : 0.115,
+        height: isPortrait ? 0.14 : 0.2,
         color: "#f43f5e",
         strokeWidth: 10,
         opacity: 0.98,
@@ -1557,12 +1557,6 @@ export function renderThumbnailDocument(
         }
         ctx.shadowColor = rimColor;
         ctx.shadowBlur = 24 * scaleFactor;
-        const mouthLv =
-          layer.mascotPreset.expression === "shocked" ||
-          layer.mascotPreset.expression === "enthusiastic" ||
-          layer.mascotPreset.expression === "idea"
-            ? 0.72
-            : 0.34;
         drawChibiComicMascot(ctx, {
           width,
           height,
@@ -1570,7 +1564,7 @@ export function renderThumbnailDocument(
           elapsedSec: 0.4,
           sceneElapsedSec: 2,
           sceneIndex: 0,
-          mouthLevel: mouthLv,
+          mouthLevel: 0,
           emotion: "conversational",
           brandMascot: {
             channelName: layer.mascotPreset.channelName || "ALBET STUDIO",
