@@ -173,11 +173,25 @@ class TestAutopilotMachine(unittest.TestCase):
         from PIL import Image
         from backend.headless_renderer import _build_scene_karaoke_ass, _compact_pollinations_prompt
         from backend.mascot_overlay import (
+            MANHWA_GESTURE_NAMES,
             MANHWA_MASCOT_CHROMA_KEY_HEX,
             build_chibi_mascot_animation_apng,
             get_manhwa_mascot_prompt_pack,
             render_chibi_mascot_frame,
+            resolve_manhwa_gesture,
         )
+
+        # Verifikasi 6 gesture dinamis anti-monoton (point, crossed, thinking, idea, thumbsup, shocked)
+        self.assertEqual(len(MANHWA_GESTURE_NAMES), 6)
+        self.assertEqual(resolve_manhwa_gesture("shocked"), "shocked")
+        self.assertEqual(resolve_manhwa_gesture("curious"), "thinking")
+        self.assertEqual(resolve_manhwa_gesture("idea"), "idea")
+        self.assertEqual(resolve_manhwa_gesture("authoritative", 0), "crossed")
+        self.assertEqual(resolve_manhwa_gesture("enthusiastic", 0), "thumbsup")
+        for g in MANHWA_GESTURE_NAMES:
+            gf = render_chibi_mascot_frame(size_w=240, size_h=320, gesture=g)
+            self.assertEqual(gf.size, (240, 320))
+            self.assertEqual(gf.mode, "RGBA")
 
         # Verifikasi paket prompt AI Image/Video Korean Manhwa v4.0
         pack = get_manhwa_mascot_prompt_pack("ALBET STUDIO", motion_strength=0.40)

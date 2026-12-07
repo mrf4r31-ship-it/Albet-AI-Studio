@@ -1573,11 +1573,14 @@ def render_headless_mp4_from_scenes(
         )
         ass_escaped = ass_file.resolve().as_posix().replace(":", "\\:")
 
-        # 2) Siapkan Maskot Korean Manhwa v4.0 animasi 24fps halus transparan RGBA (lip-sync + kedipan + ahoge + gestur)
+        # 2) Siapkan Maskot Korean Manhwa v4.0 animasi 24fps halus transparan RGBA (6 gesture dinamis anti-monoton!)
         scene_index = idx - 1
         on_left = (scene_index % 3) == 1
         facing_dir = 1 if on_left else -1
         emotion = phase_to_emotion.get(str(scene.get("phase") or "retention"), "conversational")
+        # Rotasi 6 gesture lintas scene (tidak pernah 2 scene berurutan memakai gesture yang sama!)
+        scene_gesture_cycle = ("thinking", "shocked", "idea", "point", "crossed", "thumbsup")
+        scene_gesture = scene_gesture_cycle[scene_index % len(scene_gesture_cycle)]
         mascot_apng = (
             build_chibi_mascot_animation_apng(
                 temp_dir / f"mascot_{idx:02d}.png",
@@ -1587,6 +1590,8 @@ def render_headless_mp4_from_scenes(
                 size_w=mascot_w,
                 size_h=mascot_h,
                 fps=24,
+                gesture=scene_gesture,
+                scene_index=scene_index,
             )
             if show_mascot
             else None

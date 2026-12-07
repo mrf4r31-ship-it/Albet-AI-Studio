@@ -49,23 +49,64 @@ MANHWA_MASCOT_CHROMA_KEY_HEX = "#00B140"
 _ASSET_DIR = Path(__file__).resolve().parent / "assets"
 _MANHWA_SPRITE_CACHE: dict[str, Any] = {}
 
+MANHWA_GESTURE_NAMES = ("point", "crossed", "thinking", "idea", "thumbsup", "shocked")
 
-def _load_manhwa_master_sprite(facing_dir: int) -> Any | None:
-    """Memuat & men-cache cutout RGBA resolusi tinggi Maskot Korean Manhwa v4.0 (left/right)."""
-    key = "left" if facing_dir < 0 else "right"
+
+def resolve_manhwa_gesture(
+    emotion: str = "conversational",
+    scene_index: int = 0,
+    gesture_override: str | None = None,
+) -> str:
+    """Memilih 1 dari 6 gesture Korean Manhwa (point, crossed, thinking, idea, thumbsup, shocked) agar karakter tidak monoton."""
+    if gesture_override and gesture_override in MANHWA_GESTURE_NAMES:
+        return gesture_override
+    emo = (emotion or "conversational").lower()
+    if emo in {"shocked", "surprised", "worried", "empathetic"}:
+        return "shocked"
+    if emo == "curious":
+        return "thinking"
+    if emo == "idea":
+        return "idea"
+    if emo == "authoritative":
+        return "crossed" if (scene_index % 2 == 0) else "point"
+    if emo in {"enthusiastic", "happy"}:
+        return "thumbsup" if (scene_index % 2 == 0) else "idea"
+    # Default conversational / wink: rotasi anti-monoton lintas scene!
+    cycle = ("point", "idea", "crossed", "thumbsup", "thinking")
+    return cycle[abs(int(scene_index)) % len(cycle)]
+
+
+def _load_manhwa_master_sprite(facing_dir: int, gesture: str = "point") -> tuple[Any | None, bool]:
+    """
+    Memuat & men-cache cutout RGBA resolusi tinggi Maskot Korean Manhwa v4.0 untuk 6 gesture.
+    Mengembalikan (sprite_image, is_flipped_coords) agar koordinat mata/mulut tetap presisi.
+    """
+    g = gesture if gesture in MANHWA_GESTURE_NAMES else "point"
+    if g == "point":
+        side = "left" if facing_dir < 0 else "right"
+        key = f"point_{side}"
+        asset_path = _ASSET_DIR / f"mascot-manhwa-{side}.png"
+        is_flipped = facing_dir < 0
+    else:
+        key = g
+        asset_path = _ASSET_DIR / f"mascot-manhwa-{g}.png"
+        is_flipped = False
+
     if key in _MANHWA_SPRITE_CACHE:
-        return _MANHWA_SPRITE_CACHE[key]
-    asset_path = _ASSET_DIR / f"mascot-manhwa-{key}.png"
+        return _MANHWA_SPRITE_CACHE[key], is_flipped
     if not asset_path.exists():
-        return None
+        # Fallback ke point sprite bila gesture spesifik tidak ditemukan
+        if g != "point":
+            return _load_manhwa_master_sprite(facing_dir, "point")
+        return None, is_flipped
     try:
         from PIL import Image  # type: ignore
 
         im = Image.open(asset_path).convert("RGBA")
         _MANHWA_SPRITE_CACHE[key] = im
-        return im
+        return im, is_flipped
     except Exception:
-        return None
+        return None, is_flipped
 
 
 def _render_manhwa_master_rig_frame(
@@ -79,12 +120,14 @@ def _render_manhwa_master_rig_frame(
     bounce_px: float,
     phase_t: float,
     chroma_bg_hex: str | None,
+    is_flipped: bool = False,
+    gesture: str = "point",
 ) -> Any:
     """
-    Live2D-style 24fps Rig di atas cutout masterpiece Korean Manhwa v4.0:
+    Live2D-style 24fps Rig di atas cutout masterpiece Korean Manhwa v4.0 (6 gesture dinamis):
     - Subtle breathing (skala vertikal mikro 1.0..1.012 jangkar bawah, teks ALBET STUDIO tetap tajam!)
     - Smooth natural eye-blink (kelopak mata turun mulus tepat di koordinat mata safir)
-    - Real-time lip-sync mouth (default mempertahankan smirk asli, saat bicara terbuka proporsional)
+    - Real-time lip-sync mouth (default mempertahankan ekspresi asli, saat bicara terbuka proporsional)
     - Micro sway & aksen emosi minimalis (curious '?', idea spark, charismatic wink)
     """
     from PIL import Image, ImageDraw, ImageFilter, ImageFont  # type: ignore
@@ -97,10 +140,9 @@ def _render_manhwa_master_rig_frame(
     is_curious = emo == "curious"
     is_idea = emo == "idea"
     is_wink = emo == "wink"
-    is_shocked = emo in {"shocked", "surprised"}
 
-    # Koordinat terkalibrasi dari referensi 764x1024 (otomatis cermin saat facing_dir < 0)
-    if facing_dir >= 0:
+    # Koordinat terkalibrasi dari referensi 764x1024 (hanya mirror bila sprite benar-benar di-flip horizontal!)
+    if not is_flipped:
         eye_boxes = [
             (0.382, 0.259, 0.474, 0.291),  # Mata kiri (viewer left)
             (0.525, 0.258, 0.615, 0.290),  # Mata kanan (viewer right)
@@ -112,7 +154,8 @@ def _render_manhwa_master_rig_frame(
             (1.0 - 0.474, 0.259, 1.0 - 0.382, 0.291),
         ]
         mouth_cx = 1.0 - 0.502
-    mouth_cy = 0.360
+    # Pose shocked memiliki mulut terbuka sedikit lebih rendah ~0.367
+    mouth_cy = 0.366 if gesture == "shocked" else 0.360
 
     # 1. Seamless Live2D Eye Blink / Charismatic Wink (HANYA mengganti piksel bola mata terang; poni rambut gelap TETAP di depan!)
     wpx = work.load()
@@ -472,10 +515,12 @@ def render_chibi_mascot_frame(
     accessory: str = "backpack",
     phase_t: float = 0.0,
     chroma_bg_hex: str | None = None,
+    gesture: str | None = None,
+    scene_index: int = 0,
 ) -> Any:
     """
     Merender 1 frame PIL.Image RGBA transparan (atau chroma key bila chroma_bg_hex diisi)
-    untuk Maskot Pria Muda Korean Manhwa v4.0 (Live2D-style rig di atas cutout masterpiece bila aset tersedia,
+    untuk Maskot Pria Muda Korean Manhwa v4.0 (Live2D-style rig 6 gesture dinamis di atas cutout masterpiece,
     dengan fallback prosedural 2x supersampled bila aset belum ada).
     """
     from PIL import Image, ImageDraw, ImageFont  # type: ignore
@@ -483,10 +528,11 @@ def render_chibi_mascot_frame(
     blink_amt_norm = float(blink) if isinstance(blink, (int, float)) and not isinstance(blink, bool) else (1.0 if blink else 0.0)
     blink_amt_norm = max(0.0, min(1.0, blink_amt_norm))
 
-    # Jalur Utama: Cutout Masterpiece Korean Manhwa v4.0 + Live2D-style Blink, Lip-Sync & Subtle Breathing
+    # Jalur Utama: Cutout Masterpiece Korean Manhwa v4.0 (6 Gesture Dinamis) + Live2D Blink, Lip-Sync & Breathing
     clean_brand_chk = (channel_name or "ALBET STUDIO").strip().upper()
     if clean_brand_chk in {"", "ALBET STUDIO"}:
-        master_sprite = _load_manhwa_master_sprite(facing_dir)
+        resolved_gesture = resolve_manhwa_gesture(emotion, scene_index, gesture)
+        master_sprite, is_flipped = _load_manhwa_master_sprite(facing_dir, resolved_gesture)
         if master_sprite is not None:
             return _render_manhwa_master_rig_frame(
                 base_sprite=master_sprite,
@@ -499,6 +545,8 @@ def render_chibi_mascot_frame(
                 bounce_px=bounce_px,
                 phase_t=phase_t,
                 chroma_bg_hex=chroma_bg_hex,
+                is_flipped=is_flipped,
+                gesture=resolved_gesture,
             )
 
     ss = 2
@@ -990,11 +1038,13 @@ def build_chibi_mascot_animation_apng(
     size_h: int = 440,
     fps: int = MANHWA_MASCOT_FPS,
     chroma_bg_hex: str | None = None,
+    gesture: str | None = None,
+    scene_index: int = 0,
 ) -> Path | None:
     """
     Menghasilkan sprite animasi APNG 24fps halus berlatar transparan RGBA (atau chroma green)
-    untuk Maskot Korean Manhwa v4.0: subtle breathing bahu, kedipan mata mulus, ayunan rambut & ahoge,
-    gestur menunjuk halus, lip-sync rapi, dan teks dada 'ALBET STUDIO' statis tajam.
+    untuk Maskot Korean Manhwa v4.0 (6 gesture dinamis anti-monoton): subtle breathing bahu,
+    kedipan mata mulus, lip-sync rapi, dan teks dada 'ALBET STUDIO' statis tajam.
     """
     try:
         from PIL import Image  # type: ignore  # noqa: F401
@@ -1004,6 +1054,7 @@ def build_chibi_mascot_animation_apng(
     target_fps = max(12, min(30, int(fps)))
     total_frames = target_fps  # 1.0 detik loop mulus 24fps (24 frame @ 42ms)
     duration_ms = max(33, int(round(1000.0 / target_fps)))
+    active_gesture = resolve_manhwa_gesture(emotion, scene_index, gesture)
 
     frames = []
     for idx in range(total_frames):
@@ -1032,6 +1083,8 @@ def build_chibi_mascot_animation_apng(
                 shirt_color=shirt_color,
                 phase_t=phase_t,
                 chroma_bg_hex=chroma_bg_hex,
+                gesture=active_gesture,
+                scene_index=scene_index,
             )
         )
 

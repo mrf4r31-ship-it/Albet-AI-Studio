@@ -114,25 +114,98 @@ export type AnimeHostExpression =
   | "wink"
   | "worried";
 
+export type ManhwaGestureId =
+  | "point"
+  | "crossed"
+  | "thinking"
+  | "idea"
+  | "thumbsup"
+  | "shocked";
+
 const MANHWA_MASTER_ASSETS = {
-  left: "/assets/mascot-manhwa-left.png",
-  right: "/assets/mascot-manhwa-right.png",
+  point_left: "/assets/mascot-manhwa-left.png",
+  point_right: "/assets/mascot-manhwa-right.png",
+  crossed: "/assets/mascot-manhwa-crossed.png",
+  thinking: "/assets/mascot-manhwa-thinking.png",
+  idea: "/assets/mascot-manhwa-idea.png",
+  thumbsup: "/assets/mascot-manhwa-thumbsup.png",
+  shocked: "/assets/mascot-manhwa-shocked.png",
 } as const;
 
-const manhwaMasterCache: {
-  left: HTMLImageElement | null;
-  right: HTMLImageElement | null;
+type ManhwaSpriteKey = keyof typeof MANHWA_MASTER_ASSETS;
+
+const manhwaMasterCache: Record<ManhwaSpriteKey, HTMLImageElement | null> & {
   started: boolean;
 } = {
-  left: null,
-  right: null,
+  point_left: null,
+  point_right: null,
+  crossed: null,
+  thinking: null,
+  idea: null,
+  thumbsup: null,
+  shocked: null,
   started: false,
 };
 
 let manhwaPreloadPromise: Promise<void> | null = null;
 
 /**
- * Memuat aset cutout RGBA Masterpiece Korean Manhwa v4.0 (kiri & kanan) di browser secara paralel.
+ * Memilih 1 dari 6 gesture Korean Manhwa secara dinamis berdasarkan emosi, sceneIndex,
+ * dan durasi berjalan di scene (berganti halus di tengah scene panjang > 4.5 detik agar tidak monoton!).
+ */
+export function resolveManhwaGesture(params: {
+  emotion: VoiceEmotion;
+  expressionOverride?: AnimeHostExpression;
+  sceneIndex?: number;
+  sceneElapsedSec?: number;
+  isStaticThumbnail?: boolean;
+}): ManhwaGestureId {
+  const {
+    emotion,
+    expressionOverride,
+    sceneIndex = 0,
+    sceneElapsedSec = 0,
+    isStaticThumbnail = false,
+  } = params;
+
+  if (expressionOverride) {
+    if (expressionOverride === "shocked" || expressionOverride === "worried") return "shocked";
+    if (expressionOverride === "curious") return "thinking";
+    if (expressionOverride === "idea") return "idea";
+    if (expressionOverride === "authoritative") return "crossed";
+    if (expressionOverride === "happy" || expressionOverride === "enthusiastic") return "thumbsup";
+    return "point";
+  }
+
+  // Pada video berjalan, ganti pose halus 1x setiap ~4.8 detik agar karakter hidup & tidak statis!
+  const beatStep = isStaticThumbnail ? 0 : Math.floor(Math.max(0, sceneElapsedSec) / 4.8);
+  const idx = Math.abs(sceneIndex) + beatStep;
+
+  if (emotion === "empathetic") {
+    return beatStep % 2 === 0 ? "shocked" : "thinking";
+  }
+  if (emotion === "curious") {
+    return beatStep % 2 === 0 ? "thinking" : "idea";
+  }
+  if (emotion === "authoritative") {
+    return idx % 2 === 0 ? "crossed" : "point";
+  }
+  if (emotion === "enthusiastic") {
+    return idx % 2 === 0 ? "thumbsup" : "idea";
+  }
+  const cycle: readonly ManhwaGestureId[] = [
+    "point",
+    "idea",
+    "crossed",
+    "thumbsup",
+    "thinking",
+    "shocked",
+  ];
+  return cycle[idx % cycle.length];
+}
+
+/**
+ * Memuat seluruh 7 sprite cutout RGBA Masterpiece Korean Manhwa v4.0 (6 gesture, termasuk point kiri/kanan).
  * Aman dipanggil di SSR / Node.js test runner (langsung resolve tanpa error).
  */
 export function preloadManhwaMascotSprites(): Promise<void> {
@@ -143,31 +216,48 @@ export function preloadManhwaMascotSprites(): Promise<void> {
     return manhwaPreloadPromise;
   }
   manhwaMasterCache.started = true;
-  const loadSide = (side: "left" | "right"): Promise<void> =>
+  const keys = Object.keys(MANHWA_MASTER_ASSETS) as ManhwaSpriteKey[];
+  const loadKey = (key: ManhwaSpriteKey): Promise<void> =>
     new Promise((resolve) => {
       const img = new Image();
       img.decoding = "async";
       img.onload = () => {
-        manhwaMasterCache[side] = img;
+        manhwaMasterCache[key] = img;
         resolve();
       };
       img.onerror = () => resolve();
-      img.src = MANHWA_MASTER_ASSETS[side];
+      img.src = MANHWA_MASTER_ASSETS[key];
     });
-  manhwaPreloadPromise = Promise.all([loadSide("left"), loadSide("right")]).then(() => undefined);
+  manhwaPreloadPromise = Promise.all(keys.map(loadKey)).then(() => undefined);
   return manhwaPreloadPromise;
 }
 
-function getLoadedManhwaMasterSprite(facingDir: number): HTMLImageElement | null {
+function getLoadedManhwaMasterSprite(
+  facingDir: number,
+  gesture: ManhwaGestureId,
+): { img: HTMLImageElement; isFlipped: boolean; gesture: ManhwaGestureId } | null {
   if (typeof window === "undefined" || typeof Image === "undefined") {
     return null;
   }
   if (!manhwaMasterCache.started) {
     void preloadManhwaMascotSprites();
   }
-  const img = facingDir < 0 ? manhwaMasterCache.left : manhwaMasterCache.right;
+  const key: ManhwaSpriteKey =
+    gesture === "point"
+      ? facingDir < 0
+        ? "point_left"
+        : "point_right"
+      : gesture;
+  const isFlipped = gesture === "point" && facingDir < 0;
+  const img = manhwaMasterCache[key];
   if (img && img.complete && img.naturalWidth > 0 && img.naturalHeight > 0) {
-    return img;
+    return { img, isFlipped, gesture };
+  }
+  // Fallback ke point sprite bila gesture spesifik masih loading
+  const fallbackKey: ManhwaSpriteKey = facingDir < 0 ? "point_left" : "point_right";
+  const fb = manhwaMasterCache[fallbackKey];
+  if (fb && fb.complete && fb.naturalWidth > 0 && fb.naturalHeight > 0) {
+    return { img: fb, isFlipped: facingDir < 0, gesture: "point" };
   }
   return null;
 }
@@ -189,6 +279,8 @@ function drawManhwaMasterSpriteRig(
     isIdea: boolean;
     isWink: boolean;
     isStaticThumbnail: boolean;
+    isFlipped: boolean;
+    gesture: ManhwaGestureId;
   },
 ): void {
   const {
@@ -205,6 +297,8 @@ function drawManhwaMasterSpriteRig(
     isIdea,
     isWink,
     isStaticThumbnail,
+    isFlipped,
+    gesture,
   } = params;
 
   const aspect = sprite.naturalWidth / Math.max(1, sprite.naturalHeight);
@@ -226,9 +320,9 @@ function drawManhwaMasterSpriteRig(
   const drawY = -baseH;
   ctx.drawImage(sprite, drawX, drawY, baseW, baseH);
 
-  // Koordinat terkalibrasi persis dari referensi 764x1024 (mirror otomatis saat facingDir < 0)
+  // Koordinat terkalibrasi persis dari referensi 764x1024 (hanya mirror bila sprite benar-benar di-flip!)
   const eyeBoxes: readonly [number, number, number, number][] =
-    facingDir >= 0
+    !isFlipped
       ? [
           [0.382, 0.259, 0.474, 0.291],
           [0.525, 0.258, 0.615, 0.29],
@@ -237,8 +331,8 @@ function drawManhwaMasterSpriteRig(
           [1 - 0.615, 0.258, 1 - 0.525, 0.29],
           [1 - 0.474, 0.259, 1 - 0.382, 0.291],
         ];
-  const mouthCxRatio = facingDir >= 0 ? 0.502 : 1 - 0.502;
-  const mouthCyRatio = 0.36;
+  const mouthCxRatio = !isFlipped ? 0.502 : 1 - 0.502;
+  const mouthCyRatio = gesture === "shocked" ? 0.366 : 0.36;
 
   // 1. Natural Eye Blink / Charismatic Wink (kelopak ramping pas di dalam rongga mata, tidak menutup poni!)
   for (let i = 0; i < eyeBoxes.length; i += 1) {
@@ -643,12 +737,19 @@ export function drawChibiComicMascot(
   const isHappy = expr ? expr === "happy" : emotion === "enthusiastic" && Math.sin(elapsedSec * 1.4) > 0.6;
   const isWink = expr ? expr === "wink" : !isHappy && emotion === "conversational" && elapsedSec % 6.5 > 6.1;
 
-  // Jalur Utama Browser/Vercel: Cutout Masterpiece Korean Manhwa v4.0 + Live2D-style Blink, Lip-Sync & Subtle Breathing
+  // Jalur Utama Browser/Vercel: Cutout Masterpiece Korean Manhwa v4.0 (6 Gesture Dinamis Anti-Monoton!) + Live2D Rig
   const cleanChannel = (mascot.channelName || "ALBET STUDIO").trim().toUpperCase();
   if (cleanChannel === "" || cleanChannel === "ALBET STUDIO") {
-    const masterSprite = getLoadedManhwaMasterSprite(facingDir);
-    if (masterSprite) {
-      drawManhwaMasterSpriteRig(ctx, masterSprite, {
+    const activeGesture = resolveManhwaGesture({
+      emotion,
+      expressionOverride: expr,
+      sceneIndex,
+      sceneElapsedSec,
+      isStaticThumbnail: Boolean(overrideAnchor),
+    });
+    const masterData = getLoadedManhwaMasterSprite(facingDir, activeGesture);
+    if (masterData) {
+      drawManhwaMasterSpriteRig(ctx, masterData.img, {
         anchorX,
         anchorY,
         heightPx: baseH,
@@ -662,6 +763,8 @@ export function drawChibiComicMascot(
         isIdea,
         isWink,
         isStaticThumbnail: Boolean(overrideAnchor),
+        isFlipped: masterData.isFlipped,
+        gesture: masterData.gesture,
       });
       return;
     }
