@@ -22,6 +22,7 @@ export interface SlangStylePreset {
   label: string;
   shortLabel: string;
   tagline: string;
+  recommendedTone: "edukatif" | "storytelling" | "santai" | "profesional" | "energik";
   recommendedBgm: BgmPresetId;
   recommendedBgmLabel: string;
   signatureHookPrefix: string;
@@ -38,6 +39,7 @@ export const SLANG_STYLE_PRESETS: readonly SlangStylePreset[] = [
     label: "Gaul · Tongkrongan Cerdas (Default · Ciri Khas)",
     shortLabel: "Gaul · Tongkrongan",
     tagline: "Bahasa gaul cerdas ala obrolan kafe/warkop, anti-kaku & pas dengan suara Ardi.",
+    recommendedTone: "santai",
     recommendedBgm: "lofi_vinyl",
     recommendedBgmLabel: "Lo-Fi Vinyl Hangat",
     signatureHookPrefix: "Bentar, tahan dulu...",
@@ -60,6 +62,7 @@ export const SLANG_STYLE_PRESETS: readonly SlangStylePreset[] = [
     label: "Sehari-hari · Ngobrol Natural (Anti-AI)",
     shortLabel: "Sehari-hari",
     tagline: "Bahasa obrolan harian yang jujur, konkret pakai nominal/situasi nyata, bebas kaku.",
+    recommendedTone: "edukatif",
     recommendedBgm: "lofi_vinyl",
     recommendedBgmLabel: "Lo-Fi Vinyl Hangat",
     signatureHookPrefix: "Coba cek deh...",
@@ -82,6 +85,7 @@ export const SLANG_STYLE_PRESETS: readonly SlangStylePreset[] = [
     label: "Santai & Hangat · Storytelling Ghibli (Anti-AI)",
     shortLabel: "Santai Hangat",
     tagline: "Tenang, reflektif, tidak menggurui, dengan jeda napas hangat — ideal untuk Anime Ghibli.",
+    recommendedTone: "storytelling",
     recommendedBgm: "cinematic_ambient",
     recommendedBgmLabel: "Cinematic Ambient",
     signatureHookPrefix: "Kadang kita lupa...",
@@ -104,6 +108,7 @@ export const SLANG_STYLE_PRESETS: readonly SlangStylePreset[] = [
     label: "Gaul · Sarkas Halus (Tampar Lembut)",
     shortLabel: "Sarkas Halus",
     tagline: "Menyentil realita kebiasaan sehari-hari biar penonton langsung ngerasa 'kok gue banget'.",
+    recommendedTone: "energik",
     recommendedBgm: "tech_pulse",
     recommendedBgmLabel: "Tech Pulse Modern",
     signatureHookPrefix: "Ngaku deh...",
@@ -126,6 +131,7 @@ export const SLANG_STYLE_PRESETS: readonly SlangStylePreset[] = [
     label: "Santai · Storyteller Penasaran (Nongkrong Malam)",
     shortLabel: "Storyteller Malam",
     tagline: "Hangat, mengalir, penuh rasa penasaran untuk cerita, sejarah & bedah kasus.",
+    recommendedTone: "storytelling",
     recommendedBgm: "cinematic_ambient",
     recommendedBgmLabel: "Cinematic Ambient",
     signatureHookPrefix: "Bayangin deh...",
@@ -148,6 +154,7 @@ export const SLANG_STYLE_PRESETS: readonly SlangStylePreset[] = [
     label: "Gaul · Bestie Ceplas-Ceplos + Analogi Receh",
     shortLabel: "Bestie Analogi",
     tagline: "Ringan, ekspresif, pakai perumpamaan harian lucu — cocok dengan Maskot Chibi.",
+    recommendedTone: "energik",
     recommendedBgm: "playful_acoustic",
     recommendedBgmLabel: "Playful Acoustic",
     signatureHookPrefix: "Gampangnya gini...",
@@ -170,6 +177,7 @@ export const SLANG_STYLE_PRESETS: readonly SlangStylePreset[] = [
     label: "Formal · Tajam & Manusiawi (Anti-AI)",
     shortLabel: "Formal Tajam",
     tagline: "Bahasa Indonesia baku yang aktif, hemat kata, berbasis data, tanpa kalimat kaku AI.",
+    recommendedTone: "profesional",
     recommendedBgm: "lofi_vinyl",
     recommendedBgmLabel: "Lo-Fi Vinyl Hangat",
     signatureHookPrefix: "Data terbaru menunjukkan satu pola penting:",

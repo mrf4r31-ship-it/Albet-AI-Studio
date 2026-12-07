@@ -124,13 +124,13 @@ const ROLE_LABELS: Record<EmployeeRole, string> = {
   social_publisher: "Social Publisher",
 };
 
-const TONE_OPTIONS: readonly { value: BriefTone; label: string }[] = [
-  { value: "edukatif", label: "Edukatif" },
-  { value: "storytelling", label: "Storytelling" },
-  { value: "santai", label: "Santai" },
-  { value: "profesional", label: "Profesional" },
-  { value: "energik", label: "Energik" },
-];
+const TONE_LABEL_MAP: Record<BriefTone, string> = {
+  edukatif: "Edukatif",
+  storytelling: "Storytelling",
+  santai: "Santai",
+  profesional: "Profesional",
+  energik: "Energik",
+};
 
 const YOUTUBE_DURATIONS: readonly BriefDurationSeconds[] = [60, 180, 300];
 const SHORTS_DURATIONS: readonly BriefDurationSeconds[] = [15, 30, 45, 60];
@@ -356,7 +356,9 @@ export function CeoCommandCenter({
   const [durationSeconds, setDurationSeconds] = useState<BriefDurationSeconds>(
     () => (refState.aspectRatio === "16:9" ? 180 : savedDefaults.durationSeconds),
   );
-  const [tone, setTone] = useState<BriefTone>(() => savedDefaults.tone);
+  const [tone, setTone] = useState<BriefTone>(
+    () => getSlangStylePreset(preferredSlangStyleId).recommendedTone ?? savedDefaults.tone,
+  );
   const [format] = useState<BriefFormat>(BRIEF_FORMATS[0]);
   const [autoPilotEnabled, setAutoPilotEnabled] = useState<boolean>(
     () => savedDefaults.autoPilotEnabled,
@@ -380,6 +382,7 @@ export function CeoCommandCenter({
     savePreferredSlangStyle(nextId);
     const preset = getSlangStylePreset(nextId);
     savePreferredBgmPreset(preset.recommendedBgm);
+    setTone(preset.recommendedTone);
   };
 
   const visiblePresets =
@@ -672,10 +675,10 @@ export function CeoCommandCenter({
             <div className="flex items-center justify-between gap-2">
               <p className="flex items-center gap-1.5 text-xs font-bold text-white">
                 <MessageSquareQuote size={14} className="text-amber-300" aria-hidden="true" />
-                2. Gaya Bahasa Ciri Khas (Naskah + Ardi)
+                2. Gaya Bahasa (Naskah + Suara Ardi)
               </p>
               <span className="font-mono text-[10px] text-amber-200">
-                {activeSlangPreset.shortLabel}
+                {activeSlangPreset.shortLabel} · Nada {TONE_LABEL_MAP[tone]}
               </span>
             </div>
             <div className="flex flex-wrap gap-1.5">
@@ -1090,8 +1093,7 @@ export function CeoCommandCenter({
               <span>Pengaturan Lanjutan (Opsional)</span>
               <span className="font-mono text-[10px] text-slate-400">
                 · AI: {llmStatus.resolvedLabel} ·{" "}
-                {autoPilotEnabled ? "Auto-Pilot ON" : "Manual"} · Gaya:{" "}
-                {TONE_OPTIONS.find((t) => t.value === tone)?.label ?? tone}
+                {autoPilotEnabled ? "Auto-Pilot ON" : "Manual"}
               </span>
             </span>
             {showAdvanced ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
@@ -1202,41 +1204,20 @@ export function CeoCommandCenter({
                     </button>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-2">
-                    <label className="block text-[10.5px] text-slate-300">
-                      <span className="mb-1 block font-semibold">Gaya Bahasa</span>
-                      <select
-                        id="ceo-brief-tone"
-                        name="tone"
-                        value={tone}
-                        onChange={(event) =>
-                          setTone(event.target.value as BriefTone)
-                        }
-                        className="w-full rounded-lg border border-[#252D54] bg-[#13182B] px-2 py-1.5 text-xs text-white outline-none focus:border-violet-400"
-                      >
-                        {TONE_OPTIONS.map((option) => (
-                          <option key={option.value} value={option.value}>
-                            {option.label}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-
-                    <label className="flex cursor-pointer items-center gap-2 self-end rounded-lg border border-violet-500/30 bg-violet-500/10 px-2.5 py-2 text-[10px] font-medium text-violet-100">
-                      <input
-                        type="checkbox"
-                        checked={autoRenderWebm}
-                        disabled={!autoPilotEnabled}
-                        onChange={(event) => {
-                          const next = event.target.checked;
-                          setAutoRenderWebm(next);
-                          saveAutoPilotDefaults({ autoRenderWebm: next });
-                        }}
-                        className="rounded border-violet-400 bg-[#0B0E1A] text-violet-500"
-                      />
-                      <span>Auto-Render .webm</span>
-                    </label>
-                  </div>
+                  <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-violet-500/30 bg-violet-500/10 px-3 py-2 text-[11px] font-medium text-violet-100">
+                    <input
+                      type="checkbox"
+                      checked={autoRenderWebm}
+                      disabled={!autoPilotEnabled}
+                      onChange={(event) => {
+                        const next = event.target.checked;
+                        setAutoRenderWebm(next);
+                        saveAutoPilotDefaults({ autoRenderWebm: next });
+                      }}
+                      className="rounded border-violet-400 bg-[#0B0E1A] text-violet-500"
+                    />
+                    <span>Auto-Render .webm otomatis setelah naskah siap</span>
+                  </label>
                 </div>
               </div>
 
