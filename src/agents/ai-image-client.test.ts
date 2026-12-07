@@ -1381,6 +1381,68 @@ await runCase(
   },
 );
 
+await runCase(
+  "Cache local_studio tidak memblokir upgrade otomatis ke Gambar AI asli & hasLiveObjectUrl mendeteksi blob basi",
+  async () => {
+    const cache = new SceneAiImageCacheStore();
+    let callCount = 0;
+    const mockFetch = (async () => {
+      callCount += 1;
+      if (callCount === 1) {
+        return new Response("busy", { status: 503 });
+      }
+      return new Response(new Blob([new Uint8Array(createTinyPngBytes())], { type: "image/png" }), {
+        status: 200,
+        headers: { "Content-Type": "image/png" },
+      });
+    }) as unknown as typeof fetch;
+
+    const sceneInput = {
+      sceneNumber: 1,
+      label: "Hook",
+      narration: "Kerja terus tapi hasil segitu saja.",
+      onScreenText: "Kerja Terus?",
+      visualCue: "tired young worker at sunlit wooden desk",
+      voiceEmotion: "curious" as const,
+    };
+
+    const first = await generateSceneAiImage(sceneInput, {
+      projectId: "proj-upgrade-test",
+      topic: "Kerja Keras vs Kerja Cerdas",
+      styleId: "anime_ghibli",
+      aspectRatio: "16:9",
+      allowLocalFallback: true,
+      skipAiHorde: true,
+      fetchImpl: mockFetch,
+      cache,
+    });
+    assert(
+      first.asset.provider === "local_studio",
+      `Percobaan pertama saat upstream 503 harus fallback local_studio, aktual: ${first.asset.provider}`,
+    );
+    assert(
+      cache.hasLiveObjectUrl(first.asset.objectUrl) === true &&
+        cache.hasLiveObjectUrl("blob:https://albet.test/dead-url") === false,
+      "hasLiveObjectUrl wajib membedakan blob aktif vs blob basi pasca-refresh",
+    );
+
+    const upgraded = await generateSceneAiImage(sceneInput, {
+      projectId: "proj-upgrade-test",
+      topic: "Kerja Keras vs Kerja Cerdas",
+      styleId: "anime_ghibli",
+      aspectRatio: "16:9",
+      allowLocalFallback: true,
+      skipAiHorde: true,
+      fetchImpl: mockFetch,
+      cache,
+    });
+    assert(
+      upgraded.asset.provider === "pollinations" && upgraded.cached === false,
+      `Percobaan ulang tidak boleh terjebak cache local_studio; harus otomatis upgrade ke gambar AI asli, aktual: ${upgraded.asset.provider} (cached=${upgraded.cached})`,
+    );
+  },
+);
+
 console.log(
   `\nRingkasan verifikasi AI Image Client: ${passed} lulus, ${failed} gagal.`,
 );

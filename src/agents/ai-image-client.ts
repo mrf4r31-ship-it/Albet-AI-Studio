@@ -43,8 +43,67 @@ export const DEFAULT_HUGGINGFACE_IMAGE_MODEL = "black-forest-labs/FLUX.1-schnell
 export const DEFAULT_CLOUDFLARE_IMAGE_MODEL = "@cf/black-forest-labs/flux-1-schnell";
 export const DEFAULT_CUSTOM_IMAGE_MODEL = "black-forest-labs/FLUX.1-schnell-Free";
 export const AI_IMAGE_BATCH_DELAY_MS = 350;
-const DEFAULT_IMAGE_TIMEOUT_MS = 22_000;
-const AI_HORDE_TIMEOUT_MS = 28_000;
+const DEFAULT_IMAGE_TIMEOUT_MS = 24_000;
+const AI_HORDE_TIMEOUT_MS = 54_000;
+
+interface ServerAiImageProvidersStatus {
+  cloudflare: boolean;
+  huggingface: boolean;
+  pollinations: boolean;
+  aihorde: boolean;
+  custom: boolean;
+}
+
+let cachedServerProviders: {
+  fetchedAt: number;
+  status: ServerAiImageProvidersStatus;
+} | null = null;
+let inflightServerProvidersProbe: Promise<ServerAiImageProvidersStatus | null> | null = null;
+
+async function probeServerAiImageProviders(
+  fetchImpl: typeof fetch,
+): Promise<ServerAiImageProvidersStatus | null> {
+  if (
+    cachedServerProviders &&
+    Date.now() - cachedServerProviders.fetchedAt < 5 * 60_000
+  ) {
+    return cachedServerProviders.status;
+  }
+  if (inflightServerProvidersProbe) {
+    return inflightServerProvidersProbe;
+  }
+  inflightServerProvidersProbe = (async () => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 4_000);
+    try {
+      const resp = await fetchImpl(AI_IMAGE_PROXY_ENDPOINT, {
+        method: "GET",
+        headers: { Accept: "application/json" },
+        signal: controller.signal,
+      });
+      if (!resp.ok) return null;
+      const json = (await resp.json().catch(() => null)) as
+        | Partial<ServerAiImageProvidersStatus>
+        | null;
+      if (!json || typeof json !== "object") return null;
+      const status: ServerAiImageProvidersStatus = {
+        cloudflare: Boolean(json.cloudflare),
+        huggingface: Boolean(json.huggingface),
+        pollinations: Boolean(json.pollinations),
+        aihorde: json.aihorde !== false,
+        custom: Boolean(json.custom),
+      };
+      cachedServerProviders = { fetchedAt: Date.now(), status };
+      return status;
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+      inflightServerProvidersProbe = null;
+    }
+  })();
+  return inflightServerProvidersProbe;
+}
 
 export function splitAiImageKeyPool(raw: string | null | undefined): string[] {
   if (!raw) return [];
@@ -1855,6 +1914,16 @@ export class SceneAiImageCacheStore {
   ): GeneratedSceneAiImageAsset | undefined {
     const existing = this.getForScene(projectId, sceneNumber);
     return existing && existing.cacheKey === cacheKey ? existing : undefined;
+  }
+
+  hasLiveObjectUrl(objectUrl: string): boolean {
+    if (!objectUrl) return false;
+    for (const asset of this.entries.values()) {
+      if (asset.objectUrl === objectUrl) {
+        return true;
+      }
+    }
+    return false;
   }
 
   setForScene(asset: GeneratedSceneAiImageAsset): GeneratedSceneAiImageAsset {
@@ -4331,7 +4400,12 @@ export async function generateSceneAiImage(
       cacheSlotNumber,
       cacheKey,
     );
-    if (cachedAsset) {
+    // Jangan kunci hasil placeholder Studio Lokal di cache bila provider AI eksternal masih bisa dicoba
+    const canReuseCached =
+      Boolean(cachedAsset) &&
+      (cachedAsset!.provider !== "local_studio" ||
+        Boolean(options.skipCloudflare && options.skipPollinations && options.skipAiHorde && options.skipHuggingFace));
+    if (cachedAsset && canReuseCached) {
       const cachedVisual = aiImageAssetToSceneVisual(cachedAsset);
       return {
         asset: cachedAsset,
@@ -4442,6 +4516,11 @@ export async function generateSceneAiImage(
   const geminiKey =
     options.geminiApiKey?.trim() || getGeminiApiKey(options.storage) || "";
   const preference = options.providerPreference ?? "pollinations_first";
+  // Deteksi env server Vercel (/api/ai-image) saat berjalan di browser nyata agar Cloudflare/HF/Custom server otomatis dipakai!
+  const serverProviders =
+    !options.fetchImpl && fetchImpl
+      ? await probeServerAiImageProviders(fetchImpl)
+      : null;
   const allowAiHordeFallback =
     !options.skipAiHorde &&
     preference !== "pollinations_only" &&
@@ -4467,36 +4546,42 @@ export async function generateSceneAiImage(
   };
 
   // -1) Prioritas Unlimited Tertinggi: Endpoint Custom (Together AI FLUX Free / SiliconFlow / Local GPU Automatic1111)
-  if (!generated && fetchImpl && !options.skipCustom && customEndpointUrl) {
+  if (
+    !generated &&
+    fetchImpl &&
+    !options.skipCustom &&
+    (customEndpointUrl || serverProviders?.custom)
+  ) {
     try {
-      const customRes = isLocalhostEndpointUrl(customEndpointUrl)
-        ? await fetchLocalDirectAiImage({
-            endpointUrl: customEndpointUrl,
-            prompt,
-            negativePrompt,
-            width: dimensions.width,
-            height: dimensions.height,
-            seed,
-            model: customModel,
-            apiKey: customApiKey,
-            fetchImpl,
-            timeoutMs: Math.max(timeoutMs, 45_000),
-            signal: options.signal,
-          })
-        : await fetchProxiedAiImage({
-            provider: "custom",
-            endpointUrl: customEndpointUrl,
-            prompt,
-            negativePrompt,
-            width: dimensions.width,
-            height: dimensions.height,
-            seed,
-            model: customModel,
-            apiKey: customApiKey,
-            fetchImpl,
-            timeoutMs,
-            signal: options.signal,
-          });
+      const customRes =
+        customEndpointUrl && isLocalhostEndpointUrl(customEndpointUrl)
+          ? await fetchLocalDirectAiImage({
+              endpointUrl: customEndpointUrl,
+              prompt,
+              negativePrompt,
+              width: dimensions.width,
+              height: dimensions.height,
+              seed,
+              model: customModel,
+              apiKey: customApiKey,
+              fetchImpl,
+              timeoutMs: Math.max(timeoutMs, 45_000),
+              signal: options.signal,
+            })
+          : await fetchProxiedAiImage({
+              provider: "custom",
+              endpointUrl: customEndpointUrl,
+              prompt,
+              negativePrompt,
+              width: dimensions.width,
+              height: dimensions.height,
+              seed,
+              model: customModel,
+              apiKey: customApiKey,
+              fetchImpl,
+              timeoutMs,
+              signal: options.signal,
+            });
       generated = {
         blob: customRes.blob,
         mimeType: customRes.mimeType,
@@ -4516,16 +4601,18 @@ export async function generateSceneAiImage(
     }
   }
 
-  // 0) Jalur gratis 10.000 neurons/hari/akun: Cloudflare Workers AI Pool (FLUX.1-schnell -> SDXL) via /api/ai-image
+  // 0) Jalur gratis 10.000 neurons/hari/akun: Cloudflare Workers AI Pool (FLUX.2 / Lucid / FLUX.1) via /api/ai-image
   const hasCfInlinePair = splitAiImageKeyPool(cloudflareApiToken).some((entry) =>
     entry.includes(":"),
   );
+  const canUseCloudflare =
+    (Boolean(cloudflareApiToken) && (Boolean(cloudflareAccountId) || hasCfInlinePair)) ||
+    Boolean(serverProviders?.cloudflare);
   if (
     !generated &&
     fetchImpl &&
     !options.skipCloudflare &&
-    cloudflareApiToken &&
-    (cloudflareAccountId || hasCfInlinePair)
+    canUseCloudflare
   ) {
     try {
       const cfRes = await fetchProxiedAiImage({
@@ -4601,12 +4688,12 @@ export async function generateSceneAiImage(
     }
   }
 
-  // 2) Jalur gratis FLUX.1-schnell: Hugging Face Router via proxy /api/ai-image (bila HF token diisi)
+  // 2) Jalur gratis FLUX.1-schnell: Hugging Face Router via proxy /api/ai-image (token lokal atau env server)
   if (
     !generated &&
     fetchImpl &&
     !options.skipHuggingFace &&
-    huggingFaceToken
+    (huggingFaceToken || serverProviders?.huggingface)
   ) {
     try {
       const hfRes = await fetchProxiedAiImage({
@@ -5054,6 +5141,7 @@ export async function generateBatchSceneAiImages(
   let pollinationsCooldownUntilPanel = -1;
   let hfCooldownUntilPanel = -1;
   let customCooldownUntilPanel = -1;
+  let hordeCooldownUntilPanel = -1;
   let lastProviderUsed: AiImageProviderUsed | null = null;
   let consecutiveFallbackCount = 0;
   let previousCueChain: string | undefined;
@@ -5128,6 +5216,7 @@ export async function generateBatchSceneAiImages(
       const skipPollNow = pollinationsBlocked || p < pollinationsCooldownUntilPanel;
       const skipHfNow = hfBlocked || p < hfCooldownUntilPanel;
       const skipCustomNow = customBlocked || p < customCooldownUntilPanel;
+      const skipHordeNow = hordeBlocked || p < hordeCooldownUntilPanel;
 
       const callOptions: GenerateSceneAiImageOptions = {
         ...options,
@@ -5145,7 +5234,7 @@ export async function generateBatchSceneAiImages(
         skipCloudflare: skipCfNow,
         skipPollinations: skipPollNow,
         skipHuggingFace: skipHfNow,
-        skipAiHorde: hordeBlocked,
+        skipAiHorde: skipHordeNow,
         skipGemini: geminiBlocked,
       };
       let res = await generateSceneAiImage(beatSceneInput, callOptions);
@@ -5235,8 +5324,11 @@ export async function generateBatchSceneAiImages(
       } else if (panelErrCodes.has("HF_RATE_LIMIT")) {
         hfCooldownUntilPanel = p + 2;
       }
-      if (panelErrCodes.has("AIHORDE_AUTH") || panelErrCodes.has("AIHORDE_BUSY")) {
+      if (panelErrCodes.has("AIHORDE_AUTH")) {
         hordeBlocked = true;
+      } else if (panelErrCodes.has("AIHORDE_BUSY") || panelErrCodes.has("AIHORDE_RATE_LIMIT")) {
+        // Jangan matikan AI Horde permanen saat antrean sibuk sesaat — cooldown 2 panel saja
+        hordeCooldownUntilPanel = p + 2;
       }
       if (
         panelErrCodes.has("GEMINI_IMAGE_QUOTA_EXCEEDED") ||

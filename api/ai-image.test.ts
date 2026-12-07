@@ -1,4 +1,5 @@
 import {
+  DEFAULT_CLOUDFLARE_IMAGE_MODELS,
   DEFAULT_NEGATIVE_PROMPT,
   isValidRasterImageBuffer,
   parseCloudflareCredentialPool,
@@ -104,6 +105,12 @@ runCase("isValidRasterImageBuffer memvalidasi magic bytes PNG/JPEG/WebP dan meno
       DEFAULT_NEGATIVE_PROMPT.includes("extra fingers") &&
       DEFAULT_NEGATIVE_PROMPT.includes("multi-panel"),
     "DEFAULT_NEGATIVE_PROMPT wajib memblokir bug anatomi & multi-panel",
+  );
+  assert(
+    !DEFAULT_CLOUDFLARE_IMAGE_MODELS.some((m) =>
+      m.includes("stable-diffusion-xl-base-1.0"),
+    ),
+    `Model Cloudflare deprecated (SDXL 1.0 HTTP 410) tidak boleh lagi ada di DEFAULT_CLOUDFLARE_IMAGE_MODELS: ${JSON.stringify(DEFAULT_CLOUDFLARE_IMAGE_MODELS)}`,
   );
 });
 

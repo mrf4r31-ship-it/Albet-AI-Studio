@@ -92,6 +92,7 @@ import {
   getPreferredAiImageStyle,
   resolveDefaultAiImageStyleForPreset,
   savePreferredAiImageStyle,
+  sceneAiImageCacheStore,
   resolveTargetBeatsForScene,
   splitNarrationIntoVisualBeats,
   toAiImageTaskError,
@@ -555,6 +556,11 @@ function StoryboardEditorWorkspace({
   const [draftScenes, setDraftScenes] = useState<ScriptScene[]>(() =>
     cloneScenes(script.scenes),
   );
+  const draftScenesRef = useRef<ScriptScene[]>(draftScenes);
+  useEffect(() => {
+    draftScenesRef.current = draftScenes;
+  }, [draftScenes]);
+  const batchAiGeneratingRef = useRef<boolean>(false);
   const [selectedHookId, setSelectedHookId] = useState<string>(
     script.selectedHookId,
   );
@@ -1137,20 +1143,44 @@ function StoryboardEditorWorkspace({
     );
   };
 
+  const sceneNeedsVisualHydration = (scene: ScriptScene): boolean => {
+    const m = scene.media;
+    if (!m || m.source === "gradient" || !m.url) {
+      return true;
+    }
+    if (
+      m.url.startsWith("blob:") &&
+      !uploadedBlobUrlsRef.current.has(m.url) &&
+      !sceneAiImageCacheStore.hasLiveObjectUrl(m.url)
+    ) {
+      return true;
+    }
+    if (m.source === "ai_generated" && m.aiModel?.includes("local-studio")) {
+      return true;
+    }
+    return false;
+  };
+
   const handleGenerateAllAiIllustrations = async (
     forceRegenerate = false,
     overrideStyleId?: AiImageStyleId,
     overrideAspectRatio?: VideoAspectRatio,
     overrideDensity?: AiImageDensityMode,
   ) => {
+    if (batchAiGeneratingRef.current) {
+      return;
+    }
+    batchAiGeneratingRef.current = true;
+    const latestScenesSnapshot = cloneScenes(draftScenesRef.current);
+    const latestConfig = mediaConfigRef.current;
     const resolvedStyle = overrideStyleId ?? aiImageStyle;
     const resolvedDensity = overrideDensity ?? aiImageDensity;
     const resolvedAspect =
       overrideAspectRatio ??
-      (mediaConfig.aspectRatio === "9:16" &&
-      mediaConfig.cinematic?.brandMascot?.viralLetterboxFrame
+      (latestConfig.aspectRatio === "9:16" &&
+      latestConfig.cinematic?.brandMascot?.viralLetterboxFrame
         ? "16:9"
-        : mediaConfig.aspectRatio);
+        : latestConfig.aspectRatio);
     if (overrideStyleId && overrideStyleId !== aiImageStyle) {
       setAiImageStyle(overrideStyleId);
     }
@@ -1159,16 +1189,16 @@ function StoryboardEditorWorkspace({
     }
     setIllustrationCategory("ai_image");
     const styleLabel = getAiImageStylePreset(resolvedStyle).shortLabel;
-    const plannedTotal = countPlannedAiPanels(draftScenes, resolvedDensity);
+    const plannedTotal = countPlannedAiPanels(latestScenesSnapshot, resolvedDensity);
     setBatchAiImageStatus(
-      `Menyiapkan ${plannedTotal} panel Gambar AI (${styleLabel}) untuk ${draftScenes.length} scene...`,
+      `Menyiapkan ${plannedTotal} panel Gambar AI (${styleLabel}) untuk ${latestScenesSnapshot.length} scene...`,
     );
     setBrollError(null);
     setBrollFeedback(null);
     setAiImageFallbackNotice(null);
     setSaveMessage(null);
     try {
-      const batchRes = await generateBatchSceneAiImages(draftScenes, {
+      const batchRes = await generateBatchSceneAiImages(latestScenesSnapshot, {
         projectId: record.projectId,
         topic: record.topic,
         styleId: resolvedStyle,
@@ -1178,8 +1208,8 @@ function StoryboardEditorWorkspace({
         forceRegenerate,
         allowLocalFallback: true,
         onSceneReady: ({ sceneNumber, visual, mediaSequence }) => {
-          setDraftScenes((prev) =>
-            prev.map((scene) =>
+          setDraftScenes((prev) => {
+            const next = prev.map((scene) =>
               scene.sceneNumber === sceneNumber
                 ? {
                     ...scene,
@@ -1188,8 +1218,10 @@ function StoryboardEditorWorkspace({
                       mediaSequence.length > 1 ? mediaSequence : undefined,
                   }
                 : scene,
-            ),
-          );
+            );
+            draftScenesRef.current = next;
+            return next;
+          });
         },
         onProgress: (ev) => {
           const panelTag =
@@ -1205,7 +1237,7 @@ function StoryboardEditorWorkspace({
           );
         },
       });
-      const updated = draftScenes.map((scene) => {
+      const updated = draftScenesRef.current.map((scene) => {
         const seq = batchRes.mediaSequenceByScene[scene.sceneNumber];
         if (seq && seq.length > 0) {
           return {
@@ -1223,13 +1255,26 @@ function StoryboardEditorWorkspace({
             }
           : scene;
       });
+      draftScenesRef.current = updated;
       setDraftScenes(updated);
       const readyTotal = batchRes.generatedCount + batchRes.cachedCount;
       if (readyTotal > 0) {
+        const normalizedCinematic = normalizeCinematicConfig(
+          mediaConfigRef.current.cinematic,
+        );
+        const effectiveMediaConfig: WorkspaceMediaConfig = {
+          ...mediaConfigRef.current,
+          cinematic: {
+            ...normalizedCinematic,
+            visualStyle: "ai_illustration",
+          },
+        };
+        mediaConfigRef.current = effectiveMediaConfig;
+        setMediaConfig(effectiveMediaConfig);
         try {
           orchestrator.updateProjectScriptScenes(record.projectId, updated, {
             selectedHookId,
-            mediaConfig,
+            mediaConfig: effectiveMediaConfig,
           });
           setIsDirty(false);
         } catch {
@@ -1263,7 +1308,28 @@ function StoryboardEditorWorkspace({
     } catch (error) {
       setBrollError(toAiImageTaskError(error).message);
     } finally {
+      batchAiGeneratingRef.current = false;
       setBatchAiImageStatus(null);
+    }
+  };
+
+  const handleIllustrationCategoryChange = (
+    nextCat: "pixabay_video" | "pixabay" | "ai_image",
+  ) => {
+    setIllustrationCategory(nextCat);
+    if (
+      nextCat === "ai_image" &&
+      !batchAiGeneratingRef.current &&
+      draftScenesRef.current.some((s) => sceneNeedsVisualHydration(s))
+    ) {
+      void handleGenerateAllAiIllustrations(false, aiImageStyle, undefined, aiImageDensity);
+    }
+  };
+
+  const handleAiImageStyleChangeAndAutoApply = (nextStyle: AiImageStyleId) => {
+    setAiImageStyle(nextStyle);
+    if (illustrationCategory === "ai_image" && !batchAiGeneratingRef.current) {
+      void handleGenerateAllAiIllustrations(true, nextStyle, undefined, aiImageDensity);
     }
   };
 
@@ -3844,7 +3910,7 @@ function StoryboardEditorWorkspace({
     const runner = (async () => {
       const { signal, onStatus } = options;
       const latestConfig = mediaConfigRef.current;
-      let workingScenes = cloneScenes(draftScenes);
+      let workingScenes = cloneScenes(draftScenesRef.current);
       let visualsUpdated = false;
       let effectiveMediaConfig = latestConfig;
 
@@ -3854,11 +3920,14 @@ function StoryboardEditorWorkspace({
         const isProceduralExplainerVisual =
           latestConfig.cinematic?.visualStyle === "paper_cutout" ||
           latestConfig.cinematic?.visualStyle === "stickman_3d_lowpoly";
-        const scenesMissingMedia = workingScenes.filter(
-          (s) => !s.media || s.media.source === "gradient",
+        const scenesMissingMedia = workingScenes.filter((s) =>
+          sceneNeedsVisualHydration(s),
         );
 
-        if (isProceduralExplainerVisual || scenesMissingMedia.length === 0) {
+        if (
+          (isProceduralExplainerVisual && illustrationCategory !== "ai_image") ||
+          scenesMissingMedia.length === 0
+        ) {
           return;
         }
 
@@ -3868,8 +3937,8 @@ function StoryboardEditorWorkspace({
         const activeContentPresetId =
           script.contentPresetId ?? record.context?.brief.contentPresetId;
         const targetArtStyle: AiImageStyleId =
-          briefAiStyle ??
           aiImageStyle ??
+          briefAiStyle ??
           DEFAULT_AI_IMAGE_STYLE;
         const prefersAiIllustration =
           illustrationCategory === "ai_image" ||
@@ -3884,9 +3953,10 @@ function StoryboardEditorWorkspace({
         const fillRemainingWithAiIllustrations = async (
           targetScenes: readonly ScriptScene[],
         ) => {
-          if (targetScenes.length === 0 || signal?.aborted) {
+          if (targetScenes.length === 0 || signal?.aborted || batchAiGeneratingRef.current) {
             return;
           }
+          batchAiGeneratingRef.current = true;
           setIllustrationCategory("ai_image");
           const styleLabel = getAiImageStylePreset(targetArtStyle).shortLabel;
           const initMsg = `Membuat Ilustrasi AI (${styleLabel}) untuk ${targetScenes.length} scene...`;
@@ -3914,6 +3984,7 @@ function StoryboardEditorWorkspace({
                     : scene,
                 );
                 visualsUpdated = true;
+                draftScenesRef.current = [...workingScenes];
                 setDraftScenes([...workingScenes]);
               },
               onProgress: (ev) => {
@@ -3961,6 +4032,7 @@ function StoryboardEditorWorkspace({
             };
             mediaConfigRef.current = effectiveMediaConfig;
             setMediaConfig(effectiveMediaConfig);
+            draftScenesRef.current = [...workingScenes];
             setDraftScenes([...workingScenes]);
             const readyCount = batchArt.generatedCount + batchArt.cachedCount;
             if (batchArt.localFallbackCount > 0 && batchArt.externalFallbackReason) {
@@ -3986,6 +4058,7 @@ function StoryboardEditorWorkspace({
           } catch {
             // Jangan blokir editor bila gagal.
           } finally {
+            batchAiGeneratingRef.current = false;
             setBatchAiImageStatus(null);
           }
         };
@@ -4346,17 +4419,18 @@ function StoryboardEditorWorkspace({
     if (!autoRunProduceOnMount || autoRunTriggeredRef.current) {
       return;
     }
-    autoRunTriggeredRef.current = true;
-    lastAutoHydratedProjectIdRef.current = record.projectId;
-    onAutoRunConsumed?.();
     const timer = setTimeout(() => {
+      if (autoRunTriggeredRef.current) return;
+      autoRunTriggeredRef.current = true;
+      lastAutoHydratedProjectIdRef.current = record.projectId;
+      onAutoRunConsumed?.();
       void handleAutoProduceVideo();
     }, 350);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoRunProduceOnMount]);
 
-  // Saat proyek dibuka di Editor, otomatis lengkapi Video Pixabay relevan & suara Edge Neural Ardi secara paralel.
+  // Saat proyek dibuka di Editor (termasuk setelah reload/StrictMode), otomatis lengkapi Gambar AI & suara Edge Neural Ardi.
   useEffect(() => {
     if (
       autoRunProduceOnMount ||
@@ -4364,8 +4438,11 @@ function StoryboardEditorWorkspace({
     ) {
       return;
     }
-    lastAutoHydratedProjectIdRef.current = record.projectId;
     const timer = setTimeout(() => {
+      if (lastAutoHydratedProjectIdRef.current === record.projectId) {
+        return;
+      }
+      lastAutoHydratedProjectIdRef.current = record.projectId;
       void ensureDefaultVisualsAndArdiVoice({
         silentIfAlreadyReady: true,
       });
@@ -5225,9 +5302,9 @@ function StoryboardEditorWorkspace({
           )
         }
         illustrationCategory={illustrationCategory}
-        onIllustrationCategoryChange={setIllustrationCategory}
+        onIllustrationCategoryChange={handleIllustrationCategoryChange}
         aiImageStyle={aiImageStyle}
-        onAiImageStyleChange={setAiImageStyle}
+        onAiImageStyleChange={handleAiImageStyleChangeAndAutoApply}
         aiImageDensity={aiImageDensity}
         onAiImageDensityChange={setAiImageDensity}
         isGeneratingPixabayVisuals={Boolean(batchBrollStatus)}
@@ -5687,7 +5764,7 @@ function StoryboardEditorWorkspace({
                     <button
                       type="button"
                       aria-pressed={illustrationCategory === "ai_image"}
-                      onClick={() => setIllustrationCategory("ai_image")}
+                      onClick={() => handleIllustrationCategoryChange("ai_image")}
                       className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
                         illustrationCategory === "ai_image"
                           ? "border border-fuchsia-400/45 bg-fuchsia-500/25 text-fuchsia-100"

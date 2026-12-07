@@ -15,7 +15,6 @@ export const DEFAULT_HF_IMAGE_MODELS: readonly string[] = [
 export const DEFAULT_CLOUDFLARE_IMAGE_MODELS: readonly string[] = [
   "@cf/black-forest-labs/flux-2-klein-4b",
   "@cf/leonardo/lucid-origin",
-  "@cf/stabilityai/stable-diffusion-xl-base-1.0",
   "@cf/black-forest-labs/flux-1-schnell",
 ] as const;
 
@@ -50,9 +49,9 @@ export function resolveCloudflareModelCandidates(
 
 const MAX_BODY_BYTES = 32 * 1024;
 const UPSTREAM_TIMEOUT_MS = 22_000;
-const POLLINATIONS_ATTEMPT_TIMEOUT_MS = 15_000;
-const AI_HORDE_MAX_WAIT_MS = 22_000;
-const AI_HORDE_POLL_INTERVAL_MS = 1_500;
+const POLLINATIONS_ATTEMPT_TIMEOUT_MS = 18_000;
+const AI_HORDE_MAX_WAIT_MS = 46_000;
+const AI_HORDE_POLL_INTERVAL_MS = 1_800;
 const SAFE_MODEL_ID_PATTERN = /^[a-zA-Z0-9._/-]{2,120}$/;
 const SAFE_CF_MODEL_ID_PATTERN = /^@cf\/[a-zA-Z0-9._/-]{3,120}$/;
 const SAFE_CF_ACCOUNT_ID_PATTERN = /^[a-zA-Z0-9_-]{8,64}$/;
@@ -385,17 +384,17 @@ async function proxyPollinationsImage(params: {
     }
   }
 
-  // Jalur publik gratis Pollinations (tidak memotong saldo gen.pollinations.ai)
+  // Jalur publik gratis Pollinations: prioritaskan `turbo` lebih dulu karena `flux` gratis sering dibatasi HTTP 402
   attempts.push({
     baseUrl: POLLINATIONS_PUBLIC_IMAGE_BASE_URL,
-    model: safeModel,
-    label: `pollinations-free/${safeModel}`,
+    model: "turbo",
+    label: "pollinations-free/turbo",
   });
   if (safeModel !== "turbo") {
     attempts.push({
       baseUrl: POLLINATIONS_PUBLIC_IMAGE_BASE_URL,
-      model: "turbo",
-      label: "pollinations-free/turbo",
+      model: safeModel,
+      label: `pollinations-free/${safeModel}`,
     });
   }
 
@@ -406,14 +405,16 @@ async function proxyPollinationsImage(params: {
     if (attempt.key && exhaustedKeys.has(attempt.key)) {
       continue;
     }
-    const reqWidth =
-      attempt.baseUrl === POLLINATIONS_PUBLIC_IMAGE_BASE_URL
-        ? Math.min(1024, params.width)
-        : params.width;
-    const reqHeight =
-      attempt.baseUrl === POLLINATIONS_PUBLIC_IMAGE_BASE_URL
-        ? Math.min(1024, params.height)
-        : params.height;
+    const isPublicFree = attempt.baseUrl === POLLINATIONS_PUBLIC_IMAGE_BASE_URL;
+    const reqWidth = isPublicFree
+      ? Math.min(1024, params.width)
+      : params.width;
+    const reqHeight = isPublicFree
+      ? Math.min(1024, params.height)
+      : params.height;
+    const attemptPrompt = isPublicFree
+      ? encodeURIComponent(compactPollinationsPrompt(params.prompt, 420))
+      : encodedPrompt;
     const query = new URLSearchParams({
       width: String(reqWidth),
       height: String(reqHeight),
@@ -422,9 +423,10 @@ async function proxyPollinationsImage(params: {
       nologo: "true",
       enhance: "false",
     });
-    const url = `${attempt.baseUrl}/${encodedPrompt}?${query.toString()}`;
+    const url = `${attempt.baseUrl}/${attemptPrompt}?${query.toString()}`;
     const headers: Record<string, string> = {
       Accept: "image/*,*/*;q=0.8",
+      "User-Agent": "AlbetAIStudio/5.0",
     };
     if (attempt.key) {
       headers.Authorization = `Bearer ${attempt.key}`;
@@ -883,6 +885,7 @@ async function proxyAiHordeImage(params: {
           Accept: "application/json",
           apikey: activeKey,
           "Client-Agent": "AlbetAIStudio:5.0:https://albet-ai-studio.vercel.app",
+          "User-Agent": "AlbetAIStudio/5.0",
         },
         body: JSON.stringify({
           prompt: `${safePrompt} ### ${(params.negativePrompt || DEFAULT_NEGATIVE_PROMPT).slice(0, 420)}`,
@@ -967,6 +970,7 @@ async function proxyAiHordeImage(params: {
         headers: {
           Accept: "application/json",
           "Client-Agent": "AlbetAIStudio:5.0:https://albet-ai-studio.vercel.app",
+          "User-Agent": "AlbetAIStudio/5.0",
         },
       },
       10_000,
@@ -986,12 +990,12 @@ async function proxyAiHordeImage(params: {
     if (checkJson?.faulted || checkJson?.is_possible === false) {
       throw new Error("AIHORDE_FAULTED:502:Worker AI Horde gagal memproses gambar ini.");
     }
-    // Fail-fast jika antrean publik gratis AI Horde macet > 35 detik agar user tidak menunggu lama!
+    // Fail-fast hanya jika antrean benar-benar macet > 75 detik tanpa worker yang memproses
     if (
       !checkJson?.done &&
       (checkJson?.processing ?? 0) === 0 &&
       typeof checkJson?.wait_time === "number" &&
-      checkJson.wait_time > 35
+      checkJson.wait_time > 75
     ) {
       throw new Error(
         `AIHORDE_BUSY:503:Antrean gratis AI Horde sedang padat (~${checkJson.wait_time} dtk).`,
@@ -1005,6 +1009,7 @@ async function proxyAiHordeImage(params: {
           headers: {
             Accept: "application/json",
             "Client-Agent": "AlbetAIStudio:5.0:https://albet-ai-studio.vercel.app",
+            "User-Agent": "AlbetAIStudio/5.0",
           },
         },
         12_000,

@@ -466,6 +466,9 @@ export function VideoPreviewPlayer({
   const [loadedImageDims, setLoadedImageDims] = useState<
     Record<string, { w: number; h: number }>
   >({});
+  const [failedImageUrls, setFailedImageUrls] = useState<
+    Record<string, true>
+  >({});
   const [styleClonerOpen, setStyleClonerOpen] = useState(false);
   const customAiStyles = useSyncExternalStore(
     (listener) => subscribeCustomAiImageStyles(listener),
@@ -1558,8 +1561,13 @@ export function VideoPreviewPlayer({
       }, 0),
     [scenes],
   );
+  const activeImageFailed = Boolean(
+    activeDisplayMedia?.url && failedImageUrls[activeDisplayMedia.url],
+  );
   const hasRealVisualMedia = Boolean(
-    activeDisplayMedia?.url && activeDisplayMedia.source !== "gradient",
+    activeDisplayMedia?.url &&
+      activeDisplayMedia.source !== "gradient" &&
+      !activeImageFailed,
   );
   const showPreviewIllustration = Boolean(
     currentScene &&
@@ -2272,7 +2280,8 @@ export function VideoPreviewPlayer({
                   className="absolute inset-0 size-full object-cover will-change-transform"
                 />
               ) : activeDisplayMedia?.url &&
-                activeDisplayMedia.kind === "image" ? (
+                activeDisplayMedia.kind === "image" &&
+                !activeImageFailed ? (
                 <>
                   <img
                     key={activeDisplayMedia.url}
@@ -2284,6 +2293,13 @@ export function VideoPreviewPlayer({
                         ? undefined
                         : "anonymous"
                     }
+                    onError={() => {
+                      const brokenUrl = activeDisplayMedia.url;
+                      if (!brokenUrl) return;
+                      setFailedImageUrls((prev) =>
+                        prev[brokenUrl] ? prev : { ...prev, [brokenUrl]: true },
+                      );
+                    }}
                     onLoad={(event) => {
                       const img = event.currentTarget;
                       if (img.naturalWidth > 0 && img.naturalHeight > 0) {
