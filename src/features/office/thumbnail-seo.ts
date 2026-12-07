@@ -5,6 +5,23 @@ import type {
   ThumbnailSpec,
 } from "./thumbnail-engine.ts";
 import type { AnimeHostExpression } from "./puppet-engine.ts";
+import {
+  buildIntactFallbackHeadline,
+  containsForbiddenThumbnailCliche,
+  countHeadlineWords,
+  normalizeHeadlinePart,
+  type ThumbnailHeadlineCopy,
+} from "./thumbnail-headline.ts";
+
+export {
+  FORBIDDEN_THUMBNAIL_CLICHES,
+  THUMBNAIL_HEADLINE_SYSTEM_PROMPT,
+  buildIntactFallbackHeadline,
+  buildThumbnailHeadlinePrompt,
+  sanitizeThumbnailHeadlinePair,
+  validateThumbnailHeadline,
+  type ThumbnailHeadlineCopy,
+} from "./thumbnail-headline.ts";
 
 export interface ThumbnailSeoVariation {
   id: "A" | "B" | "C";
@@ -182,94 +199,11 @@ export function buildSeoThumbnailFilename(
   return `${baseSlug || "albet-ai-studio"}-${formatTag}-thumbnail-${variationId.toLowerCase()}.png`;
 }
 
-function toCompactHook(words: readonly string[], maxWords = 3, maxChars = 16): string {
-  const tokens = words
-    .join(" ")
-    .replace(/\s+/g, " ")
-    .trim()
-    .split(" ")
-    .filter(Boolean)
-    .slice(0, maxWords);
-  const kept: string[] = [];
-  for (const tok of tokens) {
-    const candidate = [...kept, tok].join(" ").toUpperCase();
-    if (candidate.length <= maxChars) {
-      kept.push(tok.toUpperCase());
-    } else {
-      break;
-    }
-  }
-  if (kept.length > 0) {
-    return kept.join(" ");
-  }
-  return (tokens[0] ?? "").toUpperCase().slice(0, maxChars).trim();
-}
-
-const GENERIC_NON_SUBJECT_WORDS = new Set([
-  "fakta",
-  "pahit",
-  "manis",
-  "cara",
-  "tips",
-  "trik",
-  "rahasia",
-  "kesalahan",
-  "fatal",
-  "alasan",
-  "tanda",
-  "langkah",
-  "strategi",
-  "panduan",
-  "metode",
-  "kebiasaan",
-  "kecil",
-  "besar",
-  "orang",
-  "gagal",
-  "sukses",
-  "cepat",
-  "ampuh",
-  "efektif",
-  "nyata",
-  "terbesar",
-  "tersembunyi",
-  "jarang",
-  "disadari",
-  "dibahas",
-  "perbandingan",
-  "eksperimen",
-  "bedah",
-  "stop",
-  "jangan",
-  "lakukan",
-  "kenapa",
-  "mengapa",
-  "bagaimana",
-  "ternyata",
-  "bikin",
-  "membuat",
-  "mengatur",
-  "anti",
-  "tanpa",
-  "untuk",
-  "pemula",
-  "hari",
-  "sehari",
-  "praktis",
-  "lengkap",
-]);
-
 interface ParsedTopicElements {
-  /** Subjek nyata topik (mis. "INDONESIA 2026", "GAJI 5 JUTA", "KONTEN YOUTUBE") */
-  subjectPhrase: string;
-  /** Kata inti subjek utama (mis. "INDONESIA", "GAJI", "YOUTUBE") */
-  subjectCore: string;
   /** Tahun bila ada di topik (mis. "2026") */
   yearToken: string | null;
   /** Angka + satuan waktu/nilai yang bermakna utuh (mis. "15 MENIT", "90%", "5 JUTA") */
   unitMetric: string | null;
-  /** Frasa jumlah daftar utuh (mis. "3 FAKTA PAHIT", "5 KESALAHAN") — TIDAK PERNAH dipisah jadi "CUMA 3 ?" */
-  listPhrase: string | null;
   /** Kategori psikologi topik */
   category:
     | "bitter_truth"
@@ -298,44 +232,6 @@ function parseTopicForClearThumbnail(
   );
   const unitMetric = unitMatch ? unitMatch[1].replace(/\s+/g, " ").toUpperCase() : null;
 
-  // Deteksi frasa listicle utuh seperti "3 fakta pahit", "5 kesalahan fatal", "7 tanda"
-  const listMatch = cleanTopic.match(
-    /\b(\d{1,2})\s+(fakta(?:\s+pahit|\s+gelap|\s+unik|\s+aneh)?|kesalahan(?:\s+fatal)?|alasan|tanda|kebiasaan|cara|rahasia|langkah|jebakan)\b/i,
-  );
-  const listPhrase = listMatch
-    ? `${listMatch[1]} ${listMatch[2]}`
-        .toUpperCase()
-        .split(/\s+/)
-        .slice(0, 3)
-        .join(" ")
-    : null;
-
-  // Ekstrak kata subjek NYATA (hindari kata generik seperti "fakta", "pahit", "cara", angka polos)
-  const topicWords = normalizeWords(cleanTopic);
-  const subjectWords = topicWords.filter((w) => {
-    const low = w.toLowerCase();
-    if (ID_STOPWORDS.has(low) || GENERIC_NON_SUBJECT_WORDS.has(low)) return false;
-    if (/^\d+$/.test(w)) return false;
-    return w.length >= 2;
-  });
-
-  const subjectCore = (
-    subjectWords[0] ??
-    topicWords.find((w) => !ID_STOPWORDS.has(w.toLowerCase()) && !/^\d+$/.test(w)) ??
-    "TOPIK"
-  ).toUpperCase();
-
-  const secondSubject = subjectWords[1]?.toUpperCase() ?? null;
-  const subjectPhrase = (() => {
-    if (yearToken && subjectCore !== yearToken) {
-      return toCompactHook([subjectCore, yearToken], 2, 18);
-    }
-    if (secondSubject) {
-      return toCompactHook([subjectCore, secondSubject], 2, 18);
-    }
-    return toCompactHook([subjectCore], 1, 18);
-  })();
-
   // Klasifikasi topik berdasarkan JUDUL TOPIK dulu agar tidak meleset gara-gara 1 kata di narasi!
   let category: ParsedTopicElements["category"] = "general";
   if (/(fakta\s+pahit|pahit|kenyataan|realita|krisis|indonesia|negara|ekonomi\s+ri|rakyat|sosial|pendidikan|pengangguran|phk|kemiskinan)/.test(topicLower)) {
@@ -353,11 +249,8 @@ function parseTopicForClearThumbnail(
   }
 
   return {
-    subjectPhrase,
-    subjectCore,
     yearToken,
     unitMetric,
-    listPhrase,
     category,
   };
 }
@@ -371,6 +264,8 @@ export function buildSeoThumbnailPackage(input: {
   narration?: string;
   aspect?: ThumbnailAspect;
   backgroundImageUrl?: string;
+  /** Headline hasil LLM (urutan A, B, C) yang sudah divalidasi; bila kosong dipakai judul utuh. */
+  headlines?: readonly (ThumbnailHeadlineCopy | null | undefined)[];
 }): ThumbnailSeoPackage {
   const topic = input.topic.trim() || "Strategi Produktivitas Kerja Cepat";
   const narration = input.narration ?? "";
@@ -381,134 +276,52 @@ export function buildSeoThumbnailPackage(input: {
   );
   const parsed = parseTopicForClearThumbnail(topic, narration);
 
-  const sub = parsed.subjectPhrase; // mis. "INDONESIA 2026" atau "KONTEN YOUTUBE"
-  const yr = parsed.yearToken;
   const metric = parsed.unitMetric; // mis. "15 MENIT", "5 JUTA", "90%"
-  const listBadge = parsed.listPhrase; // mis. "3 FAKTA PAHIT", "5 KESALAHAN"
 
-  // Bangun 3 variasi kalimat UTUH, JELAS maknanya, 100% selaras topik, & kuat curiosity gap-nya!
-  let varA: { badge: string; top: string; accent: string };
-  let varB: { badge: string; top: string; accent: string };
-  let varC: { badge: string; top: string; accent: string };
+  // Headline TIDAK dipotong/ditempel acak. Prioritas: hasil LLM (input.headlines) yang sudah divalidasi,
+  // lalu fallback judul pendek UTUH. Varian A/B/C hanya berbeda layout & warna bila LLM belum dipanggil.
+  const intactFallback = buildIntactFallbackHeadline([topic]);
+  const pickHeadline = (idx: number): ThumbnailHeadlineCopy => {
+    const supplied = input.headlines?.[idx];
+    if (
+      supplied &&
+      supplied.top_text.trim() &&
+      supplied.highlight_text.trim() &&
+      !containsForbiddenThumbnailCliche(`${supplied.top_text} ${supplied.highlight_text}`)
+    ) {
+      return {
+        top_text: normalizeHeadlinePart(supplied.top_text),
+        highlight_text: normalizeHeadlinePart(supplied.highlight_text),
+      };
+    }
+    return { top_text: intactFallback.top_text, highlight_text: intactFallback.highlight_text };
+  };
 
-  if (parsed.category === "bitter_truth") {
-    varA = {
-      badge: listBadge || "FAKTA PAHIT",
-      top: sub, // mis. "INDONESIA 2026"
-      accent: "BIKIN KAGET!", // Jelas: "3 FAKTA PAHIT | INDONESIA 2026 BIKIN KAGET!"
-    };
-    varB = {
-      badge: "JANJI VS REALITA",
-      top: "YANG DIKIRA ✕",
-      accent: yr ? `REALITA ${yr} ✓` : "REALITANYA! ✓",
-    };
-    varC = {
-      badge: "WAJIB SIAP-SIAP",
-      top: yr ? `NASIB ${yr}?` : `${parsed.subjectCore}?`,
-      accent: "DATA ASLINYA!",
-    };
-  } else if (parsed.category === "finance") {
-    varA = {
-      badge: listBadge || (metric ? `DATA ${metric}` : "BONGKAR FAKTA"),
-      top: metric ? `${parsed.subjectCore} ${metric}` : sub,
-      accent: "TERNYATA BOCOR!",
-    };
-    varB = {
-      badge: "BEDANYA JAUH",
-      top: "CARA BOROS ✕",
-      accent: "TRIK HEMAT ✓",
-    };
-    varC = {
-      badge: "BUKTI NYATA",
-      top: `RAHASIA ${parsed.subjectCore}`,
-      accent: "CEPAT NAIK!",
-    };
-  } else if (parsed.category === "warning") {
-    varA = {
-      badge: listBadge || "JANGAN KENA",
-      top: metric ? `CUMA ${metric}?` : "STOP CARA INI!",
-      accent: sub,
-    };
-    varB = {
-      badge: "SALAH VS BENAR",
-      top: "CARA LAMA ✕",
-      accent: "SOLUSI AMAN ✓",
-    };
-    varC = {
-      badge: "DAMPAK NYATA",
-      top: `JEBAKAN ${parsed.subjectCore}`,
-      accent: "BIKIN RUGI!",
-    };
-  } else if (parsed.category === "tech_creator") {
-    varA = {
-      badge: listBadge || "TRIK RAHASIA",
-      top: metric ? `CUMA ${metric}?` : "TERNYATA INI!",
-      accent: sub,
-    };
-    varB = {
-      badge: "BEDANYA JAUH",
-      top: "CARA LAMA ✕",
-      accent: "TRIK BARU ✓",
-    };
-    varC = {
-      badge: "BUKTI NYATA",
-      top: `RAHASIA ${parsed.subjectCore}`,
-      accent: "HASIL MELEDAK!",
-    };
-  } else if (parsed.category === "productivity") {
-    varA = {
-      badge: listBadge || (metric ? `FAKTA ${metric}` : "JARANG TAHU"),
-      top: metric ? `CUMA ${metric}?` : "STOP CARA LAMA!",
-      accent: sub,
-    };
-    varB = {
-      badge: "SALAH VS BENAR",
-      top: "CAPEK DOANG ✕",
-      accent: "FOKUS CEPAT ✓",
-    };
-    varC = {
-      badge: "BUKTI NYATA",
-      top: `EFEK ${metric || parsed.subjectCore}`,
-      accent: "BERUBAH TOTAL!",
-    };
-  } else {
-    varA = {
-      badge: listBadge || "JARANG DIBAHAS",
-      top: sub,
-      accent: "BIKIN KAGET!",
-    };
-    varB = {
-      badge: "MITOS VS FAKTA",
-      top: "MITOS LAMA ✕",
-      accent: "FAKTA NYATA ✓",
-    };
-    varC = {
-      badge: "BUKTI NYATA",
-      top: `RAHASIA ${parsed.subjectCore}`,
-      accent: "TERBONGKAR!",
-    };
-  }
+  const pairA = pickHeadline(0);
+  const pairB = pickHeadline(1);
+  const pairC = pickHeadline(2);
 
-  const varATop = toCompactHook([varA.top], 3, 18);
-  const varAAccent = toCompactHook([varA.accent], 3, 18);
-  const varBTop = toCompactHook([varB.top], 3, 18);
-  const varBAccent = toCompactHook([varB.accent], 3, 18);
-  const varCTop = toCompactHook([varC.top], 3, 18);
-  const varCAccent = toCompactHook([varC.accent], 3, 18);
+  const varATop = pairA.top_text;
+  const varAAccent = pairA.highlight_text;
+  const varBTop = pairB.top_text;
+  const varBAccent = pairB.highlight_text;
+  const varCTop = pairC.top_text;
+  const varCAccent = pairC.highlight_text;
 
   const makeSpec = (
     archetype: ThumbnailArchetype,
-    headlineTop: string,
-    headlineAccent: string,
-    badgeText: string,
+    topText: string,
+    highlightText: string,
     accentColor: string,
     mascotEmotion: AnimeHostExpression,
   ): ThumbnailSpec => ({
     aspect,
     archetype,
-    headlineTop,
-    headlineAccent,
-    badgeText,
+    headlineTop: topText,
+    headlineAccent: highlightText,
+    top_text: topText,
+    highlight_text: highlightText,
+    badgeText: "",
     accentColor,
     mascotEmotion,
     showSafeZone: false,
@@ -525,9 +338,9 @@ export function buildSeoThumbnailPackage(input: {
       : "idea";
 
   const cleanTopicTitle = topic.length > 66 ? `${topic.slice(0, 63).trim()}...` : topic;
-  const companionTitleA = `${cleanTopicTitle} (${listBadge ? "Bongkar Fakta Nyata" : metric ? `Bukti ${metric}` : "Fakta Mengejutkan!"})`;
-  const companionTitleB = `Jangan Salah Lagi! ${cleanTopicTitle}`;
-  const companionTitleC = `Ternyata Ini Realita ${sub}: ${cleanTopicTitle}`;
+  const companionTitleA = `${cleanTopicTitle} (${metric ? `Cek Angka ${metric}` : "Wajib Tahu Sebelum Telat!"})`;
+  const companionTitleB = `Jangan Ketipu Lagi! ${cleanTopicTitle}`;
+  const companionTitleC = `Ini Dia: ${cleanTopicTitle}`;
 
   const variations: [
     ThumbnailSeoVariation,
@@ -536,14 +349,13 @@ export function buildSeoThumbnailPackage(input: {
   ] = [
     {
       id: "A",
-      angleLabel: "A · Kejutan & Fakta Jelas",
+      angleLabel: "A · Hook Tajam & Curiosity Gap",
       ctrTrigger:
-        "Langsung menyebut subjek nyata topik + ekspresi kaget/ide + pemicu penasaran tanpa ambigu",
+        "2-4 kata natural dengan hirarki ukuran tegas (highlight 38% lebih besar) & tanpa badge klise",
       spec: makeSpec(
         "editorial_cutout",
         varATop,
         varAAccent,
-        varA.badge.slice(0, 16),
         "#facc15",
         varAEmotion,
       ),
@@ -553,14 +365,13 @@ export function buildSeoThumbnailPackage(input: {
     },
     {
       id: "B",
-      angleLabel: "B · Kontras Ekspektasi vs Realita",
+      angleLabel: "B · Kontras VS Proporsional",
       ctrTrigger:
-        "Perbandingan diagonal merah vs hijau yang langsung dipahami dalam 1 detik",
+        "Perbandingan diagonal merah vs hijau + maskot kanan lebih besar & seimbang dalam 1 detik",
       spec: makeSpec(
         "split_vs",
         varBTop,
         varBAccent,
-        varB.badge.slice(0, 16),
         "#f43f5e",
         "authoritative",
       ),
@@ -570,14 +381,13 @@ export function buildSeoThumbnailPackage(input: {
     },
     {
       id: "C",
-      angleLabel: "C · Misteri & Bukti Nyata",
+      angleLabel: "C · Sorotan Fokus & Angka Kuat",
       ctrTrigger:
-        "Sorotan lingkaran fokus + ekspresi penasaran + pertanyaan spesifik topik yang bikin wajib klik",
+        "Lingkaran sorotan tajam + ekspresi penasaran + angka/kata inti raksasa yang bikin wajib klik",
       spec: makeSpec(
         "proof_magnifier",
         varCTop,
         varCAccent,
-        varC.badge.slice(0, 16),
         "#22d3ee",
         "curious",
       ),
@@ -641,8 +451,10 @@ export function evaluateThumbnailSeoScore(
   );
   const hasKeywordMatch = matchedKeywords.length >= 1;
 
-  // 2. Keterbacaan Mobile <= 5 kata hook total (20 poin)
-  const conciseHook = wordList.length >= 2 && wordList.length <= 6;
+  // 2. Keterbacaan Mobile <= 4-5 kata hook total & bebas klise AI (20 poin)
+  const hasForbiddenCliche = containsForbiddenThumbnailCliche(combinedText);
+  const headlineWordCount = countHeadlineWords(combinedText);
+  const conciseHook = headlineWordCount >= 2 && headlineWordCount <= 8 && !hasForbiddenCliche;
 
   // 3. Anti-Duplikasi Judul Video (20 poin)
   const titleRef = (companionTitle || topic).toLowerCase().trim();
@@ -662,14 +474,16 @@ export function evaluateThumbnailSeoScore(
         (Boolean(l.imageUrl) || Boolean(l.mascotPreset)),
     );
 
-  // 5. Kontras Scrim & Bebas Zona Durasi YouTube 10:24 (pojok kanan bawah x > 78%, y > 78%) (15 poin)
+  // 5. Kontras Scrim / Multi-Layer Soft Drop-Shadow & Bebas Zona Durasi YouTube 10:24 (15 poin)
   const textBlockedByDuration = doc.layers.some(
     (l) => l.visible && l.kind === "text" && l.x > 0.78 && l.y > 0.78,
   );
   const hasGoodContrast =
     !textBlockedByDuration &&
     (doc.background.scrimMode !== "none" ||
-      doc.layers.some((l) => l.visible && l.kind === "text" && l.strokeWidth >= 6));
+      doc.layers.some(
+        (l) => l.visible && l.kind === "text" && (l.shadow || l.strokeWidth >= 2),
+      ));
 
   const checks: ThumbnailSeoAuditCheck[] = [
     {
@@ -683,11 +497,13 @@ export function evaluateThumbnailSeoScore(
     },
     {
       id: "mobile_readability",
-      label: "Hook Ringkas Layar HP (2–6 kata)",
+      label: "Hook Ringkas Layar HP (3–5 kata ideal, Bebas Klise AI)",
       passed: conciseHook,
-      detail: conciseHook
-        ? `${wordList.length} kata — terbaca tajam di layar HP 160×90 px.`
-        : `Saat ini ${wordList.length} kata — idealnya 2–6 kata singkat & tajam.`,
+      detail: hasForbiddenCliche
+        ? 'Hindari kata klise AI ("Bongkar Fakta", "Bukti Nyata", "Rahasia", "Salah vs Benar", "Ternyata").'
+        : conciseHook
+          ? `${headlineWordCount} kata — langsung terbaca di layar HP 160×90 px.`
+          : `Saat ini ${headlineWordCount} kata — idealnya 3–5 kata utuh & punchy.`,
       weight: 20,
     },
     {
@@ -710,11 +526,11 @@ export function evaluateThumbnailSeoScore(
     },
     {
       id: "contrast_safezone",
-      label: "Kontras Tinggi & Outline Tajam",
+      label: "Kontras Tinggi & Soft Drop-Shadow",
       passed: hasGoodContrast,
       detail: hasGoodContrast
-        ? "Scrim gelap / outline teks aktif untuk kontras tinggi."
-        : "Aktifkan Scrim Gelap atau Outline Teks >= 6px.",
+        ? "Scrim gelap & multi-layer soft drop-shadow aktif untuk keterbacaan bersih."
+        : "Aktifkan Scrim Gelap atau Soft Drop-Shadow pada teks.",
       weight: 15,
     },
   ];

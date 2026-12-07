@@ -690,13 +690,48 @@ def _escape_ffmpeg_drawtext(text: str) -> str:
     return clean
 
 
+FORBIDDEN_THUMBNAIL_CLICHES_RE = re.compile(
+    r"\b(bongkar\s+fakta|bukti\s+nyata|rahasia|salah\s+vs\s+benar|ternyata)\b",
+    re.IGNORECASE,
+)
+
+
 def _find_system_bold_font() -> str | None:
-    candidates = (
-        "C:/Windows/Fonts/impact.ttf",
-        "C:/Windows/Fonts/arialbd.ttf",
-        "C:/Windows/Fonts/segoeuib.ttf",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+    local_app = os.environ.get("LOCALAPPDATA", "")
+    user_font_dir = Path(local_app) / "Microsoft" / "Windows" / "Fonts" if local_app else None
+    project_font_dir = ROOT_DIR / "backend" / "assets" / "fonts"
+    candidates: list[str] = [
+        # Prioritas utama: Font modern bold/black (Montserrat Black, Poppins ExtraBold/Black, Anton)
+        str(project_font_dir / "Montserrat-Black.ttf"),
+        str(project_font_dir / "Poppins-ExtraBold.ttf"),
+        str(project_font_dir / "Poppins-Black.ttf"),
+        str(project_font_dir / "Anton-Regular.ttf"),
+    ]
+    if user_font_dir:
+        candidates.extend(
+            [
+                str(user_font_dir / "Montserrat-Black.ttf"),
+                str(user_font_dir / "Poppins-ExtraBold.ttf"),
+                str(user_font_dir / "Poppins-Black.ttf"),
+                str(user_font_dir / "Anton-Regular.ttf"),
+            ]
+        )
+    candidates.extend(
+        [
+            "C:/Windows/Fonts/Montserrat-Black.ttf",
+            "C:/Windows/Fonts/Poppins-ExtraBold.ttf",
+            "C:/Windows/Fonts/Anton-Regular.ttf",
+            # Fallback geometric modern black/bold sistem (lebih clean daripada Impact kaku)
+            "C:/Windows/Fonts/ariblk.ttf",
+            "C:/Windows/Fonts/segoeuib.ttf",
+            "C:/Windows/Fonts/bahnschrift.ttf",
+            "C:/Windows/Fonts/arialbd.ttf",
+            "/usr/share/fonts/truetype/montserrat/Montserrat-Black.ttf",
+            "/usr/share/fonts/truetype/poppins/Poppins-ExtraBold.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+            "C:/Windows/Fonts/impact.ttf",
+        ]
     )
     for fp in candidates:
         if Path(fp).exists():
@@ -722,152 +757,280 @@ def _trim_words_clean(text: str, max_chars: int) -> str:
     return words[0][:max_chars].strip()
 
 
-def build_curiosity_thumbnail_variants(theme: str, narration: str = "") -> list[dict[str, str]]:
-    """Menyusun 3 variasi hook thumbnail High-CTR (2–4 kata tajam, bebas ambigu, anti-duplikat judul) + ekspresi maskot."""
+DANGLING_THUMBNAIL_CONNECTORS = frozenset(
+    {
+        "yang", "harus", "bisa", "akan", "untuk", "dengan", "dari", "di", "ke", "dan", "atau",
+        "pada", "dalam", "karena", "agar", "supaya", "jika", "kalau", "saat", "ketika", "oleh",
+        "sebagai", "tentang", "tapi", "tetapi", "yg", "dgn", "sama",
+    }
+)
+_THUMB_NUMBER_UNITS = frozenset(
+    {"juta", "ribu", "miliar", "triliun", "menit", "detik", "jam", "hari", "minggu", "bulan", "tahun", "persen", "kali", "x", "kg", "rb", "jt"}
+)
+THUMBNAIL_HEADLINE_MIN_WORDS = 3
+THUMBNAIL_HEADLINE_MAX_WORDS = 5
+THUMBNAIL_HEADLINE_MAX_TOP_CHARS = 26
+THUMBNAIL_HEADLINE_MAX_HIGHLIGHT_CHARS = 22
+_THUMB_FALLBACK_MAX_WORDS = 8
+
+THUMBNAIL_HEADLINE_RULES = (
+    "Tulis SATU frasa pendek yang utuh dan nyambung, lalu pecah jadi dua baris: top_text (pembuka/konteks, ukuran sedang) "
+    "dan highlight_text (inti paling kuat/angka/hasil, ukuran raksasa); keduanya dibaca berurutan sebagai satu kalimat. "
+    "ATURAN KETAT: (1) Total 3-5 kata gabungan, BUKAN potongan judul video. "
+    "(2) Bahasa Indonesia sehari-hari yang tajam & natural, memicu rasa penasaran, dan LANGSUNG berkaitan dengan inti topik/skrip. "
+    "(3) DILARANG mengakhiri baris pertama dengan kata sambung/kata bantu: 'yang', 'harus', 'bisa', 'akan', 'untuk', 'dengan', 'dari', 'di', 'ke' "
+    "(dan jangan membuka baris kedua dengan kata-kata itu). "
+    "(4) DILARANG klise: 'Bongkar Fakta', 'Bukti Nyata', 'Rahasia', 'Salah vs Benar', 'Ternyata'. "
+    "(5) Jangan menyalin judul apa adanya dan jangan memutus kalimat di tengah. "
+    "Contoh BAGUS: {\"top_text\": \"GAJI 5 JUTA\", \"highlight_text\": \"CEPAT LUDES?\"} | "
+    "{\"top_text\": \"KESALAHAN FATAL\", \"highlight_text\": \"ANAK MUDA\"} | "
+    "{\"top_text\": \"TRIK NAIK GAJI\", \"highlight_text\": \"2X LIPAT\"}. "
+    "Contoh BURUK: {\"top_text\": \"HAL HARUS\", \"highlight_text\": \"BIKIN KAGET!\"} (patah, tidak nyambung, klise)."
+)
+
+THUMBNAIL_ANGLE_HINTS = (
+    "Curiosity gap: bikin penonton bertanya-tanya hasil/akibatnya.",
+    "Kontras: sorot perbedaan sebelum vs sesudah atau masalah vs solusi dari topik ini.",
+    "Angka kuat: soroti angka/hasil paling mencolok yang benar-benar ada di topik atau skrip.",
+)
+
+
+def _thumb_tokens(text: str) -> list[str]:
+    return [w for w in re.sub(r"\s+", " ", text or "").strip().split(" ") if w]
+
+
+def _thumb_bare(word: str) -> str:
+    return re.sub(r"[^\w]", "", word.lower(), flags=re.UNICODE)
+
+
+def _thumb_is_connector(word: str) -> bool:
+    return _thumb_bare(word) in DANGLING_THUMBNAIL_CONNECTORS
+
+
+def normalize_thumbnail_headline_part(text: str) -> str:
+    cleaned = re.sub(r"[\"\u201c\u201d\u2018\u2019`*_#]", "", text or "")
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    cleaned = re.sub(r"^[\s\-\u2013\u2014,;:.]+|[\s\-\u2013\u2014,;:.]+$", "", cleaned)
+    return cleaned.upper()
+
+
+def sanitize_thumbnail_headline_pair(raw_top: str, raw_highlight: str) -> tuple[str, str]:
+    """Membersihkan klise & format. TIDAK memotong jumlah kata (pemotongan paksa menghasilkan kalimat patah)."""
+    top = normalize_thumbnail_headline_part(FORBIDDEN_THUMBNAIL_CLICHES_RE.sub(" ", raw_top or ""))
+    hl = normalize_thumbnail_headline_part(FORBIDDEN_THUMBNAIL_CLICHES_RE.sub(" ", raw_highlight or ""))
+    return top, hl
+
+
+def validate_thumbnail_headline(top: str, highlight: str) -> list[str]:
+    """Mengembalikan daftar alasan penolakan (kosong = valid): 3-5 kata utuh, tanpa klise, tanpa kata sambung menggantung."""
+    reasons: list[str] = []
+    top, highlight = (top or "").strip(), (highlight or "").strip()
+    if not top or not highlight:
+        return ["top_text dan highlight_text wajib sama-sama terisi."]
+    total = len([w for w in _thumb_tokens(f"{top} {highlight}") if re.search(r"\w", w)])
+    if total < THUMBNAIL_HEADLINE_MIN_WORDS or total > THUMBNAIL_HEADLINE_MAX_WORDS:
+        reasons.append(f"Total {total} kata; wajib {THUMBNAIL_HEADLINE_MIN_WORDS}-{THUMBNAIL_HEADLINE_MAX_WORDS} kata gabungan.")
+    if FORBIDDEN_THUMBNAIL_CLICHES_RE.search(f"{top} {highlight}"):
+        reasons.append("Mengandung klise terlarang (Bongkar Fakta/Bukti Nyata/Rahasia/Salah vs Benar/Ternyata).")
+    top_w, hl_w = _thumb_tokens(top), _thumb_tokens(highlight)
+    if top_w and _thumb_is_connector(top_w[-1]):
+        reasons.append(f"Baris pertama berakhir dengan kata sambung '{_thumb_bare(top_w[-1])}'.")
+    if hl_w and _thumb_is_connector(hl_w[0]):
+        reasons.append(f"Baris kedua dibuka dengan kata sambung '{_thumb_bare(hl_w[0])}'.")
+    if hl_w and _thumb_is_connector(hl_w[-1]):
+        reasons.append(f"Headline berakhir menggantung dengan kata '{_thumb_bare(hl_w[-1])}'.")
+    if top_w and _thumb_is_connector(top_w[0]):
+        reasons.append(f"Headline dibuka dengan kata sambung '{_thumb_bare(top_w[0])}'.")
+    if len(top) > THUMBNAIL_HEADLINE_MAX_TOP_CHARS or len(highlight) > THUMBNAIL_HEADLINE_MAX_HIGHLIGHT_CHARS:
+        reasons.append("Salah satu baris terlalu panjang untuk layar HP.")
+    if top.lower() == highlight.lower():
+        reasons.append("top_text dan highlight_text tidak boleh sama.")
+    return reasons
+
+
+def build_thumbnail_headline_prompt(
+    theme: str,
+    narration: str = "",
+    angle_hint: str = "",
+    feedback: list[str] | None = None,
+    previous: tuple[str, str] | None = None,
+) -> str:
+    lines = [
+        "Kamu adalah copywriter thumbnail YouTube Indonesia berpengalaman.",
+        THUMBNAIL_HEADLINE_RULES,
+        "",
+        f'Judul/topik video: "{re.sub(chr(10), " ", (theme or "").strip())}"',
+    ]
+    narr = re.sub(r"\s+", " ", narration or "").strip()[:600]
+    if narr:
+        lines.append(f'Ringkasan skrip video: "{narr}"')
+    if angle_hint:
+        lines.append(f"Sudut pandang headline: {angle_hint}")
+    if feedback:
+        prev_txt = f' ("{previous[0]} {previous[1]}")' if previous else ""
+        lines.append(f"Percobaan sebelumnya DITOLAK{prev_txt} karena: " + " ".join(feedback) + " Tulis ulang headline baru yang memenuhi semua aturan.")
+    lines.append('Balas HANYA JSON valid tanpa markdown: {"top_text": "...", "highlight_text": "..."}')
+    return "\n".join(lines)
+
+
+def _thumb_prepare_words(raw: str) -> list[str]:
+    cleaned = FORBIDDEN_THUMBNAIL_CLICHES_RE.sub(" ", re.sub(r"#\w+", " ", raw or ""))
+    words = _thumb_tokens(normalize_thumbnail_headline_part(cleaned))
+    while words and _thumb_is_connector(words[0]):
+        words.pop(0)
+    while words and _thumb_is_connector(words[-1]):
+        words.pop()
+    return words
+
+
+def _thumb_valid_split(words: list[str], top_count: int) -> bool:
+    if top_count <= 0 or top_count >= len(words):
+        return False
+    if _thumb_is_connector(words[top_count - 1]) or _thumb_is_connector(words[top_count]):
+        return False
+    if re.search(r"\d", words[top_count - 1]) and _thumb_bare(words[top_count]) in _THUMB_NUMBER_UNITS:
+        return False
+    return True
+
+
+def _thumb_split_words(words: list[str]) -> tuple[str, str]:
+    n = len(words)
+    if n == 0:
+        return "", ""
+    if n == 1:
+        return "", words[0]
+    if n == 2:
+        return words[0], words[1]
+    ideal_hl = 3 if n >= 7 else (2 if n >= 4 else 1)
+    cands = sorted(range(1, n), key=lambda k: (abs(n - k - ideal_hl), -k))
+    chosen = next((k for k in cands if _thumb_valid_split(words, k)), n - ideal_hl)
+    return " ".join(words[:chosen]), " ".join(words[chosen:])
+
+
+def build_intact_fallback_headline(candidates: list[str | None]) -> tuple[str, str]:
+    """
+    Fallback bila LLM gagal: memakai judul pendek yang UTUH (atau satu klausa utuh darinya) dan memecahnya
+    menjadi dua baris di batas yang aman. Judul TIDAK pernah dipotong di tengah kalimat / ditempel teks acak.
+    """
+    sources = [(c or "").strip() for c in candidates if (c or "").strip()]
+    sets = [
+        (
+            _thumb_prepare_words(raw),
+            [_thumb_prepare_words(cl) for cl in re.split(r"\s[-\u2013\u2014]\s|[:|;(),]", raw) if cl.strip()],
+        )
+        for raw in sources
+    ]
+    for lo, hi in (
+        (THUMBNAIL_HEADLINE_MIN_WORDS, THUMBNAIL_HEADLINE_MAX_WORDS),
+        (THUMBNAIL_HEADLINE_MAX_WORDS + 1, _THUMB_FALLBACK_MAX_WORDS),
+    ):
+        for whole, _ in sets:
+            if lo <= len(whole) <= hi:
+                return _thumb_split_words(whole)
+        for _, clauses in sets:
+            hit = next((c for c in clauses if lo <= len(c) <= hi), None)
+            if hit:
+                return _thumb_split_words(hit)
+    first = next((whole for whole, _ in sets if whole), None)
+    return _thumb_split_words(first) if first else ("", "")
+
+
+def build_curiosity_thumbnail_variants(
+    theme: str,
+    narration: str = "",
+    headlines: list[tuple[str, str] | None] | None = None,
+) -> list[dict[str, str]]:
+    """
+    3 variasi thumbnail (A/B/C). Teks headline berasal dari LLM (`headlines`, sudah divalidasi) atau, bila belum ada,
+    judul pendek UTUH. Tidak ada pemotongan per kata dan tidak ada teks clickbait tetap; tanpa badge sudut kiri atas.
+    """
     clean_theme = re.sub(r"\s+", " ", (theme or "")).strip()
     topic_lower = clean_theme.lower()
-    raw_words = [w for w in re.sub(r"[^\w\s]", " ", clean_theme).split() if len(w) >= 2]
-    non_subject = ID_STOPWORDS | {
-        "fakta", "pahit", "manis", "alasan", "jebakan", "panduan", "cara", "tips", "trik",
-        "rahasia", "kesalahan", "fatal", "langkah", "strategi", "metode", "kebiasaan",
-        "mengatur", "membuat", "menjadi", "mengelola", "menghindari", "mengatasi", "mengubah",
-        "anti", "tanpa", "bocor", "halus", "cepat", "mudah", "praktis", "efektif", "nyata",
-        "sehari", "pemula", "orang", "gagal", "sukses", "kecil", "besar", "ampuh", "lengkap",
-    }
-    meaningful = [w for w in raw_words if w.lower() not in non_subject and not w.isdigit()]
-    meaningful = [w for w in meaningful if len(w) >= 3 or w.upper() in {"AI", "EV", "YT", "IG", "UI", "UX", "HP"}]
-    core = _trim_words_clean((meaningful[0] if meaningful else "TOPIK").upper(), 12)
-    second = _trim_words_clean((meaningful[1] if len(meaningful) > 1 else "").upper(), 10)
+    fb_top, fb_hl = build_intact_fallback_headline([clean_theme])
 
-    year_m = re.search(r"\b(20[2-3]\d)\b", clean_theme)
-    year_tok = year_m.group(1) if year_m else ""
-    unit_m = re.search(r"\b(\d+(?:[.,]\d+)?\s*(?:menit|detik|jam|hari|%|x|juta|ribu))\b", clean_theme, re.I)
-    main_num = _trim_words_clean(unit_m.group(1).strip().upper(), 10) if unit_m else ""
-    list_m = re.search(
-        r"\b(\d{1,2})\s+(fakta(?:\s+pahit|\s+gelap)?|kesalahan(?:\s+fatal)?|alasan|tanda|kebiasaan|cara|rahasia|langkah)\b",
-        clean_theme,
-        re.I,
+    # Ekspresi maskot ditentukan oleh KATEGORI topik (bukan oleh teks headline)
+    if re.search(r"(fakta\s+pahit|pahit|kenyataan|realita|krisis|indonesia|negara|rakyat|sosial|pendidikan|gaji|uang|investasi|saham|utang|kesalahan|jebakan|bahaya|rugi|gagal|burnout|stres|penipuan)", topic_lower):
+        emo_a = "shocked"
+    else:
+        emo_a = "idea"
+
+    specs = (
+        ("thumb-a", "editorial_cutout", "#facc15", emo_a),
+        ("thumb-b", "split_vs", "#f43f5e", "authoritative"),
+        ("thumb-c", "proof_magnifier", "#22d3ee", "curious"),
     )
-    list_badge = _trim_words_clean(" ".join(f"{list_m.group(1)} {list_m.group(2)}".upper().split()[:3]), 15) if list_m else ""
+    out: list[dict[str, str]] = []
+    for idx, (variant_id, archetype, accent_hex, emotion) in enumerate(specs):
+        supplied = headlines[idx] if headlines and idx < len(headlines) else None
+        top_txt, hl_txt = fb_top, fb_hl
+        if supplied:
+            s_top, s_hl = sanitize_thumbnail_headline_pair(supplied[0], supplied[1])
+            if s_top and s_hl and not FORBIDDEN_THUMBNAIL_CLICHES_RE.search(f"{s_top} {s_hl}"):
+                top_txt, hl_txt = s_top, s_hl
+        out.append(
+            {
+                "variant_id": variant_id,
+                "archetype": archetype,
+                "badge": "",
+                "top_text": top_txt,
+                "highlight_text": hl_txt,
+                "headline_top": top_txt,
+                "headline_accent": hl_txt,
+                "hook_text": f"{top_txt} {hl_txt}".strip(),
+                "accent_hex": accent_hex,
+                "mascot_emotion": emotion,
+            }
+        )
+    return out
 
-    if year_tok and core != year_tok:
-        subject = f"{core} {year_tok}".strip()
-    elif main_num and core not in main_num:
-        subject = f"{core} {main_num}".strip()
-    elif second and second not in main_num:
-        subject = f"{core} {second}".strip()
+
+def _draw_modern_shadowed_text(
+    canvas: Any,
+    x: int,
+    y: int,
+    text: str,
+    font: Any,
+    fill_rgba: tuple[int, int, int, int],
+    stroke_width: int = 2,
+    stroke_rgba: tuple[int, int, int, int] = (5, 8, 16, 145),
+) -> Any:
+    """Merender teks modern bersih dengan multi-layer soft dark drop-shadow (tanpa outline hitam tebal kaku)."""
+    from PIL import Image, ImageDraw, ImageFilter  # type: ignore
+
+    width, height = canvas.size
+    tmp_draw = ImageDraw.Draw(canvas)
+    bbox = tmp_draw.textbbox((0, 0), text, font=font)
+    draw_x = int(x - bbox[0])
+    draw_y = int(y - bbox[1])
+
+    # 3-layer soft drop-shadow gelap agar teks tetap super kontras & modern-clean
+    shadow_specs = (
+        (0, 18, 28, (2, 4, 10, 110)),   # Wide ambient shadow
+        (0, 10, 14, (4, 7, 15, 150)),   # Medium soft depth shadow
+        (0, 4, 5, (4, 7, 15, 190)),     # Tight grounding shadow
+    )
+    for ox, oy, blur_r, col in shadow_specs:
+        sh_layer = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+        sd = ImageDraw.Draw(sh_layer)
+        sd.text((draw_x + ox, draw_y + oy), text, font=font, fill=col)
+        sh_layer = sh_layer.filter(ImageFilter.GaussianBlur(radius=blur_r))
+        canvas = Image.alpha_composite(canvas, sh_layer)
+
+    # Teks utama tajam dengan stroke tipis halus (<= 2px)
+    fg_layer = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    fd = ImageDraw.Draw(fg_layer)
+    if stroke_width > 0:
+        fd.text(
+            (draw_x, draw_y),
+            text,
+            font=font,
+            fill=fill_rgba,
+            stroke_width=stroke_width,
+            stroke_fill=stroke_rgba,
+        )
     else:
-        subject = core
-    subject = _trim_words_clean(subject, 16)
-
-    if re.search(r"(fakta\s+pahit|pahit|kenyataan|realita|krisis|indonesia|negara|rakyat|sosial|pendidikan)", topic_lower):
-        return [
-            {
-                "variant_id": "thumb-a",
-                "archetype": "editorial_cutout",
-                "badge": list_badge or "FAKTA PAHIT",
-                "headline_top": subject,
-                "headline_accent": "BIKIN KAGET!",
-                "hook_text": _trim_words_clean(f"{subject} BIKIN KAGET!", 36),
-                "accent_hex": "#facc15",
-                "mascot_emotion": "shocked",
-            },
-            {
-                "variant_id": "thumb-b",
-                "archetype": "split_vs",
-                "badge": "JANJI VS REALITA",
-                "headline_top": "YANG DIKIRA",
-                "headline_accent": f"REALITA {year_tok}" if year_tok else "REALITANYA!",
-                "hook_text": _trim_words_clean(f"YANG DIKIRA VS REALITA {year_tok or ''}", 36),
-                "accent_hex": "#f43f5e",
-                "mascot_emotion": "authoritative",
-            },
-            {
-                "variant_id": "thumb-c",
-                "archetype": "proof_magnifier",
-                "badge": "WAJIB TAHU",
-                "headline_top": f"NASIB {year_tok}?" if year_tok else f"{core}?",
-                "headline_accent": "DATA ASLINYA!",
-                "hook_text": _trim_words_clean(f"NASIB {year_tok or core}? DATA ASLINYA!", 36),
-                "accent_hex": "#22d3ee",
-                "mascot_emotion": "curious",
-            },
-        ]
-
-    if re.search(r"(gaji|uang|investasi|saham|utang|hemat|frugal|bisnis|cuan)", topic_lower):
-        return [
-            {
-                "variant_id": "thumb-a",
-                "archetype": "editorial_cutout",
-                "badge": list_badge or "BONGKAR FAKTA",
-                "headline_top": subject,
-                "headline_accent": "TERNYATA BOCOR!",
-                "hook_text": _trim_words_clean(f"{subject} TERNYATA BOCOR!", 36),
-                "accent_hex": "#facc15",
-                "mascot_emotion": "shocked",
-            },
-            {
-                "variant_id": "thumb-b",
-                "archetype": "split_vs",
-                "badge": "SALAH VS BENAR",
-                "headline_top": "CARA BOROS",
-                "headline_accent": "TRIK HEMAT",
-                "hook_text": _trim_words_clean(f"CARA BOROS VS TRIK HEMAT {core}", 36),
-                "accent_hex": "#f43f5e",
-                "mascot_emotion": "authoritative",
-            },
-            {
-                "variant_id": "thumb-c",
-                "archetype": "proof_magnifier",
-                "badge": "BUKTI NYATA",
-                "headline_top": _trim_words_clean(f"RAHASIA {core}", 16),
-                "headline_accent": "CEPAT NAIK!",
-                "hook_text": _trim_words_clean(f"RAHASIA {core} CEPAT NAIK!", 36),
-                "accent_hex": "#22d3ee",
-                "mascot_emotion": "curious",
-            },
-        ]
-
-    if re.search(r"(youtube|viral|konten|ai|algoritma|coding|teknologi|automasi|otomasi)", topic_lower):
-        shock_top, shock_badge, emo_a = "STOP CARA INI!", "TRIK RAHASIA", "idea"
-    elif re.search(r"(kesalahan|jebakan|bahaya|rugi|gagal|burnout|stres|penipuan)", topic_lower):
-        shock_top, shock_badge, emo_a = "STOP SEKARANG!", "JANGAN KENA", "shocked"
-    else:
-        shock_top, shock_badge, emo_a = "STOP CARA LAMA!", "JARANG TAHU", "idea"
-
-    var_a_top = _trim_words_clean(f"CUMA {main_num}?" if main_num else shock_top, 16)
-    return [
-        {
-            "variant_id": "thumb-a",
-            "archetype": "editorial_cutout",
-            "badge": list_badge or (_trim_words_clean(f"FAKTA {main_num}", 15) if main_num else shock_badge),
-            "headline_top": var_a_top,
-            "headline_accent": subject,
-            "hook_text": _trim_words_clean(f"{var_a_top} {subject}", 36),
-            "accent_hex": "#facc15",
-            "mascot_emotion": emo_a,
-        },
-        {
-            "variant_id": "thumb-b",
-            "archetype": "split_vs",
-            "badge": "SALAH VS BENAR",
-            "headline_top": "CARA LAMA",
-            "headline_accent": "TRIK BARU",
-            "hook_text": _trim_words_clean(f"CARA LAMA VS TRIK BARU {core}", 36),
-            "accent_hex": "#f43f5e",
-            "mascot_emotion": "authoritative",
-        },
-        {
-            "variant_id": "thumb-c",
-            "archetype": "proof_magnifier",
-            "badge": "BUKTI NYATA",
-            "headline_top": _trim_words_clean(f"RAHASIA {core}", 16),
-            "headline_accent": "HASIL NYATA!",
-            "hook_text": _trim_words_clean(f"RAHASIA {core} HASIL NYATA!", 36),
-            "accent_hex": "#22d3ee",
-            "mascot_emotion": "curious",
-        },
-    ]
+        fd.text((draw_x, draw_y), text, font=font, fill=fill_rgba)
+    return Image.alpha_composite(canvas, fg_layer)
 
 
 def _fit_pillow_font(draw: Any, text: str, font_path: str | None, max_width: int, start_size: int, min_size: int = 44) -> Any:
@@ -1065,9 +1228,9 @@ def render_curiosity_thumbnail_png(
     is_portrait = aspect_ratio == "9:16"
     output_path.parent.mkdir(parents=True, exist_ok=True)
     accent_rgb = _hex_to_rgb(variant.get("accent_hex", "#facc15"))
-    top_text = _trim_words_clean((variant.get("headline_top") or "TERNYATA SALAH!").upper(), 18)
-    acc_text = _trim_words_clean((variant.get("headline_accent") or "BONGKAR FAKTA").upper(), 18)
-    badge_text = _trim_words_clean((variant.get("badge") or "WAJIB TAHU").upper(), 16)
+    raw_top = variant.get("top_text") or variant.get("headline_top") or ""
+    raw_hl = variant.get("highlight_text") or variant.get("headline_accent") or ""
+    top_text, acc_text = sanitize_thumbnail_headline_pair(raw_top, raw_hl)
     archetype = variant.get("archetype", "editorial_cutout")
     mascot_emotion = variant.get("mascot_emotion") or (
         "authoritative" if archetype == "split_vs" else ("curious" if archetype == "proof_magnifier" else "shocked")
@@ -1154,24 +1317,25 @@ def render_curiosity_thumbnail_png(
             canvas = Image.alpha_composite(canvas, scrim)
 
         # 2. Subjek Fokus Ekspresif: 2D Anime Host v3.0 (Bust-Up) dengan Rim-Light Studio Glow
-        # Posisi tepat di Rule of Thirds kanan (wajah aman di y=18%..56%, 100% BEBAS zona durasi YT 10:24 di pojok kanan bawah!)
+        # Posisi tepat di Rule of Thirds kanan (template VS diperbesar +18% agar proporsional & tidak menyisakan ruang kosong!)
         rim_color = (52, 211, 153) if archetype == "split_vs" else ((56, 189, 248) if archetype == "proof_magnifier" else (251, 191, 36))
         if is_portrait:
+            p_mascot_w = int(width * (0.75 if archetype == "split_vs" else 0.64))
             canvas = _composite_anime_host_with_rim_glow(
                 canvas,
                 emotion=mascot_emotion,
                 rim_rgb=rim_color,
                 target_cx=int(width * 0.50),
                 target_bottom_y=int(height * 0.99),
-                mascot_w=int(width * 0.64),
-                mascot_h=int(width * 0.64 * 1.28),
+                mascot_w=p_mascot_w,
+                mascot_h=int(p_mascot_w * 1.28),
                 facing_dir=-1,
             )
         else:
-            mascot_cx = int(width * (0.79 if archetype == "split_vs" else 0.77))
-            mascot_w = int(width * (0.37 if archetype == "split_vs" else 0.43))
+            mascot_cx = int(width * (0.78 if archetype == "split_vs" else 0.77))
+            mascot_w = int(width * (0.44 if archetype == "split_vs" else 0.43))
             mascot_h = int(mascot_w * 1.24)
-            mascot_bot = int(height * (1.14 if archetype == "split_vs" else 1.07))
+            mascot_bot = int(height * (1.10 if archetype == "split_vs" else 1.07))
             canvas = _composite_anime_host_with_rim_glow(
                 canvas,
                 emotion=mascot_emotion,
@@ -1193,71 +1357,67 @@ def render_curiosity_thumbnail_png(
             rd.ellipse([cx - r + 6, cy - r + 6, cx + r - 6, cy + r - 6], outline=(255, 255, 255, 175), width=3)
             canvas = Image.alpha_composite(canvas, ring_layer)
 
-        # 4. Tipografi Raksasa Mobile-First (Terbaca Tajam di 160x90 px HP!)
+        # 4. Tipografi Modern Clean Mobile-First (Tanpa badge kiri atas, hirarki highlight +38%, multi-layer soft drop-shadow)
         draw = ImageDraw.Draw(canvas)
         font_path = _find_system_bold_font()
 
         if archetype == "split_vs" and not is_portrait:
-            # Layout VS Pro:
-            # Kiri (Zona Merah): Badge + Ikon X vektor merah + Teks Masalah Raksasa
-            # Tengah: Lingkaran VS emas menyala tepat di garis diagonal
-            # Kanan (Zona Hijau): Pita Menang hijau-emas dengan ikon centang vektor tepat di atas maskot (100% bebas wajah & zona 10:24!)
-            left_max_w = int(width * 0.39)
-            pad_x = 54
+            # Layout VS Clean & Proporsional (tanpa badge kiri atas + maskot kanan lebih besar 18%):
+            left_max_w = int(width * 0.40)
+            pad_x = 56
 
-            # Badge kompak kiri atas
-            f_badge = _fit_pillow_font(draw, badge_text, font_path, left_max_w - 20, 32, 22)
-            badge_img = _draw_tilted_ribbon_rgba(
-                badge_text, f_badge, bg_rgb=(225, 29, 72), fg_rgb=(255, 255, 255), angle_deg=-1.5, pad_x=22, pad_y=11, radius=10
-            )
-            canvas = _safe_alpha_paste(canvas, badge_img, pad_x - 36, int(height * 0.08) - 34)
-
-            # Ikon silang vektor X merah tajam (bebas masalah missing Unicode glyph di Impact!)
+            # Ikon silang vektor X merah bersih di sisi kiri
             icon_layer = Image.new("RGBA", (width, height), (0, 0, 0, 0))
             idraw = ImageDraw.Draw(icon_layer)
-            ix, iy, ir = pad_x + 42, int(height * 0.32), 34
-            idraw.ellipse([ix - ir - 5, iy - ir - 5, ix + ir + 5, iy + ir + 5], fill=(5, 7, 14, 235))
-            idraw.ellipse([ix - ir, iy - ir, ix + ir, iy + ir], fill=(225, 29, 72, 255), outline=(255, 255, 255, 235), width=4)
-            idraw.line([(ix - 15, iy - 15), (ix + 15, iy + 15)], fill=(255, 255, 255, 255), width=9)
-            idraw.line([(ix + 15, iy - 15), (ix - 15, iy + 15)], fill=(255, 255, 255, 255), width=9)
+            ix, iy, ir = pad_x + 36, int(height * 0.31), 30
+            idraw.ellipse([ix - ir - 4, iy - ir - 4, ix + ir + 4, iy + ir + 4], fill=(4, 7, 15, 180))
+            idraw.ellipse([ix - ir, iy - ir, ix + ir, iy + ir], fill=(225, 29, 72, 255), outline=(255, 255, 255, 230), width=3)
+            idraw.line([(ix - 13, iy - 13), (ix + 13, iy + 13)], fill=(255, 255, 255, 255), width=8)
+            idraw.line([(ix + 13, iy - 13), (ix - 13, iy + 13)], fill=(255, 255, 255, 255), width=8)
             canvas = Image.alpha_composite(canvas, icon_layer)
 
-            # Sisi Kiri (Merah): Teks Masalah Raksasa (bersih dari simbol Unicode box!)
-            clean_left = re.sub(r"[✕✓✗✔×]", "", top_text).strip() or "CARA LAMA"
-            draw = ImageDraw.Draw(canvas)
-            f_left = _fit_pillow_font(draw, clean_left, font_path, left_max_w, 102, 54)
-            lb = draw.textbbox((0, 0), clean_left, font=f_left)
-            ly = int(height * 0.44)
-            draw.text((pad_x + 7, ly + 10 - lb[1]), clean_left, font=f_left, fill=(5, 7, 14, 240))
-            draw.text((pad_x, ly - lb[1]), clean_left, font=f_left, fill=(255, 255, 255, 255), stroke_width=10, stroke_fill=(5, 7, 14, 255))
-
-            # Sisi Kanan Atas (Hijau): Pita Menang (Solusi) di atas kepala maskot + Ikon Centang Vektor Hijau!
-            clean_right = re.sub(r"[✕✓✗✔×]", "", acc_text).strip() or "TRIK BARU"
-            right_max_w = int(width * 0.36)
-            f_right = _fit_pillow_font(draw, clean_right, font_path, right_max_w, 76, 46)
-            win_ribbon = _draw_tilted_ribbon_rgba(
-                clean_right, f_right, bg_rgb=(52, 211, 153), fg_rgb=(5, 32, 18), angle_deg=1.8, pad_x=28, pad_y=16, radius=16
+            # Sisi Kanan Atas (highlight_text raksasa 35-40% lebih besar daripada top_text)
+            clean_right = re.sub(r"[✕✓✗✔×]", "", acc_text).strip() or "SISA 2X!"
+            right_max_w = int(width * 0.38)
+            f_right = _fit_pillow_font(draw, clean_right, font_path, right_max_w, 108, 62)
+            right_sz = getattr(f_right, "size", 96)
+            rb = draw.textbbox((0, 0), clean_right, font=f_right)
+            rw = rb[2] - rb[0]
+            rx = int(width * 0.77 - rw / 2)
+            rx = max(int(width * 0.58), min(width - rw - 36, rx))
+            ry = int(height * 0.08)
+            canvas = _draw_modern_shadowed_text(
+                canvas,
+                rx,
+                ry,
+                clean_right,
+                f_right,
+                fill_rgba=(52, 211, 153, 255),
+                stroke_width=2,
             )
-            rx_ribbon = int(width * 0.61) - 38
-            ry_ribbon = int(height * 0.08) - 38
-            canvas = _safe_alpha_paste(canvas, win_ribbon, rx_ribbon, ry_ribbon)
 
-            # Ikon centang vektor hijau tajam di sebelah kiri pita menang
-            chk_layer = Image.new("RGBA", (width, height), (0, 0, 0, 0))
-            cd = ImageDraw.Draw(chk_layer)
-            cx2, cy2, cr2 = int(width * 0.595), int(height * 0.145), 28
-            cd.ellipse([cx2 - cr2 - 4, cy2 - cr2 - 4, cx2 + cr2 + 4, cy2 + cr2 + 4], fill=(5, 7, 14, 235))
-            cd.ellipse([cx2 - cr2, cy2 - cr2, cx2 + cr2, cy2 + cr2], fill=(16, 185, 129, 255), outline=(255, 255, 255, 240), width=4)
-            cd.line([(cx2 - 13, cy2 + 1), (cx2 - 3, cy2 + 11), (cx2 + 14, cy2 - 11)], fill=(255, 255, 255, 255), width=7, joint="curve")
-            canvas = Image.alpha_composite(canvas, chk_layer)
+            # Sisi Kiri (top_text ukuran sedang, rasio ~1/1.38 terhadap highlight_text)
+            clean_left = re.sub(r"[✕✓✗✔×]", "", top_text).strip() or "BOROS TERUS"
+            target_left_sz = max(48, int(round(right_sz / 1.38)))
+            f_left = _fit_pillow_font(draw, clean_left, font_path, left_max_w, target_left_sz, 44)
+            ly = int(height * 0.44)
+            canvas = _draw_modern_shadowed_text(
+                canvas,
+                pad_x,
+                ly,
+                clean_left,
+                f_left,
+                fill_rgba=(255, 255, 255, 255),
+                stroke_width=2,
+            )
 
-            # Badge lingkaran "VS" bercahaya tepat di garis diagonal pemisah
+            # Badge lingkaran "VS" bersih di garis diagonal pemisah
             vs_layer = Image.new("RGBA", (width, height), (0, 0, 0, 0))
             vd = ImageDraw.Draw(vs_layer)
-            vx, vy, vr = int(width * 0.51), int(height * 0.50), 58
-            vd.ellipse([vx - vr - 6, vy - vr - 6, vx + vr + 6, vy + vr + 6], fill=(5, 7, 14, 235))
-            vd.ellipse([vx - vr, vy - vr, vx + vr, vy + vr], fill=(250, 204, 21, 255), outline=(255, 255, 255, 240), width=5)
-            f_vs = ImageFont.truetype(font_path, 58) if font_path else ImageFont.load_default()
+            vx, vy, vr = int(width * 0.51), int(height * 0.50), 54
+            vd.ellipse([vx - vr - 5, vy - vr - 5, vx + vr + 5, vy + vr + 5], fill=(4, 7, 15, 200))
+            vd.ellipse([vx - vr, vy - vr, vx + vr, vy + vr], fill=(250, 204, 21, 255), outline=(255, 255, 255, 235), width=4)
+            f_vs = ImageFont.truetype(font_path, 52) if font_path else ImageFont.load_default()
             vb = vd.textbbox((0, 0), "VS", font=f_vs)
             vd.text(
                 (vx - (vb[2] - vb[0]) // 2 - vb[0], vy - (vb[3] - vb[1]) // 2 - vb[1] - 2),
@@ -1267,35 +1427,50 @@ def render_curiosity_thumbnail_png(
             )
             canvas = Image.alpha_composite(canvas, vs_layer)
         else:
-            # Layout Standar Pro (editorial_cutout & proof_magnifier):
-            # Kiri 46%: Badge ringkas + Headline Raksasa Putih (stroke 10px + 3D shadow) + Pita Stabilo Miring (-2.4°)
+            # Layout Standar Modern Clean (editorial_cutout & proof_magnifier):
+            # TANPA badge sudut kiri atas; top_text sedang + highlight_text raksasa (+38% lebih besar) dengan line-height rapat (0.98-1.02)
             pad_x = 64 if not is_portrait else 70
-            left_safe_w = int(width * 0.48) if not is_portrait else int(width * 0.86)
+            left_safe_w = int(width * 0.49) if not is_portrait else int(width * 0.86)
 
-            f_badge = _fit_pillow_font(draw, badge_text, font_path, int(left_safe_w * 0.72), 34 if not is_portrait else 38, 24)
-            badge_img = _draw_tilted_ribbon_rgba(
-                badge_text, f_badge, bg_rgb=accent_rgb, fg_rgb=(9, 12, 18), angle_deg=-1.4, pad_x=22, pad_y=11, radius=10
-            )
-            by0 = int(height * (0.11 if not is_portrait else 0.08))
-            canvas = _safe_alpha_paste(canvas, badge_img, pad_x - 40, by0 - 38)
+            # Fit highlight_text (raksasa) terlebih dahulu, lalu skala top_text ke ~1/1.38 agar hirarki tegas +38%
+            f_acc = _fit_pillow_font(draw, acc_text, font_path, left_safe_w, 134 if not is_portrait else 122, 72)
+            hl_size = getattr(f_acc, "size", 112)
+            target_top_size = max(46, int(round(hl_size / 1.38)))
+            f_head = _fit_pillow_font(draw, top_text, font_path, left_safe_w, target_top_size, 42)
 
-            # Headline baris 1: Putih Raksasa dengan 3D Extrusion Shadow + Stroke Tebal
-            draw = ImageDraw.Draw(canvas)
-            f_head = _fit_pillow_font(draw, top_text, font_path, left_safe_w, 118 if not is_portrait else 104, 58)
             h_box = draw.textbbox((0, 0), top_text, font=f_head)
             h_th = h_box[3] - h_box[1]
-            y1 = int(height * (0.27 if not is_portrait else 0.18))
-            # Soft shadow layer + hard extrusion
-            draw.text((pad_x + 8, y1 + 11 - h_box[1]), top_text, font=f_head, fill=(4, 6, 14, 240))
-            draw.text((pad_x, y1 - h_box[1]), top_text, font=f_head, fill=(255, 255, 255, 255), stroke_width=10, stroke_fill=(5, 7, 14, 255))
+            a_box = draw.textbbox((0, 0), acc_text, font=f_acc)
+            a_th = a_box[3] - a_box[1]
 
-            # Headline baris 2: Pita Stabilo Miring (-2.4°) Kontras Ekstrem
-            f_acc = _fit_pillow_font(draw, acc_text, font_path, left_safe_w - 36, 102 if not is_portrait else 92, 52)
-            ribbon_img = _draw_tilted_ribbon_rgba(
-                acc_text, f_acc, bg_rgb=accent_rgb, fg_rgb=(9, 12, 18), angle_deg=-2.4, pad_x=30, pad_y=20, radius=16
+            # Line-height rapat (~0.98 - 1.04) dan terpusat rapi secara vertikal di sisi kiri
+            tight_gap = max(10, int(h_th * 0.14))
+            block_h = h_th + tight_gap + a_th
+            y1 = int((height * 0.45 - block_h / 2) if not is_portrait else (height * 0.24 - block_h / 2))
+            y1 = max(int(height * 0.14), y1)
+            y2 = y1 + h_th + tight_gap
+
+            # top_text (ukuran sedang, putih bersih + multi-layer soft drop-shadow)
+            canvas = _draw_modern_shadowed_text(
+                canvas,
+                pad_x,
+                y1,
+                top_text,
+                f_head,
+                fill_rgba=(255, 255, 255, 255),
+                stroke_width=2,
             )
-            y2 = y1 + h_th + (42 if not is_portrait else 38)
-            canvas = _safe_alpha_paste(canvas, ribbon_img, pad_x - 44, y2 - 38)
+
+            # highlight_text (ukuran raksasa +38%, warna aksen kontras tinggi + multi-layer soft drop-shadow)
+            canvas = _draw_modern_shadowed_text(
+                canvas,
+                pad_x,
+                y2,
+                acc_text,
+                f_acc,
+                fill_rgba=accent_rgb + (255,),
+                stroke_width=2,
+            )
 
             # 1 Panah melengkung organik menunjuk ke reaksi Maskot Anime (hanya di landscape, jauh dari zona 10:24!)
             if not is_portrait:
@@ -1303,11 +1478,11 @@ def render_curiosity_thumbnail_png(
                 arrow_layer = _draw_curved_arrow_overlay(
                     width,
                     height,
-                    p0=(width * 0.30, height * 0.80),
-                    p1=(width * 0.46, height * 0.84),
+                    p0=(width * 0.28, height * 0.78),
+                    p1=(width * 0.44, height * 0.82),
                     p2=arrow_end,
                     color_rgb=accent_rgb,
-                    stroke_w=12,
+                    stroke_w=10,
                 )
                 canvas = Image.alpha_composite(canvas, arrow_layer)
 
@@ -1324,7 +1499,7 @@ def render_curiosity_thumbnail_png(
     except Exception:
         pass
 
-    # Jalur 2: FFmpeg drawtext (tanpa butuh Pillow! dengan expansion=none agar % aman)
+    # Jalur 2: FFmpeg drawtext (tanpa butuh Pillow! Tanpa badge, hirarki +38%, stroke tipis + soft shadow)
     ffmpeg_bin = resolve_ffmpeg_bin()
     if ffmpeg_bin:
         font_path = _find_system_bold_font()
@@ -1333,11 +1508,8 @@ def render_curiosity_thumbnail_png(
         vf_parts = [
             f"scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height}",
             f"drawbox=x=0:y=0:w={int(width * 0.62)}:h={height}:color=0x060A12@0.62:t=fill",
-            f"drawbox=x=64:y={int(height * 0.14)}:w={int(width * 0.30)}:h=54:color={accent_ff}@0.96:t=fill",
-            f"drawtext=expansion=none:text='{_escape_ffmpeg_drawtext(badge_text)}'{font_opt}:fontsize=28:fontcolor=0x090C12:x=84:y={int(height * 0.14) + 14}",
-            f"drawtext=expansion=none:text='{_escape_ffmpeg_drawtext(top_text)}'{font_opt}:fontsize=88:fontcolor=white:borderw=7:bordercolor=0x05070E:shadowx=5:shadowy=7:shadowcolor=0x05070E@0.9:x=68:y={int(height * 0.28)}",
-            f"drawbox=x=60:y={int(height * 0.47)}:w={int(width * 0.52)}:h=112:color={accent_ff}@0.98:t=fill",
-            f"drawtext=expansion=none:text='{_escape_ffmpeg_drawtext(acc_text)}'{font_opt}:fontsize=82:fontcolor=0x090C12:x=80:y={int(height * 0.47) + 18}",
+            f"drawtext=expansion=none:text='{_escape_ffmpeg_drawtext(top_text)}'{font_opt}:fontsize=76:fontcolor=white:borderw=2:bordercolor=0x050810@0.65:shadowx=0:shadowy=8:shadowcolor=0x03050C@0.75:x=64:y={int(height * 0.30)}",
+            f"drawtext=expansion=none:text='{_escape_ffmpeg_drawtext(acc_text)}'{font_opt}:fontsize=106:fontcolor={accent_ff}:borderw=2:bordercolor=0x050810@0.65:shadowx=0:shadowy=10:shadowcolor=0x03050C@0.80:x=64:y={int(height * 0.43)}",
         ]
         cmd = [ffmpeg_bin, "-y"]
         if bg_image_path and bg_image_path.exists():
@@ -1433,23 +1605,108 @@ def _probe_audio_duration_sec(audio_path: Path | None) -> float | None:
     return None
 
 
+def _estimate_id_word_weight(word: str) -> float:
+    """Estimasi bobot durasi kata Bahasa Indonesia (suku kata + jeda tanda baca) untuk word-level highlight halus."""
+    clean = re.sub(r"[^a-z0-9]", "", word.lower())
+    if not clean:
+        syllables = 1.0
+    elif clean.isdigit():
+        syllables = min(8.0, max(2.0, len(clean) * 1.6))
+    else:
+        vowels = re.findall(r"[aiueo]+", clean)
+        syllables = float(max(1, min(9, len(vowels) if vowels else max(1, len(clean) // 3))))
+    pause = 5.2 if word.endswith(("...", "…")) else (3.8 if word.endswith((".", "!", "?")) else (2.2 if word.endswith((",", ";", ":", "—", "-")) else 0.0))
+    return syllables * 2.1 + min(4.0, len(word) * 0.25) + pause
+
+
+def _chunk_subtitle_words(words: list[str], max_words: int) -> list[list[str]]:
+    """Memecah deretan kata menjadi chunk subtitle ringkas (2-4 kata 9:16; 5-8 kata/baris 16:9)."""
+    safe_max = max(2, int(max_words))
+    chunks: list[list[str]] = []
+    buf: list[str] = []
+    for w in words:
+        buf.append(w)
+        ends_phrase = w.endswith((".", "!", "?", "…", ",", ":", ";"))
+        if len(buf) >= safe_max or (ends_phrase and len(buf) >= max(2, int(safe_max * 0.55))):
+            chunks.append(buf)
+            buf = []
+    if buf:
+        if chunks and len(buf) == 1 and len(chunks[-1]) + 1 <= safe_max + 1:
+            chunks[-1].extend(buf)
+        else:
+            chunks.append(buf)
+    return chunks
+
+
+def _hex_to_ass_bgr(hex_color: str, alpha_hex: str = "00") -> str:
+    """Konversi #RRGGBB ke format ASS &HAABBGGRR."""
+    c = (hex_color or "#FFD600").strip().lstrip("#")
+    if len(c) != 6:
+        c = "FFD600"
+    r, g, b = c[0:2].upper(), c[2:4].upper(), c[4:6].upper()
+    return f"&H{alpha_hex}{b}{g}{r}"
+
+
 def _build_scene_karaoke_ass(
     ass_path: Path,
     narration: str,
     duration_sec: float,
     width: int,
     height: int,
-    words_per_chunk: int = 5,
+    words_per_chunk: int | None = None,
+    subtitle_style: str | None = None,
+    accent_hex: str = "#FFD600",
+    word_timestamps: list[dict[str, Any]] | None = None,
+    avoid_mascot_side: str | None = None,
 ) -> Path:
     """
-    Menghasilkan subtitle ASS word-by-word karaoke kuning (#FDE047) di dalam pill gelap rapi
-    identik dengan gaya kinetic subtitle Vercel (`video-canvas-renderer.ts`).
+    Menghasilkan subtitle ASS profesional dengan 2 preset resmi:
+    - `dynamic_shorts`: font tebal kapital (Montserrat/Arial Black), 2–4 kata/chunk, safe-zone tengah-bawah (>20% dari bawah),
+      pop-up halus saat chunk baru masuk, dan Active Word Highlight (#FFD600 / #00E5FF) + scale pulse 1.10!
+    - `clean_longform`: font bersih (Montserrat/Arial Bold), 5–8 kata/baris maks 2 baris, putih bersih + highlight kata aktif,
+      thin stroke (2px) + soft dark drop shadow + margin aman anti-tabrak maskot ALBET STUDIO.
     """
-    words = [w.strip() for w in re.split(r"\s+", (narration or "").strip()) if w.strip()]
-    if not words:
-        words = ["ALBET AI STUDIO"]
-    chunks = [words[i : i + words_per_chunk] for i in range(0, len(words), words_per_chunk)]
-    total_chars = sum(max(2, len(w)) for w in words) or 1
+    is_portrait = height > width
+    style_id = (subtitle_style or ("dynamic_shorts" if is_portrait else "clean_longform")).strip().lower()
+    is_dynamic = style_id == "dynamic_shorts"
+
+    if words_per_chunk is not None:
+        max_words = max(2, int(words_per_chunk))
+    else:
+        max_words = 3 if is_portrait else (4 if is_dynamic else 10)
+
+    # Gunakan word_timestamps asli (Whisper) bila tersedia untuk scene ini; jika belum ada, hitung proporsional suku kata Indonesia
+    timed_words: list[tuple[str, float, float]] = []
+    if word_timestamps:
+        for item in word_timestamps:
+            w_txt = str(item.get("word") or "").strip()
+            if not w_txt:
+                continue
+            w_s = max(0.0, float(item.get("start", 0.0)))
+            w_e = max(w_s + 0.06, min(duration_sec, float(item.get("end", w_s + 0.2))))
+            timed_words.append((w_txt, w_s, w_e))
+
+    if not timed_words:
+        raw_words = [w.strip() for w in re.split(r"\s+", (narration or "").strip()) if w.strip()]
+        if not raw_words:
+            raw_words = ["ALBET", "AI", "STUDIO"]
+        weights = [_estimate_id_word_weight(w) for w in raw_words]
+        total_w = sum(weights) or 1.0
+        cur = 0.0
+        for idx_w, (w_txt, wt) in enumerate(zip(raw_words, weights)):
+            span = duration_sec * (wt / total_w)
+            end_w = duration_sec if idx_w == len(raw_words) - 1 else min(duration_sec, cur + span)
+            timed_words.append((w_txt, cur, max(cur + 0.06, end_w)))
+            cur = end_w
+
+    # Kelompokkan timed_words sesuai chunking (2-4 kata 9:16; 5-8 kata/baris maks 2 baris 16:9)
+    word_texts = [t[0] for t in timed_words]
+    text_chunks = _chunk_subtitle_words(word_texts, max_words)
+    timed_chunks: list[list[tuple[str, float, float]]] = []
+    w_cursor = 0
+    for ch in text_chunks:
+        timed_chunks.append(timed_words[w_cursor : w_cursor + len(ch)])
+        w_cursor += len(ch)
 
     def _ass_ts(sec: float) -> str:
         s = max(0.0, sec)
@@ -1458,9 +1715,22 @@ def _build_scene_karaoke_ass(
         rem = s % 60.0
         return f"{h}:{m:02d}:{rem:05.2f}"
 
-    font_size = 54 if width >= height else 52
-    margin_v = int(height * 0.085)
-    margin_lr = int(width * 0.22) if width >= height else int(width * 0.10)
+    font_name = "Montserrat" if Path("C:/Windows/Fonts/Montserrat-Black.ttf").exists() else "Arial"
+    font_size = (64 if is_portrait else 56) if is_dynamic else (44 if is_portrait else 46)
+    # Safe-zone vertikal: 9:16 hindari 20% paling bawah (MarginV = 26% tinggi); 16:9 proporsional di bawah (9-11%)
+    margin_v = int(height * (0.26 if is_portrait else (0.11 if is_dynamic else 0.085)))
+    # Safe-zone horizontal anti-tabrak maskot ALBET STUDIO
+    if is_portrait:
+        margin_l = int(width * 0.09)
+        margin_r = int(width * 0.09)
+    else:
+        margin_l = int(width * (0.25 if avoid_mascot_side == "left" else 0.14))
+        margin_r = int(width * (0.25 if avoid_mascot_side == "right" else 0.14))
+
+    primary_ass = _hex_to_ass_bgr(accent_hex, "00")      # Warna kata aktif (#FFD600 / #00E5FF)
+    secondary_ass = "&H00FFFFFF"                         # Warna teks putih bersih
+    outline_ass = "&H38050810"                           # Stroke tipis gelap lembut (anti-kaku!)
+    shadow_ass = "&H7002050E"                            # Soft dark drop-shadow
 
     header = "\n".join(
         [
@@ -1472,8 +1742,8 @@ def _build_scene_karaoke_ass(
             "",
             "[V4+ Styles]",
             "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-            # PrimaryColour = kuning aktif (#FDE047 -> &H0047E0FD), SecondaryColour = putih (#F8FAFC -> &H00FCFAF8), BorderStyle=3 pill gelap mulus tanpa seam
-            f"Style: Karaoke,Arial,{font_size},&H0047E0FD,&H00FCFAF8,&H001A1009,&H00000000,-1,0,0,0,100,100,0,0,3,16,0,2,{margin_lr},{margin_lr},{margin_v},1",
+            # BorderStyle=1 + Outline=2 (stroke tipis 2px) + Shadow=3 (soft dark drop shadow)
+            f"Style: Karaoke,{font_name},{font_size},{primary_ass},{secondary_ass},{outline_ass},{shadow_ass},-1,0,0,0,100,100,0,0,1,2,3,2,{margin_l},{margin_r},{margin_v},1",
             "",
             "[Events]",
             "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
@@ -1481,23 +1751,131 @@ def _build_scene_karaoke_ass(
     )
 
     events: list[str] = []
-    cursor = 0.0
-    for chunk in chunks:
-        chunk_chars = sum(max(2, len(w)) for w in chunk)
-        chunk_dur = max(0.6, duration_sec * (chunk_chars / total_chars))
-        start_t = cursor
-        end_t = min(duration_sec, cursor + chunk_dur)
-        cursor = end_t
+    max_words_per_line = 4 if is_portrait else 7
+    for chunk in timed_chunks:
+        if not chunk:
+            continue
+        start_t = chunk[0][1]
+        end_t = max(start_t + 0.18, chunk[-1][2])
+        split_at = (len(chunk) + 1) // 2 if (not is_portrait and len(chunk) > max_words_per_line) else -1
+
         kara_parts: list[str] = []
-        for w in chunk:
-            w_dur_cs = max(8, int(round((chunk_dur * (max(2, len(w)) / max(1, chunk_chars))) * 100)))
-            safe_w = w.replace("{", "").replace("}", "").replace("\\", "")
-            kara_parts.append(f"{{\\k{w_dur_cs}}}{safe_w}")
-        events.append(f"Dialogue: 0,{_ass_ts(start_t)},{_ass_ts(end_t)},Karaoke,,0,0,0,,{' '.join(kara_parts)}")
+        rel_ms_cursor = 0
+        for w_idx, (w_txt, ws, we) in enumerate(chunk):
+            w_dur_ms = max(80, int(round((we - ws) * 1000)))
+            w_dur_cs = max(8, int(round(w_dur_ms / 10.0)))
+            disp = w_txt.upper() if is_dynamic else w_txt
+            safe_w = disp.replace("{", "").replace("}", "").replace("\\", "")
+            prefix_break = "\\N" if w_idx == split_at else ""
+            if is_dynamic:
+                # Active Word Highlight + smooth spring scale-up (110%) pada jendela kata aktif
+                t0 = rel_ms_cursor
+                t1 = t0 + min(90, w_dur_ms // 2)
+                t2 = t0 + w_dur_ms
+                kara_parts.append(
+                    f"{prefix_break}{{\\k{w_dur_cs}\\t({t0},{t1},\\fscx110\\fscy110)\\t({t1},{t2},\\fscx100\\fscy100)}}{safe_w}"
+                )
+            else:
+                kara_parts.append(f"{prefix_break}{{\\k{w_dur_cs}}}{safe_w}")
+            rel_ms_cursor += w_dur_ms
+
+        chunk_anim = "{\\blur1.1\\fscx92\\fscy92\\t(0,110,\\fscx100\\fscy100)}" if is_dynamic else "{\\blur0.8}"
+        events.append(f"Dialogue: 0,{_ass_ts(start_t)},{_ass_ts(end_t)},Karaoke,,0,0,0,,{chunk_anim}{' '.join(kara_parts)}")
 
     ass_path.parent.mkdir(parents=True, exist_ok=True)
     ass_path.write_text(header + "\n" + "\n".join(events) + "\n", encoding="utf-8")
     return ass_path
+
+
+def _format_srt_ts(sec: float) -> str:
+    ms_total = max(0, int(round(sec * 1000)))
+    h = ms_total // 3_600_000
+    m = (ms_total % 3_600_000) // 60_000
+    s = (ms_total % 60_000) // 1000
+    ms = ms_total % 1000
+    return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
+
+
+def export_project_srt(
+    blueprint: dict[str, Any],
+    srt_path: Path,
+) -> Path:
+    """
+    Mengekspor softsub `.srt` bersih untuk upload Closed Captions (SEO YouTube),
+    memakai word_timestamps Whisper bila ada atau estimasi durasi proporsional per suku kata.
+    """
+    res = blueprint.get("config", {}).get("resolution", {})
+    w, h = int(res.get("width", 1920)), int(res.get("height", 1080))
+    is_portrait = h > w
+    subtitle_style = str(blueprint.get("config", {}).get("subtitle_style") or ("dynamic_shorts" if is_portrait else "clean_longform"))
+    max_words = 3 if is_portrait else (4 if subtitle_style == "dynamic_shorts" else 10)
+    max_words_per_line = 4 if is_portrait else 7
+
+    blocks: list[str] = []
+    cue_idx = 1
+
+    whisper_words = blueprint.get("audio", {}).get("word_timestamps") or []
+    if isinstance(whisper_words, list) and len(whisper_words) >= 3:
+        clean_timed = [
+            (str(it.get("word") or "").strip(), max(0.0, float(it.get("start", 0.0))), max(0.06, float(it.get("end", 0.2))))
+            for it in whisper_words
+            if str(it.get("word") or "").strip()
+        ]
+        text_chunks = _chunk_subtitle_words([t[0] for t in clean_timed], max_words)
+        cur = 0
+        for ch in text_chunks:
+            seg = clean_timed[cur : cur + len(ch)]
+            cur += len(ch)
+            if not seg:
+                continue
+            s_t = seg[0][1]
+            e_t = max(s_t + 0.18, seg[-1][2])
+            words_only = [x[0] for x in seg]
+            if not is_portrait and len(words_only) > max_words_per_line:
+                mid = (len(words_only) + 1) // 2
+                txt = f"{' '.join(words_only[:mid])}\n{' '.join(words_only[mid:])}"
+            else:
+                txt = " ".join(words_only)
+            blocks.append(f"{cue_idx}\n{_format_srt_ts(s_t)} --> {_format_srt_ts(e_t)}\n{txt}")
+            cue_idx += 1
+    else:
+        for scene in blueprint.get("scenes", []):
+            narr = re.sub(r"\s+", " ", str(scene.get("narration") or scene.get("on_screen_text") or "")).strip()
+            if not narr:
+                continue
+            s_start = float(scene.get("start_sec", 0.0))
+            s_end = max(s_start + 0.4, float(scene.get("end_sec", s_start + 4.0)))
+            s_dur = s_end - s_start
+            raw_words = narr.split(" ")
+            weights = [_estimate_id_word_weight(w_tok) for w_tok in raw_words]
+            tot_w = sum(weights) or 1.0
+            timed: list[tuple[str, float, float]] = []
+            c_t = s_start
+            for w_tok, wt in zip(raw_words, weights):
+                sp = s_dur * (wt / tot_w)
+                timed.append((w_tok, c_t, min(s_end, c_t + sp)))
+                c_t = min(s_end, c_t + sp)
+            text_chunks = _chunk_subtitle_words(raw_words, max_words)
+            cur = 0
+            for ch in text_chunks:
+                seg = timed[cur : cur + len(ch)]
+                cur += len(ch)
+                if not seg:
+                    continue
+                ws = seg[0][1]
+                we = max(ws + 0.18, seg[-1][2])
+                words_only = [x[0] for x in seg]
+                if not is_portrait and len(words_only) > max_words_per_line:
+                    mid = (len(words_only) + 1) // 2
+                    txt = f"{' '.join(words_only[:mid])}\n{' '.join(words_only[mid:])}"
+                else:
+                    txt = " ".join(words_only)
+                blocks.append(f"{cue_idx}\n{_format_srt_ts(ws)} --> {_format_srt_ts(we)}\n{txt}")
+                cue_idx += 1
+
+    srt_path.parent.mkdir(parents=True, exist_ok=True)
+    srt_path.write_text("\n\n".join(blocks) + ("\n" if blocks else ""), encoding="utf-8")
+    return srt_path
 
 
 def render_headless_mp4_from_scenes(
@@ -1512,7 +1890,10 @@ def render_headless_mp4_from_scenes(
     - Subtitle karaoke word-by-word kuning (#FDE047) sinkron narasi
     - Progress bar tipis ungu-cyan di tepi bawah + audio master -14 LUFS!
     """
-    from backend.mascot_overlay import build_chibi_mascot_animation_apng
+    from backend.mascot_overlay import (
+        build_chibi_mascot_animation_apng,
+        extract_audio_mouth_envelope_ffmpeg,
+    )
 
     ffmpeg_bin = resolve_ffmpeg_bin()
     if not ffmpeg_bin or not scene_image_paths:
@@ -1562,25 +1943,69 @@ def render_headless_mp4_from_scenes(
         frames = max(30, int(round(dur * fps)))
         clip_path = temp_dir / f"clip_{idx:02d}.mp4"
 
-        # 1) Siapkan subtitle ASS karaoke word-by-word sinkron narasi
+        # 1) Siapkan subtitle ASS karaoke word-by-word sinkron narasi (dynamic_shorts / clean_longform + anti-tabrak maskot)
+        scene_index = idx - 1
+        on_left = (scene_index % 3) == 1
+        sub_style = str(
+            blueprint.get("config", {}).get("subtitle_style")
+            or os.environ.get("ALBET_SUBTITLE_STYLE", "").strip()
+            or ("dynamic_shorts" if is_portrait else "clean_longform")
+        )
+        sub_accent = str(
+            blueprint.get("config", {}).get("subtitle_accent_hex")
+            or os.environ.get("ALBET_SUBTITLE_ACCENT", "").strip()
+            or "#FFD600"
+        )
+        all_wts = blueprint.get("audio", {}).get("word_timestamps") or []
+        scene_wts: list[dict[str, Any]] = []
+        if isinstance(all_wts, list) and all_wts:
+            s_win_start = elapsed_so_far
+            s_win_end = elapsed_so_far + dur
+            for wt in all_wts:
+                w_st = float(wt.get("start", -1.0))
+                w_en = float(wt.get("end", -1.0))
+                if w_st >= s_win_start - 0.05 and w_st < s_win_end:
+                    scene_wts.append(
+                        {
+                            "word": wt.get("word", ""),
+                            "start": max(0.0, w_st - s_win_start),
+                            "end": max(0.06, min(dur, w_en - s_win_start)),
+                        }
+                    )
+
         ass_file = _build_scene_karaoke_ass(
             temp_dir / f"sub_{idx:02d}.ass",
             str(scene.get("narration") or scene.get("on_screen_text") or ""),
             dur,
             w,
             h,
-            words_per_chunk=3 if is_portrait else 5,
+            subtitle_style=sub_style,
+            accent_hex=sub_accent,
+            word_timestamps=scene_wts if len(scene_wts) >= 2 else None,
+            avoid_mascot_side=("left" if on_left else "right") if show_mascot else None,
         )
         ass_escaped = ass_file.resolve().as_posix().replace(":", "\\:")
 
-        # 2) Siapkan Maskot Korean Manhwa v4.0 animasi 24fps halus transparan RGBA (6 gesture dinamis anti-monoton!)
-        scene_index = idx - 1
-        on_left = (scene_index % 3) == 1
+        # 2) Siapkan Maskot Korean Manhwa v4.0 animasi halus transparan RGBA (lip-sync VO asli + kedipan asimetris natural 3.2-4.2 dtk!)
         facing_dir = 1 if on_left else -1
         emotion = phase_to_emotion.get(str(scene.get("phase") or "retention"), "conversational")
         # Rotasi 6 gesture lintas scene (tidak pernah 2 scene berurutan memakai gesture yang sama!)
         scene_gesture_cycle = ("thinking", "shocked", "idea", "point", "crossed", "thumbsup")
         scene_gesture = scene_gesture_cycle[scene_index % len(scene_gesture_cycle)]
+        mascot_fps = 20
+        has_real_vo = bool(blueprint.get("audio", {}).get("vo_path") and audio_full and audio_full.exists())
+        scene_mouth_env = (
+            extract_audio_mouth_envelope_ffmpeg(
+                audio_full,
+                start_sec=elapsed_so_far,
+                duration_sec=dur,
+                fps=mascot_fps,
+                ffmpeg_bin=ffmpeg_bin,
+            )
+            if (show_mascot and has_real_vo)
+            else None
+        )
+        mascot_anim_dur = dur if scene_mouth_env else min(dur, 4.0)
         mascot_apng = (
             build_chibi_mascot_animation_apng(
                 temp_dir / f"mascot_{idx:02d}.png",
@@ -1589,9 +2014,12 @@ def render_headless_mp4_from_scenes(
                 channel_name=mascot_channel,
                 size_w=mascot_w,
                 size_h=mascot_h,
-                fps=24,
+                fps=mascot_fps,
                 gesture=scene_gesture,
                 scene_index=scene_index,
+                duration_sec=mascot_anim_dur,
+                mouth_envelope=scene_mouth_env,
+                time_offset_sec=elapsed_so_far,
             )
             if show_mascot
             else None

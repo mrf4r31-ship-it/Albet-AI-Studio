@@ -11,9 +11,16 @@ export interface LipSyncEnvelope {
   levels: readonly number[];
 }
 
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  if (edge1 <= edge0) return x >= edge1 ? 1 : 0;
+  const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
+
 /**
  * Mengekstrak kurva amplitudo RMS per ~33ms (30 fps) dari AudioBuffer
- * agar gerak mulut 2D Puppet benar-benar sinkron dengan suara voiceover asli.
+ * lengkap dengan 3-tap pre-smoothing + asymmetric attack/release envelope
+ * agar gerak rahang/mulut 2D Puppet responsif saat membuka & lembut saat menutup.
  */
 export function extractAudioLipSyncEnvelope(
   audioBuffer: AudioBuffer,
@@ -22,7 +29,7 @@ export function extractAudioLipSyncEnvelope(
   const channel = audioBuffer.getChannelData(0);
   const sampleRate = audioBuffer.sampleRate;
   const windowSamples = Math.max(64, Math.floor(sampleRate * stepSec));
-  const levels: number[] = [];
+  const rawLevels: number[] = [];
 
   for (let start = 0; start < channel.length; start += windowSamples) {
     const end = Math.min(channel.length, start + windowSamples);
@@ -32,14 +39,29 @@ export function extractAudioLipSyncEnvelope(
       sumSq += v * v;
     }
     const rms = Math.sqrt(sumSq / Math.max(1, end - start));
-    // Normalisasi amplifikasi agar suara bicara normal mencapai rentang 0..1
     const normalized = Math.max(0, Math.min(1, (rms - 0.012) * 5.2));
-    levels.push(Number(normalized.toFixed(3)));
+    rawLevels.push(normalized);
+  }
+
+  // Asymmetric attack/release smoothing (buka cepat, tutup lembut seperti rahang manusia)
+  const levels: number[] = [];
+  let curr = 0;
+  for (let i = 0; i < rawLevels.length; i += 1) {
+    const prev = i > 0 ? rawLevels[i - 1] : rawLevels[i];
+    const next = i + 1 < rawLevels.length ? rawLevels[i + 1] : rawLevels[i];
+    const target = rawLevels[i] <= 0.001 ? 0 : prev * 0.18 + rawLevels[i] * 0.64 + next * 0.18;
+    const alpha = target > curr ? 0.62 : 0.26;
+    curr = curr + (target - curr) * alpha;
+    levels.push(curr < 0.015 ? 0 : Number(curr.toFixed(3)));
   }
 
   return { stepSec, levels };
 }
 
+/**
+ * Mengambil level bukaan mulut pada waktu `audioTimeSec` dengan interpolasi linear
+ * antar-sampel agar animasi 60fps 100% mulus tanpa loncatan stepped.
+ */
 export function getMouthLevelAt(
   envelope: LipSyncEnvelope | undefined,
   audioTimeSec: number,
@@ -47,11 +69,50 @@ export function getMouthLevelAt(
   if (!envelope || envelope.levels.length === 0 || audioTimeSec < 0) {
     return 0;
   }
-  const idx = Math.floor(audioTimeSec / envelope.stepSec);
-  if (idx < 0 || idx >= envelope.levels.length) {
+  const exactIdx = audioTimeSec / envelope.stepSec;
+  const lo = Math.floor(exactIdx);
+  if (lo < 0 || lo >= envelope.levels.length) {
     return 0;
   }
-  return envelope.levels[idx];
+  const hi = Math.min(envelope.levels.length - 1, lo + 1);
+  const frac = exactIdx - lo;
+  return envelope.levels[lo] * (1 - frac) + envelope.levels[hi] * frac;
+}
+
+/**
+ * Kurva bicara organik fallback (saat audio buffer belum siap):
+ * ritme suku kata natural (~3-4 Hz) + jeda napas antar frasa sehingga mulut menutup
+ * lembut di jeda kata, bukan bergetar cepat terus-menerus.
+ */
+export function computeOrganicSpeechMouthLevel(
+  timeSec: number,
+  isSpeaking = true,
+  durationSec?: number,
+): number {
+  if (!isSpeaking) return 0;
+  const t = Math.max(0, timeSec);
+  if (durationSec !== undefined && durationSec > 0.5) {
+    if (t < 0.06 || t > durationSec - 0.22) {
+      return 0;
+    }
+  }
+  const phrasePhase = t % 1.75;
+  let phraseEnv = 1;
+  if (phrasePhase > 1.48) {
+    const pauseU = (phrasePhase - 1.48) / 0.27;
+    phraseEnv = Math.max(0, (1 - Math.sin(pauseU * Math.PI)) * 0.22);
+  } else {
+    const edgeIn = smoothstep(0, 0.1, phrasePhase);
+    const edgeOut = 1 - smoothstep(1.36, 1.48, phrasePhase);
+    phraseEnv = edgeIn * edgeOut;
+  }
+
+  const syllable =
+    0.52 * (0.5 + 0.5 * Math.sin(t * 21.5)) +
+    0.3 * (0.5 + 0.5 * Math.sin(t * 13.8 + 1.1)) +
+    0.18 * (0.5 + 0.5 * Math.sin(t * 7.4 + 2.3));
+  const shaped = Math.pow(Math.max(0, (syllable - 0.24) / 0.76), 1.15);
+  return Math.max(0, Math.min(0.92, shaped * phraseEnv));
 }
 
 /**
@@ -80,19 +141,41 @@ export function getPuppetAnchorPosition(
 }
 
 /**
- * Kurva kedipan mata natural (0 = terbuka penuh, 1 = tertutup penuh) dengan variasi ritme organik.
+ * Kurva kedipan mata manusiawi yang asimetris & tidak metronomik:
+ * - Interval organik bervariasi (~3.2s - 4.1s) + sesekali double-blink lembut
+ * - Menutup cepat (34% durasi), tahan singkat di dasar (12%), membuka lebih lambat-lembut (54% ease-out).
  */
 export function computeNaturalBlinkAmount(elapsedSec: number): number {
-  const safeT = Math.max(0, elapsedSec);
-  const period = 3.55;
-  const phase = safeT % period;
-  const blinkStart = 3.24;
-  const blinkDur = 0.17;
-  if (phase < blinkStart || phase > blinkStart + blinkDur) {
-    return 0;
+  const cycleLen = 19.2;
+  const t = Math.max(0, elapsedSec) % cycleLen;
+  const schedule: readonly [number, number, number][] = [
+    [3.24, 0.2, 1.0],
+    [7.35, 0.2, 1.0],
+    [10.55, 0.18, 1.0],
+    [14.7, 0.17, 1.0],
+    [15.02, 0.2, 0.92], // Natural subtle double-blink
+    [18.3, 0.19, 1.0],
+  ];
+  let peak = 0;
+  for (const [startT, durT, maxAmp] of schedule) {
+    if (t >= startT && t <= startT + durT) {
+      const u = (t - startT) / durT;
+      let val: number;
+      if (u < 0.34) {
+        const c = u / 0.34;
+        val = c * c * (3 - 2 * c);
+      } else if (u < 0.46) {
+        val = 1;
+      } else {
+        const o = (u - 0.46) / 0.54;
+        val = Math.pow(1 - o, 2.35);
+      }
+      if (val * maxAmp > peak) {
+        peak = val * maxAmp;
+      }
+    }
   }
-  const u = (phase - blinkStart) / blinkDur;
-  return Math.sin(u * Math.PI);
+  return Math.max(0, Math.min(1, peak));
 }
 
 /**
@@ -305,13 +388,18 @@ function drawManhwaMasterSpriteRig(
   const baseH = heightPx * 1.12;
   const baseW = baseH * aspect;
 
-  // Live2D-style subtle breathing + calm weight sway (teks ALBET STUDIO tetap tajam & stabil!)
-  const breathScale = isStaticThumbnail ? 1 : 1 + Math.sin(elapsedSec * 2.1) * 0.011;
-  const swayX = isStaticThumbnail ? 0 : Math.sin(elapsedSec * 1.65 - 0.5) * Math.max(1.2, baseW * 0.006);
-  const tiltRad = isStaticThumbnail ? 0 : (Math.sin(elapsedSec * 1.55 + 0.3) * 0.52 * Math.PI) / 180;
+  // Live2D-style subtle breathing + calm weight sway + micro speech head-nod emphasis
+  const mlClamped = isStaticThumbnail ? 0 : Math.max(0, Math.min(1, mouthLevel));
+  const breathScale = isStaticThumbnail ? 1 : 1 + Math.sin(elapsedSec * 2.1) * 0.01;
+  const swayX = isStaticThumbnail ? 0 : Math.sin(elapsedSec * 1.65 - 0.5) * Math.max(1.2, baseW * 0.0055);
+  const speechTiltDeg = mlClamped * Math.sin(elapsedSec * 4.4) * 0.42;
+  const tiltRad = isStaticThumbnail
+    ? 0
+    : ((Math.sin(elapsedSec * 1.55 + 0.3) * 0.48 + speechTiltDeg) * Math.PI) / 180;
+  const speechBob = isStaticThumbnail ? 0 : -mlClamped * Math.max(0.8, baseH * 0.0032);
 
   ctx.save();
-  ctx.translate(anchorX + swayX, anchorY + popOffsetY);
+  ctx.translate(anchorX + swayX, anchorY + popOffsetY + speechBob);
   ctx.scale(popScale, popScale);
   ctx.rotate(tiltRad);
   ctx.scale(1, breathScale);
@@ -334,54 +422,82 @@ function drawManhwaMasterSpriteRig(
   const mouthCxRatio = !isFlipped ? 0.502 : 1 - 0.502;
   const mouthCyRatio = gesture === "shocked" ? 0.366 : 0.36;
 
-  // 1. Natural Eye Blink / Charismatic Wink (kelopak ramping pas di dalam rongga mata, tidak menutup poni!)
+  // 1. Smooth Natural Eye Blink / Charismatic Wink
+  // (kelopak dengan gradasi bayangan kulit + lower-lid lift + kurva bulu mata lerp mulus tanpa snap!)
   for (let i = 0; i < eyeBoxes.length; i += 1) {
     const [ex0R, ey0R, ex1R, ey1R] = eyeBoxes[i];
     const isWinkEye = isWink && ((facingDir < 0 && i === 0) || (facingDir >= 0 && i === 1));
     const eBlink = isWinkEye ? 1 : blinkAmt;
-    if (eBlink > 0.08) {
+    if (eBlink > 0.015) {
       const x0 = drawX + ex0R * baseW;
       const y0 = drawY + ey0R * baseH;
       const x1 = drawX + ex1R * baseW;
       const y1 = drawY + ey1R * baseH;
+      const cxE = (x0 + x1) * 0.5;
+      const eyW = x1 - x0;
       const eyH = y1 - y0;
-      const dropY = y0 + eyH * Math.min(1, eBlink * 1.06);
+      const closeProg = Math.min(1, eBlink * 1.03);
+      const lowerLift = eyH * 0.12 * Math.pow(closeProg, 1.6);
+      const dropY = y0 + (eyH - lowerLift) * closeProg;
+      const curveBend = -1.6 + smoothstep(0.22, 0.9, eBlink) * 4.2;
 
       ctx.save();
       ctx.beginPath();
-      ctx.ellipse((x0 + x1) * 0.5, (y0 + y1) * 0.53, (x1 - x0) * 0.49, eyH * 0.52, 0, 0, Math.PI * 2);
+      ctx.ellipse(cxE, (y0 + y1) * 0.52, eyW * 0.51, eyH * 0.54, 0, 0, Math.PI * 2);
       ctx.clip();
-      ctx.fillStyle = "#F5D7C3";
-      ctx.fillRect(x0 - 2, y0 - 2, x1 - x0 + 4, dropY - y0 + 2);
+
+      // Gradasi kulit kelopak mata alami (bukan kotak flat!)
+      const lidGrad = ctx.createLinearGradient(cxE, y0 - 2, cxE, dropY + 4);
+      lidGrad.addColorStop(0, "#F6D9C5");
+      lidGrad.addColorStop(0.72, "#F2CFB8");
+      lidGrad.addColorStop(1, "#DFB59C");
+
+      ctx.beginPath();
+      ctx.moveTo(x0 - 3, y0 - 3);
+      ctx.lineTo(x1 + 3, y0 - 3);
+      ctx.lineTo(x1 + 3, dropY);
+      ctx.quadraticCurveTo(cxE, dropY + curveBend, x0 - 3, dropY);
+      ctx.closePath();
+      ctx.fillStyle = lidGrad;
+      ctx.fill();
+
+      // Subtle eyelid crease saat kelopak turun > 35%
+      if (eBlink > 0.35) {
+        ctx.strokeStyle = `rgba(176, 132, 110, ${(0.45 * smoothstep(0.35, 0.85, eBlink)).toFixed(2)})`;
+        ctx.lineWidth = Math.max(0.9, baseW * 0.0028);
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(x0 + eyW * 0.16, dropY - eyH * 0.36);
+        ctx.quadraticCurveTo(cxE, dropY - eyH * 0.48, x1 - eyW * 0.16, dropY - eyH * 0.34);
+        ctx.stroke();
+      }
       ctx.restore();
 
-      ctx.strokeStyle = "#0F1320";
-      ctx.lineWidth = Math.max(1.8, baseW * 0.0075);
+      // Garis bulu mata atas smooth-interpolated (ZERO snap!)
+      const lashAlpha = smoothstep(0.015, 0.18, eBlink);
+      ctx.strokeStyle = `rgba(15, 19, 32, ${lashAlpha.toFixed(2)})`;
+      ctx.lineWidth = Math.max(1.5, baseW * (0.0058 + 0.0018 * eBlink));
       ctx.lineCap = "round";
       ctx.beginPath();
-      ctx.moveTo(x0 + 2, dropY - 0.5);
-      ctx.quadraticCurveTo(
-        (x0 + x1) * 0.5,
-        dropY + (eBlink > 0.72 ? 2.4 : -1.2),
-        x1 - 2,
-        dropY - 0.5,
-      );
+      ctx.moveTo(x0 + 1.5, dropY - 0.4);
+      ctx.quadraticCurveTo(cxE, dropY + curveBend, x1 - 1.5, dropY - 0.4);
       ctx.stroke();
     }
   }
 
-  // 2. Real-Time Lip-Sync Mouth (saat diam/thumbnail = 100% mempertahankan smirk asli!)
+  // 2. Smooth Real-Time Lip-Sync Mouth (fade-in/out mulus + kurva Bezier lembut + variasi viseme A/E/O/U!)
   const ml = Math.max(0, Math.min(1, mouthLevel));
-  if (ml >= 0.08 && !isStaticThumbnail) {
+  if (ml >= 0.02 && !isStaticThumbnail) {
     const mcx = drawX + mouthCxRatio * baseW;
     const mcy = drawY + mouthCyRatio * baseH;
     const pw = baseW * 0.058;
     const ph = baseH * 0.013;
+    const patchAlpha = smoothstep(0.02, 0.16, ml);
 
-    // Tambalan warna kulit radial-feathered (nol halo gelap!)
+    // Tambalan warna kulit radial-feathered yang memudar masuk mulus (nol pop!)
     const skinGrad = ctx.createRadialGradient(mcx, mcy, pw * 0.25, mcx, mcy, pw);
-    skinGrad.addColorStop(0, "rgba(247, 217, 198, 1)");
-    skinGrad.addColorStop(0.75, "rgba(247, 217, 198, 0.96)");
+    skinGrad.addColorStop(0, `rgba(247, 217, 198, ${patchAlpha.toFixed(3)})`);
+    skinGrad.addColorStop(0.75, `rgba(247, 217, 198, ${(patchAlpha * 0.96).toFixed(3)})`);
     skinGrad.addColorStop(1, "rgba(247, 217, 198, 0)");
     ctx.save();
     ctx.translate(mcx, mcy);
@@ -392,43 +508,85 @@ function drawManhwaMasterSpriteRig(
     ctx.fill();
     ctx.restore();
 
-    // Mulut berbicara Korean Manhwa proporsional mengikuti suara
-    const mw = baseW * (0.023 + ml * 0.017);
-    const mh = baseH * (0.005 + ml * 0.013);
-    ctx.beginPath();
-    ctx.moveTo(mcx - mw, mcy - mh * 0.15);
-    ctx.lineTo(mcx - mw * 0.42, mcy - mh * 0.8);
-    ctx.lineTo(mcx + mw * 0.42, mcy - mh * 0.8);
-    ctx.lineTo(mcx + mw, mcy - mh * 0.15);
-    ctx.lineTo(mcx + mw * 0.56, mcy + mh * 0.9);
-    ctx.lineTo(mcx - mw * 0.56, mcy + mh * 0.9);
-    ctx.closePath();
-    ctx.fillStyle = "#6C2230";
+    // Variasi viseme organik (vokal lebar A/E vs membulat O/U) agar mulut tidak seperti engsel robot
+    const viseme =
+      Math.sin(elapsedSec * 5.6) * 0.55 + Math.sin(elapsedSec * 9.3 + 1.1) * 0.45;
+    const widthMod = 1 + viseme * 0.14 * ml;
+    const heightMod = 1 - viseme * 0.1 * ml;
+
+    const openEased = Math.pow(ml, 0.88);
+    const mw = baseW * (0.021 + openEased * 0.016) * widthMod;
+    const mh = baseH * (0.0018 + openEased * 0.0145) * heightMod;
+    const jawShift = mh * 0.16;
+    const cavityAlpha = smoothstep(0.02, 0.14, ml);
+
+    ctx.save();
+    ctx.globalAlpha = cavityAlpha;
+
+    // Kurva Bezier mulut lembut (bukan poligon bersudut tajam!)
+    const buildMouthPath = () => {
+      ctx.beginPath();
+      ctx.moveTo(mcx - mw, mcy);
+      ctx.quadraticCurveTo(mcx, mcy - mh * 0.68, mcx + mw, mcy);
+      ctx.quadraticCurveTo(mcx, mcy + mh * 1.15 + jawShift, mcx - mw, mcy);
+      ctx.closePath();
+    };
+
+    buildMouthPath();
+    ctx.fillStyle = "#601E2C";
     ctx.fill();
-    ctx.strokeStyle = "#1A1622";
-    ctx.lineWidth = Math.max(1.2, baseW * 0.0045);
+
+    // Clip gigi & lidah di dalam rongga mulut dengan alpha fade-in bertahap (ZERO flicker biner!)
+    ctx.save();
+    buildMouthPath();
+    ctx.clip();
+
+    const teethAlpha = smoothstep(0.2, 0.44, ml);
+    if (teethAlpha > 0.01 && mh > 1.2) {
+      ctx.fillStyle = `rgba(250, 250, 255, ${(0.96 * teethAlpha).toFixed(3)})`;
+      ctx.beginPath();
+      ctx.moveTo(mcx - mw * 0.74, mcy - mh * 0.55);
+      ctx.lineTo(mcx + mw * 0.74, mcy - mh * 0.55);
+      ctx.quadraticCurveTo(mcx, mcy + mh * 0.06, mcx - mw * 0.74, mcy - mh * 0.05);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    const tongueAlpha = smoothstep(0.42, 0.72, ml);
+    if (tongueAlpha > 0.01 && mh > 2.2) {
+      ctx.fillStyle = `rgba(184, 74, 88, ${(0.92 * tongueAlpha).toFixed(3)})`;
+      ctx.beginPath();
+      ctx.ellipse(mcx, mcy + mh * 0.85 + jawShift * 0.5, mw * 0.55, mh * 0.52, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // Garis bibir atas & bawah halus
+    const lipW = Math.max(1.1, baseW * 0.004);
+    ctx.lineCap = "round";
+    ctx.strokeStyle = "#181420";
+    ctx.lineWidth = lipW;
+    ctx.beginPath();
+    ctx.moveTo(mcx - mw, mcy);
+    ctx.quadraticCurveTo(mcx, mcy - mh * 0.68, mcx + mw, mcy);
     ctx.stroke();
 
-    if (ml > 0.28) {
-      ctx.beginPath();
-      ctx.moveTo(mcx - mw * 0.54, mcy - mh * 0.64);
-      ctx.lineTo(mcx + mw * 0.54, mcy - mh * 0.64);
-      ctx.lineTo(mcx + mw * 0.44, mcy - mh * 0.12);
-      ctx.lineTo(mcx - mw * 0.44, mcy - mh * 0.12);
-      ctx.closePath();
-      ctx.fillStyle = "#FCFCFF";
-      ctx.fill();
-    }
-    if (ml > 0.52) {
-      ctx.beginPath();
-      ctx.moveTo(mcx - mw * 0.34, mcy + mh * 0.32);
-      ctx.lineTo(mcx + mw * 0.34, mcy + mh * 0.32);
-      ctx.lineTo(mcx + mw * 0.26, mcy + mh * 0.78);
-      ctx.lineTo(mcx - mw * 0.26, mcy + mh * 0.78);
-      ctx.closePath();
-      ctx.fillStyle = "#B64856";
-      ctx.fill();
-    }
+    ctx.strokeStyle = "rgba(38, 28, 42, 0.88)";
+    ctx.lineWidth = Math.max(0.9, lipW * 0.82);
+    ctx.beginPath();
+    ctx.moveTo(mcx - mw * 0.94, mcy + mh * 0.05);
+    ctx.quadraticCurveTo(mcx, mcy + mh * 1.15 + jawShift, mcx + mw * 0.94, mcy + mh * 0.05);
+    ctx.stroke();
+
+    // Bayangan tipis bibir bawah yang ikut turun bersama rahang
+    ctx.strokeStyle = `rgba(186, 146, 126, ${(0.38 * patchAlpha).toFixed(3)})`;
+    ctx.lineWidth = Math.max(0.8, baseW * 0.0025);
+    ctx.beginPath();
+    ctx.moveTo(mcx - mw * 0.45, mcy + mh * 1.38 + jawShift);
+    ctx.quadraticCurveTo(mcx, mcy + mh * 1.55 + jawShift, mcx + mw * 0.45, mcy + mh * 1.38 + jawShift);
+    ctx.stroke();
+
+    ctx.restore();
   }
 
   // 3. Aksen Emosi Minimalis Elegan (Curious "?" / Idea Spark)
@@ -1244,42 +1402,55 @@ export function drawChibiComicMascot(
   ctx.lineTo(hx(noseX - d * 0.5), hyP(hy + 9.5));
   ctx.stroke();
 
-  // Mulut Cool Confident Smirk & Lip-Sync Halus
+  // Mulut Cool Confident Smirk & Lip-Sync Bezier Halus (tanpa snap heksagon kaku)
   const mouthX = turn * 0.92;
   const mouthY = hy + 15.2;
-  if (level >= 0.1) {
-    const mw = (3.9 + level * 2.2) * unit;
-    const mh = (1.5 + level * 3.4) * unit;
+  if (level >= 0.03) {
+    const viseme =
+      Math.sin(elapsedSec * 5.6) * 0.55 + Math.sin(elapsedSec * 9.3 + 1.1) * 0.45;
+    const openEased = Math.pow(level, 0.88);
+    const mw = (3.8 + openEased * 2.1) * (1 + viseme * 0.13 * level) * unit;
+    const mh = (0.4 + openEased * 3.6) * (1 - viseme * 0.1 * level) * unit;
     const mcx = hx(mouthX);
-    const mcy = hyP(mouthY + 0.5);
-    ctx.beginPath();
-    ctx.moveTo(mcx - mw, mcy - mh * 0.2);
-    ctx.lineTo(mcx - mw * 0.45, mcy - mh * 0.85);
-    ctx.lineTo(mcx + mw * 0.45, mcy - mh * 0.85);
-    ctx.lineTo(mcx + mw, mcy - mh * 0.2);
-    ctx.lineTo(mcx + mw * 0.6, mcy + mh * 0.88);
-    ctx.lineTo(mcx - mw * 0.6, mcy + mh * 0.88);
-    ctx.closePath();
-    ctx.fillStyle = "#7C2A36";
-    ctx.fill();
-    ctx.strokeStyle = ink;
-    ctx.lineWidth = Math.max(1.2, 1.4 * unit);
-    ctx.stroke();
-    if (mh > 3.0 * unit) {
+    const mcy = hyP(mouthY + 0.4);
+
+    const buildProcMouth = () => {
       ctx.beginPath();
-      ctx.moveTo(mcx - mw * 0.6, mcy - mh * 0.65);
-      ctx.lineTo(mcx + mw * 0.6, mcy - mh * 0.65);
-      ctx.lineTo(mcx + mw * 0.5, mcy - mh * 0.12);
-      ctx.lineTo(mcx - mw * 0.5, mcy - mh * 0.12);
+      ctx.moveTo(mcx - mw, mcy);
+      ctx.quadraticCurveTo(mcx, mcy - mh * 0.68, mcx + mw, mcy);
+      ctx.quadraticCurveTo(mcx, mcy + mh * 1.15, mcx - mw, mcy);
       ctx.closePath();
-      ctx.fillStyle = white;
+    };
+
+    buildProcMouth();
+    ctx.fillStyle = "#682030";
+    ctx.fill();
+
+    ctx.save();
+    buildProcMouth();
+    ctx.clip();
+    const teethA = smoothstep(0.2, 0.44, level);
+    if (teethA > 0.01 && mh > 1.4 * unit) {
+      ctx.fillStyle = `rgba(255, 255, 255, ${(0.95 * teethA).toFixed(2)})`;
+      ctx.beginPath();
+      ctx.moveTo(mcx - mw * 0.72, mcy - mh * 0.55);
+      ctx.lineTo(mcx + mw * 0.72, mcy - mh * 0.55);
+      ctx.quadraticCurveTo(mcx, mcy + mh * 0.08, mcx - mw * 0.72, mcy - mh * 0.05);
+      ctx.closePath();
       ctx.fill();
     }
+    ctx.restore();
+
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = Math.max(1.2, 1.35 * unit);
+    buildProcMouth();
+    ctx.stroke();
+
     ctx.strokeStyle = skinShade;
-    ctx.lineWidth = Math.max(1.0, 1.1 * unit);
+    ctx.lineWidth = Math.max(0.9, 1.05 * unit);
     ctx.beginPath();
-    ctx.moveTo(hx(mouthX - 2.2), hyP(mouthY + 4.1));
-    ctx.lineTo(hx(mouthX + 2.2), hyP(mouthY + 4.1));
+    ctx.moveTo(hx(mouthX - 2.2), hyP(mouthY + 3.2 + openEased * 1.4));
+    ctx.lineTo(hx(mouthX + 2.2), hyP(mouthY + 3.2 + openEased * 1.4));
     ctx.stroke();
   } else if (isShocked || isWorried) {
     ctx.strokeStyle = ink;

@@ -26,11 +26,15 @@ export type ColorGradePreset =
   | "none";
 
 export type SubtitleStylePreset =
+  | "dynamic_shorts"
+  | "clean_longform"
   | "kinetic_marker"
   | "kinetic_glow"
   | "lower_third_clean"
   | "classic_pill"
   | "word_pop_outline";
+
+export type SubtitleAccentColor = "#FFD600" | "#00E5FF";
 
 export type SceneLayoutType =
   | "fullscreen"
@@ -156,6 +160,8 @@ export interface CinematicProductionConfig {
   editingStyle: EditingStylePreset;
   colorGrade: ColorGradePreset;
   subtitleStyle: SubtitleStylePreset;
+  /** Warna aksen kata aktif subtitle (#FFD600 kuning cerah atau #00E5FF cyan ALBET STUDIO) */
+  subtitleAccentColor?: SubtitleAccentColor;
   handheldStrength: number;
   filmGrainStrength: number;
   chromaticImpact: boolean;
@@ -443,6 +449,20 @@ export const COLOR_GRADE_OPTIONS: readonly PresetOption<ColorGradePreset>[] = [
 export const SUBTITLE_STYLE_OPTIONS: readonly PresetOption<SubtitleStylePreset>[] =
   [
     {
+      id: "dynamic_shorts",
+      label: "Dynamic Shorts (Hormozi · Kapital · 2–4 Kata)",
+      shortLabel: "Dynamic Shorts",
+      description:
+        "Font tebal kapital (Montserrat/Poppins Black), posisi safe-zone tengah-bawah, pop-up halus & highlight kotak kata aktif.",
+    },
+    {
+      id: "clean_longform",
+      label: "Clean Longform (YouTube 16:9 · 5–8 Kata)",
+      shortLabel: "Clean Longform",
+      description:
+        "Font bersih (Montserrat/Inter Bold) di bawah layar, putih tajam dengan highlight warna hanya pada kata aktif.",
+    },
+    {
       id: "kinetic_marker",
       label: "Kinetic Stabilo (Per Kata · Editorial)",
       shortLabel: "Kinetic Stabilo",
@@ -474,6 +494,14 @@ export const SUBTITLE_STYLE_OPTIONS: readonly PresetOption<SubtitleStylePreset>[
         "Menampilkan 1 kata tajam per ketukan suara dengan huruf putih tebal + garis tepi hitam kontras tinggi.",
     },
   ] as const;
+
+export const SUBTITLE_ACCENT_OPTIONS: readonly {
+  id: SubtitleAccentColor;
+  label: string;
+}[] = [
+  { id: "#FFD600", label: "Kuning Viral (#FFD600)" },
+  { id: "#00E5FF", label: "Cyan Albet (#00E5FF)" },
+] as const;
 
 export const SCENE_LAYOUT_OPTIONS: readonly PresetOption<SceneLayoutType>[] = [
   {
@@ -667,7 +695,8 @@ export const DEFAULT_CINEMATIC_CONFIG: CinematicProductionConfig = {
   visualStyle: "ai_illustration",
   editingStyle: "comic_mascot",
   colorGrade: "kodak_warm",
-  subtitleStyle: "kinetic_marker",
+  subtitleStyle: "dynamic_shorts",
+  subtitleAccentColor: "#FFD600",
   handheldStrength: 0.55,
   filmGrainStrength: 0.3,
   chromaticImpact: true,
@@ -729,6 +758,8 @@ export function isValidSubtitleStylePreset(
   value: unknown,
 ): value is SubtitleStylePreset {
   return (
+    value === "dynamic_shorts" ||
+    value === "clean_longform" ||
     value === "kinetic_marker" ||
     value === "kinetic_glow" ||
     value === "lower_third_clean" ||
@@ -915,6 +946,10 @@ export function normalizeCinematicConfig(
     subtitleStyle: isValidSubtitleStylePreset(raw.subtitleStyle)
       ? raw.subtitleStyle
       : DEFAULT_CINEMATIC_CONFIG.subtitleStyle,
+    subtitleAccentColor:
+      raw.subtitleAccentColor === "#00E5FF" || raw.subtitleAccentColor === "#FFD600"
+        ? raw.subtitleAccentColor
+        : DEFAULT_CINEMATIC_CONFIG.subtitleAccentColor,
     handheldStrength: clampUnit(
       raw.handheldStrength,
       DEFAULT_CINEMATIC_CONFIG.handheldStrength,

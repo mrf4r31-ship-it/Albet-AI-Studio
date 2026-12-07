@@ -52,6 +52,7 @@ import {
   DEFAULT_BRAND_MASCOT_CONFIG,
   EDITING_STYLE_OPTIONS,
   PUPPET_PRESET_OPTIONS,
+  SUBTITLE_ACCENT_OPTIONS,
   SUBTITLE_STYLE_OPTIONS,
   VISUAL_STYLE_OPTIONS,
   getFoleySfxLabel,
@@ -67,6 +68,7 @@ import {
   type EditingStylePreset,
   type MascotAccessoryId,
   type PuppetPresetId,
+  type SubtitleAccentColor,
   type SubtitleStylePreset,
   type VisualStyleMode,
 } from "../../agents/cinematic-types.ts";
@@ -140,14 +142,17 @@ import {
   computeHandheldDrift,
   computePatternInterruptScale,
   computeVoiceSyncedProgress,
+  generateProjectSrt,
   getActiveKineticSubtitleLine,
   getSubtitleAnchorYRatio,
+  resolveSubtitleMaxWords,
 } from "./fx-organic.ts";
 import {
   drawPaperCutoutScene,
   drawStickmanLowPoly3DScene,
 } from "./procedural-explainer-renderer.ts";
 import {
+  computeOrganicSpeechMouthLevel,
   drawProceduralPuppet,
   preloadManhwaMascotSprites,
 } from "./puppet-engine.ts";
@@ -1620,11 +1625,7 @@ export function VideoPreviewPlayer({
       speakingSceneNumber === currentScene.sceneNumber || isPlaying;
     const previewMouthLevel =
       isSpeakingNow && !reducedMotion
-        ? 0.22 +
-          0.65 *
-            Math.abs(
-              Math.sin(displayTimeSec * 12.2) * Math.cos(displayTimeSec * 5.3),
-            )
+        ? computeOrganicSpeechMouthLevel(displayTimeSec, true)
         : 0;
 
     if (isPaperCutoutMode) {
@@ -1901,12 +1902,35 @@ export function VideoPreviewPlayer({
       ? getActiveKineticSubtitleLine(
           currentScene.narration,
           voiceSyncedProgress,
-          isPortrait ? 3 : 4,
+          resolveSubtitleMaxWords(isPortrait, cinematic.subtitleStyle),
         )
       : null;
   const subtitleAnchorTopPct = Math.round(
-    getSubtitleAnchorYRatio(isPortrait) * 100,
+    getSubtitleAnchorYRatio(isPortrait, cinematic.subtitleStyle) * 100,
   );
+  const handleDownloadSrt = () => {
+    const srtContent = generateProjectSrt(
+      scenes.map((scene, idx) => ({
+        narration: scene.narration,
+        startSec: sceneRanges[idx]?.startSecond ?? 0,
+        endSec: sceneRanges[idx]?.endSecond ?? scene.durationSeconds,
+      })),
+      {
+        isPortrait,
+        style: cinematic.subtitleStyle,
+      },
+    );
+    if (!srtContent.trim()) return;
+    const blob = new Blob([srtContent], { type: "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const safeSlug = topic
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 48);
+    triggerUrlDownload(url, `${safeSlug || "albet-ai-studio"}-subtitles.srt`);
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+  };
   const viralChecklist = evaluateViralProductionChecklist({
     scenes,
     mediaConfig,
@@ -2134,6 +2158,18 @@ export function VideoPreviewPlayer({
           </button>
 
           {/* Render & Unduh .webm */}
+          {!isRendering && (
+            <button
+              type="button"
+              onClick={handleDownloadSrt}
+              disabled={scenes.length === 0}
+              title="Ekspor file softsub .srt bersih untuk upload Closed Captions (SEO YouTube)"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/40 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-100 transition hover:bg-amber-500/25 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <Download size={12} aria-hidden="true" />
+              Unduh .SRT (YouTube CC)
+            </button>
+          )}
           {isRendering ? (
             <button
               type="button"
@@ -2722,23 +2758,42 @@ export function VideoPreviewPlayer({
               )}
             </div>
 
-            {/* Viral Karaoke Subtitle Layer — Tepat di Tengah Horizontal pada Zona Aman (68% 9:16, 78% 16:9, atau 59% di dalam panggung Letterbox) */}
+            {/* Viral Karaoke Subtitle Layer — Sinkron Canvas & Safe Zone (Dynamic Shorts / Clean Longform) */}
             {mediaConfig.showSubtitles && kineticSubtitleLine && (() => {
+              const isDynamicShorts = cinematic.subtitleStyle === "dynamic_shorts";
+              const isCleanLongform = cinematic.subtitleStyle === "clean_longform";
               const isFramelessSubtitle =
-                editBehavior.framelessSubtitle &&
-                cinematic.subtitleStyle !== "classic_pill" &&
-                !activeDisplayMedia?.aiStyle;
+                isDynamicShorts ||
+                isCleanLongform ||
+                (editBehavior.framelessSubtitle &&
+                  cinematic.subtitleStyle !== "classic_pill" &&
+                  !activeDisplayMedia?.aiStyle);
+              const activeHex =
+                cinematic.subtitleAccentColor ??
+                (cinematic.subtitleStyle === "kinetic_glow" ? "#00E5FF" : "#FFD600");
+              const hasMascot =
+                cinematic.puppetPreset !== "none" && !hideRedundantStickmanPuppet;
+              const mascotOnLeft = safeSceneIndex % 3 === 1;
               return (
                 <div
                   style={{
                     top: `${isViralLetterbox ? 58.8 : subtitleAnchorTopPct}%`,
+                    paddingLeft:
+                      !isPortrait && hasMascot && mascotOnLeft ? "22%" : undefined,
+                    paddingRight:
+                      !isPortrait && hasMascot && !mascotOnLeft ? "22%" : undefined,
                   }}
                   className="pointer-events-none absolute inset-x-4 z-20 flex -translate-y-1/2 justify-center text-center"
                 >
                   <div
+                    key={`chunk-${safeSceneIndex}-${kineticSubtitleLine.lineIndex}`}
                     className={
                       isFramelessSubtitle
-                        ? "max-w-[92%] px-1 py-0.5 text-center"
+                        ? `max-w-[92%] px-1 py-0.5 text-center ${
+                            isDynamicShorts && !reducedMotion
+                              ? "animate-studio-text-pop-bounce"
+                              : ""
+                          }`
                         : `max-w-[90%] rounded-2xl border px-4 py-2 text-center shadow-[0_8px_24px_rgba(2,6,23,0.48)] ring-1 ring-inset ring-white/[0.08] backdrop-blur-md ${
                             cinematic.subtitleStyle === "lower_third_clean"
                               ? "border-white/14 border-l-[3px] border-l-amber-300 bg-gradient-to-b from-[#0a101e]/88 to-[#050912]/92"
@@ -2749,18 +2804,31 @@ export function VideoPreviewPlayer({
                     }
                   >
                     <p
+                      style={{
+                        fontFamily: isDynamicShorts
+                          ? "'Montserrat', 'Poppins', sans-serif"
+                          : "'Montserrat', 'Inter', sans-serif",
+                      }}
                       className={`flex flex-wrap items-center justify-center gap-x-1.5 gap-y-0.5 leading-snug tracking-[-0.01em] ${
-                        cinematic.subtitleStyle === "word_pop_outline"
+                        isDynamicShorts
                           ? isPortrait
-                            ? "text-xl font-black"
-                            : "text-2xl font-black"
-                          : cinematic.subtitleStyle === "lower_third_clean"
+                            ? "text-[17px] font-black uppercase"
+                            : "text-[18px] font-black uppercase"
+                          : isCleanLongform
                             ? isPortrait
-                              ? "text-xs font-bold"
-                              : "text-[13px] font-bold"
-                            : isPortrait
-                              ? "text-[14px] font-extrabold"
-                              : "text-[16px] font-extrabold"
+                              ? "text-[12.5px] font-bold"
+                              : "text-[13.5px] font-bold"
+                            : cinematic.subtitleStyle === "word_pop_outline"
+                              ? isPortrait
+                                ? "text-xl font-black uppercase"
+                                : "text-2xl font-black uppercase"
+                              : cinematic.subtitleStyle === "lower_third_clean"
+                                ? isPortrait
+                                  ? "text-xs font-bold"
+                                  : "text-[13px] font-bold"
+                                : isPortrait
+                                  ? "text-[14px] font-extrabold"
+                                  : "text-[16px] font-extrabold"
                       }`}
                     >
                       {cinematic.subtitleStyle === "word_pop_outline" ? (
@@ -2774,11 +2842,12 @@ export function VideoPreviewPlayer({
                               key={`pop-${kineticSubtitleLine.activeWordIndex}-${activeWord.text}`}
                               style={{
                                 paintOrder: "stroke fill",
-                                WebkitTextStroke: "4px #05070e",
-                                textShadow: "0 3px 10px rgba(0,0,0,0.85)",
+                                WebkitTextStroke: "1.8px rgba(5, 8, 16, 0.78)",
+                                textShadow:
+                                  "0 1.5px 3px rgba(4,7,16,0.9), 0 4px 10px rgba(4,7,16,0.72), 0 7px 20px rgba(2,6,18,0.55)",
                               }}
                               className={`inline-block text-white transition-transform duration-150 ease-out ${
-                                reducedMotion ? "" : "scale-105"
+                                reducedMotion ? "" : "scale-[1.10]"
                               }`}
                             >
                               {activeWord.text}
@@ -2791,49 +2860,76 @@ export function VideoPreviewPlayer({
                             wIdx === kineticSubtitleLine.activeWordIndex;
                           const isSpoken =
                             wIdx < kineticSubtitleLine.activeWordIndex;
-                          const isGlowStyle =
-                            cinematic.subtitleStyle === "kinetic_glow";
                           const isMarkerPill =
                             !isFramelessSubtitle &&
                             cinematic.subtitleStyle === "kinetic_marker";
-                          const activeColorClass =
-                            w.highlight === "danger"
-                              ? "text-rose-400"
-                              : isGlowStyle
-                                ? "text-sky-300"
-                                : "text-yellow-300";
+                          const wordAccent =
+                            w.highlight === "danger" ? "#fb7185" : activeHex;
+                          const softMultiShadow =
+                            "0 1.5px 3px rgba(4,7,16,0.88), 0 4px 10px rgba(4,7,16,0.68), 0 7px 18px rgba(2,6,18,0.48)";
+                          const dynamicBoxStyle =
+                            isActive && isDynamicShorts
+                              ? {
+                                  backgroundColor:
+                                    w.highlight === "danger"
+                                      ? "rgba(244, 63, 94, 0.88)"
+                                      : activeHex === "#00E5FF"
+                                        ? "rgba(0, 229, 255, 0.22)"
+                                        : "rgba(255, 214, 0, 0.20)",
+                                  border:
+                                    w.highlight === "danger"
+                                      ? "1px solid rgba(255, 228, 230, 0.45)"
+                                      : activeHex === "#00E5FF"
+                                        ? "1px solid rgba(0, 229, 255, 0.65)"
+                                        : "1px solid rgba(255, 214, 0, 0.60)",
+                                  padding: "1px 6px",
+                                }
+                              : undefined;
+                          const textColor = isActive
+                            ? isDynamicShorts && w.highlight === "danger"
+                              ? "#ffffff"
+                              : wordAccent
+                            : isCleanLongform
+                              ? w.highlight === "accent" && isSpoken
+                                ? wordAccent
+                                : "#ffffff"
+                              : isSpoken
+                                ? "#ffffff"
+                                : "rgba(241, 245, 249, 0.82)";
                           return (
                             <span
                               key={`${wIdx}-${w.text}`}
-                              style={
-                                isFramelessSubtitle
+                              style={{
+                                color: textColor,
+                                ...(isFramelessSubtitle
                                   ? {
                                       paintOrder: "stroke fill",
-                                      WebkitTextStroke: "3.2px rgba(2, 6, 23, 0.94)",
-                                      textShadow: isActive
-                                        ? isGlowStyle
-                                          ? "0 2px 8px rgba(0,0,0,0.85), 0 0 12px rgba(56,189,248,0.45)"
-                                          : "0 2px 8px rgba(0,0,0,0.85), 0 0 10px rgba(250,204,21,0.38)"
-                                        : "0 2px 6px rgba(0,0,0,0.85)",
+                                      WebkitTextStroke: isDynamicShorts
+                                        ? "1.8px rgba(5, 8, 16, 0.74)"
+                                        : "1.5px rgba(5, 8, 16, 0.72)",
+                                      textShadow: softMultiShadow,
                                     }
                                   : {
-                                      textShadow: isActive && isGlowStyle
-                                        ? "0 1px 4px rgba(0,0,0,0.65), 0 0 10px rgba(56,189,248,0.42)"
-                                        : "0 1px 4px rgba(0,0,0,0.65)",
-                                    }
-                              }
-                              className={`inline-block rounded-md transition-all duration-150 ease-out ${
+                                      textShadow: "0 1px 4px rgba(0,0,0,0.65)",
+                                    }),
+                                ...dynamicBoxStyle,
+                              }}
+                              className={`inline-block rounded-md transition-transform duration-150 ease-out ${
                                 isActive
-                                  ? `${activeColorClass} ${
+                                  ? `${
                                       isMarkerPill
                                         ? w.highlight === "danger"
                                           ? "bg-rose-500/20 px-1.5 py-0.5"
                                           : "bg-yellow-300/15 px-1.5 py-0.5"
                                         : "px-0.5"
-                                    } ${reducedMotion ? "" : "scale-[1.05]"}`
-                                  : isSpoken
-                                    ? "px-0.5 text-white"
-                                    : "px-0.5 text-slate-200/75"
+                                    } ${
+                                      reducedMotion
+                                        ? ""
+                                        : isCleanLongform
+                                          ? "scale-[1.08]"
+                                          : "scale-[1.10]"
+                                    }`
+                                  : "px-0.5"
                               }`}
                             >
                               {w.text}
@@ -4211,6 +4307,33 @@ export function VideoPreviewPlayer({
                       </option>
                     ))}
                   </select>
+                  <div className="mt-1.5 flex items-center gap-1">
+                    {SUBTITLE_ACCENT_OPTIONS.map((acc) => {
+                      const active = (cinematic.subtitleAccentColor ?? "#FFD600") === acc.id;
+                      return (
+                        <button
+                          key={acc.id}
+                          type="button"
+                          onClick={() =>
+                            updateCinematicConfig({
+                              subtitleAccentColor: acc.id as SubtitleAccentColor,
+                            })
+                          }
+                          className={`flex flex-1 items-center justify-center gap-1 rounded border px-1.5 py-0.5 text-[9.5px] font-semibold transition ${
+                            active
+                              ? "border-white/40 bg-white/10 text-white"
+                              : "border-white/[0.08] bg-[#070b14] text-slate-400 hover:text-slate-200"
+                          }`}
+                        >
+                          <span
+                            className="inline-block size-2 rounded-full"
+                            style={{ backgroundColor: acc.id }}
+                          />
+                          <span>{acc.id === "#FFD600" ? "Kuning" : "Cyan"}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               </div>
 
@@ -4605,7 +4728,19 @@ export function VideoPreviewPlayer({
                   </details>
 
                 {/* Tombol Langsung Render & Unduh .webm di dalam Tab Ekspor */}
-                {isRendering ? (
+                {!isRendering && (
+            <button
+              type="button"
+              onClick={handleDownloadSrt}
+              disabled={scenes.length === 0}
+              title="Ekspor file softsub .srt bersih untuk upload Closed Captions (SEO YouTube)"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/40 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-100 transition hover:bg-amber-500/25 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <Download size={12} aria-hidden="true" />
+              Unduh .SRT (YouTube CC)
+            </button>
+          )}
+          {isRendering ? (
                   <button
                     type="button"
                     onClick={handleCancelRender}

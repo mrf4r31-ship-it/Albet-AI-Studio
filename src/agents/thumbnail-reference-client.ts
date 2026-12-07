@@ -50,6 +50,8 @@ export interface ReferenceThumbnailAnalysis {
 export interface BuildThumbnailFromReferenceInput {
   topic: string;
   hookText?: string;
+  /** Headline utuh hasil LLM (sudah divalidasi) bila tersedia */
+  headline?: { top_text: string; highlight_text: string } | null;
   videoRefDna?: ReferenceStyleDna | null;
   imageRefAnalysis?: ReferenceThumbnailAnalysis | null;
   fallbackAspect?: ThumbnailAspect;
@@ -444,12 +446,13 @@ export function buildThumbnailSpecFromReference(
     input.fallbackAspect ??
     "16:9";
 
-  const sourceHeadlineText =
-    input.hookText && input.hookText.trim().length >= 4
-      ? input.hookText.trim()
-      : input.topic;
-
-  const base = buildAntiAiThumbnailSpecFromTopic(sourceHeadlineText, aspect);
+  // Teks TIDAK dipotong: pakai headline LLM bila ada, jika tidak pakai judul/hook yang utuh.
+  const base = buildAntiAiThumbnailSpecFromTopic(
+    input.topic,
+    aspect,
+    input.headline ?? null,
+    [input.hookText],
+  );
 
   if (input.imageRefAnalysis) {
     const imgRef = input.imageRefAnalysis;
@@ -461,7 +464,7 @@ export function buildThumbnailSpecFromReference(
       customBgPrimary: imgRef.dominantBgColor,
       customBgSecondary: imgRef.secondaryBgColor,
       headlineColor: imgRef.headlineColor,
-      badgeText: imgRef.splitContrastDetected ? "PERBANDINGAN" : "GAYA REFERENSI",
+      badgeText: "",
       referenceLabel: `Kloning Gambar: ${imgRef.fileName}`,
     };
   }
@@ -476,7 +479,7 @@ export function buildThumbnailSpecFromReference(
       customBgPrimary: mapped.bgPrimary,
       customBgSecondary: mapped.bgSecondary,
       headlineColor: "#ffffff",
-      badgeText: mapped.badgeText,
+      badgeText: "",
       referenceLabel: `DNA Video: ${input.videoRefDna.label}`,
     };
   }
@@ -896,24 +899,28 @@ export async function deconstructReferenceThumbnailToDocument(params: {
   }
 
   if (visionData && visionData.textBlocks.length > 0) {
-    const layers: ThumbnailLayer[] = visionData.textBlocks.map((block, idx) =>
+    // Filter badge kecil sudut kiri atas agar desain hasil kloning tetap bersih & modern
+    const filteredBlocks = visionData.textBlocks.filter(
+      (b) => !(b.role === "badge" && b.x < 0.35 && b.y < 0.25),
+    );
+    const activeBlocks = filteredBlocks.length > 0 ? filteredBlocks : visionData.textBlocks;
+    const layers: ThumbnailLayer[] = activeBlocks.map((block, idx) =>
       createNewTextLayer({
         name:
-          block.role === "badge"
-            ? `Badge Referensi ${idx + 1}`
-            : block.role === "highlight"
-              ? `Teks Sorotan ${idx + 1}`
-              : `Teks Referensi ${idx + 1}`,
+          block.role === "highlight"
+            ? `Highlight Text ${idx + 1}`
+            : `Top Text ${idx + 1}`,
         text: block.text,
         x: block.x,
         y: block.y,
         fontSize: block.fontSize,
-        fontStyle: block.role === "badge" ? "mono" : "impact",
+        fontStyle: "montserrat",
         color: block.color,
-        strokeColor: "#090c12",
-        strokeWidth: block.bgColor ? 0 : 10,
+        strokeColor: "rgba(5, 8, 16, 0.55)",
+        strokeWidth: block.bgColor ? 0 : 2,
         bgColor: block.bgColor,
         shadow: true,
+        lineHeight: 1.0,
       }),
     );
 

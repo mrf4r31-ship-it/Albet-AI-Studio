@@ -66,6 +66,7 @@ import {
   resolveSceneVoiceEmotion,
 } from "../../agents/voice-emotion.ts";
 import {
+  computeOrganicSpeechMouthLevel,
   drawProceduralPuppet,
   extractAudioLipSyncEnvelope,
   getMouthLevelAt,
@@ -2049,6 +2050,14 @@ function drawSceneFrame(
 
   // 5. Subtitle (Kinetic Word-by-Word / Lower-Third / Classic Pill — 100% sinkron suara & bersih!)
   if (showSubtitles && scene.narration.trim()) {
+    const hasMascotOnCanvas =
+      cinematic.puppetPreset !== "none" && !isPaperCutoutMode && !isStickmanLowPolyMode;
+    const mascotSide: "left" | "right" | null = hasMascotOnCanvas
+      ? sceneIndex % 3 === 1
+        ? "left"
+        : "right"
+      : null;
+
     if (cinematic.subtitleStyle !== "classic_pill") {
       drawKineticSubtitle(ctx, {
         width,
@@ -2059,7 +2068,9 @@ function drawSceneFrame(
         sceneProgress: syncedSpeechProgress,
         style: cinematic.subtitleStyle,
         accentColor: preset.accent,
+        subtitleAccentColor: cinematic.subtitleAccentColor,
         frameless: editBehavior.framelessSubtitle && !scene.media?.aiStyle,
+        avoidMascotSide: mascotSide,
       });
     } else {
       const lineState = getActiveKineticSubtitleLine(
@@ -2922,10 +2933,8 @@ export async function renderStoryboardToWebm(
     if (cinematic.puppetPreset === "none") {
       return 0;
     }
-    // Fallback osilasi bicara halus bila scene tanpa berkas audio
-    return sceneElapsed < Math.max(0.2, sceneDuration - 0.35)
-      ? 0.25 + 0.55 * Math.abs(Math.sin(sceneElapsed * 11.4) * Math.cos(sceneElapsed * 4.7))
-      : 0;
+    // Fallback ritme bicara organik (suku kata + jeda napas) bila scene tanpa berkas audio
+    return computeOrganicSpeechMouthLevel(sceneElapsed, true, sceneDuration);
   };
 
   // =========================================================================

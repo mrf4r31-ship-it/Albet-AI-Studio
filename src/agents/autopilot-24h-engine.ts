@@ -22,6 +22,7 @@ import {
 } from "./task-orchestrator.ts";
 import { TaskStore, taskStore } from "./task-store.ts";
 import { buildSeoThumbnailPackage } from "../features/office/thumbnail-seo.ts";
+import { generateThumbnailHeadlineSet } from "./thumbnail-headline-llm.ts";
 
 export type Autopilot24hIntervalHours = 1 | 2 | 4 | 6 | 12 | 24;
 
@@ -569,11 +570,17 @@ export async function executeAutopilot24hCycle(options: {
     const firstSceneImg = workingScenes
       .map((s) => (s.media?.kind === "image" ? s.media.url : s.media?.previewImageUrl))
       .find(Boolean);
+    // Headline utuh via LLM (3-5 kata, divalidasi). Gagal/tanpa API key -> judul utuh, tanpa potong per kata.
+    const headlineSet = await generateThumbnailHeadlineSet({
+      topic,
+      narration: fullNarration,
+    }).catch(() => undefined);
     const seoThumb = buildSeoThumbnailPackage({
       topic,
       narration: fullNarration,
       aspect: cfg.aspectRatio,
       backgroundImageUrl: firstSceneImg,
+      headlines: headlineSet,
     });
 
     const socialCopyInput = {

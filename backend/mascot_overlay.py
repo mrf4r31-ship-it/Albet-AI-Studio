@@ -52,6 +52,162 @@ _MANHWA_SPRITE_CACHE: dict[str, Any] = {}
 MANHWA_GESTURE_NAMES = ("point", "crossed", "thinking", "idea", "thumbsup", "shocked")
 
 
+def _smoothstep(edge0: float, edge1: float, x: float) -> float:
+    if edge1 <= edge0:
+        return 1.0 if x >= edge1 else 0.0
+    t = max(0.0, min(1.0, (x - edge0) / (edge1 - edge0)))
+    return t * t * (3.0 - 2.0 * t)
+
+
+def compute_natural_blink_amount(elapsed_sec: float) -> float:
+    """
+    Kurva kedipan mata manusiawi yang asimetris & tidak metronomik:
+    - Interval organik bervariasi (~3.2s - 4.2s) dengan sesekali double-blink halus
+    - Tutup cepat (34% durasi), tahan singkat (12%), buka lambat-lembut ease-out (54%)
+    """
+    cycle_len = 19.2
+    t = max(0.0, float(elapsed_sec)) % cycle_len
+    # (start_sec, duration_sec, peak_amount)
+    schedule = (
+        (3.24, 0.20, 1.00),
+        (7.35, 0.20, 1.00),
+        (10.55, 0.18, 1.00),
+        (14.70, 0.17, 1.00),
+        (15.02, 0.20, 0.92),  # Natural subtle double-blink
+        (18.30, 0.19, 1.00),
+    )
+    peak = 0.0
+    for start_t, dur_t, max_amp in schedule:
+        if start_t <= t <= start_t + dur_t:
+            u = (t - start_t) / dur_t
+            if u < 0.34:
+                c = u / 0.34
+                val = c * c * (3.0 - 2.0 * c)
+            elif u < 0.46:
+                val = 1.0
+            else:
+                o = (u - 0.46) / 0.54
+                val = (1.0 - o) ** 2.35
+            peak = max(peak, val * max_amp)
+    return max(0.0, min(1.0, peak))
+
+
+def compute_organic_speech_mouth_level(time_sec: float, duration_sec: float | None = None) -> float:
+    """
+    Kurva bicara fallback yang natural (suku kata 3-4 Hz + jeda napas antar frasa sehingga mulut
+    benar-benar menutup lembut di jeda kata, bukan bergetar cepat terus-menerus).
+    """
+    t = max(0.0, float(time_sec))
+    if duration_sec is not None and duration_sec > 0.5:
+        if t < 0.08 or t > duration_sec - 0.22:
+            return 0.0
+    # Jeda frasa lembut setiap ~1.75 detik (menutup natural ~0.26 detik)
+    phrase_phase = t % 1.75
+    if phrase_phase > 1.48:
+        pause_u = (phrase_phase - 1.48) / 0.27
+        phrase_env = 1.0 - math.sin(pause_u * math.pi)
+        phrase_env = max(0.0, phrase_env * 0.25)
+    else:
+        edge_in = _smoothstep(0.0, 0.10, phrase_phase)
+        edge_out = 1.0 - _smoothstep(1.36, 1.48, phrase_phase)
+        phrase_env = edge_in * edge_out
+
+    syllable = (
+        0.52 * (0.5 + 0.5 * math.sin(t * 21.5))
+        + 0.30 * (0.5 + 0.5 * math.sin(t * 13.8 + 1.1))
+        + 0.18 * (0.5 + 0.5 * math.sin(t * 7.4 + 2.3))
+    )
+    # Kurva soft-knee agar pembukaan bervariasi antara tertutup, sedang, dan lebar
+    shaped = max(0.0, (syllable - 0.24) / 0.76)
+    shaped = shaped ** 1.15
+    return max(0.0, min(0.92, shaped * phrase_env))
+
+
+def smooth_mouth_envelope(raw_levels: list[float], attack: float = 0.58, release: float = 0.24) -> list[float]:
+    """Asymmetric attack/release smoothing agar rahang membuka responsif & menutup lembut seperti manusia asli."""
+    if not raw_levels:
+        return []
+    out: list[float] = []
+    curr = 0.0
+    for target in raw_levels:
+        t = max(0.0, min(1.0, float(target)))
+        alpha = attack if t > curr else release
+        curr = curr + (t - curr) * alpha
+        out.append(0.0 if curr < 0.015 else round(curr, 4))
+    return out
+
+
+def extract_audio_mouth_envelope_ffmpeg(
+    audio_path: Path | None,
+    start_sec: float,
+    duration_sec: float,
+    fps: int = MANHWA_MASCOT_FPS,
+    ffmpeg_bin: str | None = None,
+) -> list[float] | None:
+    """Mengekstrak kurva amplitudo RMS per frame dari file audio VO via FFmpeg agar lip-sync 100% sinkron suara asli."""
+    if not audio_path or not audio_path.exists() or duration_sec <= 0.1:
+        return None
+    import shutil
+    import struct
+    import subprocess
+
+    ff = ffmpeg_bin or shutil.which("ffmpeg")
+    if not ff:
+        return None
+    sr = 8000
+    cmd = [
+        ff,
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-ss",
+        f"{max(0.0, start_sec):.3f}",
+        "-t",
+        f"{duration_sec:.3f}",
+        "-i",
+        str(audio_path),
+        "-ac",
+        "1",
+        "-ar",
+        str(sr),
+        "-f",
+        "s16le",
+        "pipe:1",
+    ]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, timeout=15, check=False)
+        raw = proc.stdout
+        if proc.returncode != 0 or len(raw) < 64:
+            return None
+        sample_count = len(raw) // 2
+        samples = struct.unpack(f"<{sample_count}h", raw[: sample_count * 2])
+        total_frames = max(1, int(round(duration_sec * fps)))
+        win = max(64, int(round(sr / float(fps))))
+        raw_rms: list[float] = []
+        for f_idx in range(total_frames):
+            s0 = int(f_idx * sr / float(fps))
+            s1 = min(sample_count, s0 + win)
+            if s0 >= s1:
+                raw_rms.append(0.0)
+                continue
+            acc = 0.0
+            for v in samples[s0:s1]:
+                nv = v / 32768.0
+                acc += nv * nv
+            rms = math.sqrt(acc / max(1, s1 - s0))
+            norm = max(0.0, min(1.0, (rms - 0.014) * 5.0))
+            raw_rms.append(norm)
+        # Smoothing 3-tap ringan + asymmetric attack/release agar super fluid tanpa jitter
+        blended: list[float] = []
+        for i, v in enumerate(raw_rms):
+            prev_v = raw_rms[i - 1] if i > 0 else v
+            next_v = raw_rms[i + 1] if i + 1 < len(raw_rms) else v
+            blended.append(prev_v * 0.20 + v * 0.60 + next_v * 0.20)
+        return smooth_mouth_envelope(blended, attack=0.60, release=0.25)
+    except Exception:
+        return None
+
+
 def resolve_manhwa_gesture(
     emotion: str = "conversational",
     scene_index: int = 0,
@@ -157,103 +313,178 @@ def _render_manhwa_master_rig_frame(
     # Pose shocked memiliki mulut terbuka sedikit lebih rendah ~0.367
     mouth_cy = 0.366 if gesture == "shocked" else 0.360
 
-    # 1. Seamless Live2D Eye Blink / Charismatic Wink (HANYA mengganti piksel bola mata terang; poni rambut gelap TETAP di depan!)
+    # 1. Seamless Anti-Aliased Live2D Eye Blink / Charismatic Wink
+    # (HANYA menutup bola mata/iris secara smooth anti-aliased; poni rambut gelap TETAP di depan; kurva bulu mata lerp mulus tanpa snap!)
     wpx = work.load()
     ink_eye = (15, 19, 32, 255)
 
     for idx_e, (ex0_r, ey0_r, ex1_r, ey1_r) in enumerate(eye_boxes):
         is_wink_eye = is_wink and ((facing_dir < 0 and idx_e == 0) or (facing_dir >= 0 and idx_e == 1))
         e_blink = 1.0 if is_wink_eye else blink_amt
-        if e_blink > 0.08:
+        if e_blink > 0.015:
             x0, y0 = int(ex0_r * sw), int(ey0_r * sh)
             x1, y1 = int(ex1_r * sw), int(ey1_r * sh)
-            ey_h = max(1, y1 - y0)
-            drop_y = int(y0 + ey_h * min(1.0, e_blink * 1.08))
-            # Ambil sampel warna kulit kelopak presis dari pipi tepat di bawah mata (tidak pernah terlalu gelap!)
+            ey_h = max(2, y1 - y0)
+            # Kelopak atas turun halus (~90%), kelopak bawah naik lembut (~12%) saat hampir menutup penuh seperti mata manusia asli
+            close_prog = min(1.0, e_blink * 1.03)
+            lower_lift = ey_h * 0.12 * (close_prog ** 1.6)
+            drop_y = y0 + (ey_h - lower_lift) * close_prog
+
+            # Sampel warna kulit pipi tepat di bawah mata agar warna kelopak 100% menyatu natural
             sample_y = min(sh - 1, y1 + int(sh * 0.014))
             sample_x = max(0, min(sw - 1, (x0 + x1) // 2))
             sr, sg, sb, _ = wpx[sample_x, sample_y]
-            lid_col = (min(255, int(sr * 0.98)), min(255, int(sg * 0.97)), min(255, int(sb * 0.96)), 255)
+            lid_top = (min(255, int(sr * 0.99)), min(255, int(sg * 0.98)), min(255, int(sb * 0.97)))
+            lid_shadow = (max(0, int(sr * 0.87)), max(0, int(sg * 0.82)), max(0, int(sb * 0.80)))
 
-            # Ganti HANYA piksel terang mata (sklera putih / iris biru safir) di area kelopak turun — poni rambut hitam tetap utuh!
+            # Ganti piksel sklera/iris dengan anti-aliased vertical edge & shadow lipatan kelopak (poni rambut tetap utuh!)
             cx_e = (x0 + x1) * 0.5
-            rx_e = max(1.0, (x1 - x0) * 0.52)
+            rx_e = max(1.0, (x1 - x0) * 0.53)
             cy_e = (y0 + y1) * 0.52
-            ry_e = max(1.0, ey_h * 0.56)
-            for py_i in range(max(0, y0), min(sh, drop_y + 2)):
-                for px_i in range(max(0, x0 - 1), min(sw, x1 + 2)):
-                    # Cek masuk dalam kontur almond mata
+            ry_e = max(1.0, ey_h * 0.58)
+            curve_bend = -1.6 + _smoothstep(0.22, 0.90, e_blink) * 4.2
+            py_max = min(sh, int(math.ceil(drop_y + abs(curve_bend) + 4)))
+
+            for py_i in range(max(0, y0 - 1), py_max):
+                for px_i in range(max(0, x0 - 2), min(sw, x1 + 3)):
                     nx = (px_i - cx_e) / rx_e
                     ny = (py_i - cy_e) / ry_e
-                    if nx * nx + ny * ny <= 1.15:
-                        r, g, b, a = wpx[px_i, py_i]
-                        # Abaikan piksel tinta rambut/alis gelap (luma rendah); timpa sklera/iris biru/tepi mata
-                        is_eye_or_lash_interior = (r > 105 or g > 105 or b > 120) or (py_i > y0 + ey_h * 0.30 and py_i < drop_y - 1)
-                        if a > 120 and is_eye_or_lash_interior:
-                            wpx[px_i, py_i] = lid_col
+                    ell = nx * nx + ny * ny
+                    if ell <= 1.22:
+                        # Kurva batas kelopak melengkung mengikuti kontur almond mata
+                        local_u = max(-1.0, min(1.0, nx))
+                        local_drop = drop_y + curve_bend * (1.0 - local_u * local_u)
+                        dist_edge = local_drop - py_i
+                        if dist_edge > -1.2:
+                            r, g, b, a = wpx[px_i, py_i]
+                            is_eye_interior = (r > 102 or g > 102 or b > 118) or (py_i > y0 + ey_h * 0.28 and py_i < local_drop - 1.5)
+                            if a > 120 and is_eye_interior:
+                                # Anti-alias halus 2.2px di tepi bawah kelopak + tepi almond
+                                edge_alpha = max(0.0, min(1.0, (dist_edge + 1.2) / 2.2))
+                                ell_alpha = max(0.0, min(1.0, (1.22 - ell) / 0.22))
+                                blend_a = edge_alpha * ell_alpha
+                                # Sedikit bayangan lembut di tepi atas bulu mata
+                                sh_mix = _smoothstep(0.0, 5.0, max(0.0, 5.0 - dist_edge)) * 0.45
+                                tr = int(lid_top[0] * (1.0 - sh_mix) + lid_shadow[0] * sh_mix)
+                                tg = int(lid_top[1] * (1.0 - sh_mix) + lid_shadow[1] * sh_mix)
+                                tb = int(lid_top[2] * (1.0 - sh_mix) + lid_shadow[2] * sh_mix)
+                                nr = int(r * (1.0 - blend_a) + tr * blend_a)
+                                ng = int(g * (1.0 - blend_a) + tg * blend_a)
+                                nb = int(b * (1.0 - blend_a) + tb * blend_a)
+                                wpx[px_i, py_i] = (nr, ng, nb, a)
 
-            # Gambar garis bulu mata melengkung rapi di tepi kelopak yang turun
+            # Lipatan kelopak atas (subtle crease line) saat mata menutup > 35%
+            if e_blink > 0.35:
+                crease_a = int(115 * _smoothstep(0.35, 0.85, e_blink))
+                crease_layer = Image.new("RGBA", (sw, sh), (0, 0, 0, 0))
+                cd = ImageDraw.Draw(crease_layer)
+                c_pts = _quad_pts(
+                    (x0 + (x1 - x0) * 0.16, drop_y - ey_h * 0.36),
+                    (cx_e, drop_y - ey_h * 0.48),
+                    (x1 - (x1 - x0) * 0.16, drop_y - ey_h * 0.34),
+                    10,
+                )
+                _draw_thick_curve(cd, c_pts, (lid_shadow[0], lid_shadow[1], lid_shadow[2], crease_a), max(1, int(round(sw * 0.0028))))
+                work = Image.alpha_composite(work, crease_layer)
+                draw = ImageDraw.Draw(work)
+
+            # Garis bulu mata melengkung smooth-interpolated (ZERO snap!)
+            lash_layer = Image.new("RGBA", (sw, sh), (0, 0, 0, 0))
+            ld = ImageDraw.Draw(lash_layer)
+            lash_alpha = int(255 * _smoothstep(0.015, 0.18, e_blink))
             lash_pts = _quad_pts(
-                (x0 + 2, drop_y - 1.0),
-                ((x0 + x1) * 0.5, drop_y + (2.4 if e_blink > 0.72 else -1.2)),
-                (x1 - 2, drop_y - 1.0),
-                12,
+                (x0 + 1.5, drop_y - 0.6),
+                (cx_e, drop_y + curve_bend),
+                (x1 - 1.5, drop_y - 0.6),
+                14,
             )
-            _draw_thick_curve(draw, lash_pts, ink_eye, max(3, int(round(sw * 0.0072))))
+            _draw_thick_curve(
+                ld,
+                lash_pts,
+                (ink_eye[0], ink_eye[1], ink_eye[2], lash_alpha),
+                max(2, int(round(sw * (0.0058 + 0.0018 * e_blink)))),
+            )
+            work = Image.alpha_composite(work, lash_layer)
+            draw = ImageDraw.Draw(work)
+            wpx = work.load()
 
-    # 2. Real-Time Lip-Sync Mouth (saat diam/jeda = 100% mempertahankan smirk asli!)
+    # 2. Smooth Real-Time Lip-Sync Mouth (transisi fade-in/out mulus tanpa pop + kurva Bezier + variasi viseme!)
     ml = max(0.0, min(1.0, float(mouth_level)))
-    if ml >= 0.08:
+    if ml >= 0.02:
         mcx, mcy = mouth_cx * sw, mouth_cy * sh
-        # Sampel warna kulit dagu tepat di atas mulut agar tambalan 100% menyatu (NOL cincin kecoklatan!)
         sx_m = max(0, min(sw - 1, int(mcx)))
         sy_m = max(0, min(sh - 1, int(mcy - sh * 0.019)))
         mr, mg, mb, _ = wpx[sx_m, sy_m]
-        skin_mouth_match = (mr, mg, mb, 255)
 
-        # Gunakan transparent-skin (mr, mg, mb, 0) bukan black-transparent agar GaussianBlur 100% bebas halo abu-abu!
+        # Fade-in halus patch kulit dari 0.02..0.16 sehingga bibir tertutup -> terbuka 100% seamless tanpa pop!
+        patch_alpha = _smoothstep(0.02, 0.16, ml)
         patch = Image.new("RGBA", (sw, sh), (mr, mg, mb, 0))
         pd = ImageDraw.Draw(patch)
-        pw = sw * 0.056
-        ph = sh * 0.011
-        pd.ellipse([mcx - pw, mcy - ph, mcx + pw, mcy + ph], fill=skin_mouth_match)
-        patch = patch.filter(ImageFilter.GaussianBlur(radius=2.2))
+        pw = sw * 0.058
+        ph = sh * 0.012
+        pd.ellipse([mcx - pw, mcy - ph, mcx + pw, mcy + ph], fill=(mr, mg, mb, int(255 * patch_alpha)))
+        patch = patch.filter(ImageFilter.GaussianBlur(radius=2.4))
         work = Image.alpha_composite(work, patch)
+
+        # Variasi viseme lembut (A/E lebih lebar, O/U lebih bulat) agar bicara tidak monoton seperti engsel
+        viseme = math.sin(phase_t * math.pi * 6.0) * 0.55 + math.sin(phase_t * math.pi * 10.0 + 1.1) * 0.45
+        width_mod = 1.0 + viseme * 0.14 * ml
+        height_mod = 1.0 - viseme * 0.10 * ml
+
+        open_eased = ml ** 0.88
+        mw = sw * (0.021 + open_eased * 0.016) * width_mod
+        mh = sh * (0.0018 + open_eased * 0.0145) * height_mod
+        jaw_shift = mh * 0.16
+
+        # Kurva Bezier mulut Korean Manhwa lembut (bukan poligon heksagon kaku!)
+        upper_curve = _quad_pts((mcx - mw, mcy), (mcx, mcy - mh * 0.68), (mcx + mw, mcy), 14)
+        lower_curve = _quad_pts((mcx + mw, mcy), (mcx, mcy + mh * 1.15 + jaw_shift), (mcx - mw, mcy), 14)
+        mouth_poly = upper_curve + lower_curve[1:]
+
+        mouth_layer = Image.new("RGBA", (sw, sh), (0, 0, 0, 0))
+        md = ImageDraw.Draw(mouth_layer)
+        cavity_alpha = int(255 * _smoothstep(0.02, 0.14, ml))
+        # Rongga mulut bagian dalam lembut
+        md.polygon(mouth_poly, fill=(96, 30, 44, cavity_alpha))
+
+        # Gigi atas fade-in bertahap & pas di bawah bibir atas (bebas kedap-kedip biner!)
+        teeth_alpha = _smoothstep(0.20, 0.44, ml)
+        if teeth_alpha > 0.01 and mh > 2.0:
+            t_top = _quad_pts((mcx - mw * 0.70, mcy - mh * 0.16), (mcx, mcy - mh * 0.56), (mcx + mw * 0.70, mcy - mh * 0.16), 10)
+            t_bot = _quad_pts((mcx + mw * 0.62, mcy - mh * 0.02), (mcx, mcy + mh * 0.06), (mcx - mw * 0.62, mcy - mh * 0.02), 10)
+            md.polygon(t_top + t_bot, fill=(250, 250, 255, int(245 * teeth_alpha)))
+
+        # Lidah lembut fade-in bertahap di dasar rongga
+        tongue_alpha = _smoothstep(0.42, 0.72, ml)
+        if tongue_alpha > 0.01 and mh > 3.5:
+            tg_top = _quad_pts((mcx - mw * 0.48, mcy + mh * 0.45), (mcx, mcy + mh * 0.22), (mcx + mw * 0.48, mcy + mh * 0.45), 10)
+            tg_bot = _quad_pts((mcx + mw * 0.42, mcy + mh * 0.85), (mcx, mcy + mh * 1.02), (mcx - mw * 0.42, mcy + mh * 0.85), 10)
+            md.polygon(tg_top + tg_bot, fill=(184, 74, 88, int(235 * tongue_alpha)))
+
+        # Garis bibir atas & bawah rapi (tipis alami, mengikuti garis tinta manhwa)
+        lip_lw = max(2, int(round(sw * 0.0040)))
+        _draw_thick_curve(md, upper_curve, (24, 20, 32, cavity_alpha), lip_lw)
+        _draw_thick_curve(md, lower_curve, (38, 28, 42, int(cavity_alpha * 0.88)), max(1, int(round(lip_lw * 0.82))))
+
+        # Bayangan tipis bawah bibir yang ikut turun bersama rahang
+        lip_sh_a = int(95 * patch_alpha)
+        sh_pts = _quad_pts(
+            (mcx - mw * 0.46, mcy + mh * 1.38 + jaw_shift),
+            (mcx, mcy + mh * 1.56 + jaw_shift),
+            (mcx + mw * 0.46, mcy + mh * 1.38 + jaw_shift),
+            8,
+        )
+        _draw_thick_curve(md, sh_pts, (max(0, int(mr * 0.78)), max(0, int(mg * 0.70)), max(0, int(mb * 0.68)), lip_sh_a), max(1, int(round(sw * 0.0026))))
+
+        work = Image.alpha_composite(work, mouth_layer)
         draw = ImageDraw.Draw(work)
 
-        # Mulut berbicara Korean Manhwa proporsional ramping mengikuti amplitudo suara (ml)
-        mw = sw * (0.023 + ml * 0.017)
-        mh = sh * (0.005 + ml * 0.013)
-        m_pts = [
-            (mcx - mw, mcy - mh * 0.15),
-            (mcx - mw * 0.42, mcy - mh * 0.80),
-            (mcx + mw * 0.42, mcy - mh * 0.80),
-            (mcx + mw, mcy - mh * 0.15),
-            (mcx + mw * 0.56, mcy + mh * 0.90),
-            (mcx - mw * 0.56, mcy + mh * 0.90),
-        ]
-        _draw_poly_with_outline(draw, m_pts, (108, 34, 48, 255), (26, 22, 34, 255), max(2, int(round(sw * 0.0048))))
-        if ml > 0.28:
-            teeth = [
-                (mcx - mw * 0.54, mcy - mh * 0.64),
-                (mcx + mw * 0.54, mcy - mh * 0.64),
-                (mcx + mw * 0.44, mcy - mh * 0.12),
-                (mcx - mw * 0.44, mcy - mh * 0.12),
-            ]
-            draw.polygon(teeth, fill=(252, 252, 255, 255))
-        if ml > 0.52:
-            tongue = [
-                (mcx - mw * 0.34, mcy + mh * 0.32),
-                (mcx + mw * 0.34, mcy + mh * 0.32),
-                (mcx + mw * 0.26, mcy + mh * 0.78),
-                (mcx - mw * 0.26, mcy + mh * 0.78),
-            ]
-            draw.polygon(tongue, fill=(182, 72, 86, 255))
-
-    # 3. Subtle Breathing (skala mikro vertikal dari bawah) + Micro Sway (24fps fluid, teks hoodie tetap tajam!)
-    breath_scale = 1.0 + math.sin(phase_t * math.pi * 2.0) * 0.011
-    sway_x = math.sin(phase_t * math.pi * 2.0 - 0.5) * max(1.0, size_w * 0.006)
-    tilt_deg = math.sin(phase_t * math.pi * 2.0 + 0.3) * 0.55
+    # 3. Subtle Breathing + Micro Head-Nod/Emphasis Sinkron Bicara (24fps fluid, teks hoodie tetap tajam!)
+    breath_scale = 1.0 + math.sin(phase_t * math.pi * 2.0) * 0.010
+    sway_x = math.sin(phase_t * math.pi * 2.0 - 0.5) * max(1.0, size_w * 0.0055)
+    speech_tilt = ml * math.sin(phase_t * math.pi * 4.0) * 0.42
+    tilt_deg = math.sin(phase_t * math.pi * 2.0 + 0.3) * 0.48 + speech_tilt
+    speech_bob = -ml * max(0.8, size_h * 0.0035)
 
     # Skala proporsional muat rapi di (size_w, size_h) dengan jangkar bawah
     fit_scale = min((size_w * 0.96) / sw, (size_h * 0.98) / sh)
@@ -266,7 +497,7 @@ def _render_manhwa_master_rig_frame(
     bg_fill = _hex_rgba(chroma_bg_hex, 255) if chroma_bg_hex else (0, 0, 0, 0)
     out = Image.new("RGBA", (size_w, size_h), bg_fill)
     px = int(round((size_w - resized.width) / 2.0 + sway_x))
-    py = int(round(size_h - resized.height + bounce_px + 2))
+    py = int(round(size_h - resized.height + bounce_px + speech_bob + 2))
     layer = Image.new("RGBA", (size_w, size_h), (0, 0, 0, 0))
     layer.paste(resized, (px, py), resized)
     out = Image.alpha_composite(out, layer)
@@ -1040,11 +1271,16 @@ def build_chibi_mascot_animation_apng(
     chroma_bg_hex: str | None = None,
     gesture: str | None = None,
     scene_index: int = 0,
+    duration_sec: float | None = None,
+    mouth_envelope: list[float] | None = None,
+    time_offset_sec: float = 0.0,
 ) -> Path | None:
     """
     Menghasilkan sprite animasi APNG 24fps halus berlatar transparan RGBA (atau chroma green)
-    untuk Maskot Korean Manhwa v4.0 (6 gesture dinamis anti-monoton): subtle breathing bahu,
-    kedipan mata mulus, lip-sync rapi, dan teks dada 'ALBET STUDIO' statis tajam.
+    untuk Maskot Korean Manhwa v4.0:
+    - Bila `mouth_envelope` & `duration_sec` disediakan: lip-sync 100% sinkron suara VO asli + kedipan asimetris natural (~3.2-4.2 dtk)
+    - Bila `duration_sec` diisi tanpa audio: loop alami 3.8-4.0 detik dengan ritme suku kata & jeda napas + 1 kedipan natural
+    - Default tanpa `duration_sec`: 1 detik (24 frame) agar kompatibel penuh dengan pengujian unit & preview cepat.
     """
     try:
         from PIL import Image  # type: ignore  # noqa: F401
@@ -1052,23 +1288,53 @@ def build_chibi_mascot_animation_apng(
         return None
 
     target_fps = max(12, min(30, int(fps)))
-    total_frames = target_fps  # 1.0 detik loop mulus 24fps (24 frame @ 42ms)
+    eff_dur = float(duration_sec) if (duration_sec is not None and duration_sec > 0.2) else 1.0
+    total_frames = max(12, int(round(eff_dur * target_fps)))
     duration_ms = max(33, int(round(1000.0 / target_fps)))
     active_gesture = resolve_manhwa_gesture(emotion, scene_index, gesture)
 
+    # Siapkan kurva mulut halus (audio asli bila ada, atau ritme bicara organik dengan attack/release)
+    if mouth_envelope and len(mouth_envelope) > 0:
+        env_len = len(mouth_envelope)
+        mouth_series = []
+        for idx in range(total_frames):
+            pos = (idx / float(max(1, total_frames - 1))) * max(0, env_len - 1) if total_frames > 1 else 0.0
+            lo = int(math.floor(pos))
+            hi = min(env_len - 1, lo + 1)
+            frac = pos - lo
+            mouth_series.append(mouth_envelope[lo] * (1.0 - frac) + mouth_envelope[hi] * frac)
+    else:
+        raw_series = [
+            compute_organic_speech_mouth_level(idx / float(target_fps), eff_dur if duration_sec is not None else None)
+            for idx in range(total_frames)
+        ]
+        mouth_series = smooth_mouth_envelope(raw_series, attack=0.58, release=0.26)
+
     frames = []
     for idx in range(total_frames):
-        phase_t = idx / float(total_frames)
-        wave1 = 0.5 + 0.5 * math.sin(phase_t * math.pi * 6.0)
-        wave2 = 0.5 + 0.5 * math.sin(phase_t * math.pi * 10.0 + 0.9)
-        mouth_lv = max(0.0, min(0.92, (wave1 * 0.62 + wave2 * 0.38) - 0.14))
-        if phase_t < 0.08 or (0.46 <= phase_t <= 0.54):
-            mouth_lv = 0.0
+        t_local = idx / float(target_fps)
+        t_global = time_offset_sec + t_local
+        # Fase napas 0..1 setiap ~3.0 detik agar napas & sway tenang, tidak kejang saat durasi panjang
+        breath_period = eff_dur if eff_dur <= 1.5 else max(2.6, eff_dur / max(1, round(eff_dur / 3.0)))
+        phase_t = (t_local % breath_period) / breath_period
+        mouth_lv = mouth_series[idx]
 
-        blink_amt = 0.0
-        if 0.64 <= phase_t <= 0.78:
-            b_u = (phase_t - 0.64) / 0.14
-            blink_amt = math.sin(b_u * math.pi)
+        # Kedipan asimetris natural: saat durasi panjang (>1.5s) ikuti jadwal manusiawi 3.2-4.2s,
+        # saat preview 1.0s tetap tampilkan 1 kedipan asimetris mulus di 0.64..0.82
+        if eff_dur > 1.5:
+            blink_amt = compute_natural_blink_amount(t_global)
+        else:
+            blink_amt = 0.0
+            if 0.64 <= phase_t <= 0.83:
+                u = (phase_t - 0.64) / 0.19
+                if u < 0.34:
+                    c = u / 0.34
+                    blink_amt = c * c * (3.0 - 2.0 * c)
+                elif u < 0.46:
+                    blink_amt = 1.0
+                else:
+                    o = (u - 0.46) / 0.54
+                    blink_amt = (1.0 - o) ** 2.35
 
         frames.append(
             render_chibi_mascot_frame(

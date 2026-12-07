@@ -20,11 +20,14 @@ from backend.autopilot_daemon import (
     next_available_prime_slot_wib,
 )
 from backend.headless_renderer import (
+    FORBIDDEN_THUMBNAIL_CLICHES_RE,
     build_curiosity_thumbnail_prompt,
     build_curiosity_thumbnail_variants,
     build_scene_illustration_prompt,
     is_valid_raster_image_bytes,
     render_curiosity_thumbnail_png,
+    sanitize_thumbnail_headline_pair,
+    validate_thumbnail_headline,
 )
 from backend.pipeline import OUTPUT_DIR, ROOT_DIR, StudioPipeline
 from backend.scheduler import SocialPublishScheduler, _publish_youtube_official
@@ -63,10 +66,37 @@ class TestAutopilotMachine(unittest.TestCase):
         self.assertEqual(variants[1]["archetype"], "split_vs")
         self.assertEqual(variants[2]["archetype"], "proof_magnifier")
         self.assertIn("GAJI", variants[0]["headline_top"])
-        self.assertNotIn("MENGATUR", variants[0]["headline_top"])
         self.assertEqual(variants[0]["mascot_emotion"], "shocked")
         self.assertEqual(variants[1]["mascot_emotion"], "authoritative")
         self.assertEqual(variants[2]["mascot_emotion"], "curious")
+        for var in variants:
+            self.assertEqual(var.get("badge", ""), "")
+            self.assertTrue(var.get("top_text"))
+            self.assertTrue(var.get("highlight_text"))
+            combined = f"{var['top_text']} {var['highlight_text']}"
+            self.assertIsNone(
+                FORBIDDEN_THUMBNAIL_CLICHES_RE.search(combined),
+                f"Klise AI ditemukan pada thumbnail: {combined}",
+            )
+            self.assertNotIn("BIKIN KAGET", combined)
+            self.assertNotIn("JARANG DIBAHAS", combined)
+
+        # Regression: judul "5 Hal yang Harus Kamu Tahu Sebelum Umur 25" tidak boleh patah jadi "HAL HARUS"
+        hal_vars = build_curiosity_thumbnail_variants("5 Hal yang Harus Kamu Tahu Sebelum Umur 25")
+        self.assertNotEqual(hal_vars[0]["top_text"], "HAL HARUS")
+        self.assertFalse(hal_vars[0]["top_text"].endswith(("YANG", "HARUS", "BISA", "AKAN", "UNTUK", "DENGAN", "DARI", "DI", "KE")))
+
+        # Validator menolak kata sambung menggantung & menerima 3-5 kata utuh
+        self.assertTrue(validate_thumbnail_headline("HAL YANG HARUS", "KAMU TAHU"))
+        self.assertEqual(validate_thumbnail_headline("GAJI 5 JUTA", "CEPAT LUDES?"), [])
+
+        clean_top, clean_hl = sanitize_thumbnail_headline_pair(
+            "Bongkar Fakta Rahasia Gaji 5 Juta",
+            "Ternyata Bukti Nyata Ludes?!",
+        )
+        self.assertIsNone(FORBIDDEN_THUMBNAIL_CLICHES_RE.search(f"{clean_top} {clean_hl}"))
+        self.assertEqual(clean_top, "GAJI 5 JUTA")
+        self.assertEqual(clean_hl, "LUDES?!")
 
         thumb_prompt = build_curiosity_thumbnail_prompt(
             theme="Cara Mengatur Gaji 5 Juta Anti Bocor Halus",
@@ -176,10 +206,24 @@ class TestAutopilotMachine(unittest.TestCase):
             MANHWA_GESTURE_NAMES,
             MANHWA_MASCOT_CHROMA_KEY_HEX,
             build_chibi_mascot_animation_apng,
+            compute_natural_blink_amount,
+            compute_organic_speech_mouth_level,
             get_manhwa_mascot_prompt_pack,
             render_chibi_mascot_frame,
             resolve_manhwa_gesture,
+            smooth_mouth_envelope,
         )
+
+        # Verifikasi kurva kedipan asimetris & smoothing lip-sync natural
+        self.assertEqual(compute_natural_blink_amount(1.0), 0.0)
+        self.assertGreater(compute_natural_blink_amount(3.325), 0.85)
+        self.assertGreater(compute_natural_blink_amount(15.10), 0.60)
+        self.assertGreater(compute_organic_speech_mouth_level(0.45), 0.10)
+        self.assertLess(compute_organic_speech_mouth_level(1.61), 0.08)
+        smoothed = smooth_mouth_envelope([0.0, 0.9, 0.9, 0.0, 0.0, 0.0])
+        self.assertGreater(smoothed[1], 0.45)  # Attack cepat
+        self.assertGreater(smoothed[3], 0.35)  # Release lembut (tidak langsung jatuh 0)
+        self.assertLess(smoothed[5], smoothed[3])
 
         # Verifikasi 6 gesture dinamis anti-monoton (point, crossed, thinking, idea, thumbsup, shocked)
         self.assertEqual(len(MANHWA_GESTURE_NAMES), 6)
@@ -234,17 +278,57 @@ class TestAutopilotMachine(unittest.TestCase):
         with Image.open(apng_path) as anim_im:
             self.assertEqual(getattr(anim_im, "n_frames", 1), 24)
 
+        from backend.headless_renderer import (
+            _build_scene_karaoke_ass,
+            _compact_pollinations_prompt,
+            export_project_srt,
+        )
         ass_path = _build_scene_karaoke_ass(
             self._tmp / "karaoke_test.ass",
             "Ini contoh subtitle karaoke kuning yang sinkron dengan narasi Ghibli",
             duration_sec=6.0,
             width=1920,
             height=1080,
+            subtitle_style="clean_longform",
+            accent_hex="#FFD600",
         )
         ass_text = ass_path.read_text(encoding="utf-8")
         self.assertIn("Style: Karaoke", ass_text)
-        self.assertIn("&H0047E0FD", ass_text)
+        self.assertIn("&H0000D6FF", ass_text)  # #FFD600 dalam ASS BGR
         self.assertIn("\\k", ass_text)
+
+        # Uji preset dynamic_shorts (9:16, huruf kapital, safe-zone >20% bawah, scale pulse 110%)
+        shorts_ass = _build_scene_karaoke_ass(
+            self._tmp / "karaoke_shorts.ass",
+            "Gaji lima juta cepat habis kalau bocor halus setiap hari",
+            duration_sec=4.5,
+            width=1080,
+            height=1920,
+            subtitle_style="dynamic_shorts",
+            accent_hex="#00E5FF",
+        )
+        shorts_text = shorts_ass.read_text(encoding="utf-8")
+        self.assertIn("&H00FFE500", shorts_text)  # #00E5FF cyan ALBET STUDIO
+        self.assertIn("\\fscx110\\fscy110", shorts_text)
+
+        # Uji ekspor softsub .srt bersih untuk YouTube Closed Captions
+        srt_out = export_project_srt(
+            {
+                "config": {"resolution": {"width": 1920, "height": 1080}, "subtitle_style": "clean_longform"},
+                "audio": {"word_timestamps": []},
+                "scenes": [
+                    {
+                        "start_sec": 0.0,
+                        "end_sec": 4.2,
+                        "narration": "Cara mengatur gaji lima juta agar tidak habis sebelum akhir bulan.",
+                    }
+                ],
+            },
+            self._tmp / "captions.srt",
+        )
+        srt_text = srt_out.read_text(encoding="utf-8")
+        self.assertIn("1\n00:00:00,000 --> ", srt_text)
+        self.assertNotIn("{\\k", srt_text)
 
         compact = _compact_pollinations_prompt("Single full-bleed standalone 16:9 widescreen illustration. Art style: Studio Ghibli warm golden hour. " + ("detail " * 100))
         self.assertLessEqual(len(compact), 460)

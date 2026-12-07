@@ -23,12 +23,19 @@ from backend.generate_sfx import ensure_all_audio_assets
 from backend.headless_renderer import (
     build_curiosity_thumbnail_prompt,
     build_curiosity_thumbnail_variants,
+    export_project_srt,
     fetch_best_ai_image_bytes,
     generate_project_scene_images,
     render_curiosity_thumbnail_png,
     render_headless_mp4_from_scenes,
     resolve_ai_target_dimensions,
     resolve_ffmpeg_bin,
+    sanitize_thumbnail_headline_pair,
+    THUMBNAIL_ANGLE_HINTS,
+    THUMBNAIL_HEADLINE_RULES,
+    build_thumbnail_headline_prompt,
+    validate_thumbnail_headline,
+    normalize_thumbnail_headline_part,
 )
 
 WIB = timezone(timedelta(hours=7))
@@ -544,9 +551,12 @@ def _try_gemini_scenes(
         "2. DILARANG KERAS memakai klise AI ('bukan hanya... tapi...', 'bukan sekadar... melainkan...', 'di era digital saat ini', 'tidak dapat dipungkiri', 'menavigasi tantangan', 'membuka potensi penuh', 'game-changer', 'halo guys', daftar 3 kata sifat paralel).\n"
         "3. Mulai langsung dari tengah kejadian nyata di 3 detik pertama (tanpa basa-basi pembuka), variasikan panjang kalimat (pendek 3-6 kata dicampur sedang 10-14 kata), dan tulis ejaan rapi agar enak dibaca subtitle sekaligus mengalir alami saat dibacakan Voice Over Indonesia.\n"
         "4. Setiap scene WAJIB memiliki `visual_prompt` dalam Bahasa Inggris konkret (12-22 kata) yang secara harfiah menggambarkan adegan narasi tersebut (1 adegan tunggal, subjek + aksi + objek nyata + pencahayaan, tanpa teks/split-screen).\n"
-        "5. Sertakan juga `thumbnail_hook_top` (2-3 kata CAPS memicu penasaran), `thumbnail_hook_accent` (2-3 kata CAPS memuat keyword topik), dan `thumbnail_visual_prompt` (Bahasa Inggris konkret untuk latar thumbnail penasaran di sisi kanan frame).\n"
+        "5. Sertakan `thumbnail_copy` berisi HANYA 2 bagian: `top_text` dan `highlight_text`. "
+        + THUMBNAIL_HEADLINE_RULES
+        + " "
+        "Sertakan juga `thumbnail_visual_prompt` (Bahasa Inggris konkret untuk latar thumbnail penasaran di sisi kanan frame).\n"
         "Kembalikan HANYA JSON valid dengan struktur:\n"
-        '{"viral_angle": str, "thumbnail_hook_top": str, "thumbnail_hook_accent": str, "thumbnail_visual_prompt": str, '
+        '{"viral_angle": str, "thumbnail_copy": {"top_text": str, "highlight_text": str}, "thumbnail_visual_prompt": str, '
         '"contrast_metrics": [{"label": str, "value": number, "unit": str, "context": str}], '
         '"scenes": [{"phase": "hook|retention|data_proof|payoff|cta", "duration_sec": number, '
         '"narration": str, "on_screen_text": str, "visual_prompt": str, "highlight_words": [str]}]}.'
@@ -569,6 +579,57 @@ def _try_gemini_scenes(
                 return parsed
         except Exception:
             continue
+    return None
+
+
+def _request_thumbnail_headline_gemini(
+    theme: str,
+    narration: str,
+    angle_hint: str = "",
+    max_attempts: int = 3,
+) -> tuple[str, str] | None:
+    """
+    Meminta Gemini menulis SATU headline utuh {top_text, highlight_text} (3-5 kata), memvalidasi hasilnya,
+    dan bila ditolak meminta tulis ulang dengan alasan penolakan. Mengembalikan None bila LLM tidak tersedia/gagal.
+    """
+    if os.environ.get("ALBET_OFFLINE_RENDER", "").strip() == "1":
+        return None
+    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if not api_key:
+        return None
+    feedback: list[str] | None = None
+    previous: tuple[str, str] | None = None
+    for _ in range(max(1, max_attempts)):
+        prompt = build_thumbnail_headline_prompt(theme, narration, angle_hint, feedback, previous)
+        body = json.dumps(
+            {
+                "contents": [{"parts": [{"text": prompt}]}],
+                "generationConfig": {"responseMimeType": "application/json", "temperature": 0.8},
+            }
+        ).encode("utf-8")
+        parsed: dict[str, Any] | None = None
+        for model_id in GEMINI_SCRIPT_MODELS:
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_id}:generateContent?key={api_key}"
+            req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST")
+            try:
+                with urllib.request.urlopen(req, timeout=20) as resp:
+                    payload = json.loads(resp.read().decode("utf-8"))
+                text = payload["candidates"][0]["content"]["parts"][0]["text"]
+                candidate = json.loads(text)
+                if isinstance(candidate, dict):
+                    parsed = candidate
+                    break
+            except Exception:
+                continue
+        if parsed is None:
+            return None
+        top = normalize_thumbnail_headline_part(str(parsed.get("top_text") or ""))
+        hl = normalize_thumbnail_headline_part(str(parsed.get("highlight_text") or ""))
+        reasons = validate_thumbnail_headline(top, hl)
+        if not reasons:
+            return top, hl
+        feedback = reasons
+        previous = (top, hl)
     return None
 
 
@@ -604,12 +665,20 @@ def _build_research_and_scenes(
                 {"label": "Rata-rata metode lama", "value": 34, "unit": "%", "context": clean_theme},
                 {"label": "Hasil pola terstruktur", "value": 89, "unit": "%", "context": clean_theme},
             ]
+        raw_thumb_copy = gemini_data.get("thumbnail_copy") if isinstance(gemini_data.get("thumbnail_copy"), dict) else {}
+        raw_top = str(raw_thumb_copy.get("top_text") or "").strip()
+        raw_hl = str(raw_thumb_copy.get("highlight_text") or "").strip()
+        san_top, san_hl = sanitize_thumbnail_headline_pair(raw_top, raw_hl)
+        if validate_thumbnail_headline(san_top, san_hl):
+            # Tidak valid (patah / klise / bukan 3-5 kata): dibuang agar diminta ulang atau memakai judul utuh.
+            san_top, san_hl = "", ""
         research_notes = {
             "viral_angle": sanitize_direct_copy(str(gemini_data.get("viral_angle") or clean_theme)),
             "hook_formula": "Pernyataan kontras langsung 3 detik pertama (Gemini AI)",
             "contrast_metrics": metrics[:3],
-            "thumbnail_hook_top": _trim_title_word_boundary(str(gemini_data.get("thumbnail_hook_top") or "").strip(), 22),
-            "thumbnail_hook_accent": _trim_title_word_boundary(str(gemini_data.get("thumbnail_hook_accent") or "").strip(), 22),
+            "thumbnail_copy": {"top_text": san_top, "highlight_text": san_hl},
+            "thumbnail_hook_top": san_top,
+            "thumbnail_hook_accent": san_hl,
             "thumbnail_visual_prompt": str(gemini_data.get("thumbnail_visual_prompt") or "").strip()[:260],
         }
         scenes: list[dict[str, Any]] = []
@@ -1053,16 +1122,23 @@ def run_thumbnail_designer(blueprint: dict[str, Any]) -> dict[str, Any]:
     aspect_ratio = str(blueprint["config"].get("aspect_ratio", "16:9"))
     narration = " ".join(str(s.get("narration", "")) for s in blueprint.get("scenes", []))
     research = blueprint.get("research_notes") or {}
-    variants = build_curiosity_thumbnail_variants(theme, narration)
-
-    # Jika Gemini menghasilkan hook thumbnail penasaran khusus untuk video ini, terapkan pada Varian A!
-    gem_top = _trim_title_word_boundary(str(research.get("thumbnail_hook_top") or "").strip().upper(), 22)
-    gem_acc = _trim_title_word_boundary(str(research.get("thumbnail_hook_accent") or "").strip().upper(), 22)
     gem_vis = str(research.get("thumbnail_visual_prompt") or "").strip()
-    if gem_top and gem_acc and len(gem_top) >= 4 and len(gem_acc) >= 4:
-        variants[0]["headline_top"] = gem_top
-        variants[0]["headline_accent"] = gem_acc
-        variants[0]["hook_text"] = _trim_title_word_boundary(f"{gem_top} {gem_acc}", 40)
+
+    # Headline utuh per varian: (1) hasil LLM dari skrip yang sudah valid, (2) minta LLM menulis ulang & validasi,
+    # (3) fallback judul pendek UTUH (tanpa potong per kata / teks acak).
+    thumb_copy = research.get("thumbnail_copy") if isinstance(research.get("thumbnail_copy"), dict) else {}
+    script_pair = (
+        str(thumb_copy.get("top_text") or "").strip(),
+        str(thumb_copy.get("highlight_text") or "").strip(),
+    )
+    script_pair_ok = bool(script_pair[0] and script_pair[1]) and not validate_thumbnail_headline(*script_pair)
+    headlines: list[tuple[str, str] | None] = []
+    for idx, angle_hint in enumerate(THUMBNAIL_ANGLE_HINTS):
+        pair: tuple[str, str] | None = script_pair if (idx == 0 and script_pair_ok) else None
+        if pair is None:
+            pair = _request_thumbnail_headline_gemini(theme, narration, angle_hint)
+        headlines.append(pair)
+    variants = build_curiosity_thumbnail_variants(theme, narration, headlines)
 
     # Hasilkan latar AI 16:9 / 9:16 NATIVE (1024x576 / 576x1024) dengan subjek di kanan & teks aman di kiri!
     bg_path = proj_dir / f"thumb_bg_{version_slug}.png"
@@ -1101,9 +1177,11 @@ def run_thumbnail_designer(blueprint: dict[str, Any]) -> dict[str, Any]:
             {
                 "variant_id": var["variant_id"],
                 "hook_text": var["hook_text"],
+                "top_text": var["top_text"],
+                "highlight_text": var["highlight_text"],
                 "headline_top": var["headline_top"],
                 "headline_accent": var["headline_accent"],
-                "badge": var["badge"],
+                "badge": "",
                 "archetype": var["archetype"],
                 "path": png_full.relative_to(ROOT_DIR).as_posix(),
             }
@@ -1195,6 +1273,10 @@ def run_video_assembler(blueprint: dict[str, Any]) -> dict[str, Any]:
                 )
                 subprocess.run(cmd, capture_output=True, timeout=120, check=False)
 
+    # Ekspor softsub .srt bersih untuk YouTube Closed Captions (SEO) di folder proyek
+    srt_full = proj_dir / f"master_{version_slug}.srt"
+    export_project_srt(blueprint, srt_full)
+    blueprint["subtitle_srt_path"] = srt_full.relative_to(ROOT_DIR).as_posix() if srt_full.exists() else None
     blueprint["master_video_path"] = master_rel if master_full.exists() else None
     # Simpan salinan blueprint di folder proyek agar tidak tertimpa oleh proyek berikutnya
     (proj_dir / "blueprint.json").write_text(

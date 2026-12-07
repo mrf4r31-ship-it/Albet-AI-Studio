@@ -40,11 +40,14 @@ import {
   computeHandheldDrift,
   computePatternInterruptScale,
   computeSpringOvershoot,
+  generateProjectSrt,
   getActiveKineticSubtitleLine,
   getSubtitleAnchorYRatio,
+  resolveSubtitleMaxWords,
 } from "../features/office/fx-organic.ts";
 import {
   computeNaturalBlinkAmount,
+  computeOrganicSpeechMouthLevel,
   extractAudioLipSyncEnvelope,
   getMouthLevelAt,
   getPuppetAnchorPosition,
@@ -684,8 +687,48 @@ test("SFX Interaktif momen naskah (-12 dB), Subtitle Zona Aman 3-4 kata, dan Ava
   );
   assert(
     computeNaturalBlinkAmount(1.0) === 0 &&
-      computeNaturalBlinkAmount(3.325) > 0.8,
-    "Kedipan avatar harus 0 saat mata terbuka dan > 0.8 di puncak kedipan",
+      computeNaturalBlinkAmount(3.325) > 0.8 &&
+      computeNaturalBlinkAmount(15.1) > 0.6,
+    "Kedipan avatar harus 0 saat mata terbuka, > 0.8 di puncak kedipan, dan mendukung variasi ritme double-blink alami",
+  );
+  // Verifikasi kurva bicara organik memiliki jeda napas (menutup halus, tidak stuck terbuka terus)
+  const organicTalk = computeOrganicSpeechMouthLevel(0.45, true);
+  const organicPause = computeOrganicSpeechMouthLevel(1.61, true);
+  assert(
+    organicTalk > 0.1 && organicPause < 0.08,
+    `Ritme bicara organik harus terbuka saat bicara (${organicTalk}) dan menutup lembut di jeda frasa (${organicPause})`,
+  );
+  // Verifikasi interpolasi linear halus antar frame pada getMouthLevelAt
+  const interpMid = getMouthLevelAt({ stepSec: 0.1, levels: [0, 1] }, 0.05);
+  assert(
+    Math.abs(interpMid - 0.5) < 0.01,
+    `getMouthLevelAt harus menginterpolasi halus antar frame (aktual: ${interpMid})`,
+  );
+
+  // Verifikasi preset subtitle baru (dynamic_shorts & clean_longform), chunking 9:16 vs 16:9, & ekspor .srt bersih
+  assert(
+    resolveSubtitleMaxWords(true, "dynamic_shorts") <= 4 &&
+      resolveSubtitleMaxWords(false, "clean_longform") >= 6,
+    "Chunking harus <= 4 kata untuk 9:16 dynamic_shorts dan mendukung 5-8 kata/baris untuk 16:9 clean_longform",
+  );
+  assert(
+    getSubtitleAnchorYRatio(true, "dynamic_shorts") <= 0.72,
+    "Safe zone 9:16 wajib menghindari 20% area paling bawah layar",
+  );
+  const srtOut = generateProjectSrt(
+    [
+      {
+        narration:
+          "Gaji lima juta bisa cepat habis kalau tidak punya batas pengeluaran harian yang jelas.",
+        startSec: 0,
+        endSec: 5.5,
+      },
+    ],
+    { isPortrait: false, style: "clean_longform" },
+  );
+  assert(
+    srtOut.includes("1\n00:00:00,000 --> ") && !srtOut.includes("{\\k"),
+    `Ekspor softsub .srt harus valid dan bebas tag ASS/HTML: ${srtOut}`,
   );
 });
 

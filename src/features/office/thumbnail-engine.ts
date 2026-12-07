@@ -1,4 +1,5 @@
-import { drawFilmGrain, drawHandHighlighter } from "./fx-organic.ts";
+import { drawFilmGrain } from "./fx-organic.ts";
+import { buildIntactFallbackHeadline } from "./thumbnail-headline.ts";
 import {
   drawChibiComicMascot,
   type AnimeHostExpression,
@@ -16,7 +17,12 @@ export interface ThumbnailSpec {
   archetype: ThumbnailArchetype;
   headlineTop: string;
   headlineAccent: string;
-  badgeText: string;
+  /** Alias terstruktur copywriting LLM (1-2 kata pengantar, ukuran sedang) */
+  top_text?: string;
+  /** Alias terstruktur copywriting LLM (1-2 kata/angka inti paling kuat, ukuran raksasa +35-40%) */
+  highlight_text?: string;
+  /** Opsional / nonaktif pada desain bersih modern tanpa badge kiri atas */
+  badgeText?: string;
   accentColor: string;
   showSafeZone: boolean;
   subjectImageUrl?: string;
@@ -67,30 +73,33 @@ export const THUMBNAIL_ACCENT_PALETTE: readonly {
 ] as const;
 
 /**
- * Menjaga aturan Anti-AI Thumbnail:
- * - Teks thumbnail ringkas maksimal 2–4 kata agar terbaca di layar HP (160×90 px)
- * - Tidak menduplikasi judul video penuh kata demi kata.
+ * Spec thumbnail dasar dari topik. Teks TIDAK lagi dipotong per kata / diisi teks acak:
+ * - `headline` (hasil LLM yang sudah divalidasi) dipakai bila ada
+ * - bila tidak, dipakai judul pendek UTUH (atau klausa utuh) via `buildIntactFallbackHeadline`
+ * - tanpa badge kecil di sudut kiri atas agar layout bersih.
  */
 export function buildAntiAiThumbnailSpecFromTopic(
   topic: string,
   aspect: ThumbnailAspect = "16:9",
+  headline?: { top_text: string; highlight_text: string } | null,
+  extraFallbackCandidates: readonly (string | undefined)[] = [],
 ): ThumbnailSpec {
-  const words = topic
-    .replace(/[^\p{L}\p{N}\s]/gu, " ")
-    .trim()
-    .split(/\s+/)
-    .filter((w) => w.length >= 2);
+  const picked =
+    headline && headline.top_text.trim() && headline.highlight_text.trim()
+      ? headline
+      : buildIntactFallbackHeadline([topic, ...extraFallbackCandidates]);
 
-  const topWords = words.slice(0, 2).join(" ").toUpperCase() || "STOP SALAH!";
-  const accentWords =
-    words.slice(2, 4).join(" ").toUpperCase() || "INI CARANYA";
+  const cleanTop = picked.top_text;
+  const cleanHighlight = picked.highlight_text;
 
   return {
     aspect,
     archetype: "editorial_cutout",
-    headlineTop: topWords.slice(0, 18),
-    headlineAccent: accentWords.slice(0, 18),
-    badgeText: "WAJIB TAHU",
+    headlineTop: cleanTop,
+    headlineAccent: cleanHighlight,
+    top_text: cleanTop,
+    highlight_text: cleanHighlight,
+    badgeText: "",
     accentColor: "#facc15",
     showSafeZone: false,
   };
@@ -216,6 +225,79 @@ function drawCoverImage(
   ctx.drawImage(img, sx, sy, sw, sh, dx, dy, dw, dh);
 }
 
+const MODERN_THUMBNAIL_FONT_FAMILY =
+  "'Montserrat', 'Poppins', 'Arial Black', system-ui, sans-serif";
+
+function drawModernSoftShadowText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  x: number,
+  y: number,
+  scaleFactor: number,
+  fillStyle: string,
+  options: {
+    strokeWidth?: number;
+    strokeColor?: string;
+    maxWidth?: number;
+    enableShadow?: boolean;
+  } = {},
+): void {
+  const {
+    strokeWidth = 2,
+    strokeColor = "rgba(5, 8, 16, 0.55)",
+    maxWidth,
+    enableShadow = true,
+  } = options;
+
+  const paintText = (mode: "fill" | "stroke") => {
+    if (mode === "stroke") {
+      if (maxWidth !== undefined) {
+        ctx.strokeText(text, x, y, maxWidth);
+      } else {
+        ctx.strokeText(text, x, y);
+      }
+    } else if (maxWidth !== undefined) {
+      ctx.fillText(text, x, y, maxWidth);
+    } else {
+      ctx.fillText(text, x, y);
+    }
+  };
+
+  if (enableShadow) {
+    // 3-layer soft dark drop-shadow agar teks kontras tajam namun modern dan bersih
+    const shadowLayers = [
+      { color: "rgba(2, 4, 10, 0.44)", blur: 38 * scaleFactor, oy: 16 * scaleFactor },
+      { color: "rgba(4, 7, 15, 0.58)", blur: 20 * scaleFactor, oy: 9 * scaleFactor },
+      { color: "rgba(4, 7, 15, 0.78)", blur: 7 * scaleFactor, oy: 4 * scaleFactor },
+    ];
+    for (const sh of shadowLayers) {
+      ctx.save();
+      ctx.fillStyle = fillStyle;
+      ctx.shadowColor = sh.color;
+      ctx.shadowBlur = sh.blur;
+      ctx.shadowOffsetX = 0;
+      ctx.shadowOffsetY = sh.oy;
+      paintText("fill");
+      ctx.restore();
+    }
+  }
+
+  if (strokeWidth > 0) {
+    ctx.save();
+    ctx.lineJoin = "round";
+    ctx.miterLimit = 2;
+    ctx.lineWidth = strokeWidth * scaleFactor;
+    ctx.strokeStyle = strokeColor;
+    paintText("stroke");
+    ctx.restore();
+  }
+
+  ctx.save();
+  ctx.fillStyle = fillStyle;
+  paintText("fill");
+  ctx.restore();
+}
+
 function fitThumbnailFontSize(
   ctx: CanvasRenderingContext2D,
   text: string,
@@ -225,7 +307,7 @@ function fitThumbnailFontSize(
 ): number {
   let size = maxFontPx;
   while (size > minFontPx) {
-    ctx.font = `900 ${size}px Inter, system-ui, sans-serif`;
+    ctx.font = `900 ${size}px ${MODERN_THUMBNAIL_FONT_FAMILY}`;
     if (ctx.measureText(text).width <= maxWidth) {
       return size;
     }
@@ -295,12 +377,12 @@ export function renderAntiAiThumbnail(
   ctx.fillStyle = scrim;
   ctx.fillRect(0, 0, width, height);
 
-  const topText = (spec.headlineTop || "STOP SALAH!").toUpperCase();
-  const accentText = (spec.headlineAccent || "INI CARANYA").toUpperCase();
-  const badge = (spec.badgeText || "WAJIB TAHU").toUpperCase();
+  const topText = (spec.top_text || spec.headlineTop || "").toUpperCase();
+  const accentText = (spec.highlight_text || spec.headlineAccent || "").toUpperCase();
+  const scaleFactor = width / 1280;
 
   if (spec.archetype === "split_vs") {
-    // Sisi kiri (Merah/Masalah) vs Sisi kanan (Hijau/Solusi)
+    // Sisi kiri (Merah/Masalah) vs Sisi kanan (Hijau/Solusi) — tanpa badge sudut kiri atas
     ctx.save();
     ctx.beginPath();
     ctx.moveTo(0, 0);
@@ -322,7 +404,7 @@ export function renderAntiAiThumbnail(
 
     // Garis diagonal pemisah
     ctx.strokeStyle = "#f8fafc";
-    ctx.lineWidth = 8;
+    ctx.lineWidth = 7;
     ctx.beginPath();
     ctx.moveTo(width * 0.54, 0);
     ctx.lineTo(width * 0.44, height);
@@ -330,41 +412,69 @@ export function renderAntiAiThumbnail(
 
     // Badge VS tengah
     ctx.beginPath();
-    ctx.arc(width * 0.49, height * 0.5, isPortrait ? 52 : 56, 0, Math.PI * 2);
+    ctx.arc(width * 0.49, height * 0.5, isPortrait ? 50 : 54, 0, Math.PI * 2);
     ctx.fillStyle = "#090c12";
     ctx.fill();
     ctx.strokeStyle = accent;
-    ctx.lineWidth = 6;
+    ctx.lineWidth = 5;
     ctx.stroke();
     ctx.fillStyle = accent;
-    ctx.font = `900 ${isPortrait ? 40 : 44}px Inter, system-ui, sans-serif`;
+    ctx.font = `900 ${isPortrait ? 38 : 42}px ${MODERN_THUMBNAIL_FONT_FAMILY}`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.fillText("VS", width * 0.49, height * 0.5 + 2);
 
-    // Kiri ✕ & Kanan ✓
-    ctx.font = `900 ${isPortrait ? 66 : 74}px Inter, system-ui, sans-serif`;
-    ctx.fillStyle = "#fb7185";
-    ctx.fillText("✕", width * 0.24, height * 0.28);
-    ctx.fillStyle = "#34d399";
-    ctx.fillText("✓", width * 0.76, height * 0.28);
+    // Hirarki ukuran: highlight_text kanan 38% lebih besar daripada top_text kiri
+    const vsHighlightFont = fitThumbnailFontSize(
+      ctx,
+      accentText,
+      width * 0.4,
+      isPortrait ? 84 : 96,
+      54,
+    );
+    const vsTopFont = fitThumbnailFontSize(
+      ctx,
+      topText,
+      width * 0.38,
+      Math.round(vsHighlightFont / 1.38),
+      40,
+    );
 
-    ctx.font = `900 ${isPortrait ? 52 : 62}px Inter, system-ui, sans-serif`;
-    ctx.fillStyle = "#ffffff";
-    ctx.fillText(topText, width * 0.24, height * 0.54, width * 0.4);
-    ctx.fillStyle = accent;
-    ctx.fillText(accentText, width * 0.75, height * 0.54, width * 0.42);
+    ctx.font = `900 ${vsTopFont}px ${MODERN_THUMBNAIL_FONT_FAMILY}`;
+    drawModernSoftShadowText(ctx, topText, width * 0.24, height * 0.52, scaleFactor, "#ffffff", {
+      maxWidth: width * 0.4,
+    });
+    ctx.font = `900 ${vsHighlightFont}px ${MODERN_THUMBNAIL_FONT_FAMILY}`;
+    drawModernSoftShadowText(ctx, accentText, width * 0.75, height * 0.52, scaleFactor, accent, {
+      maxWidth: width * 0.42,
+    });
     ctx.restore();
   } else if (spec.archetype === "depth_text_behind") {
-    // Layer Teks Raksasa di belakang bingkai subjek
-    const bigFont = isPortrait ? 128 : 138;
-    ctx.font = `900 ${bigFont}px Inter, system-ui, sans-serif`;
+    // Layer Teks Raksasa di belakang bingkai subjek (highlight_text +38% lebih besar, line-height rapat ~1.0)
+    const hlFont = fitThumbnailFontSize(ctx, accentText, width * 0.9, isPortrait ? 132 : 144, 72);
+    const topFont = fitThumbnailFontSize(
+      ctx,
+      topText,
+      width * 0.88,
+      Math.round(hlFont / 1.38),
+      48,
+    );
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillStyle = "rgba(255, 255, 255, 0.94)";
-    ctx.fillText(topText, width * 0.5, height * 0.27, width * 0.9);
-    ctx.fillStyle = accent;
-    ctx.fillText(accentText, width * 0.5, height * 0.46, width * 0.9);
+    ctx.font = `900 ${topFont}px ${MODERN_THUMBNAIL_FONT_FAMILY}`;
+    drawModernSoftShadowText(ctx, topText, width * 0.5, height * 0.21, scaleFactor, "#ffffff", {
+      maxWidth: width * 0.9,
+    });
+    ctx.font = `900 ${hlFont}px ${MODERN_THUMBNAIL_FONT_FAMILY}`;
+    drawModernSoftShadowText(
+      ctx,
+      accentText,
+      width * 0.5,
+      height * 0.21 + (topFont + hlFont) * 0.5,
+      scaleFactor,
+      accent,
+      { maxWidth: width * 0.9 },
+    );
 
     // Subjek di depan teks dengan rim light neon
     const subW = isPortrait ? width * 0.54 : width * 0.34;
@@ -380,7 +490,7 @@ export function renderAntiAiThumbnail(
     ctx.fillStyle = "#0f172a";
     ctx.fill();
     ctx.strokeStyle = accent;
-    ctx.lineWidth = 6;
+    ctx.lineWidth = 5;
     ctx.stroke();
     ctx.clip();
     if (images.subject) {
@@ -389,42 +499,40 @@ export function renderAntiAiThumbnail(
       ctx.fillStyle = "#1e293b";
       ctx.fillRect(subX, subY, subW, subH);
       ctx.fillStyle = "#94a3b8";
-      ctx.font = "700 28px Inter, system-ui, sans-serif";
+      ctx.font = `700 28px ${MODERN_THUMBNAIL_FONT_FAMILY}`;
       ctx.fillText("SUBJEK / FOTO EKSPRESI", width * 0.5, subY + subH / 2);
     }
     ctx.restore();
   } else if (spec.archetype === "proof_magnifier") {
-    // Kiri: Headline tegas; Kanan: Kartu bukti miring + Kaca Pembesar 1.8x
+    // Kiri: Headline modern clean tanpa badge (+38% hirarki, line-height rapat); Kanan: Kartu + Kaca Pembesar
     const padX = isPortrait ? 64 : 74;
     const cardW = isPortrait ? width * 0.42 : width * 0.34;
     const cardH = isPortrait ? height * 0.26 : height * 0.46;
     const cardX = width * 0.58;
     const cardY = height * 0.2;
     const leftSafeW = isPortrait ? width - padX * 2 : Math.max(240, cardX - padX - 42);
-    const proofFont = Math.min(
-      fitThumbnailFontSize(ctx, topText, leftSafeW, isPortrait ? 78 : 84, 40),
-      fitThumbnailFontSize(ctx, accentText, leftSafeW - 18, isPortrait ? 78 : 84, 40),
+    const hlFont = fitThumbnailFontSize(ctx, accentText, leftSafeW, isPortrait ? 104 : 112, 60);
+    const topFont = fitThumbnailFontSize(
+      ctx,
+      topText,
+      leftSafeW,
+      Math.round(hlFont / 1.38),
+      42,
     );
 
     ctx.textAlign = "left";
     ctx.textBaseline = "top";
-    ctx.font = `900 ${proofFont}px Inter, system-ui, sans-serif`;
-    ctx.fillStyle = "#ffffff";
-    ctx.fillText(topText, padX, height * 0.22, leftSafeW);
+    const startY = height * 0.26;
+    ctx.font = `900 ${topFont}px ${MODERN_THUMBNAIL_FONT_FAMILY}`;
+    drawModernSoftShadowText(ctx, topText, padX, startY, scaleFactor, "#ffffff", {
+      maxWidth: leftSafeW,
+    });
 
-    const accYProof = height * 0.22 + proofFont * 1.18;
-    const accW = Math.min(leftSafeW, ctx.measureText(accentText).width + 20);
-    drawHandHighlighter(
-      ctx,
-      padX - 6,
-      accYProof - 4,
-      accW,
-      proofFont * 1.08,
-      accent,
-      1,
-    );
-    ctx.fillStyle = "#090c12";
-    ctx.fillText(accentText, padX, accYProof, leftSafeW);
+    const accYProof = startY + topFont * 1.02;
+    ctx.font = `900 ${hlFont}px ${MODERN_THUMBNAIL_FONT_FAMILY}`;
+    drawModernSoftShadowText(ctx, accentText, padX, accYProof, scaleFactor, accent, {
+      maxWidth: leftSafeW,
+    });
 
     // Kartu bukti miring di kanan atas
     ctx.save();
@@ -451,7 +559,7 @@ export function renderAntiAiThumbnail(
       ctx.fillStyle = "#1e293b";
       ctx.fillRect(-cardW / 2, -cardH / 2, cardW, cardH);
       ctx.fillStyle = accent;
-      ctx.font = "900 48px Inter, system-ui, sans-serif";
+      ctx.font = `900 48px ${MODERN_THUMBNAIL_FONT_FAMILY}`;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.fillText("+340%", 0, 0);
@@ -479,14 +587,14 @@ export function renderAntiAiThumbnail(
       );
     } else {
       ctx.fillStyle = accent;
-      ctx.font = "900 56px Inter, system-ui, sans-serif";
+      ctx.font = `900 56px ${MODERN_THUMBNAIL_FONT_FAMILY}`;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.fillText("BUKTI", lensX, lensY);
+      ctx.fillText("2X", lensX, lensY);
     }
     ctx.restore();
     ctx.strokeStyle = "#ffffff";
-    ctx.lineWidth = 9;
+    ctx.lineWidth = 8;
     ctx.beginPath();
     ctx.arc(lensX, lensY, lensR, 0, Math.PI * 2);
     ctx.stroke();
@@ -503,20 +611,8 @@ export function renderAntiAiThumbnail(
       9,
     );
   } else {
-    // editorial_cutout (Default Vox / Dokumenter High-CTR)
+    // editorial_cutout (Clean High-CTR tanpa badge kiri atas + hirarki highlight +38% + line-height rapat)
     const padX = isPortrait ? 64 : 74;
-
-    // Badge atas
-    ctx.font = `900 ${isPortrait ? 28 : 26}px ui-monospace, SFMono-Regular, monospace`;
-    const badgeW = ctx.measureText(badge).width + 40;
-    ctx.fillStyle = accent;
-    ctx.beginPath();
-    ctx.roundRect(padX, height * 0.13, badgeW, 50, 10);
-    ctx.fill();
-    ctx.fillStyle = "#090c12";
-    ctx.textAlign = "left";
-    ctx.textBaseline = "middle";
-    ctx.fillText(badge, padX + 20, height * 0.13 + 26);
 
     // Subjek dengan frame sobekan kertas putih (bebas zona durasi kanan bawah)
     const frameW = isPortrait ? width * 0.48 : width * 0.33;
@@ -527,22 +623,29 @@ export function renderAntiAiThumbnail(
       ? width - padX * 2
       : Math.max(260, frameX - padX - 42);
 
-    // Headline 2–4 kata raksasa dengan auto-fit agar tidak pernah bertabrakan dengan bingkai subjek
-    const baseHeadFont = isPortrait ? 90 : 94;
-    const headFont = Math.min(
-      fitThumbnailFontSize(ctx, topText, leftSafeW, baseHeadFont, 44),
-      fitThumbnailFontSize(ctx, accentText, leftSafeW - 22, baseHeadFont, 44),
+    // Hirarki tegas: highlight_text 38% lebih besar daripada top_text dengan line-height rapat (1.02)
+    const hlFont = fitThumbnailFontSize(ctx, accentText, leftSafeW, isPortrait ? 108 : 116, 62);
+    const topFont = fitThumbnailFontSize(
+      ctx,
+      topText,
+      leftSafeW,
+      Math.round(hlFont / 1.38),
+      44,
     );
-    ctx.font = `900 ${headFont}px Inter, system-ui, sans-serif`;
-    ctx.textBaseline = "top";
-    ctx.fillStyle = primaryHeadlineColor;
-    ctx.fillText(topText, padX, height * 0.26, leftSafeW);
+    const startY = isPortrait ? height * 0.18 : height * 0.28;
 
-    const accY = height * 0.26 + headFont * 1.22;
-    const accW = Math.min(leftSafeW, ctx.measureText(accentText).width + 24);
-    drawHandHighlighter(ctx, padX - 8, accY - 4, accW, headFont * 1.08, accent, 1);
-    ctx.fillStyle = "#090c12";
-    ctx.fillText(accentText, padX, accY, leftSafeW);
+    ctx.textAlign = "left";
+    ctx.textBaseline = "top";
+    ctx.font = `900 ${topFont}px ${MODERN_THUMBNAIL_FONT_FAMILY}`;
+    drawModernSoftShadowText(ctx, topText, padX, startY, scaleFactor, primaryHeadlineColor, {
+      maxWidth: leftSafeW,
+    });
+
+    const accY = startY + topFont * 1.02;
+    ctx.font = `900 ${hlFont}px ${MODERN_THUMBNAIL_FONT_FAMILY}`;
+    drawModernSoftShadowText(ctx, accentText, padX, accY, scaleFactor, accent, {
+      maxWidth: leftSafeW,
+    });
 
     drawTornPaperFrame(ctx, frameX - 10, frameY - 10, frameW + 20, frameH + 20);
     ctx.save();
@@ -558,12 +661,12 @@ export function renderAntiAiThumbnail(
       ctx.fillStyle = subGrad;
       ctx.fillRect(frameX, frameY, frameW, frameH);
       ctx.fillStyle = accent;
-      ctx.font = `900 ${isPortrait ? 44 : 48}px Inter, system-ui, sans-serif`;
+      ctx.font = `900 ${isPortrait ? 44 : 48}px ${MODERN_THUMBNAIL_FONT_FAMILY}`;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.fillText("SUBJEK", frameX + frameW / 2, frameY + frameH / 2 - 16);
       ctx.fillStyle = "#cbd5e1";
-      ctx.font = "600 20px Inter, system-ui, sans-serif";
+      ctx.font = `600 20px ${MODERN_THUMBNAIL_FONT_FAMILY}`;
       ctx.fillText("Unggah foto ekspresi", frameX + frameW / 2, frameY + frameH / 2 + 28);
     }
     ctx.restore();
@@ -572,13 +675,13 @@ export function renderAntiAiThumbnail(
     drawImperfectArrow(
       ctx,
       padX + width * 0.22,
-      accY + headFont * 1.38,
+      accY + hlFont * 1.15,
       padX + width * 0.38,
-      accY + headFont * 1.56,
+      accY + hlFont * 1.3,
       frameX - 24,
       frameY + frameH * 0.58,
       accent,
-      10,
+      9,
     );
   }
 
@@ -622,7 +725,14 @@ function drawYouTubeSafeZoneOverlay(
 // LAYERED DECONSTRUCTABLE THUMBNAIL ENGINE (CLONING + BONGKAR TEKS & GAMBAR)
 // ============================================================================
 
-export type ThumbnailFontStyle = "impact" | "sans" | "comic" | "mono";
+export type ThumbnailFontStyle =
+  | "montserrat"
+  | "anton"
+  | "poppins"
+  | "impact"
+  | "sans"
+  | "comic"
+  | "mono";
 export type ThumbnailScrimMode = "none" | "left" | "bottom" | "radial" | "split_vs";
 
 export interface ThumbnailMascotPreset {
@@ -675,6 +785,8 @@ export interface ThumbnailTextLayer extends ThumbnailBaseLayer {
   uppercase: boolean;
   align: "left" | "center" | "right";
   shadow: boolean;
+  /** Rasio line-height rapat modern (0.95 - 1.05) */
+  lineHeight?: number;
   /** Batas lebar relatif terhadap lebar kanvas (0.2..0.95) agar auto-fit tidak menabrak subjek */
   maxWidthRatio?: number;
 }
@@ -747,14 +859,31 @@ export function resolveThumbnailCanvasSize(aspect: ThumbnailAspect): {
 
 export function resolveThumbnailFontStack(style: ThumbnailFontStyle): string {
   switch (style) {
+    case "montserrat":
+      return "'Montserrat', 'Poppins', 'Arial Black', system-ui, sans-serif";
+    case "anton":
+      return "'Anton', 'Montserrat', 'Impact', system-ui, sans-serif";
+    case "poppins":
+      return "'Poppins', 'Montserrat', 'Arial Black', system-ui, sans-serif";
     case "impact":
-      return "Impact, 'Arial Black', 'Inter', system-ui, sans-serif";
+      return "'Anton', 'Montserrat', Impact, 'Arial Black', system-ui, sans-serif";
     case "comic":
-      return "'Comic Sans MS', 'Trebuchet MS', 'Inter', system-ui, sans-serif";
+      return "'Poppins', 'Comic Sans MS', 'Trebuchet MS', system-ui, sans-serif";
     case "mono":
       return "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
     default:
-      return "'Inter', 'Segoe UI', system-ui, sans-serif";
+      return "'Montserrat', 'Poppins', 'Inter', system-ui, sans-serif";
+  }
+}
+
+export function resolveThumbnailFontWeight(style: ThumbnailFontStyle): string {
+  switch (style) {
+    case "anton":
+      return "400";
+    case "poppins":
+      return "800";
+    default:
+      return "900";
   }
 }
 
@@ -772,10 +901,10 @@ export function createNewTextLayer(
     rotation: partial.rotation ?? 0,
     text: partial.text ?? "TEKS BARU",
     fontSize: partial.fontSize ?? 82,
-    fontStyle: partial.fontStyle ?? "impact",
+    fontStyle: partial.fontStyle ?? "montserrat",
     color: partial.color ?? "#ffffff",
-    strokeColor: partial.strokeColor ?? "#090c12",
-    strokeWidth: partial.strokeWidth ?? 10,
+    strokeColor: partial.strokeColor ?? "rgba(5, 8, 16, 0.55)",
+    strokeWidth: partial.strokeWidth ?? 2,
     bgColor: partial.bgColor,
     bgRadius: partial.bgRadius ?? 12,
     bgPaddingX: partial.bgPaddingX ?? 20,
@@ -783,6 +912,7 @@ export function createNewTextLayer(
     uppercase: partial.uppercase ?? true,
     align: partial.align ?? "center",
     shadow: partial.shadow ?? true,
+    lineHeight: partial.lineHeight ?? 1.0,
     maxWidthRatio: partial.maxWidthRatio,
   };
 }
@@ -904,65 +1034,42 @@ export function createThumbnailDocumentFromSpec(
           },
     });
 
-  if (spec.archetype === "depth_text_behind") {
-    // Teks raksasa di belakang bingkai subjek/maskot yang menonjol di depan
-    if (spec.badgeText.trim().length > 0) {
-      layers.push(
-        createNewTextLayer({
-          name: "Badge Pemicu",
-          text: spec.badgeText,
-          x: 0.5,
-          y: isPortrait ? 0.11 : 0.12,
-          fontSize: isPortrait ? 34 : 28,
-          fontStyle: "mono",
-          color: "#090c12",
-          strokeColor: "#090c12",
-          strokeWidth: 0,
-          bgColor: accent,
-          bgRadius: 10,
-          bgPaddingX: 24,
-          bgPaddingY: 10,
-          rotation: -1.4,
-          shadow: true,
-          maxWidthRatio: 0.56,
-        }),
-      );
-    }
+  const topCopy = (spec.top_text || spec.headlineTop || "").trim();
+  const highlightCopy = (spec.highlight_text || spec.headlineAccent || "").trim();
 
+  if (spec.archetype === "depth_text_behind") {
+    // Teks raksasa modern di belakang subjek (tanpa badge kiri atas, highlight +38% lebih besar, line-height rapat)
     layers.push(
       createNewTextLayer({
-        name: "Judul Raksasa (Belakang)",
-        text: spec.headlineTop || "TERNYATA SALAH!",
+        name: "Top Text (Pengantar)",
+        text: topCopy,
         x: 0.5,
-        y: isPortrait ? 0.23 : 0.29,
-        fontSize: isPortrait ? 114 : 124,
-        fontStyle: "impact",
+        y: isPortrait ? 0.16 : 0.2,
+        fontSize: isPortrait ? 80 : 88,
+        fontStyle: "montserrat",
         color: spec.headlineColor || "#ffffff",
-        strokeColor: "#05070e",
-        strokeWidth: 14,
+        strokeColor: "rgba(5, 8, 16, 0.52)",
+        strokeWidth: 2,
         shadow: true,
+        lineHeight: 0.98,
         maxWidthRatio: 0.88,
       }),
     );
 
     layers.push(
       createNewTextLayer({
-        name: "Sorotan Bawah (Belakang)",
-        text: spec.headlineAccent || "BONGKAR FAKTA",
+        name: "Highlight Text (Raksasa)",
+        text: highlightCopy,
         x: 0.5,
-        y: isPortrait ? 0.36 : 0.48,
-        fontSize: isPortrait ? 96 : 102,
-        fontStyle: "impact",
-        color: "#090c12",
-        strokeColor: "#090c12",
-        strokeWidth: 0,
-        bgColor: accent,
-        bgRadius: 14,
-        bgPaddingX: 28,
-        bgPaddingY: 12,
-        rotation: -2.0,
+        y: isPortrait ? 0.27 : 0.36,
+        fontSize: isPortrait ? 110 : 122,
+        fontStyle: "anton",
+        color: accent,
+        strokeColor: "rgba(5, 8, 16, 0.55)",
+        strokeWidth: 2,
         shadow: true,
-        maxWidthRatio: 0.82,
+        lineHeight: 0.98,
+        maxWidthRatio: 0.9,
       }),
     );
 
@@ -980,14 +1087,14 @@ export function createThumbnailDocumentFromSpec(
       }),
     );
   } else if (spec.archetype === "split_vs") {
-    // Kontras Ekstrem Kiri (Merah Crimson / Masalah) vs Kanan (Hijau Emerald / Solusi) + Badge VS + Anime Host Kanan
+    // Kontras Ekstrem Kiri vs Kanan + Badge VS + Maskot Kanan diperbesar ~18% agar proporsional tanpa ruang kosong
     layers.push(
       createAutoHostLayer({
         name: "Subjek Kontras",
-        x: isPortrait ? 0.5 : 0.79,
-        y: isPortrait ? 0.76 : 0.68,
-        width: isPortrait ? 0.56 : 0.36,
-        height: isPortrait ? 0.38 : 0.74,
+        x: isPortrait ? 0.5 : 0.78,
+        y: isPortrait ? 0.74 : 0.62,
+        width: isPortrait ? 0.66 : 0.43,
+        height: isPortrait ? 0.45 : 0.87,
         rimColor: "#34d399",
         outlineColor: "#34d399",
         outlineWidth: 6,
@@ -995,42 +1102,20 @@ export function createThumbnailDocumentFromSpec(
       }),
     );
 
-    if (spec.badgeText.trim().length > 0) {
-      layers.push(
-        createNewTextLayer({
-          name: "Badge Kontras",
-          text: spec.badgeText,
-          x: isPortrait ? 0.5 : 0.22,
-          y: isPortrait ? 0.1 : 0.14,
-          fontSize: isPortrait ? 32 : 27,
-          fontStyle: "mono",
-          color: "#ffffff",
-          strokeColor: "#05070e",
-          strokeWidth: 0,
-          bgColor: "#e11d48",
-          bgRadius: 10,
-          bgPaddingX: 22,
-          bgPaddingY: 9,
-          rotation: -1.5,
-          shadow: true,
-          maxWidthRatio: 0.4,
-        }),
-      );
-    }
-
     layers.push(
       createNewTextLayer({
-        name: "Sisi Kiri (Masalah / Salah)",
-        text: spec.headlineTop || "CARA LAMA",
-        x: isPortrait ? 0.5 : 0.23,
-        y: isPortrait ? 0.25 : 0.48,
-        fontSize: isPortrait ? 88 : 94,
-        fontStyle: "impact",
+        name: "Top Text · Sisi Kiri",
+        text: topCopy,
+        x: isPortrait ? 0.5 : 0.24,
+        y: isPortrait ? 0.19 : 0.48,
+        fontSize: isPortrait ? 72 : 76,
+        fontStyle: "montserrat",
         color: "#ffffff",
-        strokeColor: "#05070e",
-        strokeWidth: 14,
-        rotation: -1.2,
+        strokeColor: "rgba(5, 8, 16, 0.55)",
+        strokeWidth: 2,
+        rotation: -1.0,
         shadow: true,
+        lineHeight: 1.0,
         maxWidthRatio: isPortrait ? 0.84 : 0.39,
       }),
     );
@@ -1040,45 +1125,43 @@ export function createThumbnailDocumentFromSpec(
         name: "Badge VS Tengah",
         text: "VS",
         x: 0.51,
-        y: isPortrait ? 0.39 : 0.5,
-        fontSize: isPortrait ? 60 : 62,
-        fontStyle: "impact",
+        y: isPortrait ? 0.33 : 0.5,
+        fontSize: isPortrait ? 56 : 58,
+        fontStyle: "montserrat",
         color: "#090c12",
-        strokeColor: "#ffffff",
-        strokeWidth: 4,
+        strokeColor: "rgba(255, 255, 255, 0.65)",
+        strokeWidth: 2,
         bgColor: "#facc15",
         bgRadius: 99,
-        bgPaddingX: 24,
-        bgPaddingY: 14,
+        bgPaddingX: 22,
+        bgPaddingY: 12,
         shadow: true,
+        lineHeight: 1.0,
       }),
     );
 
     layers.push(
       createNewTextLayer({
-        name: "Sisi Kanan (Solusi / Menang)",
-        text: spec.headlineAccent || "TRIK BARU",
+        name: "Highlight Text · Sisi Kanan",
+        text: highlightCopy,
         x: isPortrait ? 0.5 : 0.77,
-        y: isPortrait ? 0.52 : 0.17,
-        fontSize: isPortrait ? 86 : 76,
-        fontStyle: "impact",
-        color: "#052e16",
-        strokeColor: "#052e16",
-        strokeWidth: 0,
-        bgColor: "#34d399",
-        bgRadius: 14,
-        bgPaddingX: 24,
-        bgPaddingY: 12,
-        rotation: 1.8,
+        y: isPortrait ? 0.47 : 0.14,
+        fontSize: isPortrait ? 99 : 105,
+        fontStyle: "montserrat",
+        color: "#34d399",
+        strokeColor: "rgba(5, 8, 16, 0.55)",
+        strokeWidth: 2,
+        rotation: 1.2,
         shadow: true,
-        maxWidthRatio: isPortrait ? 0.82 : 0.36,
+        lineHeight: 0.98,
+        maxWidthRatio: isPortrait ? 0.84 : 0.39,
       }),
     );
   } else if (spec.archetype === "proof_magnifier") {
-    // Misteri & Bukti Nyata: Anime Host Curious + Lingkaran Fokus Merah framing "?" + Panah Penunjuk + Headline Raksasa
+    // Sorotan Fokus & Angka Kuat: Tanpa badge kiri atas, highlight +38% lebih besar, line-height rapat, soft drop-shadow
     layers.push(
       createAutoHostLayer({
-        name: "Subjek Bukti",
+        name: "Subjek Fokus",
         x: isPortrait ? 0.5 : 0.77,
         y: isPortrait ? 0.74 : 0.62,
         width: isPortrait ? 0.6 : 0.42,
@@ -1092,80 +1175,54 @@ export function createThumbnailDocumentFromSpec(
 
     layers.push(
       createNewShapeLayer("circle_focus", {
-        name: "Lingkaran Sorot Misteri",
+        name: "Lingkaran Sorot Fokus",
         x: isPortrait ? 0.34 : 0.635,
         y: isPortrait ? 0.6 : 0.328,
         width: isPortrait ? 0.24 : 0.115,
         height: isPortrait ? 0.14 : 0.2,
         color: "#f43f5e",
-        strokeWidth: 10,
+        strokeWidth: 9,
         opacity: 0.98,
       }),
     );
 
-    if (spec.badgeText.trim().length > 0) {
-      layers.push(
-        createNewTextLayer({
-          name: "Badge Bukti",
-          text: spec.badgeText,
-          x: isPortrait ? 0.5 : 0.22,
-          y: isPortrait ? 0.1 : 0.15,
-          fontSize: isPortrait ? 34 : 28,
-          fontStyle: "mono",
-          color: "#090c12",
-          strokeColor: "#090c12",
-          strokeWidth: 0,
-          bgColor: accent,
-          bgRadius: 10,
-          bgPaddingX: 22,
-          bgPaddingY: 10,
-          rotation: -1.4,
-          shadow: true,
-          maxWidthRatio: 0.42,
-        }),
-      );
-    }
-
     layers.push(
       createNewTextLayer({
-        name: "Judul Misteri (Baris 1)",
-        text: spec.headlineTop || "KENAPA BISA?!",
+        name: "Top Text (Pengantar)",
+        text: topCopy,
         x: isPortrait ? 0.5 : 0.27,
-        y: isPortrait ? 0.23 : 0.35,
-        fontSize: isPortrait ? 96 : 108,
-        fontStyle: "impact",
+        y: isPortrait ? 0.18 : 0.35,
+        fontSize: isPortrait ? 70 : 78,
+        fontStyle: "montserrat",
         color: spec.headlineColor || "#ffffff",
-        strokeColor: "#05070e",
-        strokeWidth: 14,
+        strokeColor: "rgba(5, 8, 16, 0.52)",
+        strokeWidth: 2,
         shadow: true,
-        maxWidthRatio: isPortrait ? 0.86 : 0.45,
+        lineHeight: 0.98,
+        maxWidthRatio: isPortrait ? 0.86 : 0.46,
       }),
     );
 
     layers.push(
       createNewTextLayer({
-        name: "Sorotan Penasaran (Baris 2)",
-        text: spec.headlineAccent || "EFEKNYA GILA!",
+        name: "Highlight Text (Raksasa)",
+        text: highlightCopy,
         x: isPortrait ? 0.5 : 0.27,
-        y: isPortrait ? 0.36 : 0.57,
-        fontSize: isPortrait ? 88 : 94,
-        fontStyle: "impact",
-        color: "#090c12",
-        strokeColor: "#090c12",
-        strokeWidth: 0,
-        bgColor: accent,
-        bgRadius: 14,
-        bgPaddingX: 26,
-        bgPaddingY: 13,
-        rotation: -2.4,
+        y: isPortrait ? 0.28 : 0.51,
+        fontSize: isPortrait ? 96 : 108,
+        fontStyle: "montserrat",
+        color: accent,
+        strokeColor: "rgba(5, 8, 16, 0.55)",
+        strokeWidth: 2,
         shadow: true,
-        maxWidthRatio: isPortrait ? 0.82 : 0.44,
+        lineHeight: 0.98,
+        maxWidthRatio: isPortrait ? 0.86 : 0.46,
       }),
     );
 
     layers.push(
       createNewShapeLayer("arrow", {
-        name: "Panah Menuju Bukti",
+        name: "Panah Menuju Fokus",
         x: isPortrait ? 0.44 : 0.48,
         y: isPortrait ? 0.49 : 0.72,
         width: 0.16,
@@ -1175,7 +1232,7 @@ export function createThumbnailDocumentFromSpec(
       }),
     );
   } else {
-    // editorial_cutout (Default High-CTR Pro YouTube: Rule of Thirds + Rim-Light Anime Host + Giant Impact + Tilted Stabilo Ribbon)
+    // editorial_cutout (Default High-CTR Modern Clean: TANPA badge kiri atas + hirarki highlight +38% + multi-layer soft drop-shadow)
     layers.push(
       createAutoHostLayer({
         name: "Subjek / Karakter",
@@ -1190,63 +1247,37 @@ export function createThumbnailDocumentFromSpec(
       }),
     );
 
-    if (spec.badgeText.trim().length > 0) {
-      layers.push(
-        createNewTextLayer({
-          name: "Badge / Tag",
-          text: spec.badgeText,
-          x: isPortrait ? 0.5 : 0.21,
-          y: isPortrait ? 0.1 : 0.15,
-          fontSize: isPortrait ? 34 : 28,
-          fontStyle: "mono",
-          color: "#090c12",
-          strokeColor: "#090c12",
-          strokeWidth: 0,
-          bgColor: accent,
-          bgRadius: 10,
-          bgPaddingX: 22,
-          bgPaddingY: 9,
-          rotation: -1.4,
-          shadow: true,
-          maxWidthRatio: 0.42,
-        }),
-      );
-    }
-
     layers.push(
       createNewTextLayer({
-        name: "Judul Utama (Baris 1)",
-        text: spec.headlineTop || "INDONESIA 2026",
+        name: "Top Text (Pengantar)",
+        text: topCopy,
         x: isPortrait ? 0.5 : 0.27,
-        y: isPortrait ? 0.23 : 0.35,
-        fontSize: isPortrait ? 96 : 112,
-        fontStyle: "impact",
+        y: isPortrait ? 0.18 : 0.35,
+        fontSize: isPortrait ? 70 : 78,
+        fontStyle: "montserrat",
         color: spec.headlineColor || "#ffffff",
-        strokeColor: "#05070e",
-        strokeWidth: 14,
+        strokeColor: "rgba(5, 8, 16, 0.52)",
+        strokeWidth: 2,
         shadow: true,
+        lineHeight: 0.98,
         maxWidthRatio: isPortrait ? 0.86 : 0.46,
       }),
     );
 
     layers.push(
       createNewTextLayer({
-        name: "Sorotan Stabilo (Baris 2)",
-        text: spec.headlineAccent || "BIKIN KAGET!",
+        name: "Highlight Text (Raksasa)",
+        text: highlightCopy,
         x: isPortrait ? 0.5 : 0.27,
-        y: isPortrait ? 0.36 : 0.57,
-        fontSize: isPortrait ? 86 : 94,
-        fontStyle: "impact",
-        color: "#090c12",
-        strokeColor: "#090c12",
-        strokeWidth: 0,
-        bgColor: accent,
-        bgRadius: 14,
-        bgPaddingX: 26,
-        bgPaddingY: 13,
-        rotation: -2.4,
+        y: isPortrait ? 0.28 : 0.51,
+        fontSize: isPortrait ? 96 : 108,
+        fontStyle: "montserrat",
+        color: accent,
+        strokeColor: "rgba(5, 8, 16, 0.55)",
+        strokeWidth: 2,
         shadow: true,
-        maxWidthRatio: isPortrait ? 0.82 : 0.44,
+        lineHeight: 0.98,
+        maxWidthRatio: isPortrait ? 0.86 : 0.46,
       }),
     );
 
@@ -1311,9 +1342,10 @@ export function measureThumbnailLayerBounds(
     const padX = layer.bgColor ? layer.bgPaddingX * scaleFactor : 10 * scaleFactor;
     const padY = layer.bgColor ? layer.bgPaddingY * scaleFactor : 8 * scaleFactor;
     let maxLineW = fontPx * 2.5;
+    const fontWeight = resolveThumbnailFontWeight(layer.fontStyle);
     if (ctx) {
       ctx.save();
-      ctx.font = `900 ${fontPx}px ${resolveThumbnailFontStack(layer.fontStyle)}`;
+      ctx.font = `${fontWeight} ${fontPx}px ${resolveThumbnailFontStack(layer.fontStyle)}`;
       maxLineW = Math.max(
         40,
         ...lines.map((line) => ctx.measureText(line || " ").width),
@@ -1323,7 +1355,7 @@ export function measureThumbnailLayerBounds(
       const longest = Math.max(1, ...lines.map((l) => l.length));
       maxLineW = longest * fontPx * 0.58;
     }
-    const lineH = fontPx * 1.15;
+    const lineH = fontPx * (layer.lineHeight ?? 1.0);
     const totalW = maxLineW + padX * 2;
     const totalH = lines.length * lineH + padY * 2;
     return {
@@ -1707,21 +1739,22 @@ export function renderThumbnailDocument(
       const displayText = layer.uppercase ? layer.text.toUpperCase() : layer.text;
       const lines = (displayText || " ").split("\n");
       const fontStack = resolveThumbnailFontStack(layer.fontStyle);
+      const fontWeight = resolveThumbnailFontWeight(layer.fontStyle);
 
       // Auto-fit proporsional bila layer memiliki maxWidthRatio agar judul raksasa tidak menabrak Maskot Anime
       if (layer.maxWidthRatio && layer.maxWidthRatio > 0.15) {
         const maxAllowedW = width * layer.maxWidthRatio - (layer.bgColor ? layer.bgPaddingX * 2 * scaleFactor : 0);
         while (fontPx > Math.round(28 * scaleFactor)) {
-          ctx.font = `900 ${fontPx}px ${fontStack}`;
+          ctx.font = `${fontWeight} ${fontPx}px ${fontStack}`;
           const widest = Math.max(...lines.map((l) => ctx.measureText(l || " ").width));
           if (widest <= maxAllowedW) break;
           fontPx -= Math.max(2, Math.round(4 * scaleFactor));
         }
       }
 
-      const lineH = fontPx * 1.15;
+      const lineH = fontPx * (layer.lineHeight ?? 1.0);
 
-      ctx.font = `900 ${fontPx}px ${fontStack}`;
+      ctx.font = `${fontWeight} ${fontPx}px ${fontStack}`;
       ctx.textAlign = layer.align;
       ctx.textBaseline = "middle";
 
@@ -1737,10 +1770,10 @@ export function renderThumbnailDocument(
       if (layer.bgColor) {
         ctx.save();
         if (layer.shadow) {
-          ctx.shadowColor = "rgba(0,0,0,0.68)";
-          ctx.shadowBlur = 22 * scaleFactor;
-          ctx.shadowOffsetX = 4 * scaleFactor;
-          ctx.shadowOffsetY = 8 * scaleFactor;
+          ctx.shadowColor = "rgba(4, 7, 15, 0.62)";
+          ctx.shadowBlur = 24 * scaleFactor;
+          ctx.shadowOffsetX = 0;
+          ctx.shadowOffsetY = 10 * scaleFactor;
         }
         ctx.fillStyle = layer.bgColor;
         ctx.beginPath();
@@ -1752,7 +1785,6 @@ export function renderThumbnailDocument(
           layer.bgRadius * scaleFactor,
         );
         ctx.fill();
-        // Border highlight halus agar pita stabilo/badge tampil tajam 3D
         ctx.shadowBlur = 0;
         ctx.shadowOffsetX = 0;
         ctx.shadowOffsetY = 0;
@@ -1774,34 +1806,11 @@ export function renderThumbnailDocument(
         const line = lines[idx];
         const yPos = startY + idx * lineH;
 
-        // Hard 3D extrusion shadow untuk teks YouTube High-CTR (terbaca jelas di ukuran HP 160x90)
-        if (layer.shadow && !layer.bgColor) {
-          ctx.save();
-          ctx.fillStyle = "rgba(5, 7, 14, 0.92)";
-          const drop = Math.max(3, 6 * scaleFactor);
-          ctx.fillText(line, textX + drop * 0.65, yPos + drop);
-          ctx.restore();
-        }
-
-        if (layer.strokeWidth > 0) {
-          ctx.save();
-          ctx.lineJoin = "round";
-          ctx.miterLimit = 2;
-          ctx.lineWidth = layer.strokeWidth * scaleFactor;
-          ctx.strokeStyle = layer.strokeColor;
-          ctx.strokeText(line, textX, yPos);
-          ctx.restore();
-        }
-
-        ctx.save();
-        if (layer.shadow && !layer.bgColor) {
-          ctx.shadowColor = "rgba(0,0,0,0.82)";
-          ctx.shadowBlur = 18 * scaleFactor;
-          ctx.shadowOffsetY = 6 * scaleFactor;
-        }
-        ctx.fillStyle = layer.color;
-        ctx.fillText(line, textX, yPos);
-        ctx.restore();
+        drawModernSoftShadowText(ctx, line, textX, yPos, scaleFactor, layer.color, {
+          strokeWidth: layer.strokeWidth,
+          strokeColor: layer.strokeColor,
+          enableShadow: Boolean(layer.shadow && !layer.bgColor),
+        });
       }
     }
 

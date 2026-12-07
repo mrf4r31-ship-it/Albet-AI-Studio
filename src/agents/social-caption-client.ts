@@ -546,6 +546,60 @@ async function callOpenAiCompatText(
   throw new Error("Model OpenAI-compatible tidak mengembalikan teks caption.");
 }
 
+/**
+ * Memanggil LLM yang sedang aktif (Gemini / Claude / OpenAI-compatible) dan mengembalikan objek JSON mentah.
+ * Mengembalikan `null` bila tidak ada API key / fetch, atau respons bukan JSON valid
+ * (pemanggil bertanggung jawab menyediakan fallback yang jujur).
+ */
+export async function requestJsonFromConfiguredLlm(
+  prompt: string,
+  options: GenerateSocialCopyOptions = {},
+): Promise<{
+  data: Record<string, unknown>;
+  providerUsed: LlmProviderId;
+  modelUsed: string;
+} | null> {
+  const snapshot = getMultiLlmStatusSnapshot(options.storage);
+  const chosenProvider: LlmProviderId | null =
+    options.provider ?? snapshot.resolvedProvider;
+
+  const geminiKey = options.geminiApiKey?.trim() || getGeminiApiKey(options.storage) || "";
+  const claudeKey = options.claudeApiKey?.trim() || getClaudeApiKey(options.storage) || "";
+  const openAiKey =
+    options.openAiCompatApiKey?.trim() || getOpenAiCompatApiKey(options.storage) || "";
+  const openAiBaseUrl =
+    options.openAiCompatBaseUrl?.trim() || getOpenAiCompatBaseUrl(options.storage);
+  const openAiModel =
+    options.openAiCompatModel?.trim() || getOpenAiCompatModel(options.storage);
+  const claudeModel = options.claudeModel?.trim() || getClaudeModel(options.storage);
+  const geminiModel = options.geminiModel?.trim() || "gemini-2.5-flash";
+  const isLocalOllama = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?/i.test(openAiBaseUrl);
+
+  const hasKeyForChosen =
+    (chosenProvider === "claude" && Boolean(claudeKey)) ||
+    (chosenProvider === "gemini" && Boolean(geminiKey)) ||
+    (chosenProvider === "openai_compatible" && (Boolean(openAiKey) || isLocalOllama));
+  if (!chosenProvider || !hasKeyForChosen) return null;
+
+  const fetchImpl = resolveSafeFetch(options.fetchImpl);
+  if (!fetchImpl) return null;
+  const useProxy = options.useProxy ?? canUseLocalLlmProxy();
+
+  try {
+    const res =
+      chosenProvider === "claude"
+        ? await callClaudeText(prompt, claudeKey, claudeModel, fetchImpl, useProxy)
+        : chosenProvider === "openai_compatible"
+          ? await callOpenAiCompatText(prompt, openAiKey, openAiBaseUrl, openAiModel, fetchImpl, useProxy)
+          : await callGeminiText(prompt, geminiKey, geminiModel, fetchImpl);
+    const parsed = extractJsonObject(res.text);
+    if (!parsed) return null;
+    return { data: parsed, providerUsed: chosenProvider, modelUsed: res.modelUsed };
+  } catch {
+    return null;
+  }
+}
+
 export async function generateSocialCopyWithAi(
   input: SocialCaptionInput,
   options: GenerateSocialCopyOptions = {},

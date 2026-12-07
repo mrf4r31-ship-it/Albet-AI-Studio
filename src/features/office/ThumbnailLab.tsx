@@ -50,6 +50,10 @@ import {
 } from "../../agents/custom-image-style-store.ts";
 import { studioReferenceStore } from "../../agents/reference-style-dna.ts";
 import {
+  generateThumbnailHeadlineSet,
+  type GeneratedThumbnailHeadline,
+} from "../../agents/thumbnail-headline-llm.ts";
+import {
   TaskOrchestrator,
   taskOrchestrator,
 } from "../../agents/task-orchestrator.ts";
@@ -101,10 +105,13 @@ export interface ThumbnailLabProps {
 type LabLeftTab = "seo" | "layers" | "clone";
 
 const FONT_STYLE_OPTIONS: readonly { id: ThumbnailFontStyle; label: string }[] = [
-  { id: "impact", label: "Impact (YouTube Bold)" },
+  { id: "montserrat", label: "Montserrat Black (Modern)" },
+  { id: "anton", label: "Anton Display (Raksasa)" },
+  { id: "poppins", label: "Poppins ExtraBold (Clean)" },
+  { id: "impact", label: "Impact / Display Tebal" },
   { id: "sans", label: "Modern Sans Tebal" },
   { id: "comic", label: "Komik / Webcomic" },
-  { id: "mono", label: "Mono / Badge" },
+  { id: "mono", label: "Mono" },
 ];
 
 const SCRIM_OPTIONS: readonly { id: ThumbnailScrimMode; label: string }[] = [
@@ -214,6 +221,14 @@ export function ThumbnailLab({
   );
 
   const [selectedSeoVarId, setSelectedSeoVarId] = useState<"A" | "B" | "C">("A");
+  const [aiHeadlineState, setAiHeadlineState] = useState<{
+    topic: string;
+    items: readonly GeneratedThumbnailHeadline[];
+  } | null>(null);
+  const aiHeadlines =
+    aiHeadlineState && aiHeadlineState.topic === activeTopic
+      ? aiHeadlineState.items
+      : undefined;
 
   const [doc, setDoc] = useState<ThumbnailDocument>(() => {
     const initialAspect: ThumbnailAspect =
@@ -236,8 +251,9 @@ export function ThumbnailLab({
         narration: activeNarrationSummary,
         aspect: doc.aspect,
         backgroundImageUrl: doc.background.imageUrl ?? sceneCandidateImages[0]?.url,
+        headlines: aiHeadlines,
       }),
-    [activeTopic, activeNarrationSummary, doc.aspect, doc.background.imageUrl, sceneCandidateImages],
+    [activeTopic, activeNarrationSummary, doc.aspect, doc.background.imageUrl, sceneCandidateImages, aiHeadlines],
   );
   const activeSeoVariation =
     seoPackage.variations.find((v) => v.id === selectedSeoVarId) ??
@@ -306,7 +322,7 @@ export function ThumbnailLab({
     });
   };
 
-  // Preload aset cutout RGBA Maskot Korean Manhwa v4.0 agar kanvas langsung me-render versi masterpiece
+  // Preload aset cutout RGBA Maskot Korean Manhwa v4.0 + pastikan Google Fonts siap sebelum render kanvas
   useEffect(() => {
     let active = true;
     void preloadManhwaMascotSprites().then(() => {
@@ -314,6 +330,13 @@ export function ThumbnailLab({
         setImageCacheVersion((v) => v + 1);
       }
     });
+    if (typeof document !== "undefined" && document.fonts?.ready) {
+      void document.fonts.ready.then(() => {
+        if (active) {
+          setImageCacheVersion((v) => v + 1);
+        }
+      });
+    }
     return () => {
       active = false;
     };
@@ -714,6 +737,55 @@ export function ThumbnailLab({
     }
   };
 
+  // Tulis ulang headline thumbnail via LLM (1 frasa utuh 3-5 kata, divalidasi; fallback = judul utuh)
+  const handleGenerateAiHeadlines = async () => {
+    setBusyLabel("Menulis headline thumbnail utuh via AI (3-5 kata, divalidasi)...");
+    setFeedback(null);
+    try {
+      const items = await generateThumbnailHeadlineSet({
+        topic: activeTopic,
+        narration: activeNarrationSummary,
+        fallbackCandidates: [
+          activeRecord?.context?.artifacts.script?.hooks[0]?.text,
+        ],
+      });
+      setAiHeadlineState({ topic: activeTopic, items });
+      const pkg = buildSeoThumbnailPackage({
+        topic: activeTopic,
+        narration: activeNarrationSummary,
+        aspect: doc.aspect,
+        backgroundImageUrl: doc.background.imageUrl ?? sceneCandidateImages[0]?.url,
+        headlines: items,
+      });
+      const target =
+        pkg.variations.find((v) => v.id === selectedSeoVarId) ?? pkg.variations[0];
+      const existingSubject = doc.layers.find(
+        (l): l is ThumbnailImageLayer => l.kind === "image" && Boolean(l.imageUrl),
+      );
+      const nextDoc = createThumbnailDocumentFromSpec(target.spec, {
+        backgroundImageUrl: doc.background.imageUrl ?? sceneCandidateImages[0]?.url,
+        subjectImageUrl: existingSubject?.imageUrl,
+        referencePrompt: doc.referencePrompt,
+        referenceAnalysisMode: doc.referenceAnalysisMode,
+      });
+      commitDocUpdate(() => nextDoc);
+      setSelectedLayerId(nextDoc.layers[1]?.id ?? nextDoc.layers[0]?.id ?? null);
+      const llmCount = items.filter((i) => i.source === "llm").length;
+      const firstFallback = items.find((i) => i.source !== "llm");
+      setFeedback(
+        llmCount === items.length
+          ? `Headline AI utuh siap (${items.length}/3 lolos validasi): "${target.spec.headlineTop} ${target.spec.headlineAccent}".`
+          : `${llmCount}/3 headline dari AI; sisanya memakai judul utuh. ${firstFallback?.fallbackReason ?? ""}`.trim(),
+      );
+    } catch (err) {
+      setFeedback(
+        err instanceof Error ? err.message : "Gagal menulis headline thumbnail via AI.",
+      );
+    } finally {
+      setBusyLabel(null);
+    }
+  };
+
   const handleApplySeoVariation = (variation: ThumbnailSeoVariation) => {
     setSelectedSeoVarId(variation.id);
     const existingSubject = doc.layers.find(
@@ -769,7 +841,8 @@ export function ThumbnailLab({
 
   const handleApplyArchetypeTemplate = (archetype: ThumbnailArchetype) => {
     const existingTexts = doc.layers.filter(
-      (l): l is ThumbnailTextLayer => l.kind === "text",
+      (l): l is ThumbnailTextLayer =>
+        l.kind === "text" && l.text.trim().toUpperCase() !== "VS",
     );
     const existingSubject = doc.layers.find(
       (l): l is ThumbnailImageLayer => l.kind === "image" && Boolean(l.imageUrl),
@@ -778,12 +851,17 @@ export function ThumbnailLab({
       activeRecord?.topic ?? existingTexts[0]?.text ?? "Konten YouTube",
       doc.aspect,
     );
+    const nextTop = existingTexts[0]?.text ?? baseSpec.headlineTop;
+    const nextHighlight = existingTexts[1]?.text ?? baseSpec.headlineAccent;
     const nextDoc = createThumbnailDocumentFromSpec(
       {
         ...baseSpec,
         archetype,
-        headlineTop: existingTexts[1]?.text ?? existingTexts[0]?.text ?? baseSpec.headlineTop,
-        headlineAccent: existingTexts[2]?.text ?? existingTexts[1]?.text ?? baseSpec.headlineAccent,
+        headlineTop: nextTop,
+        headlineAccent: nextHighlight,
+        top_text: nextTop,
+        highlight_text: nextHighlight,
+        badgeText: "",
         accentColor: refThumbAnalysis?.accentColor ?? baseSpec.accentColor,
         customBgPrimary: doc.background.primaryColor,
         customBgSecondary: doc.background.secondaryColor,
@@ -1050,6 +1128,21 @@ export function ThumbnailLab({
                   );
                 })}
               </div>
+
+              {/* Tulis ulang headline utuh via AI (3-5 kata, tervalidasi) */}
+              <button
+                type="button"
+                disabled={Boolean(busyLabel)}
+                onClick={() => void handleGenerateAiHeadlines()}
+                className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-amber-400/50 bg-amber-500/20 px-3 py-2.5 text-xs font-bold text-amber-100 transition hover:bg-amber-500/30 disabled:opacity-50"
+              >
+                {busyLabel ? (
+                  <Loader2 size={14} className="animate-spin" />
+                ) : (
+                  <Type size={14} />
+                )}
+                <span>Tulis Headline Utuh via AI (3–5 Kata)</span>
+              </button>
 
               {/* 1-Klik Generate Latar AI Relevan Topik */}
               <button

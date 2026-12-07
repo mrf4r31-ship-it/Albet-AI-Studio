@@ -17,9 +17,14 @@ import {
   generateAiThumbnailBackgroundFromReference,
 } from "./thumbnail-reference-client.ts";
 import {
+  FORBIDDEN_THUMBNAIL_CLICHES,
   buildSeoThumbnailPackage,
+  buildThumbnailHeadlinePrompt,
   evaluateThumbnailSeoScore,
+  sanitizeThumbnailHeadlinePair,
+  validateThumbnailHeadline,
 } from "../features/office/thumbnail-seo.ts";
+import { generateThumbnailHeadline } from "./thumbnail-headline-llm.ts";
 import {
   OFFICE_WAYPOINTS,
   createInitialOfficeSimulation,
@@ -512,10 +517,128 @@ await runCase(
         !allBitterTexts.includes("3 BIKIN KAGET"),
       `Teks thumbnail tidak boleh ambigu/ngaco: ${allBitterTexts}`,
     );
+    const bitterCombinedA = `${bitterPkg.variations[0].spec.headlineTop} ${bitterPkg.variations[0].spec.headlineAccent}`;
     assert(
-      bitterPkg.variations[0].spec.headlineTop.includes("INDONESIA") &&
-        bitterPkg.variations[0].spec.headlineTop.includes("2026"),
-      `Variasi A harus memuat subjek nyata "INDONESIA 2026", aktual: ${bitterPkg.variations[0].spec.headlineTop}`,
+      bitterCombinedA.includes("INDONESIA") && bitterCombinedA.includes("2026"),
+      `Variasi A harus memuat judul utuh "INDONESIA 2026", aktual: ${bitterCombinedA}`,
+    );
+
+    // Regression test kasus laporan user: "5 Hal yang Harus Kamu Tahu Sebelum Umur 25" TIDAK BOLEH patah jadi "HAL HARUS" + "BIKIN KAGET!"
+    const halPkg = buildSeoThumbnailPackage({
+      topic: "5 Hal yang Harus Kamu Tahu Sebelum Umur 25",
+      aspect: "16:9",
+      backgroundImageUrl: "blob:mock-bg",
+    });
+    const halTop = halPkg.variations[0].spec.headlineTop;
+    const halHl = halPkg.variations[0].spec.headlineAccent;
+    assert(
+      halTop !== "HAL HARUS" &&
+        !`${halTop} ${halHl}`.includes("BIKIN KAGET") &&
+        !`${halTop} ${halHl}`.includes("JARANG DIBAHAS") &&
+        !/\b(YANG|HARUS|BISA|AKAN|UNTUK|DENGAN|DARI|DI|KE)$/.test(halTop),
+      `Fallback judul utuh tidak boleh patah di kata sambung/bantu: "${halTop}" | "${halHl}"`,
+    );
+
+    // Verifikasi validator ketat: menolak kata sambung menggantung & klise, menerima 3-5 kata utuh
+    const badDangling = validateThumbnailHeadline({
+      top_text: "5 HAL YANG HARUS",
+      highlight_text: "KAMU TAHU",
+    });
+    assertEqual(badDangling.ok, false, "Validator wajib menolak baris pertama berakhir 'HARUS'");
+    const goodLlm = validateThumbnailHeadline({
+      top_text: "GAJI 5 JUTA",
+      highlight_text: "CEPAT LUDES?",
+    });
+    assertEqual(goodLlm.ok, true, "Validator wajib menerima 3-5 kata utuh 'GAJI 5 JUTA / CEPAT LUDES?'");
+
+    // Verifikasi generateThumbnailHeadline meminta LLM tulis ulang saat percobaan 1 melanggar aturan
+    let llmCalls = 0;
+    const retriedHeadline = await generateThumbnailHeadline(
+      { topic: "5 Hal yang Harus Kamu Tahu Sebelum Umur 25" },
+      {
+        provider: "claude",
+        claudeApiKey: "sk-ant-test-key-123",
+        useProxy: false,
+        fetchImpl: async () => {
+          llmCalls += 1;
+          const payload =
+            llmCalls === 1
+              ? '{"top_text":"HAL YANG HARUS","highlight_text":"KAMU TAHU"}'
+              : '{"top_text":"KESALAHAN FATAL","highlight_text":"ANAK MUDA"}';
+          return new Response(
+            JSON.stringify({ model: "claude-sonnet-4-5", content: [{ type: "text", text: payload }] }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+          );
+        },
+      },
+    );
+    assertEqual(retriedHeadline.source, "llm", "Harus memakai hasil LLM setelah retry lolos validasi");
+    assertEqual(retriedHeadline.attempts, 2, "Harus melakukan retry 1x saat percobaan 1 melanggar kata sambung");
+    assertEqual(retriedHeadline.top_text, "KESALAHAN FATAL", "top_text harus sesuai output LLM valid");
+    assertEqual(retriedHeadline.highlight_text, "ANAK MUDA", "highlight_text harus sesuai output LLM valid");
+
+    // Verifikasi aturan High-CTR v2: bebas klise AI, tanpa badge kiri atas, hirarki +35-40%, line-height rapat, font modern, maskot VS lebih besar
+    const clicheRe = new RegExp(FORBIDDEN_THUMBNAIL_CLICHES.source, "i");
+    for (const v of [...seoPkg.variations, ...bitterPkg.variations]) {
+      const combined = `${v.spec.headlineTop} ${v.spec.headlineAccent}`;
+      assert(
+        !clicheRe.test(combined),
+        `Headline thumbnail dilarang memuat klise AI: "${combined}"`,
+      );
+      assertEqual(v.spec.badgeText ?? "", "", "Badge sudut kiri atas harus dihapus (kosong)");
+      assert(
+        Boolean(v.spec.top_text) && Boolean(v.spec.highlight_text),
+        "Spec wajib menyediakan top_text dan highlight_text",
+      );
+    }
+
+    const sanitized = sanitizeThumbnailHeadlinePair(
+      "Bongkar Fakta Rahasia Gaji 5 Juta",
+      "Ternyata Bukti Nyata Ludes?!",
+    );
+    assert(
+      !clicheRe.test(`${sanitized.top_text} ${sanitized.highlight_text}`),
+      `Sanitizer wajib membuang semua kata klise AI: ${JSON.stringify(sanitized)}`,
+    );
+    const llmPrompt = buildThumbnailHeadlinePrompt("Cara Mengatur Gaji 5 Juta");
+    assert(
+      llmPrompt.includes("top_text") &&
+        llmPrompt.includes("highlight_text") &&
+        llmPrompt.includes("GAJI 5 JUTA") &&
+        llmPrompt.includes("CEPAT LUDES?"),
+      "Prompt copywriting LLM wajib menyertakan aturan top_text/highlight_text & contoh utuh 3-5 kata",
+    );
+
+    const docA = createThumbnailDocumentFromSpec(seoPkg.variations[0].spec);
+    const textLayersA = docA.layers.filter((l) => l.kind === "text");
+    assertEqual(textLayersA.length, 2, "Layout standar wajib hanya 2 layer teks (tanpa badge kiri atas)");
+    const [topLayerA, hlLayerA] = textLayersA;
+    if (topLayerA.kind === "text" && hlLayerA.kind === "text") {
+      const sizeRatio = hlLayerA.fontSize / topLayerA.fontSize;
+      assert(
+        sizeRatio >= 1.35 && sizeRatio <= 1.42,
+        `highlight_text harus 35%-40% lebih besar daripada top_text (aktual: ${sizeRatio.toFixed(3)})`,
+      );
+      assert(
+        (hlLayerA.lineHeight ?? 1) >= 0.95 && (hlLayerA.lineHeight ?? 1) <= 1.05,
+        `lineHeight harus rapat 0.95-1.05 (aktual: ${hlLayerA.lineHeight})`,
+      );
+      assert(
+        hlLayerA.fontStyle === "montserrat" ||
+          hlLayerA.fontStyle === "anton" ||
+          hlLayerA.fontStyle === "poppins",
+        `Font harus modern bold/black (aktual: ${hlLayerA.fontStyle})`,
+      );
+      assert(
+        hlLayerA.strokeWidth <= 3 && hlLayerA.shadow === true,
+        `Stroke kaku harus dikurangi (<=3px) dan diganti soft drop-shadow (aktual stroke=${hlLayerA.strokeWidth}, shadow=${hlLayerA.shadow})`,
+      );
+    }
+
+    const mascotVs = docVs.layers.find((l) => l.kind === "image");
+    assert(
+      mascotVs && mascotVs.kind === "image" && mascotVs.width >= 0.42 && mascotVs.height >= 0.85,
+      `Maskot sisi kanan template VS harus diperbesar ~15-20% (aktual w=${mascotVs?.kind === "image" ? mascotVs.width : 0}, h=${mascotVs?.kind === "image" ? mascotVs.height : 0})`,
     );
   },
 );
