@@ -1,12 +1,11 @@
 """
-Albet AI Studio v3.0 — Studio Ghibli / 2D Anime Host Mascot Renderer (Python/Pillow Port).
+Albet AI Studio v4.0 — Korean Manhwa / Webtoon Charismatic Young Man Mascot Renderer (Python/Pillow).
 100% sinkron dengan `drawChibiComicMascot` di frontend Vercel (`src/features/office/puppet-engine.ts`):
-- Proporsi karakter Anime 2D setengah badan (waist-up host ala VTuber / Studio Ghibli)
-- Wajah anime berahang V lembut, kulit cel-shaded hangat (#FFE2C6 / #F0BD95), rona pipi + garis blush (///)
-- Mata anime ber-eyelash wing, gradasi iris safir-biru langit, bayangan sklera atas, & 3 kilau catchlight
-- Rambut anime berlapis panjang-sedang (back hair, side locks pembingkai pipi, 7 poni runcing, angel-ring shine, & ahoge hidup)
-- Leher & tulang selangka ramping, hoodie/jaket kasual terbuka di atas kaos biru royal bertuliskan nama channel ("ALBET STUDIO")
-- 8 ekspresi anime hidup (conversational, wink, curious, idea, enthusiastic, happy, authoritative, shocked/worried) + lip-sync & kedipan mata!
+- Proporsi pria muda Korean Manhwa modern (waist-up three-quarter view, bahu bidang, leher atletis proporsional, rahang tajam, 5 jari anatomis)
+- Bebas elemen chibi/kekanak-kanakan (tanpa blush pipi, tanpa kepala kebesaran, tanpa mata bulat besar)
+- Identitas khas: rambut messy dark navy-black berlapis + 1 ahoge hidup, mata biru safir tajam bercahaya, hoodie biru royal ("ALBET STUDIO" statis tajam), jaket outer dark teal disampirkan santai di bahu
+- Ekspresi default cool & karismatik (subtle confident smirk) + 8 variasi emosi dewasa/manhwa
+- Animasi 24fps halus (subtle breathing bahu, kedipan mata mulus, goyangan rambut & ahoge, gestur menunjuk halus, lip-sync rapi, latar transparan RGBA)
 """
 
 from __future__ import annotations
@@ -14,6 +13,56 @@ from __future__ import annotations
 import math
 from pathlib import Path
 from typing import Any
+
+
+# =============================================================================
+# KONFIGURASI PROMPT AI IMAGE & VIDEO MASKOT (KOREAN MANHWA v4.0)
+# =============================================================================
+MANHWA_MASCOT_BASE_IMAGE_PROMPT = (
+    "High-end Korean manhwa webtoon character art, waist-up shot of a cool charismatic young man mascot "
+    "facing slightly three-quarter toward the camera. Messy dark navy-black hair with a signature ahoge strand, "
+    "sharp glowing sapphire blue eyes, confident subtle smirk, clean sharp jawline. Wearing a royal blue hoodie "
+    "with crisp, flat, legible white bold text 'ALBET STUDIO' centered on the chest, layered under a stylish "
+    "dark teal open jacket draped naturally over his shoulders. Anatomically accurate broad shoulders and "
+    "detailed hands, one hand raised in a relaxed confident pointing gesture to the side, natural fabric folds. "
+    "Clean bold lineart, polished cel-shading with subtle cinematic rim lighting, isolated on a solid flat "
+    "chroma green background, masterpiece, ultra-detailed."
+)
+
+MANHWA_MASCOT_NEGATIVE_PROMPT = (
+    "chibi, big head, childish, blush, kawaii, bad anatomy, deformed hands, extra fingers, fused fingers, "
+    "messy text, misspelled text, warped letters, cluttered background, blurry, lowres, sketch, 3d render, watermark"
+)
+
+MANHWA_MASCOT_MOTION_PROMPT = (
+    "Smooth 2D manhwa anime animation. The cool young man speaks confidently with subtle natural lip movement, "
+    "expressive eyebrow raises, and smooth eye blinking. His messy dark hair and ahoge gently sway, and he makes "
+    "a smooth, relaxed hand gesture pointing to the side while shifting his weight slightly. The 'ALBET STUDIO' "
+    "text on his blue hoodie remains completely sharp, static, and undistorted. Locked-off camera, fluid 24fps "
+    "motion, consistent lineart."
+)
+
+MANHWA_MASCOT_MOTION_STRENGTH = 0.40  # Rentang ideal 0.30–0.50 agar wajah & teks hoodie tetap stabil
+MANHWA_MASCOT_FPS = 24
+MANHWA_MASCOT_CHROMA_KEY_HEX = "#00B140"
+
+
+def get_manhwa_mascot_prompt_pack(
+    channel_name: str = "ALBET STUDIO",
+    motion_strength: float = MANHWA_MASCOT_MOTION_STRENGTH,
+) -> dict[str, Any]:
+    """Mengembalikan paket prompt AI Image/Video Maskot Korean Manhwa v4.0 yang terstandar."""
+    clean_brand = (channel_name or "ALBET STUDIO").strip().upper()[:22] or "ALBET STUDIO"
+    clamped_strength = round(max(0.30, min(0.50, float(motion_strength))), 2)
+    return {
+        "style": "korean_manhwa_v4",
+        "base_image_prompt": MANHWA_MASCOT_BASE_IMAGE_PROMPT.replace("ALBET STUDIO", clean_brand),
+        "negative_prompt": MANHWA_MASCOT_NEGATIVE_PROMPT,
+        "motion_prompt": MANHWA_MASCOT_MOTION_PROMPT.replace("ALBET STUDIO", clean_brand),
+        "motion_strength": clamped_strength,
+        "fps": MANHWA_MASCOT_FPS,
+        "chroma_key_hex": MANHWA_MASCOT_CHROMA_KEY_HEX,
+    }
 
 
 def _hex_rgba(hex_str: str, alpha: int = 255) -> tuple[int, int, int, int]:
@@ -106,528 +155,594 @@ def _draw_poly_with_outline(
     draw.line(pts + [pts[0]], fill=outline, width=width, joint="curve")
 
 
+def _draw_tapered_limb(
+    draw: Any,
+    a: tuple[float, float],
+    b: tuple[float, float],
+    r_a: float,
+    r_b: float,
+    fill: tuple[int, int, int, int],
+    shade: tuple[int, int, int, int],
+    outline: tuple[int, int, int, int],
+    ink_w: int,
+) -> None:
+    """Menggambar segmen lengan anatomis berbentuk kapsul meruncing (tidak pernah menyilang/melintir)."""
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    dist = max(1e-5, math.hypot(dx, dy))
+    nx, ny = -dy / dist, dx / dist
+
+    p1 = (a[0] + nx * r_a, a[1] + ny * r_a)
+    p2 = (b[0] + nx * r_b, b[1] + ny * r_b)
+    p3 = (b[0] - nx * r_b, b[1] - ny * r_b)
+    p4 = (a[0] - nx * r_a, a[1] - ny * r_a)
+
+    # Bulatan sendi halus + badan segmen
+    draw.ellipse([a[0] - r_a, a[1] - r_a, a[0] + r_a, a[1] + r_a], fill=fill, outline=outline, width=ink_w)
+    draw.ellipse([b[0] - r_b, b[1] - r_b, b[0] + r_b, b[1] + r_b], fill=fill, outline=outline, width=ink_w)
+    draw.polygon([p1, p2, p3, p4], fill=fill)
+    # Cel-shading bawah segmen
+    m1 = (a[0] - nx * r_a * 0.2, a[1] - ny * r_a * 0.2)
+    m2 = (b[0] - nx * r_b * 0.2, b[1] - ny * r_b * 0.2)
+    draw.polygon([m1, m2, p3, p4], fill=shade)
+    draw.line([p1, p2], fill=outline, width=ink_w)
+    draw.line([p4, p3], fill=outline, width=ink_w)
+
+
+def _draw_manhwa_pointing_hand(
+    draw: Any,
+    wrist_u: tuple[float, float],
+    pointing_dir: int,
+    pt_fn: Any,
+    unit: float,
+    skin: tuple[int, int, int, int],
+    skin_shade: tuple[int, int, int, int],
+    ink: tuple[int, int, int, int],
+    ink_w: int,
+) -> None:
+    """Menggambar tangan 5 jari pria muda Korean Manhwa yang ramping & anatomis (telunjuk menunjuk santai, 3 jari menekuk natural, ibu jari rapi)."""
+    wx, wy = wrist_u
+    d = float(pointing_dir)
+    s = 0.86  # Skala tangan ramping proporsional pria muda
+
+    def hp(dx_u: float, dy_u: float) -> tuple[float, float]:
+        return pt_fn(wx + d * dx_u * s, wy + dy_u * s)
+
+    # 1. Jari manis & kelingking menekuk di belakang telapak
+    ring_pts = [hp(9.5, 4.4), hp(16.2, 5.5), hp(15.0, 9.2), hp(8.8, 8.2)]
+    _draw_poly_with_outline(draw, ring_pts, skin_shade, ink, max(2, int(ink_w * 0.80)))
+
+    pinky_pts = [hp(7.8, 7.8), hp(13.5, 8.8), hp(12.2, 12.0), hp(6.8, 10.6)]
+    _draw_poly_with_outline(draw, pinky_pts, skin_shade, ink, max(2, int(ink_w * 0.78)))
+
+    # 2. Telapak tangan metakarpal proporsional
+    palm_pts = (
+        _quad_pts(hp(-2.0, -4.6), hp(4.8, -6.5), hp(12.6, -4.8), 8)
+        + [hp(16.0, -0.4), hp(14.6, 6.2), hp(7.8, 9.2), hp(-2.2, 5.6)]
+    )
+    _draw_poly_with_outline(draw, palm_pts, skin, ink, max(2, int(ink_w * 0.86)))
+    draw.polygon([hp(-1.0, 2.8), hp(11.4, 3.2), hp(7.8, 8.6), hp(-1.8, 5.2)], fill=skin_shade)
+
+    # 3. Jari tengah menekuk santai
+    mid_pts = [hp(11.2, 0.8), hp(19.0, 1.8), hp(18.0, 5.6), hp(10.6, 4.8)]
+    _draw_poly_with_outline(draw, mid_pts, skin, ink, max(2, int(ink_w * 0.82)))
+
+    # 4. Jari telunjuk panjang lurus santai menunjuk ke samping
+    idx_pts = [
+        hp(10.2, -4.8),
+        hp(23.6, -7.0),
+        hp(30.4, -6.5),
+        hp(30.8, -3.8),
+        hp(23.0, -2.2),
+        hp(10.8, -0.5),
+    ]
+    _draw_poly_with_outline(draw, idx_pts, skin, ink, max(2, int(ink_w * 0.85)))
+    draw.line([hp(21.0, -6.2), hp(20.8, -3.5)], fill=skin_shade, width=max(2, int(1.0 * unit)))
+
+    # 5. Ibu jari natural rileks di tepi atas telapak
+    thumb_pts = (
+        _quad_pts(hp(2.2, -4.6), hp(7.2, -11.4), hp(13.2, -10.8), 8)
+        + _quad_pts(hp(13.2, -10.8), hp(14.5, -7.8), hp(9.6, -3.2), 8)
+    )
+    _draw_poly_with_outline(draw, thumb_pts, skin, ink, max(2, int(ink_w * 0.85)))
+
+
 def render_chibi_mascot_frame(
     size_w: int = 340,
     size_h: int = 440,
     emotion: str = "conversational",
     mouth_level: float = 0.0,
-    blink: bool = False,
+    blink: bool | float = False,
     facing_dir: int = -1,
     bounce_px: float = 0.0,
     channel_name: str = "ALBET STUDIO",
     shirt_color: str = "#2563EB",
-    hair_color: str = "#1C243B",
+    hair_color: str = "#111827",
     accessory: str = "backpack",
     phase_t: float = 0.0,
+    chroma_bg_hex: str | None = None,
 ) -> Any:
-    """Merender 1 frame PIL.Image RGBA transparan 2x supersampled untuk maskot Anime 2D v3.0 (Waist-Up Host)."""
+    """
+    Merender 1 frame PIL.Image RGBA transparan (atau chroma key bila chroma_bg_hex diisi) 2x supersampled
+    untuk Maskot Pria Muda Korean Manhwa v4.0 (waist-up three-quarter view, bahu bidang, hoodie ALBET STUDIO,
+    jaket dark teal disampirkan di bahu, mata safir bercahaya, senyum tipis karismatik, tangan 5 jari).
+    """
     from PIL import Image, ImageDraw, ImageFont  # type: ignore
 
     ss = 2
     W, H = size_w * ss, size_h * ss
-    img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    bg_fill = _hex_rgba(chroma_bg_hex, 255) if chroma_bg_hex else (0, 0, 0, 0)
+    img = Image.new("RGBA", (W, H), bg_fill)
     draw = ImageDraw.Draw(img)
 
-    # Sistem koordinat terpusat pada dasar dada/pinggang (y=0 di bawah, kepala di y=-124)
-    unit = min(H * 0.90 / 186.0, W * 0.92 / 145.0)
-    cx = W * 0.50
-    base_y = H * 0.985 + bounce_px * ss
+    # Proporsi Korean Manhwa pria muda (waist-up ~198u, bahu bidang ~108u, leher proporsional atletis!)
+    unit = min(H * 0.94 / 200.0, W * 0.94 / 172.0)
+    cx = W * (0.55 if facing_dir < 0 else 0.45)
+    base_y = H * 0.992 + bounce_px * ss
 
-    ink = (26, 27, 46, 255)            # Tinta anime hangat (indigo gelap, bukan hitam mati)
+    # Gerakan 24fps halus: subtle breathing di bahu, ayunan rambut & ahoge, gestur tangan mulus
+    breath_y = math.sin(phase_t * math.pi * 2.0) * 1.15
+    weight_x = math.sin(phase_t * math.pi * 2.0 - 0.5) * 0.60
+    hair_sway = math.sin(phase_t * math.pi * 2.0 + 0.4) * 2.2
+    gesture_sway = math.sin(phase_t * math.pi * 2.0 - 0.8) * 1.9
+    head_bob = math.sin(phase_t * math.pi * 2.0 - 0.35) * 0.65
+
+    # Palet Korean Manhwa modern (cel-shading tajam, cinematic rim light, ZERO blush!)
+    ink = (18, 22, 38, 255)
     white = (255, 255, 255, 255)
-    skin = (255, 226, 198, 255)        # Kulit anime hangat ala Studio Ghibli
-    skin_shade = (238, 189, 154, 255)  # Cel-shading leher / dagu / telinga
-    skin_deep = (212, 152, 118, 255)
-    shirt_rgba = _hex_rgba(shirt_color)
-    shirt_shade = (max(0, int(shirt_rgba[0] * 0.78)), max(0, int(shirt_rgba[1] * 0.78)), max(0, int(shirt_rgba[2] * 0.88)), 255)
-    jacket = (20, 95, 102, 255)        # Jaket/hoodie teal-slate ikonik Albet Studio
-    jacket_dark = (14, 68, 76, 255)
-    jacket_hi = (45, 138, 144, 255)
-    hair_base = _hex_rgba(hair_color) if hair_color != "#111827" else (28, 36, 59, 255)
-    hair_dark = (max(0, hair_base[0] - 14), max(0, hair_base[1] - 16), max(0, hair_base[2] - 18), 255)
-    hair_shine = (min(255, hair_base[0] + 68), min(255, hair_base[1] + 80), min(255, hair_base[2] + 98), 255)
-    ink_w = max(3, int(round(2.3 * unit)))
+    skin = (248, 220, 198, 255)
+    skin_shade = (221, 178, 149, 255)
+    skin_deep = (190, 142, 114, 255)
 
-    def pt(ux: float, uy: float) -> tuple[float, float]:
-        return (cx + ux * unit, base_y + uy * unit)
+    hoodie = _hex_rgba(shirt_color)      # Royal blue (#2563EB)
+    hoodie_mid = (max(0, int(hoodie[0] * 0.80)), max(0, int(hoodie[1] * 0.80)), max(0, int(hoodie[2] * 0.90)), 255)
+    hoodie_dark = (max(0, int(hoodie[0] * 0.54)), max(0, int(hoodie[1] * 0.58)), max(0, int(hoodie[2] * 0.74)), 255)
 
-    # 8 ekspresi anime hidup
-    is_auth = emotion == "authoritative"
-    is_shocked = emotion in ("shocked", "empathetic")
-    is_worried = emotion == "worried"
-    is_idea = emotion == "idea" or (emotion == "curious" and phase_t > 0.55)
-    is_curious = emotion == "curious" and not is_idea
-    is_enth = emotion == "enthusiastic"
-    is_happy_arc = (is_enth and phase_t > 0.65) or emotion == "happy"
-    is_wink = emotion == "wink" or (emotion == "conversational" and 0.72 < phase_t < 0.88)
+    teal = (15, 92, 100, 255)            # Jaket outer dark teal disampirkan santai di bahu
+    teal_dark = (9, 58, 66, 255)
+    teal_deep = (6, 38, 46, 255)
+    teal_rim = (56, 186, 194, 255)
 
-    wave = math.sin(phase_t * math.pi * 2.0) * 5.0 * max(0.35, mouth_level)
-    hy = -126.0  # Pusat kepala anime
+    hair_base = _hex_rgba(hair_color) if hair_color and hair_color.upper() != "#111827" else (18, 24, 42, 255)
+    hair_dark = (max(0, hair_base[0] - 9), max(0, hair_base[1] - 11), max(0, hair_base[2] - 16), 255)
+    hair_shine = (min(255, hair_base[0] + 50), min(255, hair_base[1] + 72), min(255, hair_base[2] + 108), 255)
+
+    ink_w = max(3, int(round(1.95 * unit)))
+    d = float(facing_dir)
+
+    def pt_body(x_u: float, y_u: float) -> tuple[float, float]:
+        return (cx + (x_u + weight_x) * unit, base_y + (y_u + breath_y) * unit)
+
+    def pt_head(x_u: float, y_u: float) -> tuple[float, float]:
+        return (cx + (x_u + weight_x * 0.85) * unit, base_y + (y_u + breath_y * 0.72 + head_bob) * unit)
+
+    blink_amt = float(blink) if isinstance(blink, (int, float)) and not isinstance(blink, bool) else (1.0 if blink else 0.0)
+    blink_amt = max(0.0, min(1.0, blink_amt))
+
+    emo = (emotion or "conversational").lower()
+    is_shocked = emo in {"shocked", "surprised"}
+    is_worried = emo in {"worried", "empathetic"}
+    is_curious = emo == "curious"
+    is_idea = emo == "idea"
+    is_enth = emo == "enthusiastic"
+    is_happy = emo == "happy"
+    is_wink = emo == "wink"
+    is_auth = emo == "authoritative"
+
+    hy = -144.0  # Proporsi leher & kepala atletis Korean Manhwa (menyatu mulus tanpa celah!)
+    turn = d * 3.6
 
     # =========================================================================
-    # 1. RAMBUT BELAKANG SHONEN ANIME (Berlapis & Runcing di Tengkuk — Gaya Ghibli/Anime Modern)
+    # 1. BELAKANG JAKET DARK TEAL (FLOWING SHOULDER-DRAPED COAT)
     # =========================================================================
-    back_hair = [
-        pt(-34, hy - 14),
-        pt(-41, hy + 2),
-        pt(-35, hy + 16),
-        pt(-39, hy + 24),
-        pt(-26, hy + 28),
-        pt(-22, hy + 34),
-        pt(-12, hy + 26),
-        pt(0, hy + 30),
-        pt(12, hy + 26),
-        pt(22, hy + 34),
-        pt(26, hy + 28),
-        pt(39, hy + 24),
-        pt(35, hy + 16),
-        pt(41, hy + 2),
-        pt(34, hy - 14),
-    ] + _cubic_pts(pt(34, hy - 14), pt(22, hy - 44), pt(-22, hy - 44), pt(-34, hy - 14), 16)
+    cape_back = (
+        _quad_pts(pt_body(-54, -98), pt_body(-64, -46), pt_body(-60, 4), 10)
+        + [pt_body(60, 4)]
+        + _quad_pts(pt_body(60, 4), pt_body(64, -46), pt_body(54, -98), 10)
+    )
+    _draw_poly_with_outline(draw, cape_back, teal_deep, ink, ink_w)
+
+    # =========================================================================
+    # 2. RAMBUT BELAKANG MESSY TAPERED (TENGKUK RAMPING MANHWA, BUKAN BOB!)
+    # =========================================================================
+    back_hair = (
+        _cubic_pts(pt_head(-21, hy - 14), pt_head(-14, hy - 34), pt_head(14, hy - 34), pt_head(21, hy - 14), 12)
+        + [
+            pt_head(24 + hair_sway * 0.20, hy - 4),
+            pt_head(21 + hair_sway * 0.25, hy + 8),
+            pt_head(23 + hair_sway * 0.30, hy + 15),   # Ujung rambut tengkuk runcing
+            pt_head(14 + hair_sway * 0.20, hy + 19),
+            pt_head(11, hy + 25),
+            pt_head(4, hy + 20),
+            pt_head(-4, hy + 20),
+            pt_head(-11, hy + 25),
+            pt_head(-14 - hair_sway * 0.20, hy + 19),
+            pt_head(-23 - hair_sway * 0.30, hy + 15),
+            pt_head(-21 - hair_sway * 0.25, hy + 8),
+            pt_head(-24 - hair_sway * 0.20, hy - 4),
+        ]
+    )
     _draw_poly_with_outline(draw, back_hair, hair_dark, ink, ink_w)
 
     # =========================================================================
-    # 2. HOOD / TUDUNG JAKET DI BELAKANG LEHER
+    # 3. HOODIE BIRU ROYAL (DADA BIDANG + TEKS "ALBET STUDIO" STATIS TAJAM)
     # =========================================================================
-    hood_pts = (
-        _cubic_pts(pt(-26, -78), pt(-32, -92), pt(-14, -95), pt(0, -90), 12)
-        + _cubic_pts(pt(0, -90), pt(14, -95), pt(32, -92), pt(26, -78), 12)
-        + [pt(18, -70), pt(-18, -70)]
+    hood_back = (
+        _quad_pts(pt_body(-23, -104), pt_body(-28, -118), pt_body(-10, -115), 8)
+        + _quad_pts(pt_body(-10, -115), pt_body(0, -112), pt_body(10, -115), 6)
+        + _quad_pts(pt_body(10, -115), pt_body(28, -118), pt_body(23, -104), 8)
+        + [pt_body(18, -94), pt_body(-18, -94)]
     )
-    _draw_poly_with_outline(draw, hood_pts, jacket_dark, ink, ink_w)
+    _draw_poly_with_outline(draw, hood_back, hoodie_dark, ink, ink_w)
 
-    # =========================================================================
-    # 3. BADAN ANIME WAIST-UP (Bahu miring natural + Kaos Biru + Jaket Terbuka)
-    # =========================================================================
-    # Siluet torso luar (jaket hoodie terbuka)
-    torso_pts = (
-        _cubic_pts(pt(-16, -84), pt(-34, -81), pt(-42, -70), pt(-44, -46), 12)
-        + [pt(-41, 2), pt(41, 2), pt(44, -46)]
-        + _cubic_pts(pt(44, -46), pt(42, -70), pt(34, -81), pt(16, -84), 12)
-    )
-    _draw_poly_with_outline(draw, torso_pts, jacket, ink, ink_w)
-
-    # Bayangan lipatan jaket kiri & kanan
-    draw.polygon([pt(-41, 2), pt(-32, 2), pt(-31, -66), pt(-41, -50)], fill=jacket_dark)
-    draw.polygon([pt(41, 2), pt(32, 2), pt(31, -66), pt(41, -50)], fill=jacket_dark)
-    # Highlight bahu hangat Ghibli
-    _draw_thick_quad(draw, pt(-35, -75), pt(-26, -81), pt(-17, -82), jacket_hi, max(3, int(2.6 * unit)), steps=10)
-    _draw_thick_quad(draw, pt(17, -82), pt(26, -81), pt(35, -75), jacket_hi, max(3, int(2.6 * unit)), steps=10)
-
-    # Kaos dalam biru royal (terlihat di tengah bukaan jaket)
-    shirt_pts = [
-        pt(-17, -83),
-        pt(17, -83),
-        pt(22, -48),
-        pt(21, 2),
-        pt(-21, 2),
-        pt(-22, -48),
+    torso_pts = [
+        pt_body(-17, -108),
+        pt_body(-40 - d * 2.0, -100),
+        pt_body(-41 - d * 1.2, -48),
+        pt_body(-36, 4),
+        pt_body(36, 4),
+        pt_body(41 - d * 1.2, -48),
+        pt_body(40 - d * 2.0, -100),
+        pt_body(17, -108),
     ]
-    _draw_poly_with_outline(draw, shirt_pts, shirt_rgba, ink, ink_w)
-    # Cel-shading samping kaos dalam
-    draw.polygon([pt(12, -80), pt(17, -82), pt(21, 2), pt(14, 2)], fill=shirt_shade)
+    _draw_poly_with_outline(draw, torso_pts, hoodie, ink, ink_w)
 
-    # Kerah jaket / lapel + tali hoodie putih
-    for side in (-1, 1):
-        lapel = [
-            pt(side * 15, -83),
-            pt(side * 25, -74),
-            pt(side * 23, -38),
-            pt(side * 21, 2),
-            pt(side * 16, 2),
-            pt(side * 18, -46),
-        ]
-        _draw_poly_with_outline(draw, lapel, jacket_hi if side < 0 else jacket, ink, max(2, int(ink_w * 0.85)))
-        # Tali hoodie putih (berhenti rapi di atas teks ALBET STUDIO agar tidak menabrak huruf!)
-        _draw_thick_quad(
-            draw,
-            pt(side * 14.5, -78),
-            pt(side * 15.5, -69),
-            pt(side * 15.0, -60),
-            white,
-            max(3, int(2.0 * unit)),
-            steps=8,
-        )
-        tc = pt(side * 15.0, -59)
-        draw.ellipse([tc[0] - 1.8 * unit, tc[1] - 1.8 * unit, tc[0] + 1.8 * unit, tc[1] + 1.8 * unit], fill=(226, 232, 240, 255), outline=ink, width=max(1, int(unit)))
+    # Cel-shading dada & rusuk (bersih di tengah untuk teks "ALBET STUDIO")
+    draw.polygon([pt_body(-38, -94), pt_body(-27, -92), pt_body(-24, 4), pt_body(-35, 4)], fill=hoodie_mid)
+    draw.polygon([pt_body(38, -94), pt_body(27, -92), pt_body(24, 4), pt_body(35, 4)], fill=hoodie_mid)
+    _draw_thick_quad(draw, pt_body(-24, -78), pt_body(-18, -74), pt_body(-15, -70), hoodie_dark, max(2, int(1.2 * unit)), steps=8)
+    _draw_thick_quad(draw, pt_body(24, -78), pt_body(18, -74), pt_body(15, -70), hoodie_dark, max(2, int(1.2 * unit)), steps=8)
+    _draw_thick_quad(draw, pt_body(-18, -16), pt_body(-2, -19), pt_body(15, -15), hoodie_dark, max(2, int(1.3 * unit)), steps=8)
 
-    # Cetakan Nama Channel di dada kaos (posisi lapang bersih bebas tali hoodie!)
+    # Kerah hoodie V-lipat + tali hoodie putih rapi di atas area teks
+    collar_l = [pt_body(-17, -109), pt_body(-22, -96), pt_body(-5, -89), pt_body(2, -95), pt_body(-10, -106)]
+    collar_r = [pt_body(17, -109), pt_body(22, -96), pt_body(5, -89), pt_body(-2, -95), pt_body(10, -106)]
+    _draw_poly_with_outline(draw, collar_l, hoodie_mid, ink, max(2, int(ink_w * 0.85)))
+    _draw_poly_with_outline(draw, collar_r, hoodie, ink, max(2, int(ink_w * 0.85)))
+
+    for sx_d, bend in ((-7.2, -1.5), (7.2, 1.3)):
+        _draw_thick_quad(draw, pt_body(sx_d, -92), pt_body(sx_d + bend, -83), pt_body(sx_d + bend * 0.7, -75), (241, 245, 249, 255), max(2, int(1.8 * unit)), steps=8)
+        tip_p = pt_body(sx_d + bend * 0.7, -75)
+        draw.ellipse([tip_p[0] - 1.3 * unit, tip_p[1] - 1.3 * unit, tip_p[0] + 1.3 * unit, tip_p[1] + 1.3 * unit], fill=(203, 213, 225, 255), outline=ink, width=max(1, int(0.8 * unit)))
+
+    # TEKS "ALBET STUDIO" TEBAL PUTIH TAJAM & STATIS DI DADA HOODIE
+    brand = (channel_name or "ALBET STUDIO").strip().upper()[:22] or "ALBET STUDIO"
+    brand_words = brand.split()
+    lines = [" ".join(brand_words[: len(brand_words) // 2]), " ".join(brand_words[len(brand_words) // 2 :])] if len(brand_words) >= 2 else [brand]
     font_path = _find_bold_font()
-    f_shirt = ImageFont.truetype(font_path, max(12, int(8.2 * unit))) if font_path else ImageFont.load_default()
-    words = [w for w in (channel_name or "ALBET STUDIO").upper().split() if w]
-    l1 = (words[0] if words else "ALBET")[:8]
-    l2 = (" ".join(words[1:]))[:9] if len(words) > 1 else ""
-    for line_txt, uy in ((l1, -43 if l2 else -38), (l2, -33)):
-        if not line_txt:
-            continue
-        tb = draw.textbbox((0, 0), line_txt, font=f_shirt)
+    f_size = max(14, int(round((9.6 if len(lines) == 2 else 8.8) * unit)))
+    font_shirt = ImageFont.truetype(font_path, f_size) if font_path else ImageFont.load_default()
+    chest_cx_u = turn * 0.35
+    chest_y_u = -54.0 if len(lines) == 2 else -51.0
+    for idx_l, ln in enumerate(lines):
+        tb = draw.textbbox((0, 0), ln, font=font_shirt)
         tw, th = tb[2] - tb[0], tb[3] - tb[1]
-        pc = pt(0, uy)
-        draw.text((pc[0] - tw / 2 - tb[0], pc[1] - th / 2 - tb[1]), line_txt, font=f_shirt, fill=white)
+        pos_c = pt_body(chest_cx_u, chest_y_u + idx_l * 11.2)
+        tx = pos_c[0] - tw / 2.0 - tb[0]
+        ty = pos_c[1] - th / 2.0 - tb[1]
+        draw.text((tx, ty + max(1.0, 0.9 * unit)), ln, font=font_shirt, fill=(18, 36, 98, 225))
+        draw.text((tx, ty), ln, font=font_shirt, fill=white)
 
     # =========================================================================
-    # 4. LEHER ANIME RAMPING + TULANG SELANGKA + BAYANGAN DAGU V
+    # 4. LENGAN BELAKANG (RILEKS) & LENGAN DEPAN ATAS (DI BALIK JAKET TEAL)
+    # =========================================================================
+    # Lengan sisi belakang (rileks di samping pinggang)
+    _draw_tapered_limb(
+        draw,
+        pt_body(-d * 34, -84),
+        pt_body(-d * 42, -30),
+        8.5 * unit,
+        7.5 * unit,
+        hoodie_mid,
+        hoodie_dark,
+        ink,
+        ink_w,
+    )
+    _draw_tapered_limb(
+        draw,
+        pt_body(-d * 42, -30),
+        pt_body(-d * 38, 4),
+        7.4 * unit,
+        6.8 * unit,
+        hoodie_mid,
+        hoodie_dark,
+        ink,
+        ink_w,
+    )
+
+    # =========================================================================
+    # 5. LENGAN ATAS DEPAN (DI BALIK JAKET BAHU) + JAKET OUTER DARK TEAL DRAPED
+    # =========================================================================
+    sh_pt = pt_body(d * 34.0, -82.0)
+    if is_curious:
+        elbow_u = (d * 40.0, -48.0 + gesture_sway * 0.35)
+        wrist_u = (d * 17.0, -96.0 + gesture_sway * 0.55)
+    else:
+        point_y = -62.0 if (is_auth or is_idea or is_enth) else -54.0
+        elbow_u = (d * 38.0, -36.0 + gesture_sway * 0.30)
+        wrist_u = (d * 56.0, point_y + gesture_sway * 0.70)
+
+    # Lengan atas hoodie diletakkan di bawah jaket dark teal agar tampak alami keluar dari balik sampiran jaket!
+    _draw_tapered_limb(draw, sh_pt, pt_body(*elbow_u), 8.2 * unit, 7.3 * unit, hoodie, hoodie_mid, ink, ink_w)
+
+    # Panel kiri & kanan jaket outer dark teal disampirkan santai di bahu bidang
+    jacket_l = (
+        _quad_pts(pt_body(-16, -110), pt_body(-38, -111), pt_body(-56, -96), 10)
+        + _quad_pts(pt_body(-56, -96), pt_body(-64, -52), pt_body(-58, 4), 10)
+        + [pt_body(-30, 4), pt_body(-28, -54), pt_body(-23, -94)]
+    )
+    _draw_poly_with_outline(draw, jacket_l, teal, ink, ink_w)
+
+    jacket_r = (
+        _quad_pts(pt_body(16, -110), pt_body(38, -111), pt_body(56, -96), 10)
+        + _quad_pts(pt_body(56, -96), pt_body(64, -52), pt_body(58, 4), 10)
+        + [pt_body(30, 4), pt_body(28, -54), pt_body(23, -94)]
+    )
+    _draw_poly_with_outline(draw, jacket_r, teal, ink, ink_w)
+
+    # Lapel kerah tajam & bayangan lipatan jaket
+    lapel_l = [pt_body(-16, -110), pt_body(-29, -92), pt_body(-36, -64), pt_body(-26, -50), pt_body(-23, -94)]
+    lapel_r = [pt_body(16, -110), pt_body(29, -92), pt_body(36, -64), pt_body(26, -50), pt_body(23, -94)]
+    _draw_poly_with_outline(draw, lapel_l, teal_dark, ink, max(2, int(ink_w * 0.85)))
+    _draw_poly_with_outline(draw, lapel_r, teal_dark, ink, max(2, int(ink_w * 0.85)))
+
+    draw.polygon([pt_body(-57, -84), pt_body(-46, -80), pt_body(-44, 4), pt_body(-56, 4)], fill=teal_dark)
+    draw.polygon([pt_body(57, -84), pt_body(46, -80), pt_body(44, 4), pt_body(56, 4)], fill=teal_dark)
+    # Garis lipatan kain diagonal elegan + cinematic rim light bahu
+    _draw_thick_quad(draw, pt_body(-46, -52), pt_body(-40, -30), pt_body(-37, -6), teal_deep, max(2, int(1.4 * unit)), steps=8)
+    _draw_thick_quad(draw, pt_body(46, -52), pt_body(40, -30), pt_body(37, -6), teal_deep, max(2, int(1.4 * unit)), steps=8)
+    _draw_thick_quad(draw, pt_body(-24, -109), pt_body(-42, -106), pt_body(-54, -95), teal_rim, max(2, int(2.2 * unit)), steps=8)
+    _draw_thick_quad(draw, pt_body(24, -109), pt_body(42, -106), pt_body(54, -95), teal_rim, max(2, int(2.2 * unit)), steps=8)
+
+    # =========================================================================
+    # 6. LENGAN BAWAH (KELUAR ALAMI DARI BALIK JAKET) + TANGAN 5 JARI ANATOMIS
+    # =========================================================================
+    if is_curious:
+        _draw_tapered_limb(draw, pt_body(*elbow_u), pt_body(*wrist_u), 7.2 * unit, 6.0 * unit, hoodie, hoodie_mid, ink, ink_w)
+        wx, wy = wrist_u
+        chin_hand = [
+            pt_body(wx - d * 4.5, wy + 2),
+            pt_body(wx - d * 9.5, wy - 10),
+            pt_body(wx - d * 5.0, wy - 16),
+            pt_body(wx + d * 2.5, wy - 10),
+            pt_body(wx + d * 5.0, wy + 1),
+        ]
+        _draw_poly_with_outline(draw, chin_hand, skin, ink, max(2, int(ink_w * 0.85)))
+    else:
+        _draw_tapered_limb(draw, pt_body(*elbow_u), pt_body(*wrist_u), 7.4 * unit, 5.8 * unit, hoodie, hoodie_mid, ink, ink_w)
+        wx, wy = wrist_u
+        cuff = [
+            pt_body(wx - d * 4.2, wy - 5.8),
+            pt_body(wx + d * 1.4, wy - 5.4),
+            pt_body(wx + d * 1.4, wy + 5.8),
+            pt_body(wx - d * 4.2, wy + 6.2),
+        ]
+        _draw_poly_with_outline(draw, cuff, hoodie_mid, ink, max(2, int(ink_w * 0.85)))
+        _draw_manhwa_pointing_hand(draw, wrist_u, facing_dir, pt_body, unit, skin, skin_shade, ink, ink_w)
+
+    # =========================================================================
+    # 7. LEHER ATLETIS PROPORSIONAL (MENYATU MULUS DI BELAKANG DAGU!)
     # =========================================================================
     neck_pts = [
-        pt(-8.2, -101),
-        pt(8.2, -101),
-        pt(9.8, -81),
-        pt(0.0, -74),
-        pt(-9.8, -81),
+        pt_head(-8.2, hy + 10.0),   # Masuk tinggi di belakang dagu -> NOL celah garis potong!
+        pt_body(-10.0, -102.0),
+        pt_body(0.0, -93.0),
+        pt_body(10.0, -102.0),
+        pt_head(8.2, hy + 10.0),
     ]
-    _draw_poly_with_outline(draw, neck_pts, skin, ink, ink_w)
-    # Cel-shading V tajam di bawah dagu (khas anime!)
-    chin_sh = [pt(-8.0, -99), pt(8.0, -99), pt(7.2, -88), pt(0.0, -83), pt(-7.2, -88)]
-    draw.polygon(chin_sh, fill=skin_shade)
-    # Garis kerah kaos V lembut
-    _draw_thick_quad(draw, pt(-14, -82), pt(0, -72), pt(14, -82), ink, max(2, int(ink_w * 0.9)), steps=10)
-    # Tulang selangka halus
-    draw.line([pt(-7, -79), pt(-2.5, -77.5)], fill=skin_deep, width=max(2, int(1.3 * unit)))
-    draw.line([pt(7, -79), pt(2.5, -77.5)], fill=skin_deep, width=max(2, int(1.3 * unit)))
+    _draw_poly_with_outline(draw, neck_pts, skin, ink, max(2, int(ink_w * 0.88)))
+    # Bayangan rahang melengkung tegas jatuh ke leher + tulang selangka
+    neck_sh = [
+        pt_head(-8.0, hy + 12.0),
+        pt_head(-7.8, hy + 28.0),
+        pt_head(turn * 0.6, hy + 32.5),
+        pt_head(7.8, hy + 27.5),
+        pt_head(8.0, hy + 12.0),
+    ]
+    draw.polygon(neck_sh, fill=skin_shade)
+    draw.line([pt_body(-6.2, -104), pt_body(-2.0, -98)], fill=skin_deep, width=max(2, int(1.1 * unit)))
+    draw.line([pt_body(6.2, -104), pt_body(2.0, -98)], fill=skin_deep, width=max(2, int(1.1 * unit)))
 
     # =========================================================================
-    # 5. LENGAN & TANGAN ANIME EKSPRESIF (Lengan Jaket + Manset + Tangan Berjari)
+    # 8. WAJAH KOREAN MANHWA (RAHANG TEGAS, TANPA BLUSH, THREE-QUARTER VIEW)
     # =========================================================================
-    def draw_anime_arm(
-        sx: float,
-        sy: float,
-        ex: float,
-        ey: float,
-        hx: float,
-        hy_arm: float,
-        hand_pose: str = "open",
-    ) -> None:
-        # Lengan jaket dari bahu ke siku
-        arm_curve = _quad_pts(pt(sx, sy), pt(ex, ey), pt(hx, hy_arm), 18)
-        mid_idx = 11
-        # Lengan bawah kulit (dari 55% sampai pergelangan)
-        _draw_thick_curve(draw, arm_curve[mid_idx - 2 :], ink, int(ink_w * 4.0))
-        _draw_thick_curve(draw, arm_curve[mid_idx - 2 :], skin, max(5, int(ink_w * 2.5)))
-        # Lengan jaket atas (dari bahu sampai 60%)
-        _draw_thick_curve(draw, arm_curve[: mid_idx + 1], ink, int(ink_w * 5.2))
-        _draw_thick_curve(draw, arm_curve[: mid_idx + 1], jacket, max(6, int(ink_w * 3.7)))
-        # Sambungan bahu jaket mulus agar tidak terpotong garis torso
-        sc_p = pt(sx, sy)
-        sr_j = max(5.0, 6.8 * unit)
-        draw.ellipse([sc_p[0] - sr_j, sc_p[1] - sr_j, sc_p[0] + sr_j, sc_p[1] + sr_j], fill=jacket)
-        # Manset rapi di ujung lengan baju
-        cuff_p = arm_curve[mid_idx]
-        cr = max(4.2, 5.2 * unit)
-        draw.ellipse([cuff_p[0] - cr, cuff_p[1] - cr, cuff_p[0] + cr, cuff_p[1] + cr], fill=jacket_hi, outline=ink, width=max(2, int(ink_w * 0.8)))
+    ear_back_x = -d * 17.8 + turn * 0.20
+    ear_front_x = d * 16.0 + turn * 0.20
+    for ex_e, rx_e in ((ear_back_x, 4.0), (ear_front_x, 3.0)):
+        ec = pt_head(ex_e, hy + 4.0)
+        draw.ellipse([ec[0] - rx_e * unit, ec[1] - 6.2 * unit, ec[0] + rx_e * unit, ec[1] + 6.2 * unit], fill=skin, outline=ink, width=max(2, int(ink_w * 0.80)))
+        draw.arc([ec[0] - rx_e * 0.45 * unit, ec[1] - 3.2 * unit, ec[0] + rx_e * 0.45 * unit, ec[1] + 3.0 * unit], 30, 210, fill=skin_shade, width=max(2, int(1.1 * unit)))
 
-        # Tangan anime berjari terdefinisi
-        hc = pt(hx, hy_arm)
-        wo = max(2, int(ink_w * 0.85))
-        if hand_pose == "point":
-            # Telapak + jari telunjuk menunjuk tajam + jempol
-            rx, ry = 6.2 * unit, 5.8 * unit
-            draw.ellipse([hc[0] - rx, hc[1] - ry, hc[0] + rx, hc[1] + ry], fill=skin, outline=ink, width=wo)
-            fx0 = hx + (2.5 if facing_dir > 0 else -15.5)
-            f_tl, f_br = pt(fx0, hy_arm - 3.0), pt(fx0 + 13.0, hy_arm + 1.8)
-            draw.rounded_rectangle([f_tl[0], f_tl[1], f_br[0], f_br[1]], radius=int(2.4 * unit), fill=skin, outline=ink, width=wo)
-            tc = pt(hx + facing_dir * 1.5, hy_arm - 5.4)
-            draw.ellipse([tc[0] - 2.8 * unit, tc[1] - 2.2 * unit, tc[0] + 2.8 * unit, tc[1] + 2.2 * unit], fill=skin, outline=ink, width=wo)
-        elif hand_pose == "point_up":
-            rx, ry = 6.2 * unit, 5.8 * unit
-            draw.ellipse([hc[0] - rx, hc[1] - ry + 1.5 * unit, hc[0] + rx, hc[1] + ry + 1.5 * unit], fill=skin, outline=ink, width=wo)
-            f_tl, f_br = pt(hx - 2.4, hy_arm - 15.5), pt(hx + 2.4, hy_arm - 2.0)
-            draw.rounded_rectangle([f_tl[0], f_tl[1], f_br[0], f_br[1]], radius=int(2.4 * unit), fill=skin, outline=ink, width=wo)
-            # Jari tengah terlipat
-            draw.ellipse([hc[0] + 2.0 * unit, hc[1] - 2.5 * unit, hc[0] + 7.0 * unit, hc[1] + 2.5 * unit], fill=skin, outline=ink, width=wo)
-        elif hand_pose == "fist":
-            f_tl, f_br = pt(hx - 6.8, hy_arm - 6.2), pt(hx + 6.8, hy_arm + 6.2)
-            draw.rounded_rectangle([f_tl[0], f_tl[1], f_br[0], f_br[1]], radius=int(4.8 * unit), fill=skin, outline=ink, width=wo)
-            draw.line([pt(hx - 3.5, hy_arm - 1.5), pt(hx + 3.5, hy_arm - 1.5)], fill=ink, width=max(2, int(ink_w * 0.7)))
-            draw.line([pt(hx - 3.0, hy_arm + 2.0), pt(hx + 3.0, hy_arm + 2.0)], fill=ink, width=max(2, int(ink_w * 0.65)))
-        elif hand_pose == "chin":
-            # Tangan menopang dagu (telapak + 2 jari halus)
-            rx, ry = 6.6 * unit, 5.2 * unit
-            draw.ellipse([hc[0] - rx, hc[1] - ry, hc[0] + rx, hc[1] + ry], fill=skin, outline=ink, width=wo)
-            f_tl, f_br = pt(hx - facing_dir * 4.5, hy_arm - 6.5), pt(hx - facing_dir * 0.5, hy_arm + 0.5)
-            draw.rounded_rectangle([min(f_tl[0], f_br[0]), f_tl[1], max(f_tl[0], f_br[0]), f_br[1]], radius=int(2 * unit), fill=skin, outline=ink, width=wo)
-        else:
-            # Telapak tangan anime terbuka lembut (rapi & proporsional)
-            rx, ry = 6.2 * unit, 6.0 * unit
-            draw.ellipse([hc[0] - rx, hc[1] - ry, hc[0] + rx, hc[1] + ry], fill=skin, outline=ink, width=wo)
-            for f_off, f_len in ((-2.8, 5.4), (0.0, 6.4), (2.8, 5.2)):
-                ft_tl, ft_br = pt(hx + f_off - 1.4, hy_arm - f_len - 1.8), pt(hx + f_off + 1.4, hy_arm - 1.2)
-                draw.rounded_rectangle([ft_tl[0], ft_tl[1], ft_br[0], ft_br[1]], radius=int(1.4 * unit), fill=skin, outline=ink, width=max(2, int(wo * 0.8)))
-            t_side = -1 if hx >= 0 else 1
-            tc = pt(hx + t_side * 5.6, hy_arm - 1.0)
-            draw.ellipse([tc[0] - 2.4 * unit, tc[1] - 2.0 * unit, tc[0] + 2.4 * unit, tc[1] + 2.0 * unit], fill=skin, outline=ink, width=wo)
-
-    # Gambar lengan sesuai pose emosi (foreground arms!)
-    if is_shocked:
-        draw_anime_arm(-34, -66, -54, -90, -37, -114, "open")
-        draw_anime_arm(34, -66, 54, -90, 37, -114, "open")
-    elif is_worried:
-        draw_anime_arm(facing_dir * 34, -66, facing_dir * 48, -46, facing_dir * 45, -62 - wave * 0.4, "open")
-        draw_anime_arm(-facing_dir * 34, -66, -facing_dir * 42, -42, -facing_dir * 16, -48, "open")
-    elif is_auth:
-        draw_anime_arm(facing_dir * 34, -66, facing_dir * 52, -74 - wave * 0.4, facing_dir * 60, -82 - wave * 0.7, "point")
-    elif is_idea:
-        draw_anime_arm(facing_dir * 34, -66, facing_dir * 52, -88, facing_dir * 44, -116 - wave * 0.4, "point_up")
-    elif is_curious:
-        draw_anime_arm(facing_dir * 34, -66, facing_dir * 42, -72, facing_dir * 14, -92, "chin")
-    elif is_enth:
-        draw_anime_arm(facing_dir * 34, -66, facing_dir * 54, -92, facing_dir * 52, -116 - wave, "fist")
-    else:
-        draw_anime_arm(facing_dir * 34, -66, facing_dir * 50, -48, facing_dir * 48, -64 - wave * 0.6, "open")
-
-    # =========================================================================
-    # 6. KEPALA ANIME 2D (Rahang V Halus, Telinga Natural, Kulit Hangat Ghibli)
-    # =========================================================================
-    # Telinga anime ramping
-    for side in (-1, 1):
-        ear_pts = [
-            pt(side * 28.5, hy - 3),
-            pt(side * 34.5, hy - 1),
-            pt(side * 33.5, hy + 11),
-            pt(side * 27.5, hy + 13),
-        ]
-        _draw_poly_with_outline(draw, ear_pts, skin, ink, max(2, int(ink_w * 0.85)))
-        draw.line([pt(side * 30.0, hy + 2), pt(side * 31.8, hy + 8)], fill=skin_deep, width=max(2, int(1.6 * unit)))
-
-    # Kontur wajah anime asli: dahi membulat -> pipi lembut -> rahang V halus -> dagu runcing lembut!
     face_pts = (
-        _cubic_pts(pt(0, hy - 32), pt(22, hy - 32), pt(30, hy - 16), pt(29.5, hy + 2), 14)
-        + _cubic_pts(pt(29.5, hy + 2), pt(28.5, hy + 16), pt(16, hy + 27), pt(0, hy + 32.5), 14)
-        + _cubic_pts(pt(0, hy + 32.5), pt(-16, hy + 27), pt(-28.5, hy + 16), pt(-29.5, hy + 2), 14)
-        + _cubic_pts(pt(-29.5, hy + 2), pt(-30, hy - 16), pt(-22, hy - 32), pt(0, hy - 32), 14)
+        _quad_pts(pt_head(-17.8 + turn * 0.2, hy - 14), pt_head(-17.4 + turn * 0.3, hy + 2), pt_head(-14.2 + turn * 0.5, hy + 13.0), 10)
+        + _quad_pts(pt_head(-14.2 + turn * 0.5, hy + 13.0), pt_head(-7.0 + turn * 0.8, hy + 22.0), pt_head(turn * 0.9, hy + 24.4), 10)
+        + _quad_pts(pt_head(turn * 0.9, hy + 24.4), pt_head(7.6 + turn * 0.7, hy + 21.8), pt_head(14.4 + turn * 0.4, hy + 12.8), 10)
+        + _quad_pts(pt_head(14.4 + turn * 0.4, hy + 12.8), pt_head(17.2 + turn * 0.2, hy + 2), pt_head(17.5 + turn * 0.1, hy - 14), 10)
+        + _quad_pts(pt_head(17.5 + turn * 0.1, hy - 14), pt_head(0, hy - 24), pt_head(-17.8 + turn * 0.2, hy - 14), 10)
     )
     _draw_poly_with_outline(draw, face_pts, skin, ink, ink_w)
 
-    # Bayangan lembut poni di dahi
-    draw.polygon([pt(-24, hy - 14), pt(24, hy - 14), pt(21, hy - 4), pt(-21, hy - 4)], fill=(246, 206, 176, 255))
-
-    # Rona pipi anime hangat + 3 garis blush miring (///)!
-    blush_rgb = (252, 168, 168, 255) if (is_enth or is_happy_arc) else ((253, 204, 188, 255) if is_shocked else (252, 188, 180, 255))
-    blush_line_col = (240, 128, 138, 255)
-    for side in (-1, 1):
-        bc = pt(side * 16.5, hy + 11.5)
-        brx, bry = 6.2 * unit, 3.0 * unit
-        draw.ellipse([bc[0] - brx, bc[1] - bry, bc[0] + brx, bc[1] + bry], fill=blush_rgb)
-        if not is_shocked:
-            for off in (-2.4, 0.0, 2.4):
-                draw.line(
-                    [pt(side * 16.5 + off - 0.8, hy + 12.8), pt(side * 16.5 + off + 0.8, hy + 10.2)],
-                    fill=blush_line_col,
-                    width=max(2, int(1.2 * unit)),
-                )
+    # Cel-shading bidang samping rahang (maskulin, ZERO blush!)
+    jaw_sh_side = -d
+    jaw_sh = [
+        pt_head(jaw_sh_side * 16.8 + turn * 0.2, hy - 5),
+        pt_head(jaw_sh_side * 13.8 + turn * 0.45, hy + 12.0),
+        pt_head(turn * 0.9, hy + 23.4),
+        pt_head(jaw_sh_side * 10.2 + turn * 0.4, hy + 11.4),
+        pt_head(jaw_sh_side * 12.8 + turn * 0.25, hy - 4),
+    ]
+    draw.polygon(jaw_sh, fill=skin_shade)
 
     # =========================================================================
-    # 7. MATA ANIME ASLI (Almond Eyelash Wing + Gradasi Iris + 3 Catchlight!)
+    # 9. MATA BIRU SAFIR TAJAM BERCAHAYA (SHARP MANHWA EYES + SMOOTH BLINK)
     # =========================================================================
-    eye_y = hy + 3.0
-    eye_off = 12.2
-    for side in (-1, 1):
-        ex = side * eye_off
-        wink_this = is_wink and side == facing_dir
-        if is_happy_arc:
-            # Mata tertawa anime melengkung (tebal di puncak, runcing di ujung)
-            _draw_thick_quad(draw, pt(ex - 6.8, eye_y + 2.2), pt(ex, eye_y - 5.5), pt(ex + 6.8, eye_y + 2.2), ink, max(4, int(3.0 * unit)), steps=12)
-        elif blink or wink_this:
-            _draw_thick_quad(
-                draw,
-                pt(ex - 7.0, eye_y + 1.0),
-                pt(ex, eye_y - (3.8 if wink_this else -2.2)),
-                pt(ex + 7.0, eye_y + 1.2),
-                ink,
-                max(4, int(2.8 * unit)),
-                steps=10,
-            )
+    eye_y = hy + 0.4
+    left_ex = -7.8 + turn * 0.85
+    right_ex = 7.8 + turn * 0.85
+
+    for idx_eye, ex in enumerate((left_ex, right_ex)):
+        is_wink_eye = is_wink and ((facing_dir < 0 and idx_eye == 0) or (facing_dir > 0 and idx_eye == 1))
+        ew = 5.8 if (idx_eye == (0 if facing_dir < 0 else 1)) else 6.4
+        eh = (4.3 if is_shocked else 3.4) * (1.0 - blink_amt * 0.88)
+
+        if is_wink_eye or blink_amt > 0.78:
+            _draw_thick_quad(draw, pt_head(ex - ew, eye_y + 0.5), pt_head(ex, eye_y + (1.8 if blink_amt > 0.78 else -1.5)), pt_head(ex + ew, eye_y + 0.6), ink, max(3, int(2.2 * unit)), steps=10)
+        elif is_happy:
+            _draw_thick_quad(draw, pt_head(ex - ew, eye_y + 0.9), pt_head(ex, eye_y - 2.4), pt_head(ex + ew, eye_y + 0.9), ink, max(3, int(2.3 * unit)), steps=10)
         else:
-            # Sklera berbentuk almond anime (bukan bulat bola!)
-            erx = 7.4 if not is_shocked else 7.8
-            ery = 7.2 if not is_shocked else 8.2
-            e_tl, e_br = pt(ex - erx, eye_y - ery), pt(ex + erx, eye_y + ery)
-            draw.ellipse([e_tl[0], e_tl[1], e_br[0], e_br[1]], fill=white)
-            # Bayangan kelopak atas pada sklera (khas anime!)
-            sh_tl, sh_br = pt(ex - erx, eye_y - ery), pt(ex + erx, eye_y - ery * 0.15)
-            draw.pieslice([e_tl[0], e_tl[1], e_br[0], e_br[1]], start=185, end=355, fill=(226, 232, 240, 255))
+            eye_poly = [
+                pt_head(ex - ew, eye_y + 0.4),
+                pt_head(ex - ew * 0.35, eye_y - eh),
+                pt_head(ex + ew * 0.45, eye_y - eh * 0.92),
+                pt_head(ex + ew, eye_y - 0.3),
+                pt_head(ex + ew * 0.55, eye_y + eh * 0.85),
+                pt_head(ex - ew * 0.5, eye_y + eh * 0.88),
+            ]
+            draw.polygon(eye_poly, fill=white)
+            sclera_sh = [
+                pt_head(ex - ew * 0.9, eye_y + 0.1),
+                pt_head(ex - ew * 0.35, eye_y - eh),
+                pt_head(ex + ew * 0.45, eye_y - eh * 0.92),
+                pt_head(ex + ew * 0.92, eye_y - 0.2),
+                pt_head(ex + ew * 0.4, eye_y - eh * 0.25),
+                pt_head(ex - ew * 0.4, eye_y - eh * 0.25),
+            ]
+            draw.polygon(sclera_sh, fill=(214, 224, 240, 255))
 
-            # Iris anime multi-tone (safir gelap atas -> biru cerah bawah -> pupil vertikal)
-            gx_u = ex + facing_dir * 1.1
-            gy_u = eye_y + 0.5
-            ir_x = (2.6 if is_shocked else 5.2) * unit
-            ir_y = (3.0 if is_shocked else 6.0) * unit
-            gc = pt(gx_u, gy_u)
-            draw.ellipse([gc[0] - ir_x, gc[1] - ir_y, gc[0] + ir_x, gc[1] + ir_y], fill=(23, 37, 84, 255), outline=ink, width=max(2, int(1.4 * unit)))
-            if not is_shocked:
-                # Gradasi tengah iris biru kobalt
-                draw.ellipse([gc[0] - ir_x * 0.82, gc[1] - ir_y * 0.35, gc[0] + ir_x * 0.82, gc[1] + ir_y * 0.88], fill=(37, 99, 235, 255))
-                # Bulan sabit terang bawah iris (sky-cyan luminous glow!)
-                glow_col = (56, 189, 248, 255) if not is_enth else (125, 211, 252, 255)
-                draw.ellipse([gc[0] - ir_x * 0.65, gc[1] + ir_y * 0.12, gc[0] + ir_x * 0.65, gc[1] + ir_y * 0.82], fill=glow_col)
-                # Pupil oval gelap di tengah
-                draw.ellipse([gc[0] - ir_x * 0.36, gc[1] - ir_y * 0.42, gc[0] + ir_x * 0.36, gc[1] + ir_y * 0.30], fill=(15, 23, 42, 255))
-                # 2-3 catchlight kilau anime!
-                c1 = (gc[0] - ir_x * 0.42, gc[1] - ir_y * 0.42)
-                r1 = max(2.2, 2.0 * unit)
-                draw.ellipse([c1[0] - r1, c1[1] - r1, c1[0] + r1, c1[1] + r1], fill=white)
-                c2 = (gc[0] + ir_x * 0.42, gc[1] + ir_y * 0.36)
-                r2 = max(1.4, 1.1 * unit)
-                draw.ellipse([c2[0] - r2, c2[1] - r2, c2[0] + r2, c2[1] + r2], fill=white)
-                if is_enth or is_idea:
-                    c3 = (gc[0] + ir_x * 0.38, gc[1] - ir_y * 0.45)
-                    r3 = max(1.2, 0.9 * unit)
-                    draw.ellipse([c3[0] - r3, c3[1] - r3, c3[0] + r3, c3[1] + r3], fill=(254, 240, 138, 255))
-            else:
-                c1 = (gc[0] - 1.0 * unit, gc[1] - 1.2 * unit)
-                draw.ellipse([c1[0] - 1.4 * unit, c1[1] - 1.4 * unit, c1[0] + 1.4 * unit, c1[1] + 1.4 * unit], fill=white)
+            gaze_x = d * 0.85
+            ir_rx = 2.75 * unit if not is_shocked else 2.1 * unit
+            ir_ry = min(eh * 0.92, 2.95) * unit
+            ic = pt_head(ex + gaze_x, eye_y + 0.1)
+            draw.ellipse([ic[0] - ir_rx, ic[1] - ir_ry, ic[0] + ir_rx, ic[1] + ir_ry], fill=(15, 29, 78, 255))
+            draw.ellipse([ic[0] - ir_rx * 0.82, ic[1] - ir_ry * 0.82, ic[0] + ir_rx * 0.82, ic[1] + ir_ry * 0.82], fill=(29, 78, 216, 255))
+            draw.ellipse([ic[0] - ir_rx * 0.62, ic[1] - ir_ry * 0.08, ic[0] + ir_rx * 0.62, ic[1] + ir_ry * 0.74], fill=(56, 189, 248, 255))
+            draw.ellipse([ic[0] - ir_rx * 0.35, ic[1] - ir_ry * 0.38, ic[0] + ir_rx * 0.35, ic[1] + ir_ry * 0.34], fill=(10, 15, 34, 255))
+            draw.ellipse([ic[0] - ir_rx * 0.46, ic[1] - ir_ry * 0.54, ic[0] - ir_rx * 0.08, ic[1] - ir_ry * 0.14], fill=white)
 
-            # Bulu mata atas anime tebal dengan sayap sudut luar (upper lash wing!)
-            lash_pts = _quad_pts(
-                pt(ex - side * (erx + 0.4), eye_y - 1.2),
-                pt(ex + side * 0.8, eye_y - ery - 1.8),
-                pt(ex + side * (erx + 2.2), eye_y - 2.6),
-                14,
-            )
-            _draw_thick_curve(draw, lash_pts, ink, max(4, int(3.4 * unit)))
-            # Garis tipis kelopak bawah
-            _draw_thick_quad(draw, pt(ex - 4.5, eye_y + ery - 0.5), pt(ex, eye_y + ery + 0.8), pt(ex + 4.5, eye_y + ery - 0.5), (71, 85, 105, 255), max(2, int(1.3 * unit)), steps=8)
-            # Lipatan kelopak mata atas (eyelid crease)
-            _draw_thick_quad(draw, pt(ex - 5.2, eye_y - ery - 2.4), pt(ex, eye_y - ery - 4.2), pt(ex + 5.2, eye_y - ery - 2.2), skin_deep, max(2, int(1.2 * unit)), steps=8)
+            _draw_thick_quad(draw, pt_head(ex - ew - 0.5, eye_y + 0.3), pt_head(ex, eye_y - eh - 0.6), pt_head(ex + ew + 0.7, eye_y - 0.4), ink, max(3, int(2.45 * unit)), steps=10)
+            _draw_thick_quad(draw, pt_head(ex - ew * 0.65, eye_y - eh - 2.0), pt_head(ex, eye_y - eh - 2.8), pt_head(ex + ew * 0.65, eye_y - eh - 1.8), (96, 76, 72, 200), max(1, int(1.0 * unit)), steps=8)
+            _draw_thick_quad(draw, pt_head(ex - ew * 0.52, eye_y + eh * 0.88), pt_head(ex, eye_y + eh * 0.96), pt_head(ex + ew * 0.52, eye_y + eh * 0.84), (42, 48, 72, 225), max(2, int(1.05 * unit)), steps=8)
 
-        # Alis anime ekspresif tipis-tegas
-        brow_w = max(3, int(2.2 * unit))
-        if is_auth:
-            _draw_thick_quad(draw, pt(ex - side * 7.5, eye_y - 10.0), pt(ex, eye_y - 12.2), pt(ex + side * 6.5, eye_y - 14.2), ink, brow_w, steps=8)
-        elif is_shocked:
-            _draw_thick_quad(draw, pt(ex - 6.8, eye_y - 13.5), pt(ex, eye_y - 17.5), pt(ex + 6.8, eye_y - 13.5), ink, brow_w, steps=8)
-        elif is_worried:
-            _draw_thick_quad(draw, pt(ex - side * 6.8, eye_y - 14.8), pt(ex, eye_y - 13.2), pt(ex + side * 6.5, eye_y - 10.8), ink, brow_w, steps=8)
-        elif (is_curious or is_idea) and side == 1:
-            _draw_thick_quad(draw, pt(ex - 6.5, eye_y - 15.0), pt(ex, eye_y - 17.2), pt(ex + 6.5, eye_y - 13.5), ink, brow_w, steps=8)
-        elif is_enth or is_happy_arc:
-            _draw_thick_quad(draw, pt(ex - 6.8, eye_y - 12.5), pt(ex, eye_y - 15.6), pt(ex + 6.8, eye_y - 12.5), ink, brow_w, steps=8)
-        else:
-            _draw_thick_quad(draw, pt(ex - 6.5, eye_y - 12.2), pt(ex, eye_y - 13.6), pt(ex + 6.5, eye_y - 12.0), ink, brow_w, steps=8)
-
-    # Hidung anime halus (wedge shadow mungil)
-    draw.polygon([pt(facing_dir * 0.2, hy + 10.0), pt(facing_dir * 2.2, hy + 12.8), pt(facing_dir * 0.0, hy + 13.4)], fill=skin_deep)
-
-    # Mulut Anime Ekspresif + Lip-Sync
-    my = hy + 20.5
-    lv = max(0.0, min(1.0, mouth_level))
-    if lv < 0.08:
-        mw = max(3, int(2.2 * unit))
-        if is_shocked:
-            o_tl, o_br = pt(-4.2, my - 4.0), pt(4.2, my + 5.2)
-            draw.ellipse([o_tl[0], o_tl[1], o_br[0], o_br[1]], fill=(136, 36, 52, 255), outline=ink, width=mw)
-        elif is_worried:
-            _draw_thick_quad(draw, pt(-6.5, my + 2.0), pt(0, my - 2.6), pt(6.5, my + 2.0), ink, mw, steps=10)
-        elif is_auth:
-            _draw_thick_quad(draw, pt(-6.8, my + 0.8), pt(facing_dir * 2.5, my + 2.8), pt(7.8, my - 1.6), ink, mw, steps=10)
-        elif is_enth or is_happy_arc or is_idea:
-            # Senyum D terbuka ceria khas anime!
-            smile_d = [pt(-8.0, my - 1.5), pt(8.0, my - 1.5)] + _quad_pts(pt(8.0, my - 1.5), pt(0.0, my + 8.8), pt(-8.0, my - 1.5), 14)
-            _draw_poly_with_outline(draw, smile_d, (148, 38, 56, 255), ink, mw)
-            draw.polygon([pt(-6.2, my - 0.8), pt(6.2, my - 0.8), pt(5.4, my + 1.5), pt(-5.4, my + 1.5)], fill=white)
-            draw.ellipse([pt(-4.2, my + 2.4)[0], pt(-4.2, my + 2.4)[1], pt(4.2, my + 6.4)[0], pt(4.2, my + 6.4)[1]], fill=(251, 113, 133, 255))
-        elif is_curious:
-            _draw_thick_quad(draw, pt(-4.5, my + 0.6), pt(0.5, my - 1.0), pt(5.2, my + 0.4), ink, mw, steps=8)
-        else:
-            _draw_thick_quad(draw, pt(-7.0, my - 0.2), pt(0.0, my + 4.2), pt(7.0, my - 0.2), ink, mw, steps=10)
+    # Alis tajam maskulin
+    brow_y = eye_y - 6.4 - (1.2 if (is_shocked or is_idea or mouth_level > 0.65) else 0.0)
+    brow_w = max(3, int(2.05 * unit))
+    if is_auth:
+        _draw_thick_quad(draw, pt_head(left_ex - 5.6, brow_y - 0.8), pt_head(left_ex, brow_y - 0.3), pt_head(left_ex + 5.2, brow_y + 1.6), ink, brow_w, steps=8)
+        _draw_thick_quad(draw, pt_head(right_ex - 5.2, brow_y + 1.6), pt_head(right_ex, brow_y - 0.3), pt_head(right_ex + 5.6, brow_y - 0.8), ink, brow_w, steps=8)
+    elif is_curious:
+        _draw_thick_quad(draw, pt_head(left_ex - 5.6, brow_y + 0.2), pt_head(left_ex, brow_y - 2.2), pt_head(left_ex + 5.2, brow_y - 0.4), ink, brow_w, steps=8)
+        _draw_thick_quad(draw, pt_head(right_ex - 5.2, brow_y + 0.7), pt_head(right_ex, brow_y + 0.2), pt_head(right_ex + 5.6, brow_y + 0.5), ink, brow_w, steps=8)
+    elif is_worried:
+        _draw_thick_quad(draw, pt_head(left_ex - 5.6, brow_y + 1.1), pt_head(left_ex, brow_y - 0.3), pt_head(left_ex + 5.2, brow_y - 1.3), ink, brow_w, steps=8)
+        _draw_thick_quad(draw, pt_head(right_ex - 5.2, brow_y - 1.3), pt_head(right_ex, brow_y - 0.3), pt_head(right_ex + 5.6, brow_y + 1.1), ink, brow_w, steps=8)
     else:
-        ow = min(10.5, 4.8 + lv * 6.0)
-        oh = min(9.0, 2.6 + lv * 6.8)
-        m_pts = (
-            _quad_pts(pt(-ow, my - oh * 0.45), pt(0, my - oh * 0.85), pt(ow, my - oh * 0.45), 10)
-            + _quad_pts(pt(ow, my - oh * 0.45), pt(0, my + oh * 1.25), pt(-ow, my - oh * 0.45), 12)
+        _draw_thick_quad(draw, pt_head(left_ex - 5.8, brow_y + 0.5), pt_head(left_ex, brow_y - 1.3), pt_head(left_ex + 5.4, brow_y - 0.2), ink, brow_w, steps=8)
+        _draw_thick_quad(draw, pt_head(right_ex - 5.4, brow_y - 0.2), pt_head(right_ex, brow_y - 1.3), pt_head(right_ex + 5.8, brow_y + 0.5), ink, brow_w, steps=8)
+
+    # Hidung tajam Korean Manhwa
+    nose_x = turn * 1.12
+    draw.polygon(
+        [pt_head(nose_x - d * 0.4, hy + 2.0), pt_head(nose_x + d * 1.5, hy + 8.6), pt_head(nose_x - d * 1.0, hy + 9.0)],
+        fill=skin_shade,
+    )
+    draw.line([pt_head(nose_x + d * 1.2, hy + 8.3), pt_head(nose_x - d * 0.5, hy + 9.5)], fill=ink, width=max(2, int(1.25 * unit)))
+
+    # Mulut Cool Confident Smirk & Lip-Sync Halus
+    mouth_x = turn * 0.92
+    mouth_y = hy + 15.2
+    if mouth_level >= 0.10:
+        mw = (3.9 + mouth_level * 2.2) * unit
+        mh = (1.5 + mouth_level * 3.4) * unit
+        mc = pt_head(mouth_x, mouth_y + 0.5)
+        m_pts = [
+            (mc[0] - mw, mc[1] - mh * 0.2),
+            (mc[0] - mw * 0.45, mc[1] - mh * 0.85),
+            (mc[0] + mw * 0.45, mc[1] - mh * 0.85),
+            (mc[0] + mw, mc[1] - mh * 0.2),
+            (mc[0] + mw * 0.6, mc[1] + mh * 0.88),
+            (mc[0] - mw * 0.6, mc[1] + mh * 0.88),
+        ]
+        _draw_poly_with_outline(draw, m_pts, (124, 42, 54, 255), ink, max(2, int(1.4 * unit)))
+        if mh > 3.0 * unit:
+            draw.polygon([(mc[0] - mw * 0.60, mc[1] - mh * 0.65), (mc[0] + mw * 0.60, mc[1] - mh * 0.65), (mc[0] + mw * 0.50, mc[1] - mh * 0.12), (mc[0] - mw * 0.50, mc[1] - mh * 0.12)], fill=white)
+        draw.line([pt_head(mouth_x - 2.2, mouth_y + 4.1), pt_head(mouth_x + 2.2, mouth_y + 4.1)], fill=skin_shade, width=max(2, int(1.1 * unit)))
+    elif is_shocked or is_worried:
+        _draw_thick_quad(draw, pt_head(mouth_x - 4.8, mouth_y + 0.9), pt_head(mouth_x, mouth_y - 0.7), pt_head(mouth_x + 4.8, mouth_y + 0.9), ink, max(2, int(1.65 * unit)), steps=8)
+    else:
+        # Default Cool Confident Smirk (senyum tipis karismatik!)
+        smirk_lift = -2.1 if (is_enth or is_happy or is_wink or is_idea) else -1.5
+        _draw_thick_quad(
+            draw,
+            pt_head(mouth_x - d * 5.4, mouth_y + 0.4),
+            pt_head(mouth_x + d * 0.8, mouth_y + 1.0),
+            pt_head(mouth_x + d * 6.0, mouth_y + smirk_lift),
+            ink,
+            max(2, int(1.8 * unit)),
+            steps=10,
         )
-        _draw_poly_with_outline(draw, m_pts, (148, 38, 56, 255), ink, max(2, int(2.1 * unit)))
-        if oh > 3.2:
-            draw.polygon([pt(-ow * 0.65, my - oh * 0.42), pt(ow * 0.65, my - oh * 0.42), pt(ow * 0.55, my - oh * 0.05), pt(-ow * 0.55, my - oh * 0.05)], fill=white)
-        if oh > 4.0:
-            t_tl, t_br = pt(-ow * 0.52, my + oh * 0.14), pt(ow * 0.52, my + oh * 0.82)
-            draw.ellipse([t_tl[0], t_tl[1], t_br[0], t_br[1]], fill=(251, 113, 133, 255))
+        draw.line([pt_head(mouth_x - 1.9, mouth_y + 2.9), pt_head(mouth_x + 2.0, mouth_y + 2.7)], fill=skin_shade, width=max(2, int(1.05 * unit)))
 
     # =========================================================================
-    # 8. RAMBUT DEPAN SHONEN ANIME BERLAPIS (Cambang Runcing + 6 Poni Dinamis + Kilau Halus + Ahoge!)
+    # 10. RAMBUT DEPAN MESSY KOREAN MANHWA BERLAPIS + 1 AHOGE HIDUP
     # =========================================================================
-    front_hair = (
-        # Mahkota atas kepala dengan sedikit volume spiky anime
-        _cubic_pts(pt(-35, hy - 4), pt(-37, hy - 42), pt(37, hy - 42), pt(35, hy - 4), 24)
-        # Cambang kanan pendek runcing di depan telinga (gaya anime pria modern)
-        + [
-            pt(36, hy + 8),
-            pt(31, hy + 17),
-            pt(29, hy + 3),
-            pt(26, hy - 11),
-            # 6 poni runcing asimetris yang rapi
-            pt(20, hy - 2),
-            pt(17, hy - 15),
-            pt(9, hy - 2),
-            pt(5, hy - 17),
-            pt(-3, hy - 1),
-            pt(-8, hy - 17),
-            pt(-16, hy - 3),
-            pt(-21, hy - 15),
-            pt(-26, hy - 10),
-            # Cambang kiri pendek runcing di depan telinga
-            pt(-29, hy + 3),
-            pt(-31, hy + 17),
-            pt(-36, hy + 8),
-        ]
-    )
+    # Puncak rambut spiky/messy (bukan helm bundar!) + belahan poni modern memperlihatkan mata safir
+    front_hair = [
+        pt_head(-22, hy - 6),
+        pt_head(-23, hy - 18),
+        pt_head(-18, hy - 27),
+        pt_head(-12, hy - 31),
+        pt_head(-7, hy - 28),
+        pt_head(-2, hy - 33),
+        pt_head(6, hy - 32),
+        pt_head(12, hy - 28),
+        pt_head(18, hy - 26),
+        pt_head(23, hy - 16),
+        pt_head(22, hy - 5),
+        # Sideburn & poni runcing berayun lembut
+        pt_head(23 + hair_sway * 0.20, hy + 4),
+        pt_head(18 + hair_sway * 0.25, hy + 11),
+        pt_head(16, hy - 2),
+        pt_head(12 + hair_sway * 0.25, hy + 0.5),
+        pt_head(9, hy - 13),
+        pt_head(4 + hair_sway * 0.30, hy - 1.5),
+        pt_head(0, hy - 15),
+        pt_head(-5 + hair_sway * 0.25, hy + 0.0),
+        pt_head(-10, hy - 13),
+        pt_head(-15 + hair_sway * 0.20, hy + 1.5),
+        pt_head(-17, hy - 2),
+        pt_head(-19 - hair_sway * 0.25, hy + 10),
+        pt_head(-22 - hair_sway * 0.18, hy + 3),
+    ]
     _draw_poly_with_outline(draw, front_hair, hair_base, ink, ink_w)
 
-    # Kilau "Angel-Ring" anime ramping & halus
-    for sx0, sx1, sy_hi in ((-20, -9, hy - 22), (-3, 7, hy - 24), (12, 21, hy - 21)):
-        _draw_thick_quad(draw, pt(sx0, sy_hi + 1.5), pt((sx0 + sx1) / 2, sy_hi - 1.5), pt(sx1, sy_hi + 1.5), hair_shine, max(2, int(2.2 * unit)), steps=8)
+    # Kilau rambut ramping bergaya webtoon (slim crescent sheen, bukan kotak!)
+    _draw_thick_quad(draw, pt_head(-15, hy - 19), pt_head(-8, hy - 23), pt_head(-2, hy - 20), hair_shine, max(2, int(2.1 * unit)), steps=8)
+    _draw_thick_quad(draw, pt_head(3, hy - 21), pt_head(10, hy - 23), pt_head(16, hy - 18), hair_shine, max(2, int(2.1 * unit)), steps=8)
 
-    # Ahoge (helai rambut puncak bergoyang hidup!)
-    ahoge_sway = math.sin(phase_t * math.pi * 2.0) * 3.5
+    # 1 Helai Ahoge Khas di Puncak Kepala (bergoyang lembut 24fps!)
     ahoge_pts = (
-        _quad_pts(pt(-1, hy - 33), pt(9 + ahoge_sway, hy - 50), pt(22 + ahoge_sway, hy - 41), 10)
-        + _quad_pts(pt(22 + ahoge_sway, hy - 41), pt(10 + ahoge_sway, hy - 42), pt(5, hy - 32), 10)
+        _quad_pts(pt_head(-1.5, hy - 29), pt_head(7.5 + hair_sway * 1.15, hy - 46), pt_head(20.5 + hair_sway * 1.35, hy - 37), 10)
+        + _quad_pts(pt_head(20.5 + hair_sway * 1.35, hy - 37), pt_head(8.5 + hair_sway * 0.95, hy - 39), pt_head(3.5, hy - 28.5), 10)
     )
     _draw_poly_with_outline(draw, ahoge_pts, hair_base, ink, max(2, int(ink_w * 0.85)))
 
     # =========================================================================
-    # 9. EMOTE ANIME HIDUP DI SEKITAR KEPALA
+    # 11. AKSEN MINIMALIS ELEGAN (CURIOUS "?" / IDEA SPARK)
     # =========================================================================
-    emote_bob = math.sin(phase_t * math.pi * 2.0) * 2.2
-    f_emote = ImageFont.truetype(font_path, max(18, int(16.0 * unit))) if font_path else ImageFont.load_default()
-    if is_shocked or is_worried:
-        # Tetes keringat anime di pelipis
-        d_pts = _quad_pts(pt(22, hy - 14 + emote_bob * 0.4), pt(27.5, hy - 3 + emote_bob * 0.4), pt(22, hy + 1 + emote_bob * 0.4), 10) + _quad_pts(pt(22, hy + 1 + emote_bob * 0.4), pt(16.5, hy - 3 + emote_bob * 0.4), pt(22, hy - 14 + emote_bob * 0.4), 10)
-        _draw_poly_with_outline(draw, d_pts, (56, 189, 248, 255), ink, max(2, int(1.6 * unit)))
-        dc = pt(20.6, hy - 4.5 + emote_bob * 0.4)
-        draw.ellipse([dc[0] - 1.2 * unit, dc[1] - 1.8 * unit, dc[0] + 1.2 * unit, dc[1] + 1.8 * unit], fill=white)
-    elif is_idea:
-        bc = pt(facing_dir * 44.0, hy - 22.0 + emote_bob)
-        br_r = 7.2 * unit
-        draw.ellipse([bc[0] - br_r, bc[1] - br_r, bc[0] + br_r, bc[1] + br_r], fill=(253, 224, 71, 255), outline=ink, width=max(3, int(2.0 * unit)))
-        draw.ellipse([bc[0] - br_r * 0.45, bc[1] - br_r * 0.45, bc[0] + br_r * 0.1, bc[1] + br_r * 0.1], fill=(255, 255, 240, 255))
-        draw.rectangle([bc[0] - 2.6 * unit, bc[1] + 6.2 * unit, bc[0] + 2.6 * unit, bc[1] + 9.6 * unit], fill=(100, 116, 139, 255), outline=ink, width=max(2, int(1.4 * unit)))
-    elif is_curious:
-        qc = pt(facing_dir * 42.0, hy - 18.0 + emote_bob)
+    f_emote = ImageFont.truetype(font_path, max(16, int(14.5 * unit))) if font_path else ImageFont.load_default()
+    if is_curious:
+        qc = pt_head(d * 34.0, hy - 12.0 + head_bob * 0.6)
         tb = draw.textbbox((0, 0), "?", font=f_emote)
-        draw.text((qc[0] - (tb[2] - tb[0]) / 2 - tb[0], qc[1] - (tb[3] - tb[1]) / 2 - tb[1]), "?", font=f_emote, fill=(253, 224, 71, 255), stroke_width=max(3, int(2.4 * unit)), stroke_fill=ink)
-    elif is_enth or is_happy_arc:
-        for sx_u, sy_u, sr_u in (
-            (facing_dir * 42.0, hy - 20.0 + emote_bob, 6.8),
-            (-facing_dir * 38.0, hy - 26.0 - emote_bob * 0.7, 4.6),
-        ):
-            sc = pt(sx_u, sy_u)
-            sr = sr_u * unit
-            star = [
-                (sc[0], sc[1] - sr),
-                (sc[0] + sr * 0.28, sc[1] - sr * 0.28),
-                (sc[0] + sr, sc[1]),
-                (sc[0] + sr * 0.28, sc[1] + sr * 0.28),
-                (sc[0], sc[1] + sr),
-                (sc[0] - sr * 0.28, sc[1] + sr * 0.28),
-                (sc[0] - sr, sc[1]),
-                (sc[0] - sr * 0.28, sc[1] - sr * 0.28),
-            ]
-            draw.polygon(star, fill=(253, 224, 71, 255), outline=ink)
-    elif is_auth:
-        ec_m = pt(facing_dir * 42.0, hy - 18.0 + emote_bob)
-        tb = draw.textbbox((0, 0), "!", font=f_emote)
-        draw.text((ec_m[0] - (tb[2] - tb[0]) / 2 - tb[0], ec_m[1] - (tb[3] - tb[1]) / 2 - tb[1]), "!", font=f_emote, fill=(245, 158, 11, 255), stroke_width=max(3, int(2.4 * unit)), stroke_fill=ink)
+        draw.text((qc[0] - (tb[2] - tb[0]) / 2 - tb[0], qc[1] - (tb[3] - tb[1]) / 2 - tb[1]), "?", font=f_emote, fill=(56, 189, 248, 255), stroke_width=max(3, int(2.2 * unit)), stroke_fill=ink)
+    elif is_idea:
+        sc = pt_head(d * 34.0, hy - 16.0 + head_bob * 0.6)
+        sr = 7.2 * unit
+        star = [
+            (sc[0], sc[1] - sr), (sc[0] + sr * 0.22, sc[1] - sr * 0.22),
+            (sc[0] + sr, sc[1]), (sc[0] + sr * 0.22, sc[1] + sr * 0.22),
+            (sc[0], sc[1] + sr), (sc[0] - sr * 0.22, sc[1] + sr * 0.22),
+            (sc[0] - sr, sc[1]), (sc[0] - sr * 0.22, sc[1] - sr * 0.22),
+        ]
+        draw.polygon(star, fill=(250, 204, 21, 255), outline=ink)
 
     return img.resize((size_w, size_h), Image.Resampling.LANCZOS)
 
@@ -638,54 +753,62 @@ def build_chibi_mascot_animation_apng(
     facing_dir: int = -1,
     channel_name: str = "ALBET STUDIO",
     shirt_color: str = "#2563EB",
-    size_w: int = 340,
+    size_w: int = 360,
     size_h: int = 440,
+    fps: int = MANHWA_MASCOT_FPS,
+    chroma_bg_hex: str | None = None,
 ) -> Path | None:
     """
-    Menghasilkan sprite animasi APNG transparan (looping lip-sync + kedipan mata + ahoge + gestur hidup)
-    untuk maskot Anime 2D v3.0 yang di-overlay FFmpeg di atas video Ghibli!
+    Menghasilkan sprite animasi APNG 24fps halus berlatar transparan RGBA (atau chroma green)
+    untuk Maskot Korean Manhwa v4.0: subtle breathing bahu, kedipan mata mulus, ayunan rambut & ahoge,
+    gestur menunjuk halus, lip-sync rapi, dan teks dada 'ALBET STUDIO' statis tajam.
     """
     try:
         from PIL import Image  # type: ignore  # noqa: F401
     except Exception:
         return None
 
-    frame_specs = [
-        (0.05, False, 0.0, 0.00),
-        (0.55, False, -2.5, 0.09),
-        (0.92, False, -4.5, 0.18),
-        (0.45, False, -2.0, 0.27),
-        (0.85, False, -4.0, 0.36),
-        (0.20, False, -0.8, 0.45),
-        (0.70, True, -3.0, 0.54),
-        (0.95, False, -4.2, 0.63),
-        (0.35, False, -1.6, 0.72),
-        (0.80, False, -3.5, 0.81),
-        (0.15, False, -0.6, 0.90),
-        (0.60, False, -2.5, 0.96),
-    ]
-    frames = [
-        render_chibi_mascot_frame(
-            size_w=size_w,
-            size_h=size_h,
-            emotion=emotion,
-            mouth_level=ml,
-            blink=blk,
-            facing_dir=facing_dir,
-            bounce_px=bnc,
-            channel_name=channel_name,
-            shirt_color=shirt_color,
-            phase_t=pt_val,
+    target_fps = max(12, min(30, int(fps)))
+    total_frames = target_fps  # 1.0 detik loop mulus 24fps (24 frame @ 42ms)
+    duration_ms = max(33, int(round(1000.0 / target_fps)))
+
+    frames = []
+    for idx in range(total_frames):
+        phase_t = idx / float(total_frames)
+        wave1 = 0.5 + 0.5 * math.sin(phase_t * math.pi * 6.0)
+        wave2 = 0.5 + 0.5 * math.sin(phase_t * math.pi * 10.0 + 0.9)
+        mouth_lv = max(0.0, min(0.92, (wave1 * 0.62 + wave2 * 0.38) - 0.14))
+        if phase_t < 0.08 or (0.46 <= phase_t <= 0.54):
+            mouth_lv = 0.0
+
+        blink_amt = 0.0
+        if 0.64 <= phase_t <= 0.78:
+            b_u = (phase_t - 0.64) / 0.14
+            blink_amt = math.sin(b_u * math.pi)
+
+        frames.append(
+            render_chibi_mascot_frame(
+                size_w=size_w,
+                size_h=size_h,
+                emotion=emotion,
+                mouth_level=mouth_lv,
+                blink=blink_amt,
+                facing_dir=facing_dir,
+                bounce_px=0.0,
+                channel_name=channel_name,
+                shirt_color=shirt_color,
+                phase_t=phase_t,
+                chroma_bg_hex=chroma_bg_hex,
+            )
         )
-        for ml, blk, bnc, pt_val in frame_specs
-    ]
+
     output_path.parent.mkdir(parents=True, exist_ok=True)
     frames[0].save(
         str(output_path),
         format="PNG",
         save_all=True,
         append_images=frames[1:],
-        duration=125,
+        duration=duration_ms,
         loop=0,
         disposal=2,
     )

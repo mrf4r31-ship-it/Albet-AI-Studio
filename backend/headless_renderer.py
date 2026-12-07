@@ -1182,12 +1182,12 @@ def render_curiosity_thumbnail_png(
                 facing_dir=-1,
             )
 
-        # 3. Lingkaran Sorot Misteri (khusus proof_magnifier — membingkai ikon "?" tepat tanpa menyentuh mata/poni!)
+        # 3. Lingkaran Sorot Misteri (khusus proof_magnifier — membingkai ikon "?" di sisi kiri kepala Manhwa Host!)
         if archetype == "proof_magnifier" and not is_portrait:
             ring_layer = Image.new("RGBA", (width, height), (0, 0, 0, 0))
             rd = ImageDraw.Draw(ring_layer)
-            cx, cy, r = int(width * 0.618), int(height * 0.395), int(height * 0.105)
-            rd.ellipse([cx - r - 5, cy - r - 5, cx + r + 5, cy + r + 5], outline=(5, 7, 14, 225), width=16)
+            cx, cy, r = int(width * 0.698), int(height * 0.382), int(height * 0.082)
+            rd.ellipse([cx - r - 5, cy - r - 5, cx + r + 5, cy + r + 5], outline=(5, 7, 14, 225), width=15)
             rd.ellipse([cx - r, cy - r, cx + r, cy + r], outline=(244, 63, 94, 255), width=9)
             rd.ellipse([cx - r + 6, cy - r + 6, cx + r - 6, cy + r - 6], outline=(255, 255, 255, 175), width=3)
             canvas = Image.alpha_composite(canvas, ring_layer)
@@ -1550,8 +1550,8 @@ def render_headless_mp4_from_scenes(
         "payoff": "enthusiastic",
         "cta": "conversational",
     }
-    mascot_w = int(w * (0.34 if is_portrait else 0.24))
-    mascot_h = int(mascot_w * 1.28)
+    mascot_w = int(w * (0.36 if is_portrait else 0.25))
+    mascot_h = int(mascot_w * 1.24)
     mascot_channel = os.environ.get("ALBET_MASCOT_CHANNEL_NAME", "ALBET STUDIO").strip() or "ALBET STUDIO"
     show_mascot = os.environ.get("ALBET_ENABLE_MASCOT", "1").strip() != "0"
 
@@ -1572,7 +1572,7 @@ def render_headless_mp4_from_scenes(
         )
         ass_escaped = ass_file.resolve().as_posix().replace(":", "\\:")
 
-        # 2) Siapkan Maskot Chibi Comic animasi lip-sync (bergantian sisi kanan/kiri seperti Vercel!)
+        # 2) Siapkan Maskot Korean Manhwa v4.0 animasi 24fps halus transparan RGBA (lip-sync + kedipan + ahoge + gestur)
         scene_index = idx - 1
         on_left = (scene_index % 3) == 1
         facing_dir = 1 if on_left else -1
@@ -1585,6 +1585,7 @@ def render_headless_mp4_from_scenes(
                 channel_name=mascot_channel,
                 size_w=mascot_w,
                 size_h=mascot_h,
+                fps=24,
             )
             if show_mascot
             else None

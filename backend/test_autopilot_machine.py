@@ -170,12 +170,39 @@ class TestAutopilotMachine(unittest.TestCase):
         shutil.rmtree(proj_dir, ignore_errors=True)
 
     def test_chibi_mascot_overlay_and_karaoke_ass_generation(self) -> None:
+        from PIL import Image
         from backend.headless_renderer import _build_scene_karaoke_ass, _compact_pollinations_prompt
-        from backend.mascot_overlay import build_chibi_mascot_animation_apng, render_chibi_mascot_frame
+        from backend.mascot_overlay import (
+            MANHWA_MASCOT_CHROMA_KEY_HEX,
+            build_chibi_mascot_animation_apng,
+            get_manhwa_mascot_prompt_pack,
+            render_chibi_mascot_frame,
+        )
+
+        # Verifikasi paket prompt AI Image/Video Korean Manhwa v4.0
+        pack = get_manhwa_mascot_prompt_pack("ALBET STUDIO", motion_strength=0.40)
+        self.assertEqual(pack["style"], "korean_manhwa_v4")
+        self.assertIn("High-end Korean manhwa webtoon character art", pack["base_image_prompt"])
+        self.assertIn("ALBET STUDIO", pack["base_image_prompt"])
+        self.assertIn("chibi, big head, childish, blush", pack["negative_prompt"])
+        self.assertIn("fluid 24fps motion", pack["motion_prompt"])
+        self.assertGreaterEqual(pack["motion_strength"], 0.30)
+        self.assertLessEqual(pack["motion_strength"], 0.50)
+        self.assertEqual(pack["fps"], 24)
+        self.assertEqual(pack["chroma_key_hex"], MANHWA_MASCOT_CHROMA_KEY_HEX)
 
         frame = render_chibi_mascot_frame(size_w=320, size_h=410, emotion="enthusiastic", mouth_level=0.8)
         self.assertEqual(frame.size, (320, 410))
         self.assertEqual(frame.mode, "RGBA")
+
+        chroma_frame = render_chibi_mascot_frame(
+            size_w=320,
+            size_h=410,
+            emotion="conversational",
+            mouth_level=0.0,
+            chroma_bg_hex=MANHWA_MASCOT_CHROMA_KEY_HEX,
+        )
+        self.assertEqual(chroma_frame.getpixel((2, 2))[:3], (0, 177, 64))
 
         apng_path = build_chibi_mascot_animation_apng(
             self._tmp / "mascot_test.png",
@@ -184,11 +211,14 @@ class TestAutopilotMachine(unittest.TestCase):
             channel_name="ALBET STUDIO",
             size_w=260,
             size_h=332,
+            fps=24,
         )
         self.assertIsNotNone(apng_path)
         assert apng_path is not None
         self.assertTrue(apng_path.exists())
         self.assertTrue(is_valid_raster_image_bytes(apng_path.read_bytes()))
+        with Image.open(apng_path) as anim_im:
+            self.assertEqual(getattr(anim_im, "n_frames", 1), 24)
 
         ass_path = _build_scene_karaoke_ass(
             self._tmp / "karaoke_test.ass",

@@ -98,6 +98,59 @@ export const DEFAULT_BRAND_MASCOT_CONFIG: BrandMascotConfig = {
   partLabel: "PART 1",
 };
 
+/**
+ * Konfigurasi Prompt AI Image & Video Maskot Korean Manhwa v4.0 (ALBET STUDIO).
+ * Menjamin konsistensi anatomi pria muda Manhwa, teks dada "ALBET STUDIO" statis tajam,
+ * motion strength terkunci di 30%–50%, dan latar chroma key bersih untuk komposisi video.
+ */
+export interface ManhwaMascotPromptConfig {
+  readonly style: "korean_manhwa_v4";
+  readonly baseImagePrompt: string;
+  readonly negativePrompt: string;
+  readonly motionPrompt: string;
+  /** Motion strength terkalibrasi (0.30..0.50) agar wajah & teks hoodie tetap stabil */
+  readonly motionStrength: number;
+  readonly fps: 24;
+  readonly chromaKeyHex: "#00B140";
+}
+
+export const MANHWA_MASCOT_PROMPT_CONFIG: ManhwaMascotPromptConfig = {
+  style: "korean_manhwa_v4",
+  baseImagePrompt:
+    "High-end Korean manhwa webtoon character art, waist-up shot of a cool charismatic young man mascot facing slightly three-quarter toward the camera. Messy dark navy-black hair with a signature ahoge strand, sharp glowing sapphire blue eyes, confident subtle smirk, clean sharp jawline. Wearing a royal blue hoodie with crisp, flat, legible white bold text 'ALBET STUDIO' centered on the chest, layered under a stylish dark teal open jacket draped naturally over his shoulders. Anatomically accurate broad shoulders and detailed hands, one hand raised in a relaxed confident pointing gesture to the side, natural fabric folds. Clean bold lineart, polished cel-shading with subtle cinematic rim lighting, isolated on a solid flat chroma green background, masterpiece, ultra-detailed.",
+  negativePrompt:
+    "chibi, big head, childish, blush, kawaii, bad anatomy, deformed hands, extra fingers, fused fingers, messy text, misspelled text, warped letters, cluttered background, blurry, lowres, sketch, 3d render, watermark",
+  motionPrompt:
+    "Smooth 2D manhwa anime animation. The cool young man speaks confidently with subtle natural lip movement, expressive eyebrow raises, and smooth eye blinking. His messy dark hair and ahoge gently sway, and he makes a smooth, relaxed hand gesture pointing to the side while shifting his weight slightly. The 'ALBET STUDIO' text on his blue hoodie remains completely sharp, static, and undistorted. Locked-off camera, fluid 24fps motion, consistent lineart.",
+  motionStrength: 0.4,
+  fps: 24,
+  chromaKeyHex: "#00B140",
+} as const;
+
+export function buildManhwaMascotPromptPack(
+  channelName = "ALBET STUDIO",
+  motionStrength = MANHWA_MASCOT_PROMPT_CONFIG.motionStrength,
+): ManhwaMascotPromptConfig {
+  const cleanBrand =
+    (channelName || "ALBET STUDIO").trim().slice(0, 22).toUpperCase() ||
+    "ALBET STUDIO";
+  const clampedStrength = Number(
+    Math.max(0.3, Math.min(0.5, Number.isFinite(motionStrength) ? motionStrength : 0.4)).toFixed(2),
+  );
+  return {
+    ...MANHWA_MASCOT_PROMPT_CONFIG,
+    baseImagePrompt: MANHWA_MASCOT_PROMPT_CONFIG.baseImagePrompt.replace(
+      /ALBET STUDIO/g,
+      cleanBrand,
+    ),
+    motionPrompt: MANHWA_MASCOT_PROMPT_CONFIG.motionPrompt.replace(
+      /ALBET STUDIO/g,
+      cleanBrand,
+    ),
+    motionStrength: clampedStrength,
+  };
+}
+
 export interface CinematicProductionConfig {
   visualStyle: VisualStyleMode;
   editingStyle: EditingStylePreset;
@@ -579,10 +632,10 @@ export const PUPPET_PRESET_OPTIONS: readonly PresetOption<PuppetPresetId>[] = [
   },
   {
     id: "chibi_comic",
-    label: "Maskot Komik Chibi (1 Karakter Ciri Khas)",
-    shortLabel: "Maskot Komik",
+    label: "Maskot Korean Manhwa (Host Karismatik ALBET STUDIO)",
+    shortLabel: "Maskot Manhwa",
     description:
-      "1 karakter chibi komik 2D bold outline dengan nama channel di kaos, 6 pose emosi otomatis & lip-sync sinkron suara.",
+      "Pria muda Korean Manhwa/Webtoon waist-up three-quarter (bahu bidang, hoodie ALBET STUDIO, jaket dark teal di bahu, mata safir tajam, 5 jari anatomis, lip-sync & animasi halus 24/30fps).",
   },
   {
     id: "stickman_sketch",

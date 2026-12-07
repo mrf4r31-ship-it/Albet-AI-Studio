@@ -885,7 +885,7 @@ export function createThumbnailDocumentFromSpec(
     borderRadius?: number;
   }): ThumbnailImageLayer =>
     createNewImageLayer(subjectUrl, {
-      name: subjectUrl ? cfg.name : "Maskot Anime Host (Auto)",
+      name: subjectUrl ? cfg.name : "Maskot Manhwa Host (Auto)",
       x: cfg.x,
       y: cfg.y,
       width: cfg.width,
@@ -1093,10 +1093,10 @@ export function createThumbnailDocumentFromSpec(
     layers.push(
       createNewShapeLayer("circle_focus", {
         name: "Lingkaran Sorot Misteri",
-        x: isPortrait ? 0.34 : 0.615,
-        y: isPortrait ? 0.6 : 0.39,
-        width: isPortrait ? 0.24 : 0.15,
-        height: isPortrait ? 0.14 : 0.26,
+        x: isPortrait ? 0.34 : 0.698,
+        y: isPortrait ? 0.6 : 0.382,
+        width: isPortrait ? 0.24 : 0.125,
+        height: isPortrait ? 0.14 : 0.22,
         color: "#f43f5e",
         strokeWidth: 10,
         opacity: 0.98,
