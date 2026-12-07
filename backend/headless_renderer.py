@@ -1242,8 +1242,8 @@ def render_headless_mp4_from_scenes(
         cmd = [ffmpeg_bin, "-y", "-loop", "1", "-i", str(img_path)]
         if mascot_apng and mascot_apng.exists():
             cmd.extend(["-ignore_loop", "0", "-i", str(mascot_apng)])
-            mx = int(w * (0.02 if on_left else 0.74)) if not is_portrait else int(w * (0.02 if on_left else 0.64))
-            my = int(h - mascot_h - int(h * 0.01))
+            mx = int(w * (0.015 if on_left else 0.745)) if not is_portrait else int(w * (0.02 if on_left else 0.64))
+            my = int(h - mascot_h)
             filter_complex = (
                 f"{base_chain};{pbar_src};"
                 f"[bgsub][1:v]overlay={mx}:{my}:shortest=1,"

@@ -1,12 +1,12 @@
 """
-Albet AI Studio v2.0 — Human-Defined 2D Anime-Chibi Mascot Renderer (Python/Pillow Port).
+Albet AI Studio v3.0 — Studio Ghibli / 2D Anime Host Mascot Renderer (Python/Pillow Port).
 100% sinkron dengan `drawChibiComicMascot` di frontend Vercel (`src/features/office/puppet-engine.ts`):
-- Proporsi manusia chibi terdefinisi: kulit hangat (#FFE0C2) + rona pipi + leher + kerah kaos
-- Lengan baju pendek biru royal (#2563EB) + lengan bawah kulit + telapak tangan berjempol/telunjuk/kepalan
-- Betis kulit + kaus kaki putih bergaris merah + sneakers merah-putih ber-toe-cap & sol tebal
-- Rambut anime berlapis + kilau rambut + ahoge bergoyang + mata anime ber-iris biru & dual catchlight
-- 8 ekspresi hidup dinamis (curious, idea/eureka, enthusiastic/happy_arc, shocked, worried/empathetic,
-  authoritative, conversational, playful wink) lengkap dengan emote (? / bohlam / bintang / ! / keringat)!
+- Proporsi karakter Anime 2D setengah badan (waist-up host ala VTuber / Studio Ghibli)
+- Wajah anime berahang V lembut, kulit cel-shaded hangat (#FFE2C6 / #F0BD95), rona pipi + garis blush (///)
+- Mata anime ber-eyelash wing, gradasi iris safir-biru langit, bayangan sklera atas, & 3 kilau catchlight
+- Rambut anime berlapis panjang-sedang (back hair, side locks pembingkai pipi, 7 poni runcing, angel-ring shine, & ahoge hidup)
+- Leher & tulang selangka ramping, hoodie/jaket kasual terbuka di atas kaos biru royal bertuliskan nama channel ("ALBET STUDIO")
+- 8 ekspresi anime hidup (conversational, wink, curious, idea, enthusiastic, happy, authoritative, shocked/worried) + lip-sync & kedipan mata!
 """
 
 from __future__ import annotations
@@ -39,7 +39,51 @@ def _find_bold_font() -> str | None:
     return None
 
 
-def _draw_thick_quad_curve(
+def _quad_pts(
+    p0: tuple[float, float],
+    p1: tuple[float, float],
+    p2: tuple[float, float],
+    steps: int = 16,
+) -> list[tuple[float, float]]:
+    pts: list[tuple[float, float]] = []
+    for i in range(steps + 1):
+        t = i / steps
+        mt = 1.0 - t
+        pts.append((mt * mt * p0[0] + 2 * mt * t * p1[0] + t * t * p2[0], mt * mt * p0[1] + 2 * mt * t * p1[1] + t * t * p2[1]))
+    return pts
+
+
+def _cubic_pts(
+    p0: tuple[float, float],
+    p1: tuple[float, float],
+    p2: tuple[float, float],
+    p3: tuple[float, float],
+    steps: int = 18,
+) -> list[tuple[float, float]]:
+    pts: list[tuple[float, float]] = []
+    for i in range(steps + 1):
+        t = i / steps
+        mt = 1.0 - t
+        x = (mt**3) * p0[0] + 3 * (mt**2) * t * p1[0] + 3 * mt * (t**2) * p2[0] + (t**3) * p3[0]
+        y = (mt**3) * p0[1] + 3 * (mt**2) * t * p1[1] + 3 * mt * (t**2) * p2[1] + (t**3) * p3[1]
+        pts.append((x, y))
+    return pts
+
+
+def _draw_thick_curve(
+    draw: Any,
+    pts: list[tuple[float, float]],
+    color: tuple[int, int, int, int],
+    width: int,
+) -> None:
+    r = max(1.0, width / 2.0)
+    for i in range(len(pts) - 1):
+        draw.line([pts[i], pts[i + 1]], fill=color, width=width)
+        draw.ellipse([pts[i][0] - r, pts[i][1] - r, pts[i][0] + r, pts[i][1] + r], fill=color)
+    draw.ellipse([pts[-1][0] - r, pts[-1][1] - r, pts[-1][0] + r, pts[-1][1] + r], fill=color)
+
+
+def _draw_thick_quad(
     draw: Any,
     p0: tuple[float, float],
     p1: tuple[float, float],
@@ -48,31 +92,18 @@ def _draw_thick_quad_curve(
     width: int,
     steps: int = 16,
 ) -> None:
-    pts: list[tuple[float, float]] = []
-    for i in range(steps + 1):
-        t = i / steps
-        mt = 1.0 - t
-        x = mt * mt * p0[0] + 2 * mt * t * p1[0] + t * t * p2[0]
-        y = mt * mt * p0[1] + 2 * mt * t * p1[1] + t * t * p2[1]
-        pts.append((x, y))
-    r = max(1.0, width / 2.0)
-    for i in range(len(pts) - 1):
-        draw.line([pts[i], pts[i + 1]], fill=color, width=width)
-        draw.ellipse([pts[i][0] - r, pts[i][1] - r, pts[i][0] + r, pts[i][1] + r], fill=color)
-    draw.ellipse([pts[-1][0] - r, pts[-1][1] - r, pts[-1][0] + r, pts[-1][1] + r], fill=color)
+    _draw_thick_curve(draw, _quad_pts(p0, p1, p2, steps), color, width)
 
 
-def _draw_thick_line(
+def _draw_poly_with_outline(
     draw: Any,
-    p0: tuple[float, float],
-    p1: tuple[float, float],
-    color: tuple[int, int, int, int],
+    pts: list[tuple[float, float]],
+    fill: tuple[int, int, int, int],
+    outline: tuple[int, int, int, int],
     width: int,
 ) -> None:
-    r = max(1.0, width / 2.0)
-    draw.line([p0, p1], fill=color, width=width)
-    draw.ellipse([p0[0] - r, p0[1] - r, p0[0] + r, p0[1] + r], fill=color)
-    draw.ellipse([p1[0] - r, p1[1] - r, p1[0] + r, p1[1] + r], fill=color)
+    draw.polygon(pts, fill=fill)
+    draw.line(pts + [pts[0]], fill=outline, width=width, joint="curve")
 
 
 def render_chibi_mascot_frame(
@@ -85,11 +116,11 @@ def render_chibi_mascot_frame(
     bounce_px: float = 0.0,
     channel_name: str = "ALBET STUDIO",
     shirt_color: str = "#2563EB",
-    hair_color: str = "#111827",
+    hair_color: str = "#1C243B",
     accessory: str = "backpack",
     phase_t: float = 0.0,
 ) -> Any:
-    """Merender 1 frame PIL.Image RGBA transparan 2x supersampled untuk maskot Chibi Anime Manusiawi v2.0."""
+    """Merender 1 frame PIL.Image RGBA transparan 2x supersampled untuk maskot Anime 2D v3.0 (Waist-Up Host)."""
     from PIL import Image, ImageDraw, ImageFont  # type: ignore
 
     ss = 2
@@ -97,24 +128,32 @@ def render_chibi_mascot_frame(
     img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img)
 
-    unit = (H * 0.78) / 178.0
+    # Sistem koordinat terpusat pada dasar dada/pinggang (y=0 di bawah, kepala di y=-124)
+    unit = min(H * 0.90 / 186.0, W * 0.92 / 145.0)
     cx = W * 0.50
-    base_y = H * 0.905 + bounce_px * ss
+    base_y = H * 0.985 + bounce_px * ss
 
-    ink = (15, 23, 42, 255)
+    ink = (26, 27, 46, 255)            # Tinta anime hangat (indigo gelap, bukan hitam mati)
     white = (255, 255, 255, 255)
-    skin = (255, 224, 194, 255)
-    skin_shadow = (241, 190, 152, 255)
+    skin = (255, 226, 198, 255)        # Kulit anime hangat ala Studio Ghibli
+    skin_shade = (238, 189, 154, 255)  # Cel-shading leher / dagu / telinga
+    skin_deep = (212, 152, 118, 255)
     shirt_rgba = _hex_rgba(shirt_color)
-    hair_rgba = _hex_rgba(hair_color)
-    ink_w = max(4, int(round(3.2 * unit)))
+    shirt_shade = (max(0, int(shirt_rgba[0] * 0.78)), max(0, int(shirt_rgba[1] * 0.78)), max(0, int(shirt_rgba[2] * 0.88)), 255)
+    jacket = (20, 95, 102, 255)        # Jaket/hoodie teal-slate ikonik Albet Studio
+    jacket_dark = (14, 68, 76, 255)
+    jacket_hi = (45, 138, 144, 255)
+    hair_base = _hex_rgba(hair_color) if hair_color != "#111827" else (28, 36, 59, 255)
+    hair_dark = (max(0, hair_base[0] - 14), max(0, hair_base[1] - 16), max(0, hair_base[2] - 18), 255)
+    hair_shine = (min(255, hair_base[0] + 68), min(255, hair_base[1] + 80), min(255, hair_base[2] + 98), 255)
+    ink_w = max(3, int(round(2.3 * unit)))
 
     def pt(ux: float, uy: float) -> tuple[float, float]:
         return (cx + ux * unit, base_y + uy * unit)
 
-    # 8 sub-ekspresi hidup
+    # 8 ekspresi anime hidup
     is_auth = emotion == "authoritative"
-    is_shocked = emotion in ("shocked", "empathetic") and emotion != "worried"
+    is_shocked = emotion in ("shocked", "empathetic")
     is_worried = emotion == "worried"
     is_idea = emotion == "idea" or (emotion == "curious" and phase_t > 0.55)
     is_curious = emotion == "curious" and not is_idea
@@ -122,139 +161,103 @@ def render_chibi_mascot_frame(
     is_happy_arc = (is_enth and phase_t > 0.65) or emotion == "happy"
     is_wink = emotion == "wink" or (emotion == "conversational" and 0.72 < phase_t < 0.88)
 
-    wave = math.sin(phase_t * math.pi * 2.0) * 6.0 * max(0.35, mouth_level)
+    wave = math.sin(phase_t * math.pi * 2.0) * 5.0 * max(0.35, mouth_level)
+    hy = -126.0  # Pusat kepala anime
 
-    # Bayangan pijakan oval lembut
-    sh_l, sh_t = pt(-38, -6)
-    sh_r, sh_b = pt(38, 12)
-    draw.ellipse([sh_l, sh_t, sh_r, sh_b], fill=(2, 6, 23, 92))
+    # =========================================================================
+    # 1. RAMBUT BELAKANG SHONEN ANIME (Berlapis & Runcing di Tengkuk — Gaya Ghibli/Anime Modern)
+    # =========================================================================
+    back_hair = [
+        pt(-34, hy - 14),
+        pt(-41, hy + 2),
+        pt(-35, hy + 16),
+        pt(-39, hy + 24),
+        pt(-26, hy + 28),
+        pt(-22, hy + 34),
+        pt(-12, hy + 26),
+        pt(0, hy + 30),
+        pt(12, hy + 26),
+        pt(22, hy + 34),
+        pt(26, hy + 28),
+        pt(39, hy + 24),
+        pt(35, hy + 16),
+        pt(41, hy + 2),
+        pt(34, hy - 14),
+    ] + _cubic_pts(pt(34, hy - 14), pt(22, hy - 44), pt(-22, hy - 44), pt(-34, hy - 14), 16)
+    _draw_poly_with_outline(draw, back_hair, hair_dark, ink, ink_w)
 
-    # 1. Ransel belakang + kantong resleting
-    if accessory == "backpack":
-        bx0 = -facing_dir * 22 - 13
-        bx1 = bx0 + 26
-        p_tl, p_br = pt(min(bx0, bx1), -83), pt(max(bx0, bx1), -45)
-        draw.rounded_rectangle([p_tl[0], p_tl[1], p_br[0], p_br[1]], radius=int(9 * unit), fill=(15, 118, 110, 255), outline=ink, width=ink_w)
-        pk_tl, pk_br = pt(min(bx0, bx1) + 3, -60), pt(max(bx0, bx1) - 3, -48)
-        draw.rounded_rectangle([pk_tl[0], pk_tl[1], pk_br[0], pk_br[1]], radius=int(4 * unit), fill=(17, 94, 89, 255))
+    # =========================================================================
+    # 2. HOOD / TUDUNG JAKET DI BELAKANG LEHER
+    # =========================================================================
+    hood_pts = (
+        _cubic_pts(pt(-26, -78), pt(-32, -92), pt(-14, -95), pt(0, -90), 12)
+        + _cubic_pts(pt(0, -90), pt(14, -95), pt(32, -92), pt(26, -78), 12)
+        + [pt(18, -70), pt(-18, -70)]
+    )
+    _draw_poly_with_outline(draw, hood_pts, jacket_dark, ink, ink_w)
 
-    # 2. Kaki Manusiawi (Betis kulit + Kaus kaki putih bergaris merah + Sneakers detail toe-cap)
-    for lx, sdir in ((-11.0, -1), (11.0, 1)):
-        c_tl, c_br = pt(lx - 5.2, -30), pt(lx + 5.2, -8)
-        draw.rounded_rectangle([c_tl[0], c_tl[1], c_br[0], c_br[1]], radius=int(4.5 * unit), fill=skin, outline=ink, width=max(3, int(ink_w * 0.9)))
-        sk_tl, sk_br = pt(lx - 5.4, -16), pt(lx + 5.4, -7)
-        draw.rounded_rectangle([sk_tl[0], sk_tl[1], sk_br[0], sk_br[1]], radius=int(2.5 * unit), fill=(248, 250, 252, 255), outline=ink, width=max(3, int(ink_w * 0.85)))
-        draw.line([pt(lx - 4.2, -13.2), pt(lx + 4.2, -13.2)], fill=(239, 68, 68, 255), width=max(2, int(1.8 * unit)))
+    # =========================================================================
+    # 3. BADAN ANIME WAIST-UP (Bahu miring natural + Kaos Biru + Jaket Terbuka)
+    # =========================================================================
+    # Siluet torso luar (jaket hoodie terbuka)
+    torso_pts = (
+        _cubic_pts(pt(-16, -84), pt(-34, -81), pt(-42, -70), pt(-44, -46), 12)
+        + [pt(-41, 2), pt(41, 2), pt(44, -46)]
+        + _cubic_pts(pt(44, -46), pt(42, -70), pt(34, -81), pt(16, -84), 12)
+    )
+    _draw_poly_with_outline(draw, torso_pts, jacket, ink, ink_w)
 
-        sx0 = lx + sdir * 1.5 - (15.5 if sdir < 0 else 8.5)
-        sx1 = sx0 + 24.0
-        tl, br = pt(sx0, -10.5), pt(sx1, 1.0)
-        draw.rounded_rectangle([tl[0], tl[1], br[0], br[1]], radius=int(5.5 * unit), fill=(220, 38, 38, 255), outline=ink, width=max(3, int(ink_w * 0.9)))
-        toe_x0 = sx0 + 1.4 if sdir < 0 else sx1 - 7.8
-        t_tl, t_br = pt(toe_x0, -8.4), pt(toe_x0 + 6.4, -2.4)
-        draw.rounded_rectangle([t_tl[0], t_tl[1], t_br[0], t_br[1]], radius=int(3 * unit), fill=(248, 250, 252, 255))
-        draw.line([pt(sx0 + 2.5, -0.8), pt(sx1 - 2.5, -0.8)], fill=(248, 250, 252, 255), width=max(3, int(3.0 * unit)))
+    # Bayangan lipatan jaket kiri & kanan
+    draw.polygon([pt(-41, 2), pt(-32, 2), pt(-31, -66), pt(-41, -50)], fill=jacket_dark)
+    draw.polygon([pt(41, 2), pt(32, 2), pt(31, -66), pt(41, -50)], fill=jacket_dark)
+    # Highlight bahu hangat Ghibli
+    _draw_thick_quad(draw, pt(-35, -75), pt(-26, -81), pt(-17, -82), jacket_hi, max(3, int(2.6 * unit)), steps=10)
+    _draw_thick_quad(draw, pt(17, -82), pt(26, -81), pt(35, -75), jacket_hi, max(3, int(2.6 * unit)), steps=10)
 
-    # 3. Celana pendek khaki + bayangan pinggang (opaque blend agar anti-gelap di Pillow RGBA)
-    p_tl, p_br = pt(-22.5, -47), pt(22.5, -25)
-    draw.rounded_rectangle([p_tl[0], p_tl[1], p_br[0], p_br[1]], radius=int(6 * unit), fill=(214, 197, 167, 255), outline=ink, width=ink_w)
-    shw_tl, shw_br = pt(-20.0, -45.5), pt(20.0, -41.5)
-    draw.rectangle([shw_tl[0], shw_tl[1], shw_br[0], shw_br[1]], fill=(189, 169, 138, 255))
-    draw.line([pt(0, -35), pt(0, -25)], fill=ink, width=ink_w)
+    # Kaos dalam biru royal (terlihat di tengah bukaan jaket)
+    shirt_pts = [
+        pt(-17, -83),
+        pt(17, -83),
+        pt(22, -48),
+        pt(21, 2),
+        pt(-21, 2),
+        pt(-22, -48),
+    ]
+    _draw_poly_with_outline(draw, shirt_pts, shirt_rgba, ink, ink_w)
+    # Cel-shading samping kaos dalam
+    draw.polygon([pt(12, -80), pt(17, -82), pt(21, 2), pt(14, 2)], fill=shirt_shade)
 
-    # 4. Lengan Manusiawi (lengan baju biru + lengan bawah kulit + telapak tangan berjempol/telunjuk/kepalan)
-    def draw_human_arm(
-        sx: float,
-        sy: float,
-        ex: float,
-        ey: float,
-        hx: float,
-        hy: float,
-        hand_pose: str = "open",
-    ) -> None:
-        _draw_thick_quad_curve(draw, pt(sx, sy), pt(ex, ey), pt(hx, hy), ink, int(ink_w * 3.1))
-        _draw_thick_quad_curve(draw, pt(sx, sy), pt(ex, ey), pt(hx, hy), skin, max(4, int(ink_w * 1.65)))
-        slx = sx + (ex - sx) * 0.52
-        sly = sy + (ey - sy) * 0.52
-        _draw_thick_line(draw, pt(sx, sy), pt(slx, sly), ink, int(ink_w * 4.1))
-        _draw_thick_line(draw, pt(sx, sy), pt(slx, sly), shirt_rgba, max(5, int(ink_w * 2.65)))
+    # Kerah jaket / lapel + tali hoodie putih
+    for side in (-1, 1):
+        lapel = [
+            pt(side * 15, -83),
+            pt(side * 25, -74),
+            pt(side * 23, -38),
+            pt(side * 21, 2),
+            pt(side * 16, 2),
+            pt(side * 18, -46),
+        ]
+        _draw_poly_with_outline(draw, lapel, jacket_hi if side < 0 else jacket, ink, max(2, int(ink_w * 0.85)))
+        # Tali hoodie putih (berhenti rapi di atas teks ALBET STUDIO agar tidak menabrak huruf!)
+        _draw_thick_quad(
+            draw,
+            pt(side * 14.5, -78),
+            pt(side * 15.5, -69),
+            pt(side * 15.0, -60),
+            white,
+            max(3, int(2.0 * unit)),
+            steps=8,
+        )
+        tc = pt(side * 15.0, -59)
+        draw.ellipse([tc[0] - 1.8 * unit, tc[1] - 1.8 * unit, tc[0] + 1.8 * unit, tc[1] + 1.8 * unit], fill=(226, 232, 240, 255), outline=ink, width=max(1, int(unit)))
 
-        hc = pt(hx, hy)
-        w_out = max(3, int(ink_w * 0.85))
-        if hand_pose == "point":
-            rx, ry = 7.0 * unit, 6.4 * unit
-            draw.ellipse([hc[0] - rx, hc[1] - ry, hc[0] + rx, hc[1] + ry], fill=skin, outline=ink, width=w_out)
-            fx0 = hx + (3.5 if facing_dir > 0 else -15.0)
-            f_tl, f_br = pt(fx0, hy - 3.2), pt(fx0 + 11.5, hy + 2.4)
-            draw.rounded_rectangle([f_tl[0], f_tl[1], f_br[0], f_br[1]], radius=int(2.8 * unit), fill=skin, outline=ink, width=w_out)
-            tc = pt(hx + facing_dir * 1.5, hy - 5.5)
-            draw.ellipse([tc[0] - 3.2 * unit, tc[1] - 2.5 * unit, tc[0] + 3.2 * unit, tc[1] + 2.5 * unit], fill=skin, outline=ink, width=w_out)
-        elif hand_pose == "point_up":
-            rx, ry = 6.8 * unit, 6.2 * unit
-            draw.ellipse([hc[0] - rx, hc[1] - ry + 1.2 * unit, hc[0] + rx, hc[1] + ry + 1.2 * unit], fill=skin, outline=ink, width=w_out)
-            f_tl, f_br = pt(hx - 2.8, hy - 14.5), pt(hx + 2.8, hy - 3.0)
-            draw.rounded_rectangle([f_tl[0], f_tl[1], f_br[0], f_br[1]], radius=int(2.8 * unit), fill=skin, outline=ink, width=w_out)
-        elif hand_pose == "fist":
-            f_tl, f_br = pt(hx - 7.2, hy - 6.8), pt(hx + 7.2, hy + 6.6)
-            draw.rounded_rectangle([f_tl[0], f_tl[1], f_br[0], f_br[1]], radius=int(5.5 * unit), fill=skin, outline=ink, width=w_out)
-            draw.line([pt(hx - 3.0, hy - 1.0), pt(hx + 3.5, hy - 1.0)], fill=ink, width=max(2, int(ink_w * 0.7)))
-        elif hand_pose == "chin":
-            rx, ry = 7.2 * unit, 5.8 * unit
-            draw.ellipse([hc[0] - rx, hc[1] - ry, hc[0] + rx, hc[1] + ry], fill=skin, outline=ink, width=w_out)
-        else:
-            rx, ry = 7.0 * unit, 6.5 * unit
-            draw.ellipse([hc[0] - rx, hc[1] - ry, hc[0] + rx, hc[1] + ry], fill=skin, outline=ink, width=w_out)
-            t_side = -1 if hx >= 0 else 1
-            tc = pt(hx + t_side * 5.2, hy - 3.2)
-            draw.ellipse([tc[0] - 3.2 * unit, tc[1] - 2.5 * unit, tc[0] + 3.2 * unit, tc[1] + 2.5 * unit], fill=skin, outline=ink, width=w_out)
-
-    if is_shocked:
-        draw_human_arm(-21, -75, -44, -98, -34, -118, "open")
-        draw_human_arm(21, -75, 44, -98, 34, -118, "open")
-    elif is_worried:
-        draw_human_arm(facing_dir * 21, -75, facing_dir * 39, -62, facing_dir * 44, -74 - wave * 0.4, "open")
-        draw_human_arm(-facing_dir * 21, -75, -facing_dir * 31, -60, -facing_dir * 12, -64, "open")
-    elif is_auth:
-        draw_human_arm(facing_dir * 21, -75, facing_dir * 44, -83 - wave * 0.4, facing_dir * 56, -89 - wave * 0.8, "point")
-        draw_human_arm(-facing_dir * 21, -75, -facing_dir * 36, -61, -facing_dir * 23, -47, "fist")
-    elif is_idea:
-        draw_human_arm(facing_dir * 21, -75, facing_dir * 41, -96, facing_dir * 38, -121 - wave * 0.5, "point_up")
-        draw_human_arm(-facing_dir * 21, -75, -facing_dir * 32, -58, -facing_dir * 27, -45, "open")
-    elif is_curious:
-        draw_human_arm(facing_dir * 21, -75, facing_dir * 34, -81, facing_dir * 12, -90, "chin")
-        draw_human_arm(-facing_dir * 21, -75, -facing_dir * 31, -57, -facing_dir * 26, -44, "open")
-    elif is_enth:
-        draw_human_arm(facing_dir * 21, -75, facing_dir * 43, -99, facing_dir * 46, -119 - wave, "fist")
-        draw_human_arm(-facing_dir * 21, -75, -facing_dir * 34, -59, -facing_dir * 28, -45, "open")
-    else:
-        draw_human_arm(facing_dir * 21, -75, facing_dir * 38, -61, facing_dir * 40, -71 - wave * 0.7, "open")
-        draw_human_arm(-facing_dir * 21, -75, -facing_dir * 32, -58, -facing_dir * 27, -45, "open")
-
-    # 5. Kaos biru royal bervolume + tali ransel + leher kulit + kerah + nama channel
-    k_tl, k_br = pt(-24.0, -87.0), pt(24.0, -41.5)
-    draw.rounded_rectangle([k_tl[0], k_tl[1], k_br[0], k_br[1]], radius=int(11 * unit), fill=shirt_rgba, outline=ink, width=ink_w)
-    shirt_shade = (max(0, int(shirt_rgba[0] * 0.82)), max(0, int(shirt_rgba[1] * 0.82)), max(0, int(shirt_rgba[2] * 0.86)), 255)
-    sd_tl, sd_br = pt(13.5, -84.0), pt(21.5, -43.5)
-    draw.rounded_rectangle([sd_tl[0], sd_tl[1], sd_br[0], sd_br[1]], radius=int(4 * unit), fill=shirt_shade)
-    if accessory == "backpack":
-        strap_w = max(4, int(4.4 * unit))
-        draw.line([pt(-14.5, -85), pt(-15.5, -45)], fill=(20, 184, 166, 255), width=strap_w)
-        draw.line([pt(14.5, -85), pt(15.5, -45)], fill=(20, 184, 166, 255), width=strap_w)
-
-    # Leher manusiawi + bayangan dagu + lengkung kerah
-    nk_tl, nk_br = pt(-7.2, -96.0), pt(7.2, -82.0)
-    draw.rounded_rectangle([nk_tl[0], nk_tl[1], nk_br[0], nk_br[1]], radius=int(5 * unit), fill=skin, outline=ink, width=max(3, int(ink_w * 0.85)))
-    ns_tl, ns_br = pt(-6.0, -93.2), pt(6.0, -87.5)
-    draw.ellipse([ns_tl[0], ns_tl[1], ns_br[0], ns_br[1]], fill=skin_shadow)
-    col_tl, col_br = pt(-9.5, -94.0), pt(9.5, -77.0)
-    draw.arc([col_tl[0], col_tl[1], col_br[0], col_br[1]], start=22, end=158, fill=ink, width=max(3, int(2.5 * unit)))
-
+    # Cetakan Nama Channel di dada kaos (posisi lapang bersih bebas tali hoodie!)
     font_path = _find_bold_font()
-    f_shirt = ImageFont.truetype(font_path, max(12, int(9.2 * unit))) if font_path else ImageFont.load_default()
+    f_shirt = ImageFont.truetype(font_path, max(12, int(8.2 * unit))) if font_path else ImageFont.load_default()
     words = [w for w in (channel_name or "ALBET STUDIO").upper().split() if w]
     l1 = (words[0] if words else "ALBET")[:8]
     l2 = (" ".join(words[1:]))[:9] if len(words) > 1 else ""
-    for line_txt, uy in ((l1, -68 if l2 else -62.5), (l2, -57.5)):
+    for line_txt, uy in ((l1, -43 if l2 else -38), (l2, -33)):
         if not line_txt:
             continue
         tb = draw.textbbox((0, 0), line_txt, font=f_shirt)
@@ -262,215 +265,369 @@ def render_chibi_mascot_frame(
         pc = pt(0, uy)
         draw.text((pc[0] - tw / 2 - tb[0], pc[1] - th / 2 - tb[1]), line_txt, font=f_shirt, fill=white)
 
-    # 6. Kepala Manusia Chibi Anime 2D
-    hy = -121.0
-    hrx, hry = 33.5, 31.5
+    # =========================================================================
+    # 4. LEHER ANIME RAMPING + TULANG SELANGKA + BAYANGAN DAGU V
+    # =========================================================================
+    neck_pts = [
+        pt(-8.2, -101),
+        pt(8.2, -101),
+        pt(9.8, -81),
+        pt(0.0, -74),
+        pt(-9.8, -81),
+    ]
+    _draw_poly_with_outline(draw, neck_pts, skin, ink, ink_w)
+    # Cel-shading V tajam di bawah dagu (khas anime!)
+    chin_sh = [pt(-8.0, -99), pt(8.0, -99), pt(7.2, -88), pt(0.0, -83), pt(-7.2, -88)]
+    draw.polygon(chin_sh, fill=skin_shade)
+    # Garis kerah kaos V lembut
+    _draw_thick_quad(draw, pt(-14, -82), pt(0, -72), pt(14, -82), ink, max(2, int(ink_w * 0.9)), steps=10)
+    # Tulang selangka halus
+    draw.line([pt(-7, -79), pt(-2.5, -77.5)], fill=skin_deep, width=max(2, int(1.3 * unit)))
+    draw.line([pt(7, -79), pt(2.5, -77.5)], fill=skin_deep, width=max(2, int(1.3 * unit)))
 
-    # Telinga manusiawi + lekuk dalam
+    # =========================================================================
+    # 5. LENGAN & TANGAN ANIME EKSPRESIF (Lengan Jaket + Manset + Tangan Berjari)
+    # =========================================================================
+    def draw_anime_arm(
+        sx: float,
+        sy: float,
+        ex: float,
+        ey: float,
+        hx: float,
+        hy_arm: float,
+        hand_pose: str = "open",
+    ) -> None:
+        # Lengan jaket dari bahu ke siku
+        arm_curve = _quad_pts(pt(sx, sy), pt(ex, ey), pt(hx, hy_arm), 18)
+        mid_idx = 11
+        # Lengan bawah kulit (dari 55% sampai pergelangan)
+        _draw_thick_curve(draw, arm_curve[mid_idx - 2 :], ink, int(ink_w * 4.0))
+        _draw_thick_curve(draw, arm_curve[mid_idx - 2 :], skin, max(5, int(ink_w * 2.5)))
+        # Lengan jaket atas (dari bahu sampai 60%)
+        _draw_thick_curve(draw, arm_curve[: mid_idx + 1], ink, int(ink_w * 5.2))
+        _draw_thick_curve(draw, arm_curve[: mid_idx + 1], jacket, max(6, int(ink_w * 3.7)))
+        # Sambungan bahu jaket mulus agar tidak terpotong garis torso
+        sc_p = pt(sx, sy)
+        sr_j = max(5.0, 6.8 * unit)
+        draw.ellipse([sc_p[0] - sr_j, sc_p[1] - sr_j, sc_p[0] + sr_j, sc_p[1] + sr_j], fill=jacket)
+        # Manset rapi di ujung lengan baju
+        cuff_p = arm_curve[mid_idx]
+        cr = max(4.2, 5.2 * unit)
+        draw.ellipse([cuff_p[0] - cr, cuff_p[1] - cr, cuff_p[0] + cr, cuff_p[1] + cr], fill=jacket_hi, outline=ink, width=max(2, int(ink_w * 0.8)))
+
+        # Tangan anime berjari terdefinisi
+        hc = pt(hx, hy_arm)
+        wo = max(2, int(ink_w * 0.85))
+        if hand_pose == "point":
+            # Telapak + jari telunjuk menunjuk tajam + jempol
+            rx, ry = 6.2 * unit, 5.8 * unit
+            draw.ellipse([hc[0] - rx, hc[1] - ry, hc[0] + rx, hc[1] + ry], fill=skin, outline=ink, width=wo)
+            fx0 = hx + (2.5 if facing_dir > 0 else -15.5)
+            f_tl, f_br = pt(fx0, hy_arm - 3.0), pt(fx0 + 13.0, hy_arm + 1.8)
+            draw.rounded_rectangle([f_tl[0], f_tl[1], f_br[0], f_br[1]], radius=int(2.4 * unit), fill=skin, outline=ink, width=wo)
+            tc = pt(hx + facing_dir * 1.5, hy_arm - 5.4)
+            draw.ellipse([tc[0] - 2.8 * unit, tc[1] - 2.2 * unit, tc[0] + 2.8 * unit, tc[1] + 2.2 * unit], fill=skin, outline=ink, width=wo)
+        elif hand_pose == "point_up":
+            rx, ry = 6.2 * unit, 5.8 * unit
+            draw.ellipse([hc[0] - rx, hc[1] - ry + 1.5 * unit, hc[0] + rx, hc[1] + ry + 1.5 * unit], fill=skin, outline=ink, width=wo)
+            f_tl, f_br = pt(hx - 2.4, hy_arm - 15.5), pt(hx + 2.4, hy_arm - 2.0)
+            draw.rounded_rectangle([f_tl[0], f_tl[1], f_br[0], f_br[1]], radius=int(2.4 * unit), fill=skin, outline=ink, width=wo)
+            # Jari tengah terlipat
+            draw.ellipse([hc[0] + 2.0 * unit, hc[1] - 2.5 * unit, hc[0] + 7.0 * unit, hc[1] + 2.5 * unit], fill=skin, outline=ink, width=wo)
+        elif hand_pose == "fist":
+            f_tl, f_br = pt(hx - 6.8, hy_arm - 6.2), pt(hx + 6.8, hy_arm + 6.2)
+            draw.rounded_rectangle([f_tl[0], f_tl[1], f_br[0], f_br[1]], radius=int(4.8 * unit), fill=skin, outline=ink, width=wo)
+            draw.line([pt(hx - 3.5, hy_arm - 1.5), pt(hx + 3.5, hy_arm - 1.5)], fill=ink, width=max(2, int(ink_w * 0.7)))
+            draw.line([pt(hx - 3.0, hy_arm + 2.0), pt(hx + 3.0, hy_arm + 2.0)], fill=ink, width=max(2, int(ink_w * 0.65)))
+        elif hand_pose == "chin":
+            # Tangan menopang dagu (telapak + 2 jari halus)
+            rx, ry = 6.6 * unit, 5.2 * unit
+            draw.ellipse([hc[0] - rx, hc[1] - ry, hc[0] + rx, hc[1] + ry], fill=skin, outline=ink, width=wo)
+            f_tl, f_br = pt(hx - facing_dir * 4.5, hy_arm - 6.5), pt(hx - facing_dir * 0.5, hy_arm + 0.5)
+            draw.rounded_rectangle([min(f_tl[0], f_br[0]), f_tl[1], max(f_tl[0], f_br[0]), f_br[1]], radius=int(2 * unit), fill=skin, outline=ink, width=wo)
+        else:
+            # Telapak tangan anime terbuka lembut (rapi & proporsional)
+            rx, ry = 6.2 * unit, 6.0 * unit
+            draw.ellipse([hc[0] - rx, hc[1] - ry, hc[0] + rx, hc[1] + ry], fill=skin, outline=ink, width=wo)
+            for f_off, f_len in ((-2.8, 5.4), (0.0, 6.4), (2.8, 5.2)):
+                ft_tl, ft_br = pt(hx + f_off - 1.4, hy_arm - f_len - 1.8), pt(hx + f_off + 1.4, hy_arm - 1.2)
+                draw.rounded_rectangle([ft_tl[0], ft_tl[1], ft_br[0], ft_br[1]], radius=int(1.4 * unit), fill=skin, outline=ink, width=max(2, int(wo * 0.8)))
+            t_side = -1 if hx >= 0 else 1
+            tc = pt(hx + t_side * 5.6, hy_arm - 1.0)
+            draw.ellipse([tc[0] - 2.4 * unit, tc[1] - 2.0 * unit, tc[0] + 2.4 * unit, tc[1] + 2.0 * unit], fill=skin, outline=ink, width=wo)
+
+    # Gambar lengan sesuai pose emosi (foreground arms!)
+    if is_shocked:
+        draw_anime_arm(-34, -66, -54, -90, -37, -114, "open")
+        draw_anime_arm(34, -66, 54, -90, 37, -114, "open")
+    elif is_worried:
+        draw_anime_arm(facing_dir * 34, -66, facing_dir * 48, -46, facing_dir * 45, -62 - wave * 0.4, "open")
+        draw_anime_arm(-facing_dir * 34, -66, -facing_dir * 42, -42, -facing_dir * 16, -48, "open")
+    elif is_auth:
+        draw_anime_arm(facing_dir * 34, -66, facing_dir * 52, -74 - wave * 0.4, facing_dir * 60, -82 - wave * 0.7, "point")
+    elif is_idea:
+        draw_anime_arm(facing_dir * 34, -66, facing_dir * 52, -88, facing_dir * 44, -116 - wave * 0.4, "point_up")
+    elif is_curious:
+        draw_anime_arm(facing_dir * 34, -66, facing_dir * 42, -72, facing_dir * 14, -92, "chin")
+    elif is_enth:
+        draw_anime_arm(facing_dir * 34, -66, facing_dir * 54, -92, facing_dir * 52, -116 - wave, "fist")
+    else:
+        draw_anime_arm(facing_dir * 34, -66, facing_dir * 50, -48, facing_dir * 48, -64 - wave * 0.6, "open")
+
+    # =========================================================================
+    # 6. KEPALA ANIME 2D (Rahang V Halus, Telinga Natural, Kulit Hangat Ghibli)
+    # =========================================================================
+    # Telinga anime ramping
     for side in (-1, 1):
-        ec = pt(side * (hrx - 1.5), hy + 3.0)
-        erx, ery = 6.8 * unit, 8.2 * unit
-        draw.ellipse([ec[0] - erx, ec[1] - ery, ec[0] + erx, ec[1] + ery], fill=skin, outline=ink, width=max(3, int(ink_w * 0.88)))
-        ic = pt(side * (hrx - 2.5), hy + 3.5)
-        ir = 3.0 * unit
-        draw.ellipse([ic[0] - ir, ic[1] - ir, ic[0] + ir, ic[1] + ir], fill=skin_shadow)
+        ear_pts = [
+            pt(side * 28.5, hy - 3),
+            pt(side * 34.5, hy - 1),
+            pt(side * 33.5, hy + 11),
+            pt(side * 27.5, hy + 13),
+        ]
+        _draw_poly_with_outline(draw, ear_pts, skin, ink, max(2, int(ink_w * 0.85)))
+        draw.line([pt(side * 30.0, hy + 2), pt(side * 31.8, hy + 8)], fill=skin_deep, width=max(2, int(1.6 * unit)))
 
-    # Wajah lembut berkulit hangat (dagu lebih halus manusiawi)
-    face_pts: list[tuple[float, float]] = []
-    for i in range(48):
-        ang = (2.0 * math.pi * i) / 48.0
-        # Sedikit lebih meruncing di bagian dagu bawah (sin(ang) > 0)
-        sn = math.sin(ang)
-        cs = math.cos(ang)
-        taper = 1.0 - (0.08 * max(0.0, sn) ** 1.4)
-        fx = cs * hrx * taper
-        fy = hy + sn * hry * (1.04 if sn > 0 else 1.0)
-        face_pts.append(pt(fx, fy))
-    draw.polygon(face_pts, fill=skin)
-    draw.line(face_pts + [face_pts[0]], fill=ink, width=ink_w, joint="curve")
-
-    # Rona pipi hangat (pre-blended dengan kulit agar tampil lembut merah-persik di Pillow RGBA!)
-    blush_rgb = (252, 168, 166, 255) if (is_enth or is_happy_arc) else ((253, 200, 184, 255) if is_shocked else (252, 186, 178, 255))
-    for side in (-1, 1):
-        bc = pt(side * 19.5, hy + 9.5)
-        brx, bry = 6.5 * unit, 3.6 * unit
-        draw.ellipse([bc[0] - brx, bc[1] - bry, bc[0] + brx, bc[1] + bry], fill=blush_rgb)
-
-    # Rambut anime berlapis (cambang + poni + kilau + ahoge bergoyang)
-    hair_pts: list[tuple[float, float]] = []
-    for i in range(28):
-        ang = math.pi + (math.pi * i) / 27.0
-        hx_p = math.cos(ang) * (hrx * 1.04)
-        hy_p = hy + math.sin(ang) * (hry * 1.09)
-        hair_pts.append(pt(hx_p, hy_p))
-    for jx, jy in (
-        (hrx * 0.99, hy + 2.0),
-        (hrx * 0.86, hy - hry * 0.28),
-        (hrx * 0.68, hy - hry * 0.08),
-        (hrx * 0.48, hy - hry * 0.36),
-        (hrx * 0.18, hy - hry * 0.10),
-        (-hrx * 0.08, hy - hry * 0.40),
-        (-hrx * 0.36, hy - hry * 0.12),
-        (-hrx * 0.66, hy - hry * 0.36),
-        (-hrx * 0.86, hy - hry * 0.18),
-        (-hrx * 0.99, hy + 2.0),
-    ):
-        hair_pts.append(pt(jx, jy))
-    draw.polygon(hair_pts, fill=hair_rgba)
-    draw.line(hair_pts + [hair_pts[0]], fill=ink, width=max(3, int(ink_w * 0.88)), joint="curve")
-
-    # Ahoge hidup bergoyang
-    ahoge_sway = math.sin(phase_t * math.pi * 2.0) * 3.5
-    _draw_thick_quad_curve(
-        draw,
-        pt(2.0, hy - hry * 0.96),
-        pt(10.0 + ahoge_sway, hy - hry * 1.38),
-        pt(18.0 + ahoge_sway, hy - hry * 1.14),
-        hair_rgba,
-        max(4, int(4.2 * unit)),
-        steps=10,
+    # Kontur wajah anime asli: dahi membulat -> pipi lembut -> rahang V halus -> dagu runcing lembut!
+    face_pts = (
+        _cubic_pts(pt(0, hy - 32), pt(22, hy - 32), pt(30, hy - 16), pt(29.5, hy + 2), 14)
+        + _cubic_pts(pt(29.5, hy + 2), pt(28.5, hy + 16), pt(16, hy + 27), pt(0, hy + 32.5), 14)
+        + _cubic_pts(pt(0, hy + 32.5), pt(-16, hy + 27), pt(-28.5, hy + 16), pt(-29.5, hy + 2), 14)
+        + _cubic_pts(pt(-29.5, hy + 2), pt(-30, hy - 16), pt(-22, hy - 32), pt(0, hy - 32), 14)
     )
+    _draw_poly_with_outline(draw, face_pts, skin, ink, ink_w)
 
-    # Kilau lengkung rambut anime (opaque blend dengan warna rambut)
-    hl_tl, hl_br = pt(-hrx * 0.62, hy - hry * 0.92), pt(hrx * 0.62, hy + hry * 0.32)
-    hair_hl = (min(255, hair_rgba[0] + 64), min(255, hair_rgba[1] + 72), min(255, hair_rgba[2] + 84), 255)
-    draw.arc([hl_tl[0], hl_tl[1], hl_br[0], hl_br[1]], start=212, end=278, fill=hair_hl, width=max(3, int(3.0 * unit)))
+    # Bayangan lembut poni di dahi
+    draw.polygon([pt(-24, hy - 14), pt(24, hy - 14), pt(21, hy - 4), pt(-21, hy - 4)], fill=(246, 206, 176, 255))
 
-    # Mata Anime Ekspresif + Alis Dinamis
-    eye_y = hy + 0.5
-    eye_off = 12.8
-    eye_rx, eye_ry = 7.2, 8.6
+    # Rona pipi anime hangat + 3 garis blush miring (///)!
+    blush_rgb = (252, 168, 168, 255) if (is_enth or is_happy_arc) else ((253, 204, 188, 255) if is_shocked else (252, 188, 180, 255))
+    blush_line_col = (240, 128, 138, 255)
+    for side in (-1, 1):
+        bc = pt(side * 16.5, hy + 11.5)
+        brx, bry = 6.2 * unit, 3.0 * unit
+        draw.ellipse([bc[0] - brx, bc[1] - bry, bc[0] + brx, bc[1] + bry], fill=blush_rgb)
+        if not is_shocked:
+            for off in (-2.4, 0.0, 2.4):
+                draw.line(
+                    [pt(side * 16.5 + off - 0.8, hy + 12.8), pt(side * 16.5 + off + 0.8, hy + 10.2)],
+                    fill=blush_line_col,
+                    width=max(2, int(1.2 * unit)),
+                )
+
+    # =========================================================================
+    # 7. MATA ANIME ASLI (Almond Eyelash Wing + Gradasi Iris + 3 Catchlight!)
+    # =========================================================================
+    eye_y = hy + 3.0
+    eye_off = 12.2
     for side in (-1, 1):
         ex = side * eye_off
         wink_this = is_wink and side == facing_dir
         if is_happy_arc:
-            a_tl, a_br = pt(ex - 6.8, eye_y - 4.3), pt(ex + 6.8, eye_y + 9.3)
-            draw.arc([a_tl[0], a_tl[1], a_br[0], a_br[1]], start=200, end=340, fill=ink, width=max(4, int(3.4 * unit)))
+            # Mata tertawa anime melengkung (tebal di puncak, runcing di ujung)
+            _draw_thick_quad(draw, pt(ex - 6.8, eye_y + 2.2), pt(ex, eye_y - 5.5), pt(ex + 6.8, eye_y + 2.2), ink, max(4, int(3.0 * unit)), steps=12)
         elif blink or wink_this:
-            _draw_thick_quad_curve(
+            _draw_thick_quad(
                 draw,
-                pt(ex - eye_rx * 0.95, eye_y + 1.0),
-                pt(ex, eye_y - (3.5 if wink_this else 1.5)),
-                pt(ex + eye_rx * 0.95, eye_y + 1.0),
+                pt(ex - 7.0, eye_y + 1.0),
+                pt(ex, eye_y - (3.8 if wink_this else -2.2)),
+                pt(ex + 7.0, eye_y + 1.2),
                 ink,
-                max(4, int(3.2 * unit)),
-                steps=8,
+                max(4, int(2.8 * unit)),
+                steps=10,
             )
         else:
-            e_tl, e_br = pt(ex - eye_rx, eye_y - eye_ry), pt(ex + eye_rx, eye_y + eye_ry)
-            draw.ellipse([e_tl[0], e_tl[1], e_br[0], e_br[1]], fill=white, outline=ink, width=max(3, int(2.2 * unit)))
-            ir = (2.6 if is_shocked else 4.9) * unit
-            gc = pt(ex + facing_dir * 1.6, eye_y + 0.6)
-            draw.ellipse([gc[0] - ir, gc[1] - ir, gc[0] + ir, gc[1] + ir], fill=(30, 41, 59, 255))
+            # Sklera berbentuk almond anime (bukan bulat bola!)
+            erx = 7.4 if not is_shocked else 7.8
+            ery = 7.2 if not is_shocked else 8.2
+            e_tl, e_br = pt(ex - erx, eye_y - ery), pt(ex + erx, eye_y + ery)
+            draw.ellipse([e_tl[0], e_tl[1], e_br[0], e_br[1]], fill=white)
+            # Bayangan kelopak atas pada sklera (khas anime!)
+            sh_tl, sh_br = pt(ex - erx, eye_y - ery), pt(ex + erx, eye_y - ery * 0.15)
+            draw.pieslice([e_tl[0], e_tl[1], e_br[0], e_br[1]], start=185, end=355, fill=(226, 232, 240, 255))
+
+            # Iris anime multi-tone (safir gelap atas -> biru cerah bawah -> pupil vertikal)
+            gx_u = ex + facing_dir * 1.1
+            gy_u = eye_y + 0.5
+            ir_x = (2.6 if is_shocked else 5.2) * unit
+            ir_y = (3.0 if is_shocked else 6.0) * unit
+            gc = pt(gx_u, gy_u)
+            draw.ellipse([gc[0] - ir_x, gc[1] - ir_y, gc[0] + ir_x, gc[1] + ir_y], fill=(23, 37, 84, 255), outline=ink, width=max(2, int(1.4 * unit)))
             if not is_shocked:
-                gl_r = ir * 0.54
-                gl_c = (gc[0], gc[1] + 1.7 * unit)
-                gl_col = (56, 189, 248, 255) if (is_enth or is_idea) else (59, 130, 246, 255)
-                draw.ellipse([gl_c[0] - gl_r, gl_c[1] - gl_r * 0.7, gl_c[0] + gl_r, gl_c[1] + gl_r * 0.85], fill=gl_col)
-            # Dual catchlight
-            c1 = (gc[0] - 1.4 * unit, gc[1] - 1.8 * unit)
-            r1 = max(2.2, 1.8 * unit)
-            draw.ellipse([c1[0] - r1, c1[1] - r1, c1[0] + r1, c1[1] + r1], fill=white)
-            if not is_shocked:
-                c2 = (gc[0] + 1.6 * unit, gc[1] + 1.4 * unit)
-                r2 = max(1.4, 1.0 * unit)
+                # Gradasi tengah iris biru kobalt
+                draw.ellipse([gc[0] - ir_x * 0.82, gc[1] - ir_y * 0.35, gc[0] + ir_x * 0.82, gc[1] + ir_y * 0.88], fill=(37, 99, 235, 255))
+                # Bulan sabit terang bawah iris (sky-cyan luminous glow!)
+                glow_col = (56, 189, 248, 255) if not is_enth else (125, 211, 252, 255)
+                draw.ellipse([gc[0] - ir_x * 0.65, gc[1] + ir_y * 0.12, gc[0] + ir_x * 0.65, gc[1] + ir_y * 0.82], fill=glow_col)
+                # Pupil oval gelap di tengah
+                draw.ellipse([gc[0] - ir_x * 0.36, gc[1] - ir_y * 0.42, gc[0] + ir_x * 0.36, gc[1] + ir_y * 0.30], fill=(15, 23, 42, 255))
+                # 2-3 catchlight kilau anime!
+                c1 = (gc[0] - ir_x * 0.42, gc[1] - ir_y * 0.42)
+                r1 = max(2.2, 2.0 * unit)
+                draw.ellipse([c1[0] - r1, c1[1] - r1, c1[0] + r1, c1[1] + r1], fill=white)
+                c2 = (gc[0] + ir_x * 0.42, gc[1] + ir_y * 0.36)
+                r2 = max(1.4, 1.1 * unit)
                 draw.ellipse([c2[0] - r2, c2[1] - r2, c2[0] + r2, c2[1] + r2], fill=white)
-            # Bulu mata atas tebal
-            draw.arc([e_tl[0] - 1, e_tl[1] - 1, e_br[0] + 1, e_br[1] + 1], start=198, end=342, fill=ink, width=max(4, int(3.2 * unit)))
+                if is_enth or is_idea:
+                    c3 = (gc[0] + ir_x * 0.38, gc[1] - ir_y * 0.45)
+                    r3 = max(1.2, 0.9 * unit)
+                    draw.ellipse([c3[0] - r3, c3[1] - r3, c3[0] + r3, c3[1] + r3], fill=(254, 240, 138, 255))
+            else:
+                c1 = (gc[0] - 1.0 * unit, gc[1] - 1.2 * unit)
+                draw.ellipse([c1[0] - 1.4 * unit, c1[1] - 1.4 * unit, c1[0] + 1.4 * unit, c1[1] + 1.4 * unit], fill=white)
 
-        brow_w = max(3, int(2.9 * unit))
+            # Bulu mata atas anime tebal dengan sayap sudut luar (upper lash wing!)
+            lash_pts = _quad_pts(
+                pt(ex - side * (erx + 0.4), eye_y - 1.2),
+                pt(ex + side * 0.8, eye_y - ery - 1.8),
+                pt(ex + side * (erx + 2.2), eye_y - 2.6),
+                14,
+            )
+            _draw_thick_curve(draw, lash_pts, ink, max(4, int(3.4 * unit)))
+            # Garis tipis kelopak bawah
+            _draw_thick_quad(draw, pt(ex - 4.5, eye_y + ery - 0.5), pt(ex, eye_y + ery + 0.8), pt(ex + 4.5, eye_y + ery - 0.5), (71, 85, 105, 255), max(2, int(1.3 * unit)), steps=8)
+            # Lipatan kelopak mata atas (eyelid crease)
+            _draw_thick_quad(draw, pt(ex - 5.2, eye_y - ery - 2.4), pt(ex, eye_y - ery - 4.2), pt(ex + 5.2, eye_y - ery - 2.2), skin_deep, max(2, int(1.2 * unit)), steps=8)
+
+        # Alis anime ekspresif tipis-tegas
+        brow_w = max(3, int(2.2 * unit))
         if is_auth:
-            draw.line([pt(ex - side * 7.5, eye_y - 10.5), pt(ex + side * 6.5, eye_y - 14.5)], fill=ink, width=brow_w)
+            _draw_thick_quad(draw, pt(ex - side * 7.5, eye_y - 10.0), pt(ex, eye_y - 12.2), pt(ex + side * 6.5, eye_y - 14.2), ink, brow_w, steps=8)
         elif is_shocked:
-            _draw_thick_quad_curve(draw, pt(ex - 7, eye_y - 14), pt(ex, eye_y - 18.5), pt(ex + 7, eye_y - 14), ink, brow_w, steps=8)
+            _draw_thick_quad(draw, pt(ex - 6.8, eye_y - 13.5), pt(ex, eye_y - 17.5), pt(ex + 6.8, eye_y - 13.5), ink, brow_w, steps=8)
         elif is_worried:
-            draw.line([pt(ex - side * 7.0, eye_y - 14.5), pt(ex + side * 6.5, eye_y - 11.0)], fill=ink, width=brow_w)
+            _draw_thick_quad(draw, pt(ex - side * 6.8, eye_y - 14.8), pt(ex, eye_y - 13.2), pt(ex + side * 6.5, eye_y - 10.8), ink, brow_w, steps=8)
         elif (is_curious or is_idea) and side == 1:
-            _draw_thick_quad_curve(draw, pt(ex - 7, eye_y - 15.5), pt(ex, eye_y - 17.5), pt(ex + 7, eye_y - 13.5), ink, brow_w, steps=8)
+            _draw_thick_quad(draw, pt(ex - 6.5, eye_y - 15.0), pt(ex, eye_y - 17.2), pt(ex + 6.5, eye_y - 13.5), ink, brow_w, steps=8)
         elif is_enth or is_happy_arc:
-            _draw_thick_quad_curve(draw, pt(ex - 7, eye_y - 13), pt(ex, eye_y - 16), pt(ex + 7, eye_y - 13), ink, brow_w, steps=8)
+            _draw_thick_quad(draw, pt(ex - 6.8, eye_y - 12.5), pt(ex, eye_y - 15.6), pt(ex + 6.8, eye_y - 12.5), ink, brow_w, steps=8)
         else:
-            _draw_thick_quad_curve(draw, pt(ex - 6.5, eye_y - 12.2), pt(ex, eye_y - 13.4), pt(ex + 6.5, eye_y - 12.2), ink, brow_w, steps=8)
+            _draw_thick_quad(draw, pt(ex - 6.5, eye_y - 12.2), pt(ex, eye_y - 13.6), pt(ex + 6.5, eye_y - 12.0), ink, brow_w, steps=8)
 
-    # Hidung mungil manusiawi
-    _draw_thick_quad_curve(
-        draw,
-        pt(facing_dir * 0.5, hy + 6.2),
-        pt(facing_dir * 2.8, hy + 8.2),
-        pt(facing_dir * 0.2, hy + 9.2),
-        (198, 139, 99, 255),
-        max(2, int(2.0 * unit)),
-        steps=6,
+    # Hidung anime halus (wedge shadow mungil)
+    draw.polygon([pt(facing_dir * 0.2, hy + 10.0), pt(facing_dir * 2.2, hy + 12.8), pt(facing_dir * 0.0, hy + 13.4)], fill=skin_deep)
+
+    # Mulut Anime Ekspresif + Lip-Sync
+    my = hy + 20.5
+    lv = max(0.0, min(1.0, mouth_level))
+    if lv < 0.08:
+        mw = max(3, int(2.2 * unit))
+        if is_shocked:
+            o_tl, o_br = pt(-4.2, my - 4.0), pt(4.2, my + 5.2)
+            draw.ellipse([o_tl[0], o_tl[1], o_br[0], o_br[1]], fill=(136, 36, 52, 255), outline=ink, width=mw)
+        elif is_worried:
+            _draw_thick_quad(draw, pt(-6.5, my + 2.0), pt(0, my - 2.6), pt(6.5, my + 2.0), ink, mw, steps=10)
+        elif is_auth:
+            _draw_thick_quad(draw, pt(-6.8, my + 0.8), pt(facing_dir * 2.5, my + 2.8), pt(7.8, my - 1.6), ink, mw, steps=10)
+        elif is_enth or is_happy_arc or is_idea:
+            # Senyum D terbuka ceria khas anime!
+            smile_d = [pt(-8.0, my - 1.5), pt(8.0, my - 1.5)] + _quad_pts(pt(8.0, my - 1.5), pt(0.0, my + 8.8), pt(-8.0, my - 1.5), 14)
+            _draw_poly_with_outline(draw, smile_d, (148, 38, 56, 255), ink, mw)
+            draw.polygon([pt(-6.2, my - 0.8), pt(6.2, my - 0.8), pt(5.4, my + 1.5), pt(-5.4, my + 1.5)], fill=white)
+            draw.ellipse([pt(-4.2, my + 2.4)[0], pt(-4.2, my + 2.4)[1], pt(4.2, my + 6.4)[0], pt(4.2, my + 6.4)[1]], fill=(251, 113, 133, 255))
+        elif is_curious:
+            _draw_thick_quad(draw, pt(-4.5, my + 0.6), pt(0.5, my - 1.0), pt(5.2, my + 0.4), ink, mw, steps=8)
+        else:
+            _draw_thick_quad(draw, pt(-7.0, my - 0.2), pt(0.0, my + 4.2), pt(7.0, my - 0.2), ink, mw, steps=10)
+    else:
+        ow = min(10.5, 4.8 + lv * 6.0)
+        oh = min(9.0, 2.6 + lv * 6.8)
+        m_pts = (
+            _quad_pts(pt(-ow, my - oh * 0.45), pt(0, my - oh * 0.85), pt(ow, my - oh * 0.45), 10)
+            + _quad_pts(pt(ow, my - oh * 0.45), pt(0, my + oh * 1.25), pt(-ow, my - oh * 0.45), 12)
+        )
+        _draw_poly_with_outline(draw, m_pts, (148, 38, 56, 255), ink, max(2, int(2.1 * unit)))
+        if oh > 3.2:
+            draw.polygon([pt(-ow * 0.65, my - oh * 0.42), pt(ow * 0.65, my - oh * 0.42), pt(ow * 0.55, my - oh * 0.05), pt(-ow * 0.55, my - oh * 0.05)], fill=white)
+        if oh > 4.0:
+            t_tl, t_br = pt(-ow * 0.52, my + oh * 0.14), pt(ow * 0.52, my + oh * 0.82)
+            draw.ellipse([t_tl[0], t_tl[1], t_br[0], t_br[1]], fill=(251, 113, 133, 255))
+
+    # =========================================================================
+    # 8. RAMBUT DEPAN SHONEN ANIME BERLAPIS (Cambang Runcing + 6 Poni Dinamis + Kilau Halus + Ahoge!)
+    # =========================================================================
+    front_hair = (
+        # Mahkota atas kepala dengan sedikit volume spiky anime
+        _cubic_pts(pt(-35, hy - 4), pt(-37, hy - 42), pt(37, hy - 42), pt(35, hy - 4), 24)
+        # Cambang kanan pendek runcing di depan telinga (gaya anime pria modern)
+        + [
+            pt(36, hy + 8),
+            pt(31, hy + 17),
+            pt(29, hy + 3),
+            pt(26, hy - 11),
+            # 6 poni runcing asimetris yang rapi
+            pt(20, hy - 2),
+            pt(17, hy - 15),
+            pt(9, hy - 2),
+            pt(5, hy - 17),
+            pt(-3, hy - 1),
+            pt(-8, hy - 17),
+            pt(-16, hy - 3),
+            pt(-21, hy - 15),
+            pt(-26, hy - 10),
+            # Cambang kiri pendek runcing di depan telinga
+            pt(-29, hy + 3),
+            pt(-31, hy + 17),
+            pt(-36, hy + 8),
+        ]
     )
+    _draw_poly_with_outline(draw, front_hair, hair_base, ink, ink_w)
 
-    # Emote hidup di sekitar kepala
+    # Kilau "Angel-Ring" anime ramping & halus
+    for sx0, sx1, sy_hi in ((-20, -9, hy - 22), (-3, 7, hy - 24), (12, 21, hy - 21)):
+        _draw_thick_quad(draw, pt(sx0, sy_hi + 1.5), pt((sx0 + sx1) / 2, sy_hi - 1.5), pt(sx1, sy_hi + 1.5), hair_shine, max(2, int(2.2 * unit)), steps=8)
+
+    # Ahoge (helai rambut puncak bergoyang hidup!)
+    ahoge_sway = math.sin(phase_t * math.pi * 2.0) * 3.5
+    ahoge_pts = (
+        _quad_pts(pt(-1, hy - 33), pt(9 + ahoge_sway, hy - 50), pt(22 + ahoge_sway, hy - 41), 10)
+        + _quad_pts(pt(22 + ahoge_sway, hy - 41), pt(10 + ahoge_sway, hy - 42), pt(5, hy - 32), 10)
+    )
+    _draw_poly_with_outline(draw, ahoge_pts, hair_base, ink, max(2, int(ink_w * 0.85)))
+
+    # =========================================================================
+    # 9. EMOTE ANIME HIDUP DI SEKITAR KEPALA
+    # =========================================================================
     emote_bob = math.sin(phase_t * math.pi * 2.0) * 2.2
-    f_emote = ImageFont.truetype(font_path, max(18, int(17.0 * unit))) if font_path else ImageFont.load_default()
+    f_emote = ImageFont.truetype(font_path, max(18, int(16.0 * unit))) if font_path else ImageFont.load_default()
     if is_shocked or is_worried:
-        d_tl, d_br = pt(hrx * 0.66, hy - hry * 0.22 + emote_bob * 0.4), pt(hrx * 0.94, hy + 7.0 + emote_bob * 0.4)
-        draw.ellipse([d_tl[0], d_tl[1], d_br[0], d_br[1]], fill=(56, 189, 248, 255), outline=ink, width=max(2, int(1.8 * unit)))
+        # Tetes keringat anime di pelipis
+        d_pts = _quad_pts(pt(22, hy - 14 + emote_bob * 0.4), pt(27.5, hy - 3 + emote_bob * 0.4), pt(22, hy + 1 + emote_bob * 0.4), 10) + _quad_pts(pt(22, hy + 1 + emote_bob * 0.4), pt(16.5, hy - 3 + emote_bob * 0.4), pt(22, hy - 14 + emote_bob * 0.4), 10)
+        _draw_poly_with_outline(draw, d_pts, (56, 189, 248, 255), ink, max(2, int(1.6 * unit)))
+        dc = pt(20.6, hy - 4.5 + emote_bob * 0.4)
+        draw.ellipse([dc[0] - 1.2 * unit, dc[1] - 1.8 * unit, dc[0] + 1.2 * unit, dc[1] + 1.8 * unit], fill=white)
     elif is_idea:
-        bc = pt(facing_dir * (hrx + 10.0), hy - hry * 0.72 + emote_bob)
-        br_r = 6.8 * unit
-        draw.ellipse([bc[0] - br_r, bc[1] - br_r, bc[0] + br_r, bc[1] + br_r], fill=(253, 224, 71, 255), outline=ink, width=max(3, int(2.2 * unit)))
+        bc = pt(facing_dir * 44.0, hy - 22.0 + emote_bob)
+        br_r = 7.2 * unit
+        draw.ellipse([bc[0] - br_r, bc[1] - br_r, bc[0] + br_r, bc[1] + br_r], fill=(253, 224, 71, 255), outline=ink, width=max(3, int(2.0 * unit)))
         draw.ellipse([bc[0] - br_r * 0.45, bc[1] - br_r * 0.45, bc[0] + br_r * 0.1, bc[1] + br_r * 0.1], fill=(255, 255, 240, 255))
-        draw.rectangle([bc[0] - 2.6 * unit, bc[1] + 5.8 * unit, bc[0] + 2.6 * unit, bc[1] + 9.2 * unit], fill=(100, 116, 139, 255), outline=ink, width=max(2, int(1.5 * unit)))
+        draw.rectangle([bc[0] - 2.6 * unit, bc[1] + 6.2 * unit, bc[0] + 2.6 * unit, bc[1] + 9.6 * unit], fill=(100, 116, 139, 255), outline=ink, width=max(2, int(1.4 * unit)))
     elif is_curious:
-        qc = pt(facing_dir * (hrx + 9.0), hy - hry * 0.62 + emote_bob)
+        qc = pt(facing_dir * 42.0, hy - 18.0 + emote_bob)
         tb = draw.textbbox((0, 0), "?", font=f_emote)
-        draw.text((qc[0] - (tb[2] - tb[0]) / 2 - tb[0], qc[1] - (tb[3] - tb[1]) / 2 - tb[1]), "?", font=f_emote, fill=(253, 224, 71, 255), stroke_width=max(3, int(2.6 * unit)), stroke_fill=ink)
-    elif is_enth:
+        draw.text((qc[0] - (tb[2] - tb[0]) / 2 - tb[0], qc[1] - (tb[3] - tb[1]) / 2 - tb[1]), "?", font=f_emote, fill=(253, 224, 71, 255), stroke_width=max(3, int(2.4 * unit)), stroke_fill=ink)
+    elif is_enth or is_happy_arc:
         for sx_u, sy_u, sr_u in (
-            (facing_dir * (hrx + 8.0), hy - hry * 0.68 + emote_bob, 6.5),
-            (-facing_dir * (hrx + 4.0), hy - hry * 0.85 - emote_bob * 0.7, 4.5),
+            (facing_dir * 42.0, hy - 20.0 + emote_bob, 6.8),
+            (-facing_dir * 38.0, hy - 26.0 - emote_bob * 0.7, 4.6),
         ):
             sc = pt(sx_u, sy_u)
             sr = sr_u * unit
             star = [
                 (sc[0], sc[1] - sr),
-                (sc[0] + sr * 0.32, sc[1] - sr * 0.32),
+                (sc[0] + sr * 0.28, sc[1] - sr * 0.28),
                 (sc[0] + sr, sc[1]),
-                (sc[0] + sr * 0.32, sc[1] + sr * 0.32),
+                (sc[0] + sr * 0.28, sc[1] + sr * 0.28),
                 (sc[0], sc[1] + sr),
-                (sc[0] - sr * 0.32, sc[1] + sr * 0.32),
+                (sc[0] - sr * 0.28, sc[1] + sr * 0.28),
                 (sc[0] - sr, sc[1]),
-                (sc[0] - sr * 0.32, sc[1] - sr * 0.32),
+                (sc[0] - sr * 0.28, sc[1] - sr * 0.28),
             ]
             draw.polygon(star, fill=(253, 224, 71, 255), outline=ink)
     elif is_auth:
-        ec_m = pt(facing_dir * (hrx + 8.0), hy - hry * 0.62 + emote_bob)
+        ec_m = pt(facing_dir * 42.0, hy - 18.0 + emote_bob)
         tb = draw.textbbox((0, 0), "!", font=f_emote)
-        draw.text((ec_m[0] - (tb[2] - tb[0]) / 2 - tb[0], ec_m[1] - (tb[3] - tb[1]) / 2 - tb[1]), "!", font=f_emote, fill=(245, 158, 11, 255), stroke_width=max(3, int(2.6 * unit)), stroke_fill=ink)
-
-    # Mulut Ekspresif + Gigi Atas + Lip-Sync
-    my = hy + 16.5
-    lv = max(0.0, min(1.0, mouth_level))
-    if lv < 0.08:
-        mw = max(3, int(2.7 * unit))
-        if is_shocked:
-            o_tl, o_br = pt(-4.8, my - 4.6), pt(4.8, my + 6.6)
-            draw.ellipse([o_tl[0], o_tl[1], o_br[0], o_br[1]], fill=(127, 29, 29, 255), outline=ink, width=mw)
-        elif is_worried:
-            _draw_thick_quad_curve(draw, pt(-7.5, my + 2), pt(0, my - 3), pt(7.5, my + 2), ink, mw, steps=10)
-        elif is_auth:
-            _draw_thick_quad_curve(draw, pt(-7.5, my + 1), pt(facing_dir * 3.0, my + 3.5), pt(8.5, my - 1.5), ink, mw, steps=10)
-        elif is_enth or is_happy_arc or is_idea:
-            _draw_thick_quad_curve(draw, pt(-9.5, my - 1.5), pt(0, my + 8.5), pt(9.5, my - 1.5), ink, mw, steps=10)
-        elif is_curious:
-            _draw_thick_quad_curve(draw, pt(-5.5, my + 1.0), pt(1.0, my - 1.0), pt(6.5, my + 0.5), ink, mw, steps=10)
-        else:
-            _draw_thick_quad_curve(draw, pt(-8.0, my), pt(0, my + 4.8), pt(8.0, my), ink, mw, steps=10)
-    else:
-        ow = min(12.5, 5.8 + lv * 7.5)
-        oh = min(10.5, 3.0 + lv * 8.5)
-        m_tl, m_br = pt(-ow, my - oh * 0.85), pt(ow, my + oh * 1.05)
-        draw.ellipse([m_tl[0], m_tl[1], m_br[0], m_br[1]], fill=(127, 29, 29, 255), outline=ink, width=max(3, int(2.3 * unit)))
-        if oh > 3.5:
-            gt_tl, gt_br = pt(-ow * 0.55, my - oh * 0.70), pt(ow * 0.55, my - oh * 0.28)
-            draw.rounded_rectangle([gt_tl[0], gt_tl[1], gt_br[0], gt_br[1]], radius=int(1.5 * unit), fill=white)
-        if oh > 4.2:
-            t_tl, t_br = pt(-ow * 0.54, my + oh * 0.16), pt(ow * 0.54, my + oh * 0.88)
-            draw.ellipse([t_tl[0], t_tl[1], t_br[0], t_br[1]], fill=(251, 113, 133, 255))
+        draw.text((ec_m[0] - (tb[2] - tb[0]) / 2 - tb[0], ec_m[1] - (tb[3] - tb[1]) / 2 - tb[1]), "!", font=f_emote, fill=(245, 158, 11, 255), stroke_width=max(3, int(2.4 * unit)), stroke_fill=ink)
 
     return img.resize((size_w, size_h), Image.Resampling.LANCZOS)
 
@@ -486,27 +643,26 @@ def build_chibi_mascot_animation_apng(
 ) -> Path | None:
     """
     Menghasilkan sprite animasi APNG transparan (looping lip-sync + kedipan mata + ahoge + gestur hidup)
-    yang bisa langsung di-overlay FFmpeg di atas video Ghibli!
+    untuk maskot Anime 2D v3.0 yang di-overlay FFmpeg di atas video Ghibli!
     """
     try:
         from PIL import Image  # type: ignore  # noqa: F401
     except Exception:
         return None
 
-    # 12 frame @ 125ms/frame = loop 1.5 detik super hidup (bicara + kedip + variasi ekspresi mikro)
     frame_specs = [
         (0.05, False, 0.0, 0.00),
-        (0.55, False, -3.0, 0.09),
-        (0.92, False, -5.5, 0.18),
-        (0.45, False, -2.5, 0.27),
-        (0.85, False, -4.5, 0.36),
-        (0.20, False, -1.0, 0.45),
-        (0.70, True, -3.5, 0.54),   # Kedipan mata natural!
-        (0.95, False, -5.0, 0.63),
-        (0.35, False, -2.0, 0.72),
-        (0.80, False, -4.0, 0.81),
-        (0.15, False, -0.8, 0.90),
-        (0.60, False, -3.0, 0.96),
+        (0.55, False, -2.5, 0.09),
+        (0.92, False, -4.5, 0.18),
+        (0.45, False, -2.0, 0.27),
+        (0.85, False, -4.0, 0.36),
+        (0.20, False, -0.8, 0.45),
+        (0.70, True, -3.0, 0.54),
+        (0.95, False, -4.2, 0.63),
+        (0.35, False, -1.6, 0.72),
+        (0.80, False, -3.5, 0.81),
+        (0.15, False, -0.6, 0.90),
+        (0.60, False, -2.5, 0.96),
     ]
     frames = [
         render_chibi_mascot_frame(
