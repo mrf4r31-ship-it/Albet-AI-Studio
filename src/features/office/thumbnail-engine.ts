@@ -1190,7 +1190,7 @@ export function createThumbnailDocumentFromSpec(
       createNewTextLayer({
         name: "Top Text (Pengantar)",
         text: topCopy,
-        x: isPortrait ? 0.5 : 0.27,
+        x: isPortrait ? 0.5 : 0.28,
         y: isPortrait ? 0.18 : 0.35,
         fontSize: isPortrait ? 70 : 78,
         fontStyle: "montserrat",
@@ -1199,7 +1199,7 @@ export function createThumbnailDocumentFromSpec(
         strokeWidth: 2,
         shadow: true,
         lineHeight: 0.98,
-        maxWidthRatio: isPortrait ? 0.86 : 0.46,
+        maxWidthRatio: isPortrait ? 0.86 : 0.5,
       }),
     );
 
@@ -1207,7 +1207,7 @@ export function createThumbnailDocumentFromSpec(
       createNewTextLayer({
         name: "Highlight Text (Raksasa)",
         text: highlightCopy,
-        x: isPortrait ? 0.5 : 0.27,
+        x: isPortrait ? 0.5 : 0.28,
         y: isPortrait ? 0.28 : 0.51,
         fontSize: isPortrait ? 96 : 108,
         fontStyle: "montserrat",
@@ -1216,7 +1216,7 @@ export function createThumbnailDocumentFromSpec(
         strokeWidth: 2,
         shadow: true,
         lineHeight: 0.98,
-        maxWidthRatio: isPortrait ? 0.86 : 0.46,
+        maxWidthRatio: isPortrait ? 0.86 : 0.5,
       }),
     );
 
@@ -1251,7 +1251,7 @@ export function createThumbnailDocumentFromSpec(
       createNewTextLayer({
         name: "Top Text (Pengantar)",
         text: topCopy,
-        x: isPortrait ? 0.5 : 0.27,
+        x: isPortrait ? 0.5 : 0.28,
         y: isPortrait ? 0.18 : 0.35,
         fontSize: isPortrait ? 70 : 78,
         fontStyle: "montserrat",
@@ -1260,7 +1260,7 @@ export function createThumbnailDocumentFromSpec(
         strokeWidth: 2,
         shadow: true,
         lineHeight: 0.98,
-        maxWidthRatio: isPortrait ? 0.86 : 0.46,
+        maxWidthRatio: isPortrait ? 0.86 : 0.5,
       }),
     );
 
@@ -1268,7 +1268,7 @@ export function createThumbnailDocumentFromSpec(
       createNewTextLayer({
         name: "Highlight Text (Raksasa)",
         text: highlightCopy,
-        x: isPortrait ? 0.5 : 0.27,
+        x: isPortrait ? 0.5 : 0.28,
         y: isPortrait ? 0.28 : 0.51,
         fontSize: isPortrait ? 96 : 108,
         fontStyle: "montserrat",
@@ -1277,7 +1277,7 @@ export function createThumbnailDocumentFromSpec(
         strokeWidth: 2,
         shadow: true,
         lineHeight: 0.98,
-        maxWidthRatio: isPortrait ? 0.86 : 0.46,
+        maxWidthRatio: isPortrait ? 0.86 : 0.5,
       }),
     );
 
@@ -1547,6 +1547,46 @@ export function renderThumbnailDocument(
     ctx.restore();
   }
 
+  // 3.5 Pre-compute auto-fit font sizes agar hirarki highlight_text (+35%–40% lebih besar daripada top_text)
+  // tetap terjaga secara matematis walau teks highlight sedikit lebih panjang dari top_text!
+  const computedFontPxByLayerId = new Map<string, number>();
+  const measureFittedFontPx = (layer: ThumbnailTextLayer): number => {
+    let fontPx = Math.max(16, Math.round(layer.fontSize * scaleFactor));
+    const displayText = layer.uppercase ? layer.text.toUpperCase() : layer.text;
+    const lines = (displayText || " ").split("\n");
+    const fontStack = resolveThumbnailFontStack(layer.fontStyle);
+    const fontWeight = resolveThumbnailFontWeight(layer.fontStyle);
+    if (layer.maxWidthRatio && layer.maxWidthRatio > 0.15) {
+      const maxAllowedW =
+        width * layer.maxWidthRatio -
+        (layer.bgColor ? layer.bgPaddingX * 2 * scaleFactor : 0);
+      while (fontPx > Math.round(28 * scaleFactor)) {
+        ctx.font = `${fontWeight} ${fontPx}px ${fontStack}`;
+        const widest = Math.max(...lines.map((l) => ctx.measureText(l || " ").width));
+        if (widest <= maxAllowedW) break;
+        fontPx -= Math.max(2, Math.round(4 * scaleFactor));
+      }
+    }
+    return fontPx;
+  };
+
+  const headlineLayers = doc.layers.filter(
+    (l): l is ThumbnailTextLayer =>
+      l.visible && l.kind === "text" && l.text.trim().toUpperCase() !== "VS",
+  );
+  for (const tl of headlineLayers) {
+    computedFontPxByLayerId.set(tl.id, measureFittedFontPx(tl));
+  }
+  if (headlineLayers.length === 2) {
+    const [topL, hlL] = headlineLayers;
+    const topPx = computedFontPxByLayerId.get(topL.id) ?? Math.round(topL.fontSize * scaleFactor);
+    const hlPx = computedFontPxByLayerId.get(hlL.id) ?? Math.round(hlL.fontSize * scaleFactor);
+    const maxTopForHierarchy = Math.max(Math.round(28 * scaleFactor), Math.round(hlPx / 1.37));
+    if (topPx > maxTopForHierarchy) {
+      computedFontPxByLayerId.set(topL.id, maxTopForHierarchy);
+    }
+  }
+
   // 4. Render semua layer secara berurutan (bawah ke atas)
   for (const layer of doc.layers) {
     if (!layer.visible) continue;
@@ -1735,14 +1775,16 @@ export function renderThumbnailDocument(
         );
       }
     } else if (layer.kind === "text") {
-      let fontPx = Math.max(16, Math.round(layer.fontSize * scaleFactor));
+      let fontPx =
+        computedFontPxByLayerId.get(layer.id) ??
+        Math.max(16, Math.round(layer.fontSize * scaleFactor));
       const displayText = layer.uppercase ? layer.text.toUpperCase() : layer.text;
       const lines = (displayText || " ").split("\n");
       const fontStack = resolveThumbnailFontStack(layer.fontStyle);
       const fontWeight = resolveThumbnailFontWeight(layer.fontStyle);
 
-      // Auto-fit proporsional bila layer memiliki maxWidthRatio agar judul raksasa tidak menabrak Maskot Anime
-      if (layer.maxWidthRatio && layer.maxWidthRatio > 0.15) {
+      // Auto-fit proporsional bila layer belum terhitung di pre-pass
+      if (!computedFontPxByLayerId.has(layer.id) && layer.maxWidthRatio && layer.maxWidthRatio > 0.15) {
         const maxAllowedW = width * layer.maxWidthRatio - (layer.bgColor ? layer.bgPaddingX * 2 * scaleFactor : 0);
         while (fontPx > Math.round(28 * scaleFactor)) {
           ctx.font = `${fontWeight} ${fontPx}px ${fontStack}`;

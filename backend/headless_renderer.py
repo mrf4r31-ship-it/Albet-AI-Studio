@@ -761,7 +761,7 @@ DANGLING_THUMBNAIL_CONNECTORS = frozenset(
     {
         "yang", "harus", "bisa", "akan", "untuk", "dengan", "dari", "di", "ke", "dan", "atau",
         "pada", "dalam", "karena", "agar", "supaya", "jika", "kalau", "saat", "ketika", "oleh",
-        "sebagai", "tentang", "tapi", "tetapi", "yg", "dgn", "sama",
+        "sebagai", "tentang", "sebelum", "sesudah", "tapi", "tetapi", "yg", "dgn", "sama",
     }
 )
 _THUMB_NUMBER_UNITS = frozenset(
@@ -907,6 +907,25 @@ def _thumb_split_words(words: list[str]) -> tuple[str, str]:
     return " ".join(words[:chosen]), " ".join(words[chosen:])
 
 
+def _thumb_extract_clauses(raw: str) -> list[str]:
+    parts = [cl.strip() for cl in re.split(r"\s[-\u2013\u2014]\s|[:|;(),]", raw) if cl.strip()]
+    stripped = re.sub(
+        r"^(?:begini\s+|ini\s+)?(?:cara|tips|trik|panduan|strategi|langkah)\s+(?:mudah|cepat|ampuh|tepat|efektif|praktis)?\s*(?:mengatur\s+waktu|mengatur|mengelola|membuat|membangun|meningkatkan|mengatasi|menghindari)\s+",
+        "",
+        raw.strip(),
+        flags=re.IGNORECASE,
+    )
+    stripped = re.sub(
+        r"^(?:\d+\s+)?hal\s+(?:penting\s+)?yang\s+(?:harus|wajib|perlu)\s+(?:kamu|anda|kita)\s+(?:tahu|ketahui|pahami|siapkan|lakukan|hindari)\s+",
+        "WAJIB TAHU ",
+        stripped.strip(),
+        flags=re.IGNORECASE,
+    ).strip()
+    if stripped and stripped.lower() != raw.strip().lower():
+        parts.insert(0, stripped)
+    return parts
+
+
 def build_intact_fallback_headline(candidates: list[str | None]) -> tuple[str, str]:
     """
     Fallback bila LLM gagal: memakai judul pendek yang UTUH (atau satu klausa utuh darinya) dan memecahnya
@@ -916,7 +935,7 @@ def build_intact_fallback_headline(candidates: list[str | None]) -> tuple[str, s
     sets = [
         (
             _thumb_prepare_words(raw),
-            [_thumb_prepare_words(cl) for cl in re.split(r"\s[-\u2013\u2014]\s|[:|;(),]", raw) if cl.strip()],
+            [_thumb_prepare_words(cl) for cl in _thumb_extract_clauses(raw)],
         )
         for raw in sources
     ]
@@ -924,13 +943,12 @@ def build_intact_fallback_headline(candidates: list[str | None]) -> tuple[str, s
         (THUMBNAIL_HEADLINE_MIN_WORDS, THUMBNAIL_HEADLINE_MAX_WORDS),
         (THUMBNAIL_HEADLINE_MAX_WORDS + 1, _THUMB_FALLBACK_MAX_WORDS),
     ):
-        for whole, _ in sets:
+        for whole, clauses in sets:
+            hit = next((c for c in clauses if lo <= len(c) <= hi), None)
+            if hit and (len(whole) > THUMBNAIL_HEADLINE_MAX_WORDS or len(hit) < len(whole)):
+                return _thumb_split_words(hit)
             if lo <= len(whole) <= hi:
                 return _thumb_split_words(whole)
-        for _, clauses in sets:
-            hit = next((c for c in clauses if lo <= len(c) <= hi), None)
-            if hit:
-                return _thumb_split_words(hit)
     first = next((whole for whole, _ in sets if whole), None)
     return _thumb_split_words(first) if first else ("", "")
 

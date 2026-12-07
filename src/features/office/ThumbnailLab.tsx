@@ -269,9 +269,9 @@ export function ThumbnailLab({
   );
 
   const [undoStack, setUndoStack] = useState<ThumbnailDocument[]>([]);
-  const [selectedLayerId, setSelectedLayerId] = useState<string | null>(
-    () => doc.layers[1]?.id ?? doc.layers[0]?.id ?? null,
-  );
+  // Default null agar pratinjau thumbnail otomatis langsung bersih tanpa kotak seleksi biru putus-putus
+  const [selectedLayerId, setSelectedLayerId] = useState<string | null>(null);
+  const autoHeadlineTopicRef = useRef<string | null>(null);
   const [leftTab, setLeftTab] = useState<LabLeftTab>("seo");
   const [mobilePreview, setMobilePreview] = useState(false);
   const [refThumbAnalysis, setRefThumbAnalysis] =
@@ -357,6 +357,59 @@ export function ThumbnailLab({
       }
     };
   }, []);
+
+  // Otomatis tulis headline thumbnail utuh (3-5 kata) via LLM saat membuka Thumbnail Lab atau berganti proyek
+  useEffect(() => {
+    const trimmedTopic = activeTopic.trim();
+    if (!trimmedTopic || autoHeadlineTopicRef.current === trimmedTopic) {
+      return;
+    }
+    autoHeadlineTopicRef.current = trimmedTopic;
+    let cancelled = false;
+
+    void generateThumbnailHeadlineSet({
+      topic: trimmedTopic,
+      narration: activeNarrationSummary,
+      fallbackCandidates: [
+        activeRecord?.context?.artifacts.script?.hooks[0]?.text,
+      ],
+    })
+      .then((items) => {
+        if (cancelled) return;
+        const hasLlmHit = items.some((item) => item.source === "llm");
+        setAiHeadlineState({ topic: trimmedTopic, items });
+        if (!hasLlmHit) return;
+
+        setDoc((prev) => {
+          const pkg = buildSeoThumbnailPackage({
+            topic: trimmedTopic,
+            narration: activeNarrationSummary,
+            aspect: prev.aspect,
+            backgroundImageUrl: prev.background.imageUrl ?? sceneCandidateImages[0]?.url,
+            headlines: items,
+          });
+          const target =
+            pkg.variations.find((v) => v.id === selectedSeoVarId) ?? pkg.variations[0];
+          const existingSubject = prev.layers.find(
+            (l): l is ThumbnailImageLayer => l.kind === "image" && Boolean(l.imageUrl),
+          );
+          return createThumbnailDocumentFromSpec(target.spec, {
+            backgroundImageUrl: prev.background.imageUrl ?? sceneCandidateImages[0]?.url,
+            subjectImageUrl: existingSubject?.imageUrl,
+            referencePrompt: prev.referencePrompt,
+            referenceAnalysisMode: prev.referenceAnalysisMode,
+          });
+        });
+        setSelectedLayerId(null);
+      })
+      .catch(() => {
+        // Fallback judul utuh sudah aktif di kanvas
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTopic, activeNarrationSummary, activeRecord, sceneCandidateImages, selectedSeoVarId]);
 
   // Preload seluruh URL gambar (latar + setiap image layer) secara aman & non-blocking
   const requiredImageUrls = useMemo(() => {
@@ -769,7 +822,7 @@ export function ThumbnailLab({
         referenceAnalysisMode: doc.referenceAnalysisMode,
       });
       commitDocUpdate(() => nextDoc);
-      setSelectedLayerId(nextDoc.layers[1]?.id ?? nextDoc.layers[0]?.id ?? null);
+      setSelectedLayerId(null);
       const llmCount = items.filter((i) => i.source === "llm").length;
       const firstFallback = items.find((i) => i.source !== "llm");
       setFeedback(
@@ -798,7 +851,7 @@ export function ThumbnailLab({
       referenceAnalysisMode: doc.referenceAnalysisMode,
     });
     commitDocUpdate(() => nextDoc);
-    setSelectedLayerId(nextDoc.layers[1]?.id ?? nextDoc.layers[0]?.id ?? null);
+    setSelectedLayerId(null);
     setFeedback(
       `Variasi SEO ${variation.id} diterapkan (${variation.spec.headlineTop} · ${variation.spec.headlineAccent}).`,
     );
@@ -835,7 +888,7 @@ export function ThumbnailLab({
       backgroundImageUrl: firstImg ?? doc.background.imageUrl,
     });
     commitDocUpdate(() => nextDoc);
-    setSelectedLayerId(nextDoc.layers[1]?.id ?? nextDoc.layers[0]?.id ?? null);
+    setSelectedLayerId(null);
     setFeedback(`Thumbnail SEO & visual proyek "${found.topic}" otomatis dimuat.`);
   };
 

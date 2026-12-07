@@ -52,6 +52,8 @@ export const DANGLING_THUMBNAIL_CONNECTORS: ReadonlySet<string> = new Set([
   "oleh",
   "sebagai",
   "tentang",
+  "sebelum",
+  "sesudah",
   "tapi",
   "tetapi",
   "yg",
@@ -299,10 +301,28 @@ function splitWordsIntoCopy(words: readonly string[]): ThumbnailHeadlineCopy {
 }
 
 function extractClauses(raw: string): string[] {
-  return raw
+  const parts = raw
     .split(/\s[-–—]\s|[:|;(),]/)
     .map((c) => c.trim())
     .filter(Boolean);
+
+  // Jika judul panjang (> 5 kata) diawali frasa pembuka generik utuh, ekstrak klausa intinya secara utuh
+  // (tanpa menghapus kata di tengah kalimat atau memotong sembarangan!)
+  const strippedLead = raw
+    .replace(
+      /^(?:begini\s+|ini\s+)?(?:cara|tips|trik|panduan|strategi|langkah)\s+(?:mudah|cepat|ampuh|tepat|efektif|praktis)?\s*(?:mengatur\s+waktu|mengatur|mengelola|membuat|membangun|meningkatkan|mengatasi|menghindari)\s+/i,
+      "",
+    )
+    .replace(
+      /^(?:\d+\s+)?hal\s+(?:penting\s+)?yang\s+(?:harus|wajib|perlu)\s+(?:kamu|anda|kita)\s+(?:tahu|ketahui|pahami|siapkan|lakukan|hindari)\s+/i,
+      "WAJIB TAHU ",
+    )
+    .trim();
+
+  if (strippedLead && strippedLead.toLowerCase() !== raw.trim().toLowerCase()) {
+    parts.unshift(strippedLead);
+  }
+  return parts;
 }
 
 /**
@@ -330,14 +350,12 @@ export function buildIntactFallbackHeadline(
 
   for (const [lo, hi] of ranges) {
     for (const set of phraseSets) {
+      const clause = set.clauses.find((c) => inRange(c, lo, hi));
+      if (clause && (set.whole.length > THUMBNAIL_HEADLINE_MAX_WORDS || clause.length < set.whole.length)) {
+        return { ...splitWordsIntoCopy(clause), source: "fallback_title" };
+      }
       if (inRange(set.whole, lo, hi)) {
         return { ...splitWordsIntoCopy(set.whole), source: "fallback_title" };
-      }
-    }
-    for (const set of phraseSets) {
-      const clause = set.clauses.find((c) => inRange(c, lo, hi));
-      if (clause) {
-        return { ...splitWordsIntoCopy(clause), source: "fallback_title" };
       }
     }
   }
