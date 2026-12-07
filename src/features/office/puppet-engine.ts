@@ -161,15 +161,35 @@ export function drawChibiComicMascot(
     Math.sin(elapsedSec * 6.0) * 0.045 * level;
 
   const ink = "#0F172A";
-  const inkW = Math.max(2.4, 3.6 * unit);
+  const skin = "#FFE0C2";
+  const skinShadow = "#F1BE98";
+  const inkW = Math.max(2.2, 3.2 * unit);
+
+  // Tentukan sub-ekspresi hidup (8 variasi ekspresi dinamis dari 5 emosi utama + siklus alami!)
+  const isAngryOrAuth = emotion === "authoritative";
+  const isEmpathetic = emotion === "empathetic";
+  const isShocked = isEmpathetic && (sceneIndex % 2 === 0 || level > 0.65);
+  const isWorried = isEmpathetic && !isShocked;
+  const isCurious = emotion === "curious";
+  const isIdeaEureka = isCurious && (sceneElapsedSec % 5.5 > 3.2);
+  const isEnthusiastic = emotion === "enthusiastic";
+  const isHappyArcEyes =
+    (isEnthusiastic && Math.sin(elapsedSec * 1.4) > 0.45) ||
+    (emotion === "conversational" && level > 0.35 && Math.sin(elapsedSec * 1.1) > 0.72);
+  const isPlayfulWink =
+    !isHappyArcEyes &&
+    emotion === "conversational" &&
+    elapsedSec % 6.2 > 5.75;
+
+  const gestureWave = Math.sin(elapsedSec * 8.2) * 6.5 * unit * Math.max(0.25, level);
 
   ctx.save();
   ctx.translate(anchorX, anchorY + popOffsetY);
   ctx.scale(popScale, popScale);
 
-  // Bayangan pijakan oval di lantai panggung
+  // Bayangan pijakan oval lembut di lantai panggung
   ctx.beginPath();
-  ctx.ellipse(0, 2 * unit, 36 * unit, 9 * unit, 0, 0, Math.PI * 2);
+  ctx.ellipse(0, 3 * unit, 38 * unit, 9.5 * unit, 0, 0, Math.PI * 2);
   ctx.fillStyle = "rgba(2, 6, 23, 0.34)";
   ctx.fill();
 
@@ -177,274 +197,471 @@ export function drawChibiComicMascot(
   ctx.lineJoin = "round";
   ctx.lineCap = "round";
 
-  // 1. Tas ransel belakang (bila aksesori = backpack)
+  // 1. Tas ransel belakang (detail kantong & bayangan 3D)
   if (mascot.accessory === "backpack") {
     ctx.save();
+    const bpX = -facingDir * 22 * unit - 13 * unit;
     ctx.fillStyle = "#0F766E";
     ctx.strokeStyle = ink;
     ctx.lineWidth = inkW;
     ctx.beginPath();
-    ctx.roundRect(
-      -facingDir * 22 * unit - 12 * unit,
-      -82 * unit,
-      24 * unit,
-      36 * unit,
-      8 * unit,
-    );
+    ctx.roundRect(bpX, -83 * unit, 26 * unit, 38 * unit, 9 * unit);
     ctx.fill();
     ctx.stroke();
+    // Kantong resleting bawah ransel
+    ctx.fillStyle = "#115E59";
+    ctx.beginPath();
+    ctx.roundRect(bpX + 3 * unit, -60 * unit, 20 * unit, 12 * unit, 4 * unit);
+    ctx.fill();
     ctx.restore();
   }
 
-  // 2. Kaki & Sepatu Sneakers Komik
+  // 2. Kaki Manusiawi (Betis kulit + Kaus kaki putih bergaris + Sneakers merah-putih detail)
   const leftLegX = -11 * unit;
   const rightLegX = 11 * unit;
-  ctx.strokeStyle = ink;
-  ctx.lineWidth = inkW * 1.35;
-  ctx.beginPath();
-  ctx.moveTo(leftLegX, -28 * unit);
-  ctx.lineTo(leftLegX - 2 * unit, -6 * unit);
-  ctx.moveTo(rightLegX, -28 * unit);
-  ctx.lineTo(rightLegX + 2 * unit, -6 * unit);
-  ctx.stroke();
-
-  // Sepatu merah-putih ikonik
   for (const [lx, dir] of [
-    [leftLegX - 2 * unit, -1],
-    [rightLegX + 2 * unit, 1],
+    [leftLegX, -1],
+    [rightLegX, 1],
   ] as const) {
-    ctx.beginPath();
-    ctx.roundRect(
-      lx - (dir < 0 ? 15 : 8) * unit,
-      -10 * unit,
-      23 * unit,
-      11 * unit,
-      5 * unit,
-    );
-    ctx.fillStyle = "#DC2626";
-    ctx.fill();
-    ctx.lineWidth = inkW * 0.9;
+    // Betis kulit
+    ctx.fillStyle = skin;
     ctx.strokeStyle = ink;
-    ctx.stroke();
-    // Sol putih
+    ctx.lineWidth = inkW * 0.9;
     ctx.beginPath();
-    ctx.moveTo(lx - (dir < 0 ? 13 : 6) * unit, -1 * unit);
-    ctx.lineTo(lx + (dir < 0 ? 6 : 13) * unit, -1 * unit);
+    ctx.roundRect(lx - 5.2 * unit, -30 * unit, 10.4 * unit, 22 * unit, 4.5 * unit);
+    ctx.fill();
+    ctx.stroke();
+
+    // Kaus kaki putih + garis sporty merah
+    ctx.fillStyle = "#F8FAFC";
+    ctx.beginPath();
+    ctx.roundRect(lx - 5.4 * unit, -16 * unit, 10.8 * unit, 9 * unit, 2.5 * unit);
+    ctx.fill();
+    ctx.stroke();
+    ctx.strokeStyle = "#EF4444";
+    ctx.lineWidth = Math.max(1.3, 1.8 * unit);
+    ctx.beginPath();
+    ctx.moveTo(lx - 4.2 * unit, -13.2 * unit);
+    ctx.lineTo(lx + 4.2 * unit, -13.2 * unit);
+    ctx.stroke();
+
+    // Sneakers merah-putih ikonik dengan toe-cap & tali sepatu
+    const sx = lx + dir * 1.5 * unit - (dir < 0 ? 15.5 : 8.5) * unit;
+    ctx.fillStyle = "#DC2626";
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = inkW * 0.9;
+    ctx.beginPath();
+    ctx.roundRect(sx, -10.5 * unit, 24 * unit, 11.5 * unit, 5.5 * unit);
+    ctx.fill();
+    ctx.stroke();
+
+    // Toe-cap putih di ujung sepatu
+    ctx.fillStyle = "#F8FAFC";
+    ctx.beginPath();
+    const toeX = dir < 0 ? sx + 1.2 * unit : sx + 16.2 * unit;
+    ctx.roundRect(toeX, -8.5 * unit, 6.6 * unit, 6.2 * unit, 3 * unit);
+    ctx.fill();
+
+    // Sol putih tebal bawah
+    ctx.beginPath();
+    ctx.moveTo(sx + 2.5 * unit, -0.8 * unit);
+    ctx.lineTo(sx + 21.5 * unit, -0.8 * unit);
     ctx.strokeStyle = "#F8FAFC";
-    ctx.lineWidth = Math.max(1.8, 2.6 * unit);
+    ctx.lineWidth = Math.max(2, 3.0 * unit);
     ctx.stroke();
   }
 
-  // 3. Celana Pendek Krem / Khaki
+  // 3. Celana Pendek Khaki (lebih terdefinisi: potongan paha + lipatan saku + bayangan pinggang)
   ctx.fillStyle = "#D6C5A7";
   ctx.strokeStyle = ink;
   ctx.lineWidth = inkW;
   ctx.beginPath();
-  ctx.roundRect(-22 * unit, -46 * unit, 44 * unit, 21 * unit, 5 * unit);
+  ctx.roundRect(-22.5 * unit, -47 * unit, 45 * unit, 22 * unit, 6 * unit);
   ctx.fill();
   ctx.stroke();
+  // Bayangan bawah kaos di pinggang celana
+  ctx.fillStyle = "rgba(120, 95, 65, 0.22)";
+  ctx.fillRect(-20.5 * unit, -45.5 * unit, 41 * unit, 4.5 * unit);
+  // Belahan tengah celana
+  ctx.strokeStyle = ink;
+  ctx.lineWidth = inkW * 0.95;
   ctx.beginPath();
-  ctx.moveTo(0, -34 * unit);
+  ctx.moveTo(0, -35 * unit);
   ctx.lineTo(0, -25 * unit);
   ctx.stroke();
 
-  // 4. Lengan (pose dinamis mengikuti emosi naskah!)
-  const isAngryOrAuth = emotion === "authoritative";
-  const isShocked = emotion === "empathetic";
-  const isCurious = emotion === "curious";
-  const isEnthusiastic = emotion === "enthusiastic";
-  const gestureWave = Math.sin(elapsedSec * 8.5) * 6 * unit * level;
-
-  const drawArm = (
+  // Helper lengan manusiawi (lengan baju biru pendek + lengan bawah kulit + telapak tangan & jempol!)
+  const drawHumanArm = (
     sx: number,
     sy: number,
     ex: number,
     ey: number,
     hx: number,
     hy: number,
+    handPose: "open" | "point" | "point_up" | "fist" | "chin" = "open",
   ) => {
+    // Lengan bawah kulit (outline + isi kulit hangat)
     ctx.strokeStyle = ink;
-    ctx.lineWidth = inkW * 1.45;
+    ctx.lineWidth = inkW * 3.1;
     ctx.beginPath();
     ctx.moveTo(sx, sy);
     ctx.quadraticCurveTo(ex, ey, hx, hy);
     ctx.stroke();
 
-    ctx.strokeStyle = "#FFFFFF";
-    ctx.lineWidth = Math.max(2, inkW * 0.55);
+    ctx.strokeStyle = skin;
+    ctx.lineWidth = Math.max(3, inkW * 1.65);
     ctx.beginPath();
     ctx.moveTo(sx, sy);
     ctx.quadraticCurveTo(ex, ey, hx, hy);
     ctx.stroke();
 
-    // Tangan bulat komik
-    ctx.beginPath();
-    ctx.arc(hx, hy, 7.5 * unit, 0, Math.PI * 2);
-    ctx.fillStyle = "#FFFFFF";
-    ctx.fill();
+    // Lengan baju pendek (pangkal bahu -> 42% menuju siku)
+    const slx = sx + (ex - sx) * 0.52;
+    const sly = sy + (ey - sy) * 0.52;
     ctx.strokeStyle = ink;
-    ctx.lineWidth = inkW * 0.9;
+    ctx.lineWidth = inkW * 4.2;
+    ctx.beginPath();
+    ctx.moveTo(sx, sy);
+    ctx.lineTo(slx, sly);
     ctx.stroke();
+
+    ctx.strokeStyle = mascot.shirtColor;
+    ctx.lineWidth = Math.max(4, inkW * 2.75);
+    ctx.beginPath();
+    ctx.moveTo(sx, sy);
+    ctx.lineTo(slx, sly);
+    ctx.stroke();
+
+    // Telapak tangan manusiawi (dengan jempol / jari telunjuk sesuai gestur)
+    ctx.save();
+    ctx.translate(hx, hy);
+    ctx.fillStyle = skin;
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = inkW * 0.85;
+
+    if (handPose === "point") {
+      // Telapak + jari telunjuk menunjuk tegas ke arah adegan
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 7.0 * unit, 6.4 * unit, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.roundRect(
+        facingDir > 0 ? 3.5 * unit : -15 * unit,
+        -3.2 * unit,
+        11.5 * unit,
+        5.6 * unit,
+        2.8 * unit,
+      );
+      ctx.fill();
+      ctx.stroke();
+      // Jempol kecil
+      ctx.beginPath();
+      ctx.ellipse(facingDir * 1.5 * unit, -5.5 * unit, 3.2 * unit, 2.5 * unit, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    } else if (handPose === "point_up") {
+      // Telunjuk menunjuk ke atas (pose "Aha! Ide cemerlang!")
+      ctx.beginPath();
+      ctx.ellipse(0, 1.2 * unit, 6.8 * unit, 6.2 * unit, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.roundRect(-2.8 * unit, -14.5 * unit, 5.6 * unit, 11.5 * unit, 2.8 * unit);
+      ctx.fill();
+      ctx.stroke();
+    } else if (handPose === "fist") {
+      // Kepalan tangan semangat
+      ctx.beginPath();
+      ctx.roundRect(-7.2 * unit, -6.8 * unit, 14.4 * unit, 13.4 * unit, 5.5 * unit);
+      ctx.fill();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(-3 * unit, -1 * unit);
+      ctx.lineTo(3.5 * unit, -1 * unit);
+      ctx.stroke();
+    } else if (handPose === "chin") {
+      // Tangan menopang dagu (telapak miring + jari)
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 7.2 * unit, 5.8 * unit, -facingDir * 0.25, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    } else {
+      // Telapak tangan terbuka ramah dengan jempol jelas
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 7.0 * unit, 6.5 * unit, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.ellipse(-Math.sign(hx || 1) * 5.2 * unit, -3.2 * unit, 3.2 * unit, 2.5 * unit, 0.3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+    ctx.restore();
   };
 
+  // 4. Lengan Belakang (sebelum torso untuk kedalaman 3D alami)
   if (isShocked) {
-    // Kedua tangan pegang kepala (kaget / frustrasi seperti di video referensi!)
-    drawArm(-20 * unit, -74 * unit, -42 * unit, -96 * unit, -34 * unit, -118 * unit);
-    drawArm(20 * unit, -74 * unit, 42 * unit, -96 * unit, 34 * unit, -118 * unit);
-  } else if (isAngryOrAuth) {
-    // 1 tangan menunjuk tegas ke arah adegan, 1 tangan berkacak pinggang
-    drawArm(
-      facingDir * 20 * unit,
-      -74 * unit,
+    drawHumanArm(-21 * unit, -75 * unit, -44 * unit, -98 * unit, -34 * unit, -118 * unit, "open");
+    drawHumanArm(21 * unit, -75 * unit, 44 * unit, -98 * unit, 34 * unit, -118 * unit, "open");
+  } else if (isWorried) {
+    // 1 tangan terbuka empatik, 1 tangan di dekat dada
+    drawHumanArm(
+      facingDir * 21 * unit,
+      -75 * unit,
+      facingDir * 39 * unit,
+      -62 * unit,
       facingDir * 44 * unit,
-      -84 * unit + gestureWave * 0.5,
-      facingDir * 58 * unit,
-      -90 * unit + gestureWave,
+      -74 * unit + gestureWave * 0.5,
+      "open",
     );
-    drawArm(
-      -facingDir * 20 * unit,
-      -74 * unit,
-      -facingDir * 34 * unit,
+    drawHumanArm(
+      -facingDir * 21 * unit,
+      -75 * unit,
+      -facingDir * 31 * unit,
       -60 * unit,
-      -facingDir * 24 * unit,
-      -48 * unit,
+      -facingDir * 12 * unit,
+      -64 * unit,
+      "open",
     );
-  } else if (isCurious) {
-    // 1 tangan di dagu (berpikir), 1 tangan di samping
-    drawArm(
-      facingDir * 20 * unit,
-      -74 * unit,
-      facingDir * 32 * unit,
-      -82 * unit,
-      facingDir * 12 * unit,
-      -90 * unit,
+  } else if (isAngryOrAuth) {
+    // 1 tangan menunjuk tegas ke arah visual, 1 tangan di pinggang
+    drawHumanArm(
+      facingDir * 21 * unit,
+      -75 * unit,
+      facingDir * 44 * unit,
+      -83 * unit + gestureWave * 0.4,
+      facingDir * 56 * unit,
+      -89 * unit + gestureWave * 0.8,
+      "point",
     );
-    drawArm(
-      -facingDir * 20 * unit,
-      -74 * unit,
-      -facingDir * 30 * unit,
-      -56 * unit,
-      -facingDir * 26 * unit,
-      -42 * unit,
+    drawHumanArm(
+      -facingDir * 21 * unit,
+      -75 * unit,
+      -facingDir * 36 * unit,
+      -61 * unit,
+      -facingDir * 23 * unit,
+      -47 * unit,
+      "fist",
     );
-  } else if (isEnthusiastic) {
-    // Tangan kanan terangkat semangat!
-    drawArm(
-      facingDir * 20 * unit,
-      -74 * unit,
-      facingDir * 42 * unit,
-      -98 * unit,
-      facingDir * 46 * unit,
-      -118 * unit + gestureWave,
+  } else if (isIdeaEureka) {
+    // Pose "Aha! Ketemu ide!" — telunjuk menunjuk ke atas!
+    drawHumanArm(
+      facingDir * 21 * unit,
+      -75 * unit,
+      facingDir * 41 * unit,
+      -96 * unit,
+      facingDir * 38 * unit,
+      -121 * unit + gestureWave * 0.5,
+      "point_up",
     );
-    drawArm(
-      -facingDir * 20 * unit,
-      -74 * unit,
-      -facingDir * 34 * unit,
-      -58 * unit,
-      -facingDir * 28 * unit,
-      -44 * unit,
-    );
-  } else {
-    // Pose berdiri santai menyimak + gerak kecil saat bicara
-    drawArm(
-      facingDir * 20 * unit,
-      -74 * unit,
-      facingDir * 34 * unit,
-      -58 * unit,
-      facingDir * 32 * unit,
-      -46 * unit + gestureWave * 0.7,
-    );
-    drawArm(
-      -facingDir * 20 * unit,
-      -74 * unit,
+    drawHumanArm(
+      -facingDir * 21 * unit,
+      -75 * unit,
       -facingDir * 32 * unit,
       -58 * unit,
-      -facingDir * 28 * unit,
+      -facingDir * 27 * unit,
+      -45 * unit,
+      "open",
+    );
+  } else if (isCurious) {
+    // Pose berpikir: 1 tangan di dagu, 1 di samping
+    drawHumanArm(
+      facingDir * 21 * unit,
+      -75 * unit,
+      facingDir * 34 * unit,
+      -81 * unit,
+      facingDir * 12 * unit,
+      -90 * unit,
+      "chin",
+    );
+    drawHumanArm(
+      -facingDir * 21 * unit,
+      -75 * unit,
+      -facingDir * 31 * unit,
+      -57 * unit,
+      -facingDir * 26 * unit,
       -44 * unit,
+      "open",
+    );
+  } else if (isEnthusiastic) {
+    // Pose semangat: kepalan tangan terangkat bersorak!
+    drawHumanArm(
+      facingDir * 21 * unit,
+      -75 * unit,
+      facingDir * 43 * unit,
+      -99 * unit,
+      facingDir * 46 * unit,
+      -119 * unit + gestureWave,
+      "fist",
+    );
+    drawHumanArm(
+      -facingDir * 21 * unit,
+      -75 * unit,
+      -facingDir * 34 * unit,
+      -59 * unit,
+      -facingDir * 28 * unit,
+      -45 * unit,
+      "open",
+    );
+  } else {
+    // Pose obrolan hangat santai + gestur tangan bicara dinamis
+    drawHumanArm(
+      facingDir * 21 * unit,
+      -75 * unit,
+      facingDir * 38 * unit,
+      -61 * unit,
+      facingDir * 40 * unit,
+      -71 * unit + gestureWave * 0.75,
+      "open",
+    );
+    drawHumanArm(
+      -facingDir * 21 * unit,
+      -75 * unit,
+      -facingDir * 32 * unit,
+      -58 * unit,
+      -facingDir * 27 * unit,
+      -45 * unit,
+      "open",
     );
   }
 
-  // 5. Kaos Ciri Khas + Nama Channel Tercetak di Dada
+  // 5. Kaos Ciri Khas (siluet bahu manusiawi + kerah + shading lembut + Nama Channel)
   ctx.fillStyle = mascot.shirtColor;
   ctx.strokeStyle = ink;
   ctx.lineWidth = inkW;
   ctx.beginPath();
-  ctx.roundRect(-24 * unit, -86 * unit, 48 * unit, 44 * unit, 10 * unit);
+  ctx.moveTo(-18 * unit, -86 * unit);
+  ctx.quadraticCurveTo(0, -89 * unit, 18 * unit, -86 * unit);
+  ctx.quadraticCurveTo(25 * unit, -84 * unit, 24.5 * unit, -72 * unit);
+  ctx.lineTo(23 * unit, -44 * unit);
+  ctx.quadraticCurveTo(23 * unit, -41 * unit, 19 * unit, -41 * unit);
+  ctx.lineTo(-19 * unit, -41 * unit);
+  ctx.quadraticCurveTo(-23 * unit, -41 * unit, -23 * unit, -44 * unit);
+  ctx.lineTo(-24.5 * unit, -72 * unit);
+  ctx.quadraticCurveTo(-25 * unit, -84 * unit, -18 * unit, -86 * unit);
+  ctx.closePath();
+  ctx.fill();
+  // Shading sisi samping halus agar kaos terasa bervolume
+  ctx.fillStyle = "rgba(15, 23, 42, 0.14)";
+  ctx.beginPath();
+  ctx.roundRect(14 * unit, -84 * unit, 9 * unit, 41 * unit, 4 * unit);
   ctx.fill();
   ctx.stroke();
 
-  // Tali ransel di pundak (bila aksesori = backpack)
+  // Tali ransel di pundak
   if (mascot.accessory === "backpack") {
     ctx.strokeStyle = "#14B8A6";
-    ctx.lineWidth = Math.max(2.5, 4.5 * unit);
+    ctx.lineWidth = Math.max(2.5, 4.4 * unit);
     ctx.beginPath();
-    ctx.moveTo(-14 * unit, -84 * unit);
-    ctx.lineTo(-15 * unit, -46 * unit);
-    ctx.moveTo(14 * unit, -84 * unit);
-    ctx.lineTo(15 * unit, -46 * unit);
+    ctx.moveTo(-14.5 * unit, -85 * unit);
+    ctx.lineTo(-15.5 * unit, -45 * unit);
+    ctx.moveTo(14.5 * unit, -85 * unit);
+    ctx.lineTo(15.5 * unit, -45 * unit);
     ctx.stroke();
   }
 
-  // Cetakan Nama Channel di dada kaos (2 baris otomatis agar selalu terbaca rapi)
+  // Kerah kaos melengkung + Leher kulit manusiawi (menghubungkan kepala & bahu!)
+  ctx.fillStyle = skin;
+  ctx.strokeStyle = ink;
+  ctx.lineWidth = inkW * 0.85;
+  ctx.beginPath();
+  ctx.roundRect(-7.2 * unit, -96 * unit, 14.4 * unit, 14 * unit, 5 * unit);
+  ctx.fill();
+  ctx.stroke();
+  // Bayangan dagu pada leher
+  ctx.fillStyle = skinShadow;
+  ctx.beginPath();
+  ctx.ellipse(0, -90.5 * unit, 6.2 * unit, 3.2 * unit, 0, 0, Math.PI * 2);
+  ctx.fill();
+  // Garis kerah kaos
+  ctx.strokeStyle = ink;
+  ctx.lineWidth = Math.max(1.8, 2.4 * unit);
+  ctx.beginPath();
+  ctx.arc(0, -85.5 * unit, 9.2 * unit, 0.15 * Math.PI, 0.85 * Math.PI);
+  ctx.stroke();
+
+  // Cetakan Nama Channel di dada kaos (2 baris rapi kontras tinggi)
   const shirtWords = mascot.channelName.split(/\s+/).filter(Boolean);
   const line1 = (shirtWords[0] ?? "ALBET").slice(0, 8);
   const line2 = (shirtWords.slice(1).join(" ") || "").slice(0, 9);
   ctx.fillStyle = "#FFFFFF";
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.font = `900 ${Math.max(7, Math.round(9.5 * unit))}px Inter, system-ui, sans-serif`;
+  ctx.font = `900 ${Math.max(7, Math.round(9.2 * unit))}px Inter, system-ui, sans-serif`;
   if (line2) {
-    ctx.fillText(line1, 0, -70 * unit, 36 * unit);
-    ctx.fillText(line2, 0, -59 * unit, 36 * unit);
+    ctx.fillText(line1, 0, -68 * unit, 34 * unit);
+    ctx.fillText(line2, 0, -57.5 * unit, 34 * unit);
   } else {
-    ctx.fillText(line1, 0, -64 * unit, 38 * unit);
+    ctx.fillText(line1, 0, -62.5 * unit, 36 * unit);
   }
 
-  // 6. Kepala Chibi Komik 2D (Ekspresif, Bold Outline, Kedipan Mata & Lip-Sync)
+  // 6. Kepala Manusia Chibi Anime 2D (Bentuk rahang halus, kulit hangat, rona pipi, rambut berlapis & 8 ekspresi!)
   ctx.save();
-  ctx.translate(0, -118 * unit);
+  ctx.translate(0, -121 * unit);
   ctx.rotate(headTilt);
 
-  const headRx = 33 * unit;
-  const headRy = 31 * unit;
+  const headRx = 33.5 * unit;
+  const headRy = 31.5 * unit;
 
-  // Telinga
+  // Telinga manusiawi dengan lengkung daun telinga dalam
   for (const side of [-1, 1]) {
     ctx.beginPath();
-    ctx.arc(side * (headRx - 2 * unit), 2 * unit, 7 * unit, 0, Math.PI * 2);
-    ctx.fillStyle = "#FFFFFF";
+    ctx.ellipse(side * (headRx - 1.5 * unit), 3 * unit, 6.8 * unit, 8.2 * unit, side * 0.12, 0, Math.PI * 2);
+    ctx.fillStyle = skin;
     ctx.fill();
     ctx.strokeStyle = ink;
-    ctx.lineWidth = inkW * 0.9;
+    ctx.lineWidth = inkW * 0.88;
     ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(side * (headRx - 2.5 * unit), 3.5 * unit, 3.0 * unit, 0, Math.PI * 2);
+    ctx.fillStyle = skinShadow;
+    ctx.fill();
   }
 
-  // Wajah bulat chibi putih komik bersih
+  // Bentuk kepala manusia chibi dengan pipi lembut & dagu sedikit meruncing
   ctx.beginPath();
-  ctx.ellipse(0, 0, headRx, headRy, 0, 0, Math.PI * 2);
-  ctx.fillStyle = "#FFFFFF";
+  ctx.moveTo(0, -headRy);
+  ctx.bezierCurveTo(headRx * 0.98, -headRy, headRx * 1.04, -headRy * 0.08, headRx * 0.94, headRy * 0.42);
+  ctx.bezierCurveTo(headRx * 0.80, headRy * 0.92, headRx * 0.34, headRy * 1.04, 0, headRy * 1.04);
+  ctx.bezierCurveTo(-headRx * 0.34, headRy * 1.04, -headRx * 0.80, headRy * 0.92, -headRx * 0.94, headRy * 0.42);
+  ctx.bezierCurveTo(-headRx * 1.04, -headRy * 0.08, -headRx * 0.98, -headRy, 0, -headRy);
+  ctx.closePath();
+  ctx.fillStyle = skin;
   ctx.fill();
   ctx.strokeStyle = ink;
   ctx.lineWidth = inkW;
   ctx.stroke();
 
-  // Rambut chibi komik (dengan jambul ikonik)
+  // Rona pipi hangat manusiawi (lebih cerah saat ceria / ngobrol!)
+  const blushAlpha = isEnthusiastic || isHappyArcEyes ? 0.44 : isShocked ? 0.18 : 0.30;
+  ctx.fillStyle = `rgba(251, 113, 133, ${blushAlpha})`;
+  for (const side of [-1, 1]) {
+    ctx.beginPath();
+    ctx.ellipse(side * 19.5 * unit, 9.5 * unit, 6.8 * unit, 3.8 * unit, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Rambut anime-chibi berlapis (poni terdefinisi + cambang pinggir + kilau rambut + ahoge!)
   ctx.beginPath();
-  ctx.moveTo(-headRx * 0.96, -headRy * 0.12);
+  ctx.moveTo(-headRx * 0.99, 2 * unit);
   ctx.bezierCurveTo(
-    -headRx * 1.05,
-    -headRy * 1.15,
-    headRx * 1.05,
+    -headRx * 1.12,
+    -headRy * 1.16,
+    headRx * 1.12,
     -headRy * 1.18,
-    headRx * 0.96,
-    -headRy * 0.12,
+    headRx * 0.99,
+    2 * unit,
   );
-  ctx.lineTo(headRx * 0.72, -headRy * 0.36);
-  ctx.lineTo(headRx * 0.44, -headRy * 0.18);
-  ctx.lineTo(headRx * 0.12, -headRy * 0.44);
-  ctx.lineTo(-headRx * 0.18, -headRy * 0.22);
-  ctx.lineTo(-headRx * 0.56, -headRy * 0.42);
+  // Cambang kanan + poni berlapis
+  ctx.lineTo(headRx * 0.86, -headRy * 0.28);
+  ctx.lineTo(headRx * 0.68, -headRy * 0.08);
+  ctx.lineTo(headRx * 0.48, -headRy * 0.36);
+  ctx.lineTo(headRx * 0.18, -headRy * 0.10);
+  ctx.lineTo(-headRx * 0.08, -headRy * 0.40);
+  ctx.lineTo(-headRx * 0.36, -headRy * 0.12);
+  ctx.lineTo(-headRx * 0.66, -headRy * 0.36);
+  ctx.lineTo(-headRx * 0.86, -headRy * 0.18);
   ctx.closePath();
   ctx.fillStyle = mascot.hairColor;
   ctx.fill();
@@ -452,80 +669,143 @@ export function drawChibiComicMascot(
   ctx.lineWidth = inkW * 0.9;
   ctx.stroke();
 
+  // Ahoge (sehelai jambul hidup di puncak kepala yang bergoyang lembut!)
+  const ahogeSway = Math.sin(elapsedSec * 5.0) * 3.5 * unit;
+  ctx.strokeStyle = mascot.hairColor;
+  ctx.lineWidth = Math.max(2.6, 4.2 * unit);
+  ctx.beginPath();
+  ctx.moveTo(2 * unit, -headRy * 0.96);
+  ctx.quadraticCurveTo(10 * unit + ahogeSway, -headRy * 1.38, 18 * unit + ahogeSway, -headRy * 1.14);
+  ctx.stroke();
+
+  // Kilau lengkung rambut anime (glossy highlight arc)
+  ctx.strokeStyle = "rgba(255, 255, 255, 0.22)";
+  ctx.lineWidth = Math.max(2, 3.2 * unit);
+  ctx.beginPath();
+  ctx.arc(0, -headRy * 0.30, headRx * 0.62, Math.PI * 1.18, Math.PI * 1.56);
+  ctx.stroke();
+
   // Aksesori Topi (bila dipilih)
   if (mascot.accessory === "cap") {
     ctx.beginPath();
-    ctx.arc(0, -headRy * 0.42, headRx * 0.9, Math.PI, 0);
+    ctx.arc(0, -headRy * 0.44, headRx * 0.92, Math.PI, 0);
     ctx.fillStyle = mascot.shirtColor;
     ctx.fill();
     ctx.strokeStyle = ink;
     ctx.lineWidth = inkW * 0.85;
     ctx.stroke();
     ctx.beginPath();
-    ctx.moveTo(facingDir * headRx * 0.2, -headRy * 0.42);
-    ctx.lineTo(facingDir * headRx * 1.28, -headRy * 0.34);
+    ctx.moveTo(facingDir * headRx * 0.2, -headRy * 0.44);
+    ctx.lineTo(facingDir * headRx * 1.28, -headRy * 0.36);
     ctx.lineWidth = inkW * 1.3;
     ctx.stroke();
   }
 
-  // Mata & Alis Ekspresif Komik
-  const eyeY = -1 * unit;
-  const eyeOffsetX = 12.5 * unit;
+  // Mata Anime Ekspresif + Hidung Mungil + Alis Dinamis (8 ekspresi!)
+  const eyeY = 0.5 * unit;
+  const eyeOffsetX = 12.8 * unit;
   const eyeRx = 7.2 * unit;
-  const eyeRy = Math.max(1.5, 8.6 * unit * (1 - blinkAmount * 0.9));
+  const eyeRy = Math.max(1.5, 8.6 * unit * (1 - blinkAmount * 0.92));
 
   for (const dir of [-1, 1]) {
     const ex = dir * eyeOffsetX;
-    if (blinkAmount > 0.78) {
+    const winkThisEye = isPlayfulWink && dir === facingDir;
+
+    if (isHappyArcEyes) {
+      // Mata melengkung ceria (^ ^)
       ctx.strokeStyle = ink;
-      ctx.lineWidth = inkW * 0.9;
+      ctx.lineWidth = Math.max(2.4, 3.4 * unit);
       ctx.beginPath();
-      ctx.moveTo(ex - eyeRx, eyeY);
-      ctx.lineTo(ex + eyeRx, eyeY);
+      ctx.arc(ex, eyeY + 2.5 * unit, 6.8 * unit, Math.PI * 1.12, Math.PI * 1.88);
+      ctx.stroke();
+    } else if (blinkAmount > 0.78 || winkThisEye) {
+      // Kedipan mata / kedipan genit ramah
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = Math.max(2.2, 3.2 * unit);
+      ctx.beginPath();
+      ctx.moveTo(ex - eyeRx * 0.95, eyeY + 1 * unit);
+      ctx.quadraticCurveTo(ex, eyeY - (winkThisEye ? 3.5 : 1.5) * unit, ex + eyeRx * 0.95, eyeY + 1 * unit);
       ctx.stroke();
     } else {
-      // Sklera putih beroutline hitam (khas komik chibi)
+      // Sklera putih bersih
       ctx.beginPath();
       ctx.ellipse(ex, eyeY, eyeRx, eyeRy, 0, 0, Math.PI * 2);
       ctx.fillStyle = "#FFFFFF";
       ctx.fill();
       ctx.strokeStyle = ink;
-      ctx.lineWidth = Math.max(1.8, 2.4 * unit);
+      ctx.lineWidth = Math.max(1.7, 2.2 * unit);
       ctx.stroke();
 
-      // Pupil (mengecil saat kaget!)
-      const pupilR = isShocked ? 2.4 * unit : 3.8 * unit;
+      // Iris anime bergradasi + pupil hidup
+      const irisR = isShocked ? 2.6 * unit : 4.9 * unit;
+      const gx = ex + facingDir * 1.6 * unit;
+      const gy = eyeY + 0.6 * unit;
       ctx.beginPath();
-      ctx.arc(ex + facingDir * 1.8 * unit, eyeY + 0.5 * unit, pupilR, 0, Math.PI * 2);
-      ctx.fillStyle = ink;
+      ctx.arc(gx, gy, irisR, 0, Math.PI * 2);
+      ctx.fillStyle = "#1E293B";
       ctx.fill();
 
-      // Catchlight kecil
+      if (!isShocked) {
+        // Kilau bawah iris biru hangat (membuat mata terasa hidup!)
+        ctx.beginPath();
+        ctx.arc(gx, gy + 1.8 * unit, irisR * 0.55, 0.1 * Math.PI, 0.9 * Math.PI);
+        ctx.fillStyle = isEnthusiastic || isIdeaEureka ? "#38BDF8" : "#3B82F6";
+        ctx.fill();
+      }
+
+      // Dual specular catchlights (kilau besar atas + kilau kecil bawah)
       ctx.beginPath();
-      ctx.arc(ex + facingDir * 0.8 * unit, eyeY - 1.2 * unit, Math.max(1, 1.3 * unit), 0, Math.PI * 2);
+      ctx.arc(gx - 1.4 * unit, gy - 1.8 * unit, Math.max(1.2, 1.8 * unit), 0, Math.PI * 2);
       ctx.fillStyle = "#FFFFFF";
       ctx.fill();
+      if (!isShocked) {
+        ctx.beginPath();
+        ctx.arc(gx + 1.6 * unit, gy + 1.4 * unit, Math.max(0.8, 1.0 * unit), 0, Math.PI * 2);
+        ctx.fillStyle = "#FFFFFF";
+        ctx.fill();
+      }
+
+      // Garis bulu mata atas tebal
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = Math.max(2.2, 3.2 * unit);
+      ctx.beginPath();
+      ctx.ellipse(ex, eyeY, eyeRx + 0.5 * unit, eyeRy, 0, Math.PI * 1.08, Math.PI * 1.92);
+      ctx.stroke();
     }
 
-    // Alis mengikuti emosi
+    // Alis dinamis mengikuti 8 ekspresi
     ctx.strokeStyle = ink;
-    ctx.lineWidth = Math.max(2, 3.0 * unit);
+    ctx.lineWidth = Math.max(2.0, 2.9 * unit);
     ctx.beginPath();
     if (isAngryOrAuth) {
-      ctx.moveTo(ex - dir * 8 * unit, eyeY - 11 * unit);
-      ctx.lineTo(ex + dir * 6 * unit, eyeY - 14.5 * unit);
+      ctx.moveTo(ex - dir * 7.5 * unit, eyeY - 10.5 * unit);
+      ctx.lineTo(ex + dir * 6.5 * unit, eyeY - 14.5 * unit);
     } else if (isShocked) {
       ctx.moveTo(ex - 7 * unit, eyeY - 14 * unit);
-      ctx.quadraticCurveTo(ex, eyeY - 18 * unit, ex + 7 * unit, eyeY - 14 * unit);
-    } else if (isCurious && dir === 1) {
-      ctx.moveTo(ex - 7 * unit, eyeY - 15 * unit);
-      ctx.lineTo(ex + 7 * unit, eyeY - 13 * unit);
+      ctx.quadraticCurveTo(ex, eyeY - 18.5 * unit, ex + 7 * unit, eyeY - 14 * unit);
+    } else if (isWorried) {
+      ctx.moveTo(ex - dir * 7 * unit, eyeY - 14.5 * unit);
+      ctx.lineTo(ex + dir * 6.5 * unit, eyeY - 11 * unit);
+    } else if ((isCurious || isIdeaEureka) && dir === 1) {
+      ctx.moveTo(ex - 7 * unit, eyeY - 15.5 * unit);
+      ctx.quadraticCurveTo(ex, eyeY - 17.5 * unit, ex + 7 * unit, eyeY - 13.5 * unit);
+    } else if (isEnthusiastic || isHappyArcEyes) {
+      ctx.moveTo(ex - 7 * unit, eyeY - 13 * unit);
+      ctx.quadraticCurveTo(ex, eyeY - 16 * unit, ex + 7 * unit, eyeY - 13 * unit);
     } else {
-      ctx.moveTo(ex - 7 * unit, eyeY - 12 * unit);
-      ctx.lineTo(ex + 7 * unit, eyeY - 12 * unit);
+      ctx.moveTo(ex - 6.5 * unit, eyeY - 12.2 * unit);
+      ctx.quadraticCurveTo(ex, eyeY - 13.4 * unit, ex + 6.5 * unit, eyeY - 12.2 * unit);
     }
     ctx.stroke();
   }
+
+  // Hidung mungil manusiawi
+  ctx.strokeStyle = "#C68B63";
+  ctx.lineWidth = Math.max(1.5, 2.0 * unit);
+  ctx.beginPath();
+  ctx.moveTo(facingDir * 0.5 * unit, 6.2 * unit);
+  ctx.quadraticCurveTo(facingDir * 2.8 * unit, 8.2 * unit, facingDir * 0.2 * unit, 9.2 * unit);
+  ctx.stroke();
 
   // Aksesori Kacamata (bila dipilih)
   if (mascot.accessory === "glasses") {
@@ -539,50 +819,137 @@ export function drawChibiComicMascot(
     ctx.stroke();
   }
 
-  // Tetes keringat komik saat kaget/dramatis
-  if (isShocked) {
+  // Emote Komik Hidup di Sekitar Kepala (Tetes Keringat / Bohlam Ide / Bintang / Tanda Tanya / Seru!)
+  const emoteBob = Math.sin(elapsedSec * 4.2) * 2.5 * unit;
+  if (isShocked || isWorried) {
     ctx.beginPath();
-    ctx.moveTo(headRx * 0.78, -headRy * 0.25);
-    ctx.quadraticCurveTo(headRx * 0.94, 0, headRx * 0.78, 5 * unit);
-    ctx.quadraticCurveTo(headRx * 0.62, 0, headRx * 0.78, -headRy * 0.25);
+    ctx.moveTo(headRx * 0.80, -headRy * 0.22 + emoteBob * 0.4);
+    ctx.quadraticCurveTo(headRx * 0.96, 2 * unit + emoteBob * 0.4, headRx * 0.80, 7 * unit + emoteBob * 0.4);
+    ctx.quadraticCurveTo(headRx * 0.64, 2 * unit + emoteBob * 0.4, headRx * 0.80, -headRy * 0.22 + emoteBob * 0.4);
     ctx.fillStyle = "#38BDF8";
     ctx.fill();
     ctx.strokeStyle = ink;
     ctx.lineWidth = Math.max(1.2, 1.8 * unit);
     ctx.stroke();
+  } else if (isIdeaEureka) {
+    // Bohlam ide menyala di atas kepala!
+    const bx = facingDir * (headRx + 10 * unit);
+    const by = -headRy * 0.72 + emoteBob;
+    ctx.beginPath();
+    ctx.arc(bx, by, 10 * unit, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(250, 204, 21, 0.28)";
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(bx, by, 6.2 * unit, 0, Math.PI * 2);
+    ctx.fillStyle = "#FDE047";
+    ctx.fill();
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = Math.max(1.4, 2.0 * unit);
+    ctx.stroke();
+    ctx.fillStyle = "#64748B";
+    ctx.fillRect(bx - 2.6 * unit, by + 5.6 * unit, 5.2 * unit, 3.2 * unit);
+  } else if (isCurious) {
+    // Tanda tanya melayang emas
+    ctx.fillStyle = "#FDE047";
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = Math.max(2, 3.0 * unit);
+    ctx.font = `900 ${Math.max(12, Math.round(17 * unit))}px Inter, system-ui, sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    const qx = facingDir * (headRx + 9 * unit);
+    const qy = -headRy * 0.62 + emoteBob;
+    ctx.strokeText("?", qx, qy);
+    ctx.fillText("?", qx, qy);
+  } else if (isEnthusiastic) {
+    // Bintang kilau semangat ✨
+    for (const [sx, sy, sr] of [
+      [facingDir * (headRx + 8 * unit), -headRy * 0.68 + emoteBob, 6.5 * unit],
+      [-facingDir * (headRx + 4 * unit), -headRy * 0.85 - emoteBob * 0.7, 4.5 * unit],
+    ] as const) {
+      ctx.fillStyle = "#FDE047";
+      ctx.strokeStyle = ink;
+      ctx.lineWidth = Math.max(1.2, 1.7 * unit);
+      ctx.beginPath();
+      ctx.moveTo(sx, sy - sr);
+      ctx.quadraticCurveTo(sx, sy, sx + sr, sy);
+      ctx.quadraticCurveTo(sx, sy, sx, sy + sr);
+      ctx.quadraticCurveTo(sx, sy, sx - sr, sy);
+      ctx.quadraticCurveTo(sx, sy, sx, sy - sr);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+  } else if (isAngryOrAuth) {
+    // Tanda seru poin penting (!)
+    ctx.fillStyle = "#F59E0B";
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = Math.max(2, 3.0 * unit);
+    ctx.font = `900 ${Math.max(12, Math.round(17 * unit))}px Inter, system-ui, sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    const exMarkX = facingDir * (headRx + 8 * unit);
+    const exMarkY = -headRy * 0.62 + emoteBob;
+    ctx.strokeText("!", exMarkX, exMarkY);
+    ctx.fillText("!", exMarkX, exMarkY);
   }
 
-  // Mulut Lip-Sync Sinkron Audio RMS
-  const mouthY = 15 * unit;
+  // Mulut Ekspresif + Lip-Sync Sinkron Audio RMS
+  const mouthY = 16.5 * unit;
   if (level < 0.06) {
     ctx.strokeStyle = ink;
-    ctx.lineWidth = Math.max(2, 2.8 * unit);
+    ctx.lineWidth = Math.max(2, 2.7 * unit);
     ctx.beginPath();
-    if (isAngryOrAuth || isShocked) {
-      ctx.moveTo(-9 * unit, mouthY + 2 * unit);
-      ctx.quadraticCurveTo(0, mouthY - 4 * unit, 9 * unit, mouthY + 2 * unit);
-    } else if (isEnthusiastic) {
-      ctx.moveTo(-10 * unit, mouthY - 2 * unit);
-      ctx.quadraticCurveTo(0, mouthY + 8 * unit, 10 * unit, mouthY - 2 * unit);
+    if (isShocked) {
+      // Mulut "O" kaget kecil
+      ctx.ellipse(0, mouthY + 1 * unit, 4.8 * unit, 5.6 * unit, 0, 0, Math.PI * 2);
+      ctx.fillStyle = "#7F1D1D";
+      ctx.fill();
+      ctx.stroke();
+    } else if (isWorried) {
+      ctx.moveTo(-7.5 * unit, mouthY + 2 * unit);
+      ctx.quadraticCurveTo(0, mouthY - 3 * unit, 7.5 * unit, mouthY + 2 * unit);
+      ctx.stroke();
+    } else if (isAngryOrAuth) {
+      // Smirk percaya diri tegas
+      ctx.moveTo(-7.5 * unit, mouthY + 1 * unit);
+      ctx.quadraticCurveTo(facingDir * 3 * unit, mouthY + 3.5 * unit, 8.5 * unit, mouthY - 1.5 * unit);
+      ctx.stroke();
+    } else if (isEnthusiastic || isHappyArcEyes || isIdeaEureka) {
+      // Senyum lebar ceria
+      ctx.moveTo(-9.5 * unit, mouthY - 1.5 * unit);
+      ctx.quadraticCurveTo(0, mouthY + 8.5 * unit, 9.5 * unit, mouthY - 1.5 * unit);
+      ctx.stroke();
+    } else if (isCurious) {
+      // Mulut berpikir sedikit menyamping
+      ctx.moveTo(-5.5 * unit, mouthY + 1 * unit);
+      ctx.quadraticCurveTo(1 * unit, mouthY - 1 * unit, 6.5 * unit, mouthY + 0.5 * unit);
+      ctx.stroke();
     } else {
       ctx.moveTo(-8 * unit, mouthY);
-      ctx.quadraticCurveTo(0, mouthY + 3.5 * unit, 8 * unit, mouthY);
+      ctx.quadraticCurveTo(0, mouthY + 4.8 * unit, 8 * unit, mouthY);
+      ctx.stroke();
     }
-    ctx.stroke();
   } else {
-    const openW = Math.min(13 * unit, 6 * unit + level * 8 * unit);
-    const openH = Math.min(11 * unit, 3 * unit + level * 9 * unit);
+    const openW = Math.min(12.5 * unit, 5.8 * unit + level * 7.5 * unit);
+    const openH = Math.min(10.5 * unit, 3.0 * unit + level * 8.5 * unit);
     ctx.beginPath();
     ctx.ellipse(0, mouthY + openH * 0.1, openW, openH, 0, 0, Math.PI * 2);
     ctx.fillStyle = "#7F1D1D";
     ctx.fill();
     ctx.strokeStyle = ink;
-    ctx.lineWidth = Math.max(1.8, 2.4 * unit);
+    ctx.lineWidth = Math.max(1.8, 2.3 * unit);
     ctx.stroke();
-    if (openH > 4 * unit) {
+    // Garis gigi putih atas kecil agar mulut tampak lebih manusiawi!
+    if (openH > 3.5 * unit) {
+      ctx.fillStyle = "#FFFFFF";
       ctx.beginPath();
-      ctx.ellipse(0, mouthY + openH * 0.52, openW * 0.56, openH * 0.34, 0, 0, Math.PI * 2);
-      ctx.fillStyle = "#F43F5E";
+      ctx.roundRect(-openW * 0.55, mouthY - openH * 0.72, openW * 1.1, Math.min(3.2 * unit, openH * 0.34), 1.5 * unit);
+      ctx.fill();
+    }
+    if (openH > 4.2 * unit) {
+      ctx.beginPath();
+      ctx.ellipse(0, mouthY + openH * 0.52, openW * 0.54, openH * 0.34, 0, 0, Math.PI * 2);
+      ctx.fillStyle = "#FB7185";
       ctx.fill();
     }
   }
