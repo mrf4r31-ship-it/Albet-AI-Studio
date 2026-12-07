@@ -62,6 +62,7 @@ DEFAULT_AUTOPILOT_CONFIG: dict[str, Any] = {
     "publish_mode": "scheduled",  # "scheduled" (slot prime-time WIB) | "immediate"
     "rotate_styles": False,
     "default_video_style": "cinematic_storytelling",  # Kunci ke Anime Studio Ghibli 2D Hangat + Maskot Chibi!
+    "language_style": "santai_hangat",  # "sehari_hari" | "santai_hangat" | "gaul" | "formal"
 }
 
 CURIOSITY_TOPIC_TEMPLATES: tuple[str, ...] = (
@@ -333,6 +334,7 @@ class UnlimitedAutopilotEngine:
                 voice_id=str(cfg.get("voice_id") or "id-ID-ArdiNeural"),
                 auto_pilot=True,
                 raw_asset_source="ai_illustration",
+                language_style=str(cfg.get("language_style") or "santai_hangat"),
             )
 
             # Konfigurasi jadwal & visibilitas YouTube otomatis

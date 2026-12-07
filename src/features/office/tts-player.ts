@@ -1,4 +1,5 @@
 import {
+  normalizeIndonesianTtsPronunciation,
   resolveWebSpeechProsody,
   type ResolvedWebSpeechProsody,
   type VoiceEmotion,
@@ -229,7 +230,8 @@ export function speakText(
     const synth = window.speechSynthesis;
     synth.cancel();
 
-    const utterance = new SpeechSynthesisUtterance(cleanText);
+    const spokenText = normalizeIndonesianTtsPronunciation(cleanText);
+    const utterance = new SpeechSynthesisUtterance(spokenText);
     const voices = getRawVoices();
 
     const chosenVoice = options.voiceURI

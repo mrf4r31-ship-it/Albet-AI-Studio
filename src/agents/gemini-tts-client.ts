@@ -248,7 +248,7 @@ export function buildGeminiTtsStyleInstruction(
   }
 
   lines.push(
-    "- Dinamika suara & ritme napas: naikkan intonasi secara alami pada kalimat tanya (?), beri penekanan ringan pada kata kunci kontras/angka, sisipkan jeda napas halus di tanda koma (,), pisah panjang (—), titik (.), dan elipsis (...), jaga artikulasi tetap jelas hingga akhir kalimat tanpa terburu-buru, serta lafalkan istilah campur Inggris-Indonesia (seperti AI, API, YouTube, TikTok, B-Roll) secara natural layaknya kreator Indonesia.",
+    "- Dinamika suara, ritme napas & pelafalan natural Indonesia: naikkan intonasi secara alami pada kalimat tanya (?), beri penekanan ringan pada kata kunci kontras/angka, sisipkan jeda napas halus di tanda koma (,), titik dua (:), pisah panjang (—), titik (.), dan elipsis (...), jaga artikulasi tetap jelas hingga akhir kalimat tanpa terburu-buru, ucapkan nominal Rupiah & persen utuh (mis. 'Rp300.000' -> 'tiga ratus ribu rupiah'), serta lafalkan istilah campur Inggris-Indonesia & bahasa gaul (AI, API, YouTube, burnout, scroll, mindset, deadline, B-Roll, relate, fiks) secara luwes layaknya kreator Indonesia.",
     "- ATURAN WAJIB: HANYA bacakan teks narasi di dalam tanda kutip di bawah ini secara persis tanpa ikut membacakan instruksi arahan di atas.",
   );
 

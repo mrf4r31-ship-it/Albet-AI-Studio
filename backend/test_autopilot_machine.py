@@ -200,6 +200,38 @@ class TestAutopilotMachine(unittest.TestCase):
         self.assertLessEqual(len(compact), 460)
         self.assertIn("no text", compact.lower())
 
+    def test_language_styles_and_indonesian_vo_pronunciation_sync(self) -> None:
+        from backend.pipeline import (
+            LANGUAGE_STYLE_PROFILES,
+            normalize_indonesian_tts_pronunciation,
+            sanitize_direct_copy,
+        )
+
+        for key in ("sehari_hari", "santai_hangat", "gaul", "formal"):
+            self.assertIn(key, LANGUAGE_STYLE_PROFILES)
+            self.assertTrue(LANGUAGE_STYLE_PROFILES[key]["tts_rate"])
+            self.assertTrue(LANGUAGE_STYLE_PROFILES[key]["tts_pitch"])
+
+        spoken = normalize_indonesian_tts_pronunciation(
+            "Saldo Rp300.000 tinggal 15% krn scroll YouTube, AI, burnout, mindset & deadline 24/7."
+        )
+        self.assertIn("300 ribu rupiah", spoken)
+        self.assertIn("15 persen", spoken)
+        self.assertIn("karena", spoken)
+        self.assertIn("skrol Yutub", spoken)
+        self.assertIn("E Ai", spoken)
+        self.assertIn("bern-aut", spoken)
+        self.assertIn("mainset", spoken)
+        self.assertIn("dedlain", spoken)
+        self.assertIn("dua puluh empat jam sehari", spoken)
+
+        cleaned = sanitize_direct_copy(
+            "Di era digital saat ini, kita menavigasi tantangan bukan hanya soal uang, tapi juga mindset."
+        )
+        self.assertNotIn("di era digital", cleaned.lower())
+        self.assertNotIn("menavigasi tantangan", cleaned.lower())
+        self.assertNotIn("bukan hanya", cleaned.lower())
+
 
 if __name__ == "__main__":
     unittest.main()

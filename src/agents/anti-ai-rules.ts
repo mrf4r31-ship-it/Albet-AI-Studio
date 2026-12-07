@@ -213,6 +213,56 @@ export const BANNED_AI_CLICHES: readonly AntiAiClicheRule[] = [
     pattern: /\b(?:poin|langkah)\s+berikutnya\s+adalah\b/gi,
     replacement: "Yang bikin beda justru ini:",
   },
+  {
+    phrase: "bukan hanya tapi juga",
+    pattern: /\b(?:ini\s+)?bukan\s+(?:hanya|cuma|sekadar|sekedar)\s+([^,.!?]+?),\s*(?:tapi|tetapi|melainkan)\s+(?:juga\s+)?/gi,
+    replacement: "Fokus utamanya langsung di ",
+  },
+  {
+    phrase: "bukan karena melainkan karena",
+    pattern: /\bbukan\s+karena\s+([^,.!?]+?),\s*(?:tapi|tetapi|melainkan)\s+karena\s+/gi,
+    replacement: "Penyebab utamanya karena ",
+  },
+  {
+    phrase: "bukan tentang melainkan tentang",
+    pattern: /\bbukan\s+tentang\s+([^,.!?]+?),\s*(?:tapi|tetapi|melainkan)\s+tentang\s+/gi,
+    replacement: "Intinya soal ",
+  },
+  {
+    phrase: "menavigasi tantangan",
+    pattern: /\bmenavigasi\s+tantangan(?:\s+ini)?\b/gi,
+    replacement: "menghadapi masalah ini",
+  },
+  {
+    phrase: "membuka potensi penuh",
+    pattern: /\bmembuka\s+potensi\s+penuh\b/gi,
+    replacement: "memaksimalkan hasil",
+  },
+  {
+    phrase: "menyelami lebih dalam",
+    pattern: /\bmenyelami\s+lebih\s+dalam\b/gi,
+    replacement: "membedah langsung",
+  },
+  {
+    phrase: "mengubah permainan / game-changer",
+    pattern: /\b(?:mengubah\s+permainan|game[-\s]?changer)\b/gi,
+    replacement: "bikin hasilnya beda jauh",
+  },
+  {
+    phrase: "pada akhirnya semua kembali kepada",
+    pattern: /\bpada\s+akhirnya[,]?\s+semua\s+kembali\s+kepada\b/gi,
+    replacement: "Keputusannya ada di tangan",
+  },
+  {
+    phrase: "mengakselerasi transformasi",
+    pattern: /\bmengakselerasi\s+transformasi\b/gi,
+    replacement: "mempercepat perubahan",
+  },
+  {
+    phrase: "di tengah gempuran",
+    pattern: /\bdi\s+tengah\s+gempuran\b/gi,
+    replacement: "saat berhadapan dengan",
+  },
 ] as const;
 
 export function detectAiCliches(text: string): string[] {

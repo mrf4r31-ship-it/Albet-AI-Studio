@@ -68,7 +68,7 @@ REVISION_ROLE_MAP: dict[str, list[str]] = {
     "audio_sfx": ["audio-engineer", "video-assembler", "qc-inspector"],
 }
 
-# Pola klise antitesis AI yang DILARANG KERAS pada naskah & caption
+# Pola klise antitesis & terjemahan kaku AI yang DILARANG KERAS pada naskah & caption
 CLICHE_PATTERNS: list[tuple[re.Pattern[str], str]] = [
     (
         re.compile(
@@ -93,13 +93,214 @@ CLICHE_PATTERNS: list[tuple[re.Pattern[str], str]] = [
     ),
     (
         re.compile(r"\bdi\s+era\s+digital\s+(?:saat\s+)?ini,?\s*", re.IGNORECASE),
-        "Hari ini, ",
+        "Sekarang, ",
     ),
     (
         re.compile(r"\btidak\s+dapat\s+dipungkiri\s+bahwa\s+", re.IGNORECASE),
         "Faktanya, ",
     ),
+    (
+        re.compile(r"\bmenavigasi\s+tantangan(?:\s+ini)?\b", re.IGNORECASE),
+        "menghadapi masalah ini",
+    ),
+    (
+        re.compile(r"\bmembuka\s+potensi\s+penuh\b", re.IGNORECASE),
+        "memaksimalkan hasil",
+    ),
+    (
+        re.compile(r"\bmenyelami\s+lebih\s+dalam\b", re.IGNORECASE),
+        "membedah langsung",
+    ),
+    (
+        re.compile(r"\b(?:mengubah\s+permainan|game[-\s]?changer)\b", re.IGNORECASE),
+        "bikin hasilnya beda jauh",
+    ),
+    (
+        re.compile(r"\bpada\s+akhirnya,?\s+semua\s+kembali\s+kepada\b", re.IGNORECASE),
+        "Keputusannya ada di tangan",
+    ),
+    (
+        re.compile(r"\bmengakselerasi\s+transformasi\b", re.IGNORECASE),
+        "mempercepat perubahan",
+    ),
 ]
+
+LANGUAGE_STYLE_PROFILES: dict[str, dict[str, str]] = {
+    "sehari_hari": {
+        "label": "Sehari-hari (Ngobrol Natural)",
+        "tts_rate": "+0%",
+        "tts_pitch": "+0Hz",
+        "prompt": (
+            "GAYA BAHASA SEHARI-HARI ANTI-AI: Pakai bahasa obrolan Indonesia yang wajar, akrab, pakai 'kamu/kita' (hindari 'Anda'). "
+            "Campur kalimat pendek (3-6 kata) dan sedang (10-14 kata). Sisipkan partikel lisan seperlunya (sih, kok, tuh, kan, nah — maks 1-2 per paragraf). "
+            "Langsung sebut angka & situasi harian konkret (mis. 'tanggal 10 saldo tinggal Rp300 ribu')."
+        ),
+    },
+    "santai_hangat": {
+        "label": "Santai & Hangat (Storytelling Ghibli)",
+        "tts_rate": "-4%",
+        "tts_pitch": "-1Hz",
+        "prompt": (
+            "GAYA BAHASA SANTAI HANGAT ANTI-AI: Tulis narasi tenang, jujur, hangat, tidak menggurui seperti cerita sore hari di film Studio Ghibli. "
+            "Pakai transisi organik ('Masalahnya...', 'Kalau dipikir-pikir...', 'Pelan-pelan...') bukan urutan kaku 'Pertama... Kedua...'. "
+            "Gambarkan momen kecil sehari-hari dengan jeda napas alami (...)."
+        ),
+    },
+    "gaul": {
+        "label": "Gaul (Tongkrongan Cerdas)",
+        "tts_rate": "+4%",
+        "tts_pitch": "+1Hz",
+        "prompt": (
+            "GAYA BAHASA GAUL ANTI-AI (TONGKRONGAN CERDAS): Pakai bahasa lisan akrab ala obrolan kafe/warkop (nggak, udah, banget, gimana, bikin, doang) "
+            "dengan maksimal 1-2 kata gaul hidup per 2 kalimat (relate, bocor halus, auto, zonk, red flag, fomo, gas). "
+            "Sisipkan reaksi pendek spontan ('Parah sih.', 'Kedengeran sepele, kan?') dan hindari slang berlebihan."
+        ),
+    },
+    "formal": {
+        "label": "Formal & Tajam (Profesional Manusiawi)",
+        "tts_rate": "-2%",
+        "tts_pitch": "-2Hz",
+        "prompt": (
+            "GAYA BAHASA FORMAL ANTI-AI: Gunakan Bahasa Indonesia baku yang aktif, hemat kata, lugas, dan berbasis data/angka spesifik. "
+            "Hindari kalimat pasif berbelit, hiperbola kosong ('sangat signifikan'), dan kata terjemahan kaku AI ('menavigasi tantangan', 'mengakselerasi transformasi')."
+        ),
+    },
+}
+
+_TTS_PRONUNCIATION_RULES: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"\b24\s*/\s*7\b"), "dua puluh empat jam sehari"),
+    (re.compile(r"\b16\s*:\s*9\b"), "enam belas banding sembilan"),
+    (re.compile(r"\b9\s*:\s*16\b"), "sembilan banding enam belas"),
+    (re.compile(r"\b1080p\b", re.I), "seribu delapan puluh pe"),
+    (re.compile(r"\b720p\b", re.I), "tujuh ratus dua puluh pe"),
+    (re.compile(r"\b4K\b"), "empat ka"),
+    (re.compile(r"\b(\d+)\s*[–—-]\s*(\d+)\b"), r"\1 sampai \2"),
+    (re.compile(r"\b(\d+)\s*[xX]\b"), r"\1 kali"),
+    (re.compile(r"\bRp\.?\s*(\d+)[,.](\d+)\s*(?:miliar|milyar|M)\b", re.I), r"\1 koma \2 miliar rupiah"),
+    (re.compile(r"\bRp\.?\s*(\d+)\s*(?:miliar|milyar|M)\b", re.I), r"\1 miliar rupiah"),
+    (re.compile(r"\bRp\.?\s*(\d+)[,.](\d+)\s*(?:juta|jt)\b", re.I), r"\1 koma \2 juta rupiah"),
+    (re.compile(r"\bRp\.?\s*(\d+)\s*(?:juta|jt)\b", re.I), r"\1 juta rupiah"),
+    (re.compile(r"\bRp\.?\s*(\d+)\s*(?:ribu|rb)\b", re.I), r"\1 ribu rupiah"),
+    (re.compile(r"\bRp\.?\s*(\d{1,3})\.000\.000\b", re.I), r"\1 juta rupiah"),
+    (re.compile(r"\bRp\.?\s*(\d{1,3})\.000\b", re.I), r"\1 ribu rupiah"),
+    (re.compile(r"\bRp\.?\s*(\d+(?:\.\d{3})+)\b", re.I), r"\1 rupiah"),
+    (re.compile(r"\bRp\.?\s*(\d+)\b", re.I), r"\1 rupiah"),
+    (re.compile(r"\b(\d+)[,.](\d+)\s*%"), r"\1 koma \2 persen"),
+    (re.compile(r"\b(\d+)\s*%"), r"\1 persen"),
+    (re.compile(r"\byg\b", re.I), "yang"),
+    (re.compile(r"\bdgn\b", re.I), "dengan"),
+    (re.compile(r"\butk\b", re.I), "untuk"),
+    (re.compile(r"\btdk\b", re.I), "tidak"),
+    (re.compile(r"\bbgt\b", re.I), "banget"),
+    (re.compile(r"\bkrn\b", re.I), "karena"),
+    (re.compile(r"\bdlm\b", re.I), "dalam"),
+    (re.compile(r"\bblm\b", re.I), "belum"),
+    (re.compile(r"\bsdh\b", re.I), "sudah"),
+    (re.compile(r"\budh\b", re.I), "udah"),
+    (re.compile(r"\bklo\b", re.I), "kalau"),
+    (re.compile(r"\borg\b", re.I), "orang"),
+    (re.compile(r"\bjg\b", re.I), "juga"),
+    (re.compile(r"\bUI/UX\b", re.I), "U I dan U X"),
+    (re.compile(r"\bAPI\b"), "A P I"),
+    (re.compile(r"\bSEO\b"), "S E O"),
+    (re.compile(r"\bVPN\b"), "V P N"),
+    (re.compile(r"\bLLM\b"), "L L M"),
+    (re.compile(r"\bCTR\b"), "C T R"),
+    (re.compile(r"\bROI\b"), "R O I"),
+    (re.compile(r"\bKPI\b"), "K P I"),
+    (re.compile(r"\bUGC\b"), "U G C"),
+    (re.compile(r"\bUMKM\b"), "U M K M"),
+    (re.compile(r"\bFYP\b"), "F Y P"),
+    (re.compile(r"\bPOV\b"), "P O V"),
+    (re.compile(r"\bAI\b"), "E Ai"),
+    (re.compile(r"\bWIB\b"), "We I Be"),
+    (re.compile(r"\bSDM\b"), "Es De Em"),
+    (re.compile(r"\bHRD\b"), "Ha Er De"),
+    (re.compile(r"\bCEO\b"), "Si I O"),
+    (re.compile(r"\bCTA\b"), "Si Ti E"),
+    (re.compile(r"\bURL\b"), "Yu Ar El"),
+    (re.compile(r"\bPDF\b"), "Pe De Ef"),
+    (re.compile(r"\bMP4\b", re.I), "Em Pe Empat"),
+    (re.compile(r"\bTTS\b"), "Ti Ti Es"),
+    (re.compile(r"\bHP\b"), "Hape"),
+    (re.compile(r"\bPC\b"), "Pi Si"),
+    (re.compile(r"\bWi-?Fi\b", re.I), "Waifai"),
+    (re.compile(r"\bB-?Roll\b", re.I), "bi-rol"),
+    (re.compile(r"\bYouTubers?\b", re.I), "Yutuber"),
+    (re.compile(r"\bYouTube\b", re.I), "Yutub"),
+    (re.compile(r"\bChatGPT\b", re.I), "Cet Gi Pi Ti"),
+    (re.compile(r"\bGemini\b", re.I), "Jemini"),
+    (re.compile(r"\bWhatsApp\b", re.I), "Wotsap"),
+    (re.compile(r"\bShorts\b", re.I), "Syorts"),
+    (re.compile(r"\bReels\b", re.I), "Rils"),
+    (re.compile(r"\bpassive\s+income\b", re.I), "pasif inkam"),
+    (re.compile(r"\bdeep\s+work\b", re.I), "dip wek"),
+    (re.compile(r"\bred\s+flag\b", re.I), "red flek"),
+    (re.compile(r"\bplot\s+twist\b", re.I), "plot twis"),
+    (re.compile(r"\bauto[-\s]?pilot\b", re.I), "otopailot"),
+    (re.compile(r"\bburnout\b", re.I), "bern-aut"),
+    (re.compile(r"\bmindset\b", re.I), "mainset"),
+    (re.compile(r"\bdeadline\b", re.I), "dedlain"),
+    (re.compile(r"\boverthinking\b", re.I), "overtingking"),
+    (re.compile(r"\boverwhelmed\b", re.I), "overwelm"),
+    (re.compile(r"\bworkflow\b", re.I), "wekflo"),
+    (re.compile(r"\bsubscribers?\b", re.I), "sabskraiber"),
+    (re.compile(r"\bsubscribe\b", re.I), "sabskraib"),
+    (re.compile(r"\bthumbnails?\b", re.I), "tamnel"),
+    (re.compile(r"\bclickbait\b", re.I), "klikbet"),
+    (re.compile(r"\bviews\b", re.I), "vyus"),
+    (re.compile(r"\bview\b", re.I), "vyu"),
+    (re.compile(r"\bupdates?\b", re.I), "apdet"),
+    (re.compile(r"\bupgrades?\b", re.I), "apgred"),
+    (re.compile(r"\bfollowers?\b", re.I), "folower"),
+    (re.compile(r"\bfollow\b", re.I), "folo"),
+    (re.compile(r"\bscrolling\b", re.I), "skroling"),
+    (re.compile(r"\bscroll\b", re.I), "skrol"),
+    (re.compile(r"\bbudgeting\b", re.I), "bajeting"),
+    (re.compile(r"\bbudget\b", re.I), "bajet"),
+    (re.compile(r"\bfreelancers?\b", re.I), "frilenser"),
+    (re.compile(r"\bfreelance\b", re.I), "frilens"),
+    (re.compile(r"\bstartups?\b", re.I), "stat-ap"),
+    (re.compile(r"\bfeedback\b", re.I), "fidbek"),
+    (re.compile(r"\brelatable\b", re.I), "riletabel"),
+    (re.compile(r"\brelate\b", re.I), "rilet"),
+    (re.compile(r"\bcringe\b", re.I), "krinj"),
+    (re.compile(r"\bhealing\b", re.I), "hiling"),
+    (re.compile(r"\bhustle\b", re.I), "hasel"),
+    (re.compile(r"\bcashflow\b", re.I), "kesflo"),
+    (re.compile(r"\bdopamine\b", re.I), "dopamin"),
+    (re.compile(r"\bhabits?\b", re.I), "hebit"),
+    (re.compile(r"\bplaylist\b", re.I), "pleilis"),
+    (re.compile(r"\bpodcast\b", re.I), "podkes"),
+    (re.compile(r"\bstorytelling\b", re.I), "storiteling"),
+    (re.compile(r"\bhook\b", re.I), "huk"),
+    (re.compile(r"\binsights?\b", re.I), "insait"),
+    (re.compile(r"\bswipe\b", re.I), "swaip"),
+    (re.compile(r"\bupload\b", re.I), "aplod"),
+    (re.compile(r"\bdownload\b", re.I), "donlod"),
+    (re.compile(r"\bonline\b", re.I), "onlain"),
+    (re.compile(r"\boffline\b", re.I), "oflain"),
+    (re.compile(r"\breview\b", re.I), "rivyu"),
+    (re.compile(r"\bpreview\b", re.I), "privyu"),
+    (re.compile(r"\bchannel\b", re.I), "cenel"),
+    (re.compile(r"\bshare\b", re.I), "syer"),
+    (re.compile(r"\bscreenshot\b", re.I), "skrinsyot"),
+    (re.compile(r"\bflexing\b", re.I), "fleksing"),
+    (re.compile(r"\bbestie\b", re.I), "besti"),
+    (re.compile(r"\bfix\b", re.I), "fiks"),
+)
+
+
+def normalize_indonesian_tts_pronunciation(text: str) -> str:
+    """
+    Sinkronisasi pelafalan Voice Over Indonesia (Edge-TTS id-ID-ArdiNeural / GadisNeural)
+    untuk angka Rupiah, persen, singkatan chat, akronim, dan istilah Inggris/gaul
+    tanpa mengubah ejaan rapi pada teks subtitle layar.
+    """
+    working = (text or "").strip()
+    for pattern, repl in _TTS_PRONUNCIATION_RULES:
+        working = pattern.sub(repl, working)
+    return re.sub(r"\s{2,}", " ", working).strip()
 
 
 def load_env_file(env_path: Path | None = None) -> None:
@@ -321,22 +522,29 @@ GEMINI_SCRIPT_MODELS: tuple[str, ...] = (
 )
 
 
-def _try_gemini_scenes(theme: str, video_style: str, fmt: str) -> dict[str, Any] | None:
-    """Panggil Gemini REST API (model 3.5/latest) untuk menghasilkan naskah mendalam + visual_prompt per scene + hook thumbnail."""
+def _try_gemini_scenes(
+    theme: str,
+    video_style: str,
+    fmt: str,
+    language_style: str = "santai_hangat",
+) -> dict[str, Any] | None:
+    """Panggil Gemini REST API (model 3.5/latest) untuk menghasilkan naskah mendalam anti-AI + visual_prompt + hook thumbnail."""
     if os.environ.get("ALBET_OFFLINE_RENDER", "").strip() == "1":
         return None
     api_key = os.environ.get("GEMINI_API_KEY", "").strip()
     if not api_key:
         return None
+    style_profile = LANGUAGE_STYLE_PROFILES.get(language_style) or LANGUAGE_STYLE_PROFILES["santai_hangat"]
     target_scenes = "5-6 scene (30-45 detik)" if fmt == "reels" else "6-8 scene (55-80 detik)"
     prompt = (
-        f"Kamu adalah scriptwriter YouTube viral kelas atas Indonesia. Buat naskah video mendalam, tajam, dan penuh contoh konkret untuk topik: '{theme}'. "
+        f"Kamu adalah scriptwriter YouTube viral kelas atas Indonesia. Buat naskah video mendalam, tajam, dan terasa 100% ditulis manusia asli untuk topik: '{theme}'. "
         f"Format: {'YouTube Shorts 9:16' if fmt == 'reels' else 'YouTube Reguler 16:9'}, jumlah {target_scenes}, gaya visual: {video_style}. "
         "ATURAN WAJIB:\n"
-        "1. DILARANG KERAS memakai klise AI ('bukan hanya... tapi...', 'bukan sekadar... melainkan...', 'di era digital saat ini', 'tidak dapat dipungkiri', 'halo guys').\n"
-        "2. Tulis narasi Bahasa Indonesia lisan yang mengalir hangat, tajam, penuh data/contoh nyata dan hook penasaran kuat di 3 detik pertama.\n"
-        "3. Setiap scene WAJIB memiliki `visual_prompt` dalam Bahasa Inggris konkret (12-22 kata) yang secara harfiah menggambarkan adegan narasi tersebut (1 adegan tunggal, subjek + aksi + objek nyata + pencahayaan, tanpa teks/split-screen).\n"
-        "4. Sertakan juga `thumbnail_hook_top` (2-3 kata CAPS memicu penasaran), `thumbnail_hook_accent` (2-3 kata CAPS memuat keyword topik), dan `thumbnail_visual_prompt` (Bahasa Inggris konkret untuk latar thumbnail penasaran di sisi kanan frame).\n"
+        f"1. {style_profile['prompt']}\n"
+        "2. DILARANG KERAS memakai klise AI ('bukan hanya... tapi...', 'bukan sekadar... melainkan...', 'di era digital saat ini', 'tidak dapat dipungkiri', 'menavigasi tantangan', 'membuka potensi penuh', 'game-changer', 'halo guys', daftar 3 kata sifat paralel).\n"
+        "3. Mulai langsung dari tengah kejadian nyata di 3 detik pertama (tanpa basa-basi pembuka), variasikan panjang kalimat (pendek 3-6 kata dicampur sedang 10-14 kata), dan tulis ejaan rapi agar enak dibaca subtitle sekaligus mengalir alami saat dibacakan Voice Over Indonesia.\n"
+        "4. Setiap scene WAJIB memiliki `visual_prompt` dalam Bahasa Inggris konkret (12-22 kata) yang secara harfiah menggambarkan adegan narasi tersebut (1 adegan tunggal, subjek + aksi + objek nyata + pencahayaan, tanpa teks/split-screen).\n"
+        "5. Sertakan juga `thumbnail_hook_top` (2-3 kata CAPS memicu penasaran), `thumbnail_hook_accent` (2-3 kata CAPS memuat keyword topik), dan `thumbnail_visual_prompt` (Bahasa Inggris konkret untuk latar thumbnail penasaran di sisi kanan frame).\n"
         "Kembalikan HANYA JSON valid dengan struktur:\n"
         '{"viral_angle": str, "thumbnail_hook_top": str, "thumbnail_hook_accent": str, "thumbnail_visual_prompt": str, '
         '"contrast_metrics": [{"label": str, "value": number, "unit": str, "context": str}], '
@@ -369,10 +577,11 @@ def _build_research_and_scenes(
     fmt: str,
     video_style: str,
     revision_note: str | None = None,
+    language_style: str = "santai_hangat",
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """Karyawan 1 (Viral Researcher) + Karyawan 2 (Retention Scriptwriter)."""
     clean_theme = re.sub(r"\s+", " ", theme).strip()
-    gemini_data = _try_gemini_scenes(clean_theme, video_style, fmt)
+    gemini_data = _try_gemini_scenes(clean_theme, video_style, fmt, language_style=language_style)
 
     sfx_cycle = [
         "assets/sfx/bass_impact.wav",
@@ -714,7 +923,13 @@ def _estimate_word_timestamps(scenes: list[dict[str, Any]]) -> list[dict[str, An
     return timestamps
 
 
-async def _synthesize_edge_tts(text: str, voice_id: str, output_path: Path) -> bool:
+async def _synthesize_edge_tts(
+    text: str,
+    voice_id: str,
+    output_path: Path,
+    rate: str = "+0%",
+    pitch: str = "+0Hz",
+) -> bool:
     if os.environ.get("ALBET_OFFLINE_RENDER", "").strip() == "1":
         return False
     if not _module_exists("edge_tts"):
@@ -722,8 +937,14 @@ async def _synthesize_edge_tts(text: str, voice_id: str, output_path: Path) -> b
     try:
         import edge_tts  # type: ignore
 
+        spoken_text = normalize_indonesian_tts_pronunciation(text)
         output_path.parent.mkdir(parents=True, exist_ok=True)
-        communicate = edge_tts.Communicate(text=text, voice=voice_id)
+        communicate = edge_tts.Communicate(
+            text=spoken_text,
+            voice=voice_id,
+            rate=rate,
+            pitch=pitch,
+        )
         await asyncio.wait_for(communicate.save(str(output_path)), timeout=150)
         return output_path.exists() and output_path.stat().st_size > 1000
     except Exception:
@@ -731,24 +952,33 @@ async def _synthesize_edge_tts(text: str, voice_id: str, output_path: Path) -> b
 
 
 def run_audio_engineer(blueprint: dict[str, Any]) -> dict[str, Any]:
-    """Karyawan 6: Voice & Sound Engineer (Edge-TTS + timestamps + SFX + FFmpeg -14 LUFS)."""
+    """Karyawan 6: Voice & Sound Engineer (Edge-TTS + pelafalan sinkron gaya bahasa + timestamps + SFX + -14 LUFS)."""
     ensure_all_audio_assets(ROOT_DIR)
     version_slug = blueprint["version"].replace(".", "_")
     proj_dir = _project_output_dir(blueprint)
     vo_full = proj_dir / f"vo_{version_slug}.mp3"
     vo_rel = vo_full.relative_to(ROOT_DIR).as_posix()
     voice_id = blueprint["audio"].get("voice_id") or "id-ID-ArdiNeural"
+    lang_style = str(blueprint.get("config", {}).get("language_style") or "santai_hangat")
+    lang_profile = LANGUAGE_STYLE_PROFILES.get(lang_style) or LANGUAGE_STYLE_PROFILES["santai_hangat"]
+    tts_rate = lang_profile["tts_rate"]
+    tts_pitch = lang_profile["tts_pitch"]
+    # Teks subtitle di blueprint["scenes"] tetap rapi; hanya input ke Edge-TTS yang dinormalisasi pelafalannya!
     full_narration = " ".join(scene["narration"] for scene in blueprint["scenes"])
 
     synthesized = False
     if os.environ.get("ALBET_OFFLINE_RENDER", "").strip() != "1" and _module_exists("edge_tts"):
         try:
-            synthesized = asyncio.run(_synthesize_edge_tts(full_narration, voice_id, vo_full))
+            synthesized = asyncio.run(
+                _synthesize_edge_tts(full_narration, voice_id, vo_full, rate=tts_rate, pitch=tts_pitch)
+            )
         except RuntimeError:
             # Jika dipanggil dari dalam event loop async (FastAPI), jalankan di worker thread tersendiri
             with ThreadPoolExecutor(max_workers=1) as pool:
                 synthesized = pool.submit(
-                    lambda: asyncio.run(_synthesize_edge_tts(full_narration, voice_id, vo_full))
+                    lambda: asyncio.run(
+                        _synthesize_edge_tts(full_narration, voice_id, vo_full, rate=tts_rate, pitch=tts_pitch)
+                    )
                 ).result(timeout=155)
         if not synthesized and vo_full.exists() and vo_full.stat().st_size > 5000:
             synthesized = True
@@ -1157,6 +1387,7 @@ class StudioPipeline:
         voice_id: str = "id-ID-ArdiNeural",
         auto_pilot: bool = False,
         raw_asset_source: str = "broll",
+        language_style: str = "santai_hangat",
     ) -> dict[str, Any]:
         clean_theme = (theme or "").strip()
         if len(clean_theme) < 3:
@@ -1166,6 +1397,7 @@ class StudioPipeline:
         engine = render_engine if render_engine in ("hyperframes", "remotion") else DEFAULT_ENGINE_BY_STYLE[video_style]
         mode = production_mode if production_mode in ("hybrid_personal", "full_ai") else "full_ai"
         asset_source = raw_asset_source if raw_asset_source in ("broll", "ai_illustration", "personal") else "broll"
+        lang_style = language_style if language_style in LANGUAGE_STYLE_PROFILES else "santai_hangat"
 
         ref_path = "input/reference.mp4" if (INPUT_DIR / "reference.mp4").exists() else None
         personal_path = "input/personal_footage.mp4" if (INPUT_DIR / "personal_footage.mp4").exists() else None
@@ -1175,10 +1407,12 @@ class StudioPipeline:
         self._log("viral-researcher", f"Memulai riset sudut pandang viral untuk '{clean_theme}'.")
         style_dna = analyze_reference_video(ref_path)
         self._log("style-cloner", f"Style DNA aktif dari {style_dna['source']} (avg cut {style_dna['avg_cut_duration_sec']}d).")
-        research_notes, scenes = _build_research_and_scenes(clean_theme, fmt, video_style)
+        research_notes, scenes = _build_research_and_scenes(
+            clean_theme, fmt, video_style, language_style=lang_style
+        )
         self._log(
             "retention-script",
-            f"Menyusun {len(scenes)} adegan bebas klise AI (aset mentahan default: {asset_source.upper()}, suara: {voice_id}).",
+            f"Menyusun {len(scenes)} adegan bebas klise AI (gaya bahasa: {lang_style}, aset: {asset_source.upper()}, suara: {voice_id}).",
         )
 
         blueprint: dict[str, Any] = {
@@ -1197,6 +1431,7 @@ class StudioPipeline:
                 if fmt == "reels"
                 else {"width": 1920, "height": 1080, "fps": 30},
                 "video_style": video_style,
+                "language_style": lang_style,
                 "render_engine": engine,
                 "production_mode": mode,
                 "raw_asset_source": asset_source,

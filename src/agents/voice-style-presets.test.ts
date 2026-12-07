@@ -8,11 +8,13 @@ import {
   getPreferredBgmPreset,
   getPreferredSlangStyle,
   getSlangStylePreset,
+  resolveStyleSyncedVoiceDirection,
   savePreferredBgmPreset,
   savePreferredSlangStyle,
   subscribePreferredBgmPreset,
   subscribePreferredSlangStyle,
 } from "./voice-style-presets.ts";
+import { normalizeIndonesianTtsPronunciation } from "./voice-emotion.ts";
 import { runScriptwriterWorker } from "./workers/scriptwriter.worker.ts";
 
 let passed = 0;
@@ -54,8 +56,35 @@ await runCase(
   () => {
     const storage = createMemoryStorage();
     assert(
-      SLANG_STYLE_PRESETS.length === 5,
-      `Harus tersedia 5 pilihan gaya bahasa (aktual: ${SLANG_STYLE_PRESETS.length})`,
+      SLANG_STYLE_PRESETS.length === 7,
+      `Harus tersedia 7 pilihan gaya bahasa termasuk Sehari-hari & Santai Hangat (aktual: ${SLANG_STYLE_PRESETS.length})`,
+    );
+    assert(
+      getSlangStylePreset("sehari_hari").id === "sehari_hari" &&
+        getSlangStylePreset("santai_hangat").id === "santai_hangat" &&
+        getSlangStylePreset("formal_netral").id === "formal_netral",
+      "Preset sehari_hari, santai_hangat, dan formal_netral wajib tersedia",
+    );
+    const dirSantai = resolveStyleSyncedVoiceDirection("santai_hangat");
+    const dirMerged = resolveStyleSyncedVoiceDirection("formal_netral", "jeda sejenak");
+    assert(
+      Boolean(dirSantai && dirSantai.includes("hangat")) &&
+        Boolean(dirMerged && dirMerged.includes("jeda sejenak") && dirMerged.includes("tegas")),
+      `resolveStyleSyncedVoiceDirection wajib menyinkronkan intonasi gaya bahasa: ${dirSantai} | ${dirMerged}`,
+    );
+    const spoken = normalizeIndonesianTtsPronunciation(
+      "Gaji Rp300.000 tinggal 15% krn sering scroll YouTube, AI, burnout & deadline 24/7.",
+    );
+    assert(
+      spoken.includes("300 ribu rupiah") &&
+        spoken.includes("15 persen") &&
+        spoken.includes("karena") &&
+        spoken.includes("skrol Yutub") &&
+        spoken.includes("E Ai") &&
+        spoken.includes("bern-aut") &&
+        spoken.includes("dedlain") &&
+        spoken.includes("dua puluh empat jam sehari"),
+      `Pelafalan VO Indonesia tidak sinkron: ${spoken}`,
     );
     assert(
       getPreferredSlangStyle(storage) === DEFAULT_SLANG_STYLE_ID &&

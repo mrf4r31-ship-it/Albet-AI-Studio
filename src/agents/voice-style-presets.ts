@@ -2,11 +2,20 @@ import type { BgmPresetId } from "./cinematic-types.ts";
 import type { GeminiStorageLike } from "./gemini-client.ts";
 
 export type SlangStyleId =
+  | "sehari_hari"
+  | "santai_hangat"
   | "tongkrongan_cerdas"
   | "sarkas_halus"
   | "storyteller_malam"
   | "bestie_analogi"
   | "formal_netral";
+
+export interface SlangStyleTtsProsody {
+  rateDeltaPercent: number;
+  pitchHzDelta: number;
+  breakBiasMs: number;
+  voiceDirectionHint: string;
+}
 
 export interface SlangStylePreset {
   id: SlangStyleId;
@@ -20,14 +29,15 @@ export interface SlangStylePreset {
   signatureCta: string;
   sampleLine: string;
   promptInstruction: string;
+  ttsProsody: SlangStyleTtsProsody;
 }
 
 export const SLANG_STYLE_PRESETS: readonly SlangStylePreset[] = [
   {
     id: "tongkrongan_cerdas",
-    label: "Tongkrongan Cerdas (Default · Ciri Khas)",
-    shortLabel: "Tongkrongan Cerdas",
-    tagline: "Santai berisi ala deep-talk warkop, pas dengan suara Ardi & Anime 2D.",
+    label: "Gaul · Tongkrongan Cerdas (Default · Ciri Khas)",
+    shortLabel: "Gaul · Tongkrongan",
+    tagline: "Bahasa gaul cerdas ala obrolan kafe/warkop, anti-kaku & pas dengan suara Ardi.",
     recommendedBgm: "lofi_vinyl",
     recommendedBgmLabel: "Lo-Fi Vinyl Hangat",
     signatureHookPrefix: "Bentar, tahan dulu...",
@@ -35,13 +45,63 @@ export const SLANG_STYLE_PRESETS: readonly SlangStylePreset[] = [
     signatureCta:
       "Kalau kamu sendiri tim yang mana? Tim langsung praktik atau tim mikir dulu? Tulis di komentar ya!",
     sampleLine:
-      "Bentar... pernah nggak sih udah kerja keras tiap hari tapi hasilnya gitu-gitu aja? Jujur aja, biang keroknya sering bukan di usahamu...",
+      "Bentar... udah kerja keras tiap hari tapi hasilnya gitu-gitu aja? Jujur aja, biang keroknya sering bukan di usahamu, tapi di bocor halus harian.",
     promptInstruction:
-      "GAYA BAHASA CIRI KHAS 'TONGKRONGAN CERDAS' (WAJIB): Gunakan bahasa lisan gaul Indonesia yang akrab, santai tapi cerdas seperti obrolan teman pintar di kafe/warkop (pakai 'aku/kamu' atau 'kita'). Sisipkan diksi ciri khas secara natural seperti 'Bentar, tahan dulu...', 'Jujur aja...', 'Biang keroknya...', 'Plot twist-nya...', 'Simpel tapi ngena', 'Bukan kaleng-kaleng'. Gunakan kalimat pendek ritmis dengan jeda natural (...) yang enak dibacakan suara pria Ardi. Hindari bahasa kaku buku teks, tutup dengan CTA poling 2 kubu di komentar.",
+      "GAYA BAHASA GAUL ANTI-AI 'TONGKRONGAN CERDAS' (WAJIB): Gunakan bahasa lisan gaul Indonesia yang akrab, cerdas, dan terasa hidup seperti obrolan teman pintar di warkop (pakai 'aku/kamu' atau 'kita'). Pakai bentuk lisan alami (nggak, udah, banget, gimana, bikin, doang), frasa khas ('Jujur aja...', 'Biang keroknya...', 'Plot twist-nya...'), dan maksimal 1-2 slang hidup per 2 kalimat (relate, bocor halus, auto, zonk, red flag, fomo, gas) agar tidak terkesan AI sok gaul. Campur kalimat pendek (3-6 kata) dengan kalimat sedang, sisipkan reaksi spontan ('Parah sih.', 'Kedengeran sepele, kan?'). DILARANG KERAS memakai pola 'bukan hanya... tapi juga...', 'di era digital', atau daftar 3 sifat paralel. Tutup dengan CTA poling 2 kubu di komentar.",
+    ttsProsody: {
+      rateDeltaPercent: 3,
+      pitchHzDelta: 1,
+      breakBiasMs: -15,
+      voiceDirectionHint: "santai, ekspresif, ritmis seperti obrolan teman pintar",
+    },
+  },
+  {
+    id: "sehari_hari",
+    label: "Sehari-hari · Ngobrol Natural (Anti-AI)",
+    shortLabel: "Sehari-hari",
+    tagline: "Bahasa obrolan harian yang jujur, konkret pakai nominal/situasi nyata, bebas kaku.",
+    recommendedBgm: "lofi_vinyl",
+    recommendedBgmLabel: "Lo-Fi Vinyl Hangat",
+    signatureHookPrefix: "Coba cek deh...",
+    signatureBridging: "Masalahnya, hal kecil ini sering lewat tanpa kerasa...",
+    signatureCta:
+      "Kalau di kamu sendiri, bagian mana yang paling sering kejadian? Tulis di komentar ya.",
+    sampleLine:
+      "Tanggal 10 gaji udah tinggal separuh, padahal rasanya nggak beli barang mahal. Biang keroknya sering jajan kecil yang lewat gitu aja.",
+    promptInstruction:
+      "GAYA BAHASA SEHARI-HARI ANTI-AI (WAJIB): Gunakan bahasa obrolan Indonesia yang wajar, akrab, dan apa adanya (pakai 'kamu/kita', hindari 'Anda'). Campur panjang kalimat secara alami (3-6 kata lalu 10-14 kata). Sisipkan partikel lisan seperlunya (sih, kok, tuh, kan, lho, nah — maks 1-2 per paragraf). Langsung sebut situasi harian & angka konkret (mis. 'tanggal 10 saldo tinggal Rp300 ribu', 'baru buka HP 15 menit'). DILARANG memakai basa-basi pembuka, pola 'bukan sekadar... melainkan...', atau kalimat motivasi klise.",
+    ttsProsody: {
+      rateDeltaPercent: 0,
+      pitchHzDelta: 0,
+      breakBiasMs: 0,
+      voiceDirectionHint: "hangat, mengalir natural seperti mengobrol sehari-hari",
+    },
+  },
+  {
+    id: "santai_hangat",
+    label: "Santai & Hangat · Storytelling Ghibli (Anti-AI)",
+    shortLabel: "Santai Hangat",
+    tagline: "Tenang, reflektif, tidak menggurui, dengan jeda napas hangat — ideal untuk Anime Ghibli.",
+    recommendedBgm: "cinematic_ambient",
+    recommendedBgmLabel: "Cinematic Ambient",
+    signatureHookPrefix: "Kadang kita lupa...",
+    signatureBridging: "Pelan-pelan, dari situ baru kelihatan polanya...",
+    signatureCta:
+      "Coba luangkan 10 menit malam ini. Hal kecil apa yang ingin kamu benahi duluan? Cerita di komentar.",
+    sampleLine:
+      "Kadang capeknya kita itu dateng sebelum kerjaan dimulai. Baru buka mata, tangan refleks cek HP, dan kepala langsung ramai.",
+    promptInstruction:
+      "GAYA BAHASA SANTAI HANGAT ANTI-AI (WAJIB): Tulis narasi tenang, jujur, hangat, dan tidak menggurui seperti cerita sore hari di film Studio Ghibli. Pakai transisi organik ('Masalahnya...', 'Kalau dipikir-pikir...', 'Pelan-pelan...') dan hindari urutan kaku ('Pertama... Kedua... Ketiga...'). Gambarkan momen konkret sehari-hari dengan jeda napas alami (...). DILARANG memakai klise AI, antitesis 'bukan hanya... tapi...', atau nada menjual/heboh berlebihan.",
+    ttsProsody: {
+      rateDeltaPercent: -4,
+      pitchHzDelta: -1,
+      breakBiasMs: 45,
+      voiceDirectionHint: "pelan, tenang, hangat, lembut dengan jeda napas alami",
+    },
   },
   {
     id: "sarkas_halus",
-    label: "Sarkas Halus (Tampar Lembut)",
+    label: "Gaul · Sarkas Halus (Tampar Lembut)",
     shortLabel: "Sarkas Halus",
     tagline: "Menyentil realita kebiasaan sehari-hari biar penonton langsung ngerasa 'kok gue banget'.",
     recommendedBgm: "tech_pulse",
@@ -51,13 +111,19 @@ export const SLANG_STYLE_PRESETS: readonly SlangStylePreset[] = [
     signatureCta:
       "Jujur di komentar: kamu masih sering kejebak di poin nomor berapa nih?",
     sampleLine:
-      "Ngaku deh... kemarin baru janji mau berubah, ujung-ujungnya balik lagi ke kebiasaan lama. Klasik banget, kan?",
+      "Kelihatannya rajin banget kerja 10 jam sehari. Padahal setengahnya cuma habis buat bolak-balik cek notif doang. Capek dapet, hasil zonk.",
     promptInstruction:
-      "GAYA BAHASA CIRI KHAS 'SARKAS HALUS / TAMPAR LEMBUT' (WAJIB): Gunakan gaya lisan gaul Indonesia yang jenaka, tajam, menyentil realita tanpa menghina (relatable). Pakai diksi khas seperti 'Ngaku deh...', 'Klasik banget, kan?', 'Katanya mau..., tapi...', 'Auto nyesel', 'Fix, ini jebakan', 'Realitanya nggak seindah itu'. Ritme punchy, kalimat singkat, langsung kena ke masalah penonton, tutup dengan CTA pengakuan jujur di komentar.",
+      "GAYA BAHASA GAUL ANTI-AI 'SARKAS HALUS' (WAJIB): Gunakan bahasa lisan gaul Indonesia yang jenaka, tajam, dan menyentil realita kebiasaan harian tanpa menghina. Pakai frasa pendek punchy ('Ngaku deh...', 'Klasik banget, kan?', 'Capek dapet, hasil zonk', 'Fiks, ini jebakan'). Berani ambil sikap jelas, dilarang normatif netral atau memakai klise AI ('bukan hanya... tapi...'). Tutup dengan CTA pengakuan jujur di komentar.",
+    ttsProsody: {
+      rateDeltaPercent: 4,
+      pitchHzDelta: 2,
+      breakBiasMs: -20,
+      voiceDirectionHint: "lincah, ekspresif, sedikit menyentil tajam dengan jeda punchline",
+    },
   },
   {
     id: "storyteller_malam",
-    label: "Storyteller Penasaran (Nongkrong Malam)",
+    label: "Santai · Storyteller Penasaran (Nongkrong Malam)",
     shortLabel: "Storyteller Malam",
     tagline: "Hangat, mengalir, penuh rasa penasaran untuk cerita, sejarah & bedah kasus.",
     recommendedBgm: "cinematic_ambient",
@@ -69,11 +135,17 @@ export const SLANG_STYLE_PRESETS: readonly SlangStylePreset[] = [
     sampleLine:
       "Bayangin deh... satu keputusan sepele waktu itu ternyata ngubah hidup banyak orang. Usut punya usut, ceritanya nggak sesederhana itu...",
     promptInstruction:
-      "GAYA BAHASA CIRI KHAS 'STORYTELLER PENASARAN' (WAJIB): Gunakan gaya bertutur akrab, hangat, dan memancing rasa ingin tahu seperti teman yang bercerita di malam hari. Sisipkan frasa khas seperti 'Bayangin deh...', 'Eh, tunggu dulu...', 'Usut punya usut...', 'Nah, di sinilah anehnya...', 'Nggak nyangka banget...'. Beri jeda dramatis (...) sebelum fakta kunci agar terdengar sinematik saat dibacakan suara Ardi.",
+      "GAYA BAHASA SANTAI ANTI-AI 'STORYTELLER PENASARAN' (WAJIB): Gunakan gaya bertutur akrab, hangat, dan memancing rasa ingin tahu seperti teman bercerita di malam hari. Sisipkan frasa khas ('Bayangin deh...', 'Eh, tunggu dulu...', 'Usut punya usut...', 'Nah, di sinilah anehnya...'). Beri jeda dramatis (...) sebelum fakta kunci agar terdengar sinematik saat dibacakan suara Ardi. Mulai dari tengah cerita, dilarang pembuka klise AI.",
+    ttsProsody: {
+      rateDeltaPercent: -5,
+      pitchHzDelta: -2,
+      breakBiasMs: 55,
+      voiceDirectionHint: "pelan, hangat, dramatis, penuh jeda penasaran",
+    },
   },
   {
     id: "bestie_analogi",
-    label: "Bestie Ceplas-Ceplos + Analogi Receh",
+    label: "Gaul · Bestie Ceplas-Ceplos + Analogi Receh",
     shortLabel: "Bestie Analogi",
     tagline: "Ringan, ekspresif, pakai perumpamaan harian lucu — cocok dengan Maskot Chibi.",
     recommendedBgm: "playful_acoustic",
@@ -85,23 +157,35 @@ export const SLANG_STYLE_PRESETS: readonly SlangStylePreset[] = [
     sampleLine:
       "Gampangnya gini: otak kita itu kayak HP yang kebuka 40 tab sekaligus—belum juga mulai, baterainya udah sekarat!",
     promptInstruction:
-      "GAYA BAHASA CIRI KHAS 'BESTIE CEPLAS-CEPLOS + ANALOGI RECEH' (WAJIB): Jelaskan konsep rumit dengan bahasa gaul super ringan, ekspresif, dan analogi keseharian Indonesia yang lucu & langsung nyantol. Sisipkan diksi seperti 'Gampangnya gini...', 'Ibarat...', 'Auto nge-lag', 'Jangan salah kaprah dulu', 'Gas praktik!'. Cocok dengan energi Maskot Chibi yang ramah, tutup dengan CTA santai interaktif.",
+      "GAYA BAHASA GAUL ANTI-AI 'BESTIE ANALOGI' (WAJIB): Jelaskan konsep rumit dengan bahasa gaul ringan, ekspresif, dan perumpamaan keseharian Indonesia yang langsung nyantol ('Gampangnya gini...', 'Ibarat...', 'Auto nge-lag', 'Gas praktik!'). Batasi slang secukupnya agar tetap natural dan tidak lebay. Cocok dengan energi Maskot Chibi, tutup dengan CTA santai interaktif.",
+    ttsProsody: {
+      rateDeltaPercent: 5,
+      pitchHzDelta: 3,
+      breakBiasMs: -25,
+      voiceDirectionHint: "ceria, antusias, lincah, ekspresif ramah",
+    },
   },
   {
     id: "formal_netral",
-    label: "Netral / Profesional (Tanpa Gaul)",
-    shortLabel: "Netral Rapi",
-    tagline: "Bahasa Indonesia modern yang lugas, bersih, dan profesional tanpa bahasa gaul.",
+    label: "Formal · Tajam & Manusiawi (Anti-AI)",
+    shortLabel: "Formal Tajam",
+    tagline: "Bahasa Indonesia baku yang aktif, hemat kata, berbasis data, tanpa kalimat kaku AI.",
     recommendedBgm: "lofi_vinyl",
     recommendedBgmLabel: "Lo-Fi Vinyl Hangat",
-    signatureHookPrefix: "Perhatikan satu hal penting ini:",
-    signatureBridging: "Namun di sinilah tantangan utamanya muncul...",
+    signatureHookPrefix: "Data terbaru menunjukkan satu pola penting:",
+    signatureBridging: "Dampaknya langsung terlihat pada hasil harian:",
     signatureCta:
-      "Bagian mana yang paling relevan untuk Anda terapkan minggu ini? Tulis di komentar.",
+      "Langkah mana yang paling relevan untuk Anda terapkan minggu ini? Tulis di komentar.",
     sampleLine:
-      "Perhatikan satu hal penting ini: sebagian besar hambatan muncul bukan karena kurang usaha, melainkan arah yang belum terukur.",
+      "Data 2025 menunjukkan 62% pekerja muda kehilangan fokus setiap 11 menit akibat notifikasi. Dampaknya jelas: jam kerja bertambah, tetapi kualitas keputusan menurun.",
     promptInstruction:
-      "GAYA BAHASA 'NETRAL PROFESIONAL': Gunakan Bahasa Indonesia modern yang jelas, hangat, komunikatif, dan terstruktur tanpa slang/bahasa gaul berlebihan, namun tetap lisan natural (hindari klise kaku seperti 'di era digital saat ini' atau 'pada kesempatan kali ini').",
+      "GAYA BAHASA FORMAL ANTI-AI (WAJIB): Gunakan Bahasa Indonesia baku yang tegas, aktif, hemat kata, dan berbasis angka/fakta nyata (contoh: 'naik 18% dalam enam bulan'). Hindari kalimat pasif berbelit dan DILARANG KERAS memakai kata terjemahan kaku AI ('menavigasi tantangan', 'mengakselerasi transformasi', 'sangat signifikan', 'bukan hanya... melainkan...', 'di era digital saat ini'). Tutup dengan konsekuensi logis atau langkah terukur.",
+    ttsProsody: {
+      rateDeltaPercent: -2,
+      pitchHzDelta: -2,
+      breakBiasMs: 25,
+      voiceDirectionHint: "tegas, mantap, lugas, berwibawa dengan artikulasi jelas",
+    },
   },
 ] as const;
 
@@ -154,12 +238,33 @@ function resolveStorage(
 
 export function isValidSlangStyleId(value: unknown): value is SlangStyleId {
   return (
+    value === "sehari_hari" ||
+    value === "santai_hangat" ||
     value === "tongkrongan_cerdas" ||
     value === "sarkas_halus" ||
     value === "storyteller_malam" ||
     value === "bestie_analogi" ||
     value === "formal_netral"
   );
+}
+
+/**
+ * Menggabungkan arahan prosody suara bawaan gaya bahasa dengan arahan suara khusus per scene
+ * agar intonasi & ritme Voice Over otomatis sinkron dengan gaya bahasa naskah.
+ */
+export function resolveStyleSyncedVoiceDirection(
+  slangStyleId?: SlangStyleId | string | null,
+  sceneVoiceDirection?: string,
+): string | undefined {
+  const custom = (sceneVoiceDirection ?? "").replace(/\s+/g, " ").trim();
+  if (!slangStyleId || !isValidSlangStyleId(slangStyleId)) {
+    return custom || undefined;
+  }
+  const styleHint = getSlangStylePreset(slangStyleId).ttsProsody.voiceDirectionHint;
+  if (!custom) {
+    return styleHint;
+  }
+  return `${custom}; ${styleHint}`.slice(0, 200);
 }
 
 const VALID_BGM_SET = new Set<string>([

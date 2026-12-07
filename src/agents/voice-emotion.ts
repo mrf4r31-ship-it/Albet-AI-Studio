@@ -443,6 +443,45 @@ export function resolveEdgeEmotionProsody(
 }
 
 const EDGE_PRONUNCIATION_MAP: ReadonlyArray<readonly [RegExp, string]> = [
+  // 1. Rasio, resolusi, jam 24/7, & rentang angka
+  [/\b24\s*\/\s*7\b/g, "dua puluh empat jam sehari"],
+  [/\b16\s*:\s*9\b/g, "enam belas banding sembilan"],
+  [/\b9\s*:\s*16\b/g, "sembilan banding enam belas"],
+  [/\b1080p\b/gi, "seribu delapan puluh pe"],
+  [/\b720p\b/gi, "tujuh ratus dua puluh pe"],
+  [/\b4K\b/g, "empat ka"],
+  [/\b(\d+)\s*[–—-]\s*(\d+)\b/g, "$1 sampai $2"],
+  [/\b(\d+)\s*[xX]\b/g, "$1 kali"],
+
+  // 2. Mata uang Rupiah & persen agar tidak dieja "er pe" atau terpotong titik ribuan
+  [/\bRp\.?\s*(\d+)[,.](\d+)\s*(?:miliar|milyar|M)\b/gi, "$1 koma $2 miliar rupiah"],
+  [/\bRp\.?\s*(\d+)\s*(?:miliar|milyar|M)\b/gi, "$1 miliar rupiah"],
+  [/\bRp\.?\s*(\d+)[,.](\d+)\s*(?:juta|jt)\b/gi, "$1 koma $2 juta rupiah"],
+  [/\bRp\.?\s*(\d+)\s*(?:juta|jt)\b/gi, "$1 juta rupiah"],
+  [/\bRp\.?\s*(\d+)\s*(?:ribu|rb)\b/gi, "$1 ribu rupiah"],
+  [/\bRp\.?\s*(\d{1,3})\.000\.000\b/gi, "$1 juta rupiah"],
+  [/\bRp\.?\s*(\d{1,3})\.000\b/gi, "$1 ribu rupiah"],
+  [/\bRp\.?\s*(\d+(?:\.\d{3})+)\b/gi, "$1 rupiah"],
+  [/\bRp\.?\s*(\d+)\b/gi, "$1 rupiah"],
+  [/\b(\d+)[,.](\d+)\s*%/g, "$1 koma $2 persen"],
+  [/\b(\d+)\s*%/g, "$1 persen"],
+
+  // 3. Singkatan chat/lisan Indonesia agar tidak dieja per huruf oleh TTS
+  [/\byg\b/gi, "yang"],
+  [/\bdgn\b/gi, "dengan"],
+  [/\butk\b/gi, "untuk"],
+  [/\btdk\b/gi, "tidak"],
+  [/\bbgt\b/gi, "banget"],
+  [/\bkrn\b/gi, "karena"],
+  [/\bdlm\b/gi, "dalam"],
+  [/\bblm\b/gi, "belum"],
+  [/\bsdh\b/gi, "sudah"],
+  [/\budh\b/gi, "udah"],
+  [/\bklo\b/gi, "kalau"],
+  [/\borg\b/gi, "orang"],
+  [/\bjg\b/gi, "juga"],
+
+  // 4. Akronim teknologi, bisnis, & kreator (termasuk kompatibilitas tes lama)
   [/\bUI\/UX\b/gi, "U I dan U X"],
   [/\bAPI\b/g, "A P I"],
   [/\bSEO\b/g, "S E O"],
@@ -455,21 +494,96 @@ const EDGE_PRONUNCIATION_MAP: ReadonlyArray<readonly [RegExp, string]> = [
   [/\bUMKM\b/g, "U M K M"],
   [/\bFYP\b/g, "F Y P"],
   [/\bPOV\b/g, "P O V"],
+  [/\bAI\b/g, "E Ai"],
+  [/\bWIB\b/g, "We I Be"],
+  [/\bSDM\b/g, "Es De Em"],
+  [/\bHRD\b/g, "Ha Er De"],
+  [/\bCEO\b/g, "Si I O"],
+  [/\bCTA\b/g, "Si Ti E"],
+  [/\bURL\b/g, "Yu Ar El"],
+  [/\bPDF\b/g, "Pe De Ef"],
+  [/\bMP4\b/gi, "Em Pe Empat"],
+  [/\bTTS\b/g, "Ti Ti Es"],
+  [/\bHP\b/g, "Hape"],
+  [/\bPC\b/g, "Pi Si"],
   [/\bWi-?Fi\b/gi, "Waifai"],
   [/\bB-?Roll\b/gi, "bi-rol"],
-  [/\b(\d+)\s*[xX]\b/g, "$1 kali"],
+
+  // 5. Kata serapan Inggris, kreator, & bahasa gaul harian (pelafalan lidah Indonesia)
+  [/\bYouTubers?\b/gi, "Yutuber"],
+  [/\bYouTube\b/gi, "Yutub"],
+  [/\bChatGPT\b/gi, "Cet Gi Pi Ti"],
+  [/\bGemini\b/gi, "Jemini"],
+  [/\bWhatsApp\b/gi, "Wotsap"],
+  [/\bShorts\b/gi, "Syorts"],
+  [/\bReels\b/gi, "Rils"],
+  [/\bpassive\s+income\b/gi, "pasif inkam"],
+  [/\bdeep\s+work\b/gi, "dip wek"],
+  [/\bred\s+flag\b/gi, "red flek"],
+  [/\bplot\s+twist\b/gi, "plot twis"],
+  [/\bauto[-\s]?pilot\b/gi, "otopailot"],
+  [/\bburnout\b/gi, "bern-aut"],
+  [/\bmindset\b/gi, "mainset"],
+  [/\bdeadline\b/gi, "dedlain"],
+  [/\boverthinking\b/gi, "overtingking"],
+  [/\boverwhelmed\b/gi, "overwelm"],
+  [/\bworkflow\b/gi, "wekflo"],
+  [/\bsubscribers?\b/gi, "sabskraiber"],
+  [/\bsubscribe\b/gi, "sabskraib"],
+  [/\bthumbnails?\b/gi, "tamnel"],
+  [/\bclickbait\b/gi, "klikbet"],
+  [/\bviews\b/gi, "vyus"],
+  [/\bview\b/gi, "vyu"],
+  [/\bupdates?\b/gi, "apdet"],
+  [/\bupgrades?\b/gi, "apgred"],
+  [/\bfollowers?\b/gi, "folower"],
+  [/\bfollow\b/gi, "folo"],
+  [/\bscrolling\b/gi, "skroling"],
+  [/\bscroll\b/gi, "skrol"],
+  [/\bbudgeting\b/gi, "bajeting"],
+  [/\bbudget\b/gi, "bajet"],
+  [/\bfreelancers?\b/gi, "frilenser"],
+  [/\bfreelance\b/gi, "frilens"],
+  [/\bstartups?\b/gi, "stat-ap"],
+  [/\bfeedback\b/gi, "fidbek"],
+  [/\brelatable\b/gi, "riletabel"],
+  [/\brelate\b/gi, "rilet"],
+  [/\bcringe\b/gi, "krinj"],
+  [/\bhealing\b/gi, "hiling"],
+  [/\bhustle\b/gi, "hasel"],
+  [/\bcashflow\b/gi, "kesflo"],
+  [/\bdopamine\b/gi, "dopamin"],
+  [/\bhabits?\b/gi, "hebit"],
+  [/\bplaylist\b/gi, "pleilis"],
+  [/\bpodcast\b/gi, "podkes"],
+  [/\bstorytelling\b/gi, "storiteling"],
+  [/\bhook\b/gi, "huk"],
+  [/\binsights?\b/gi, "insait"],
+  [/\bswipe\b/gi, "swaip"],
+  [/\bupload\b/gi, "aplod"],
+  [/\bdownload\b/gi, "donlod"],
+  [/\bonline\b/gi, "onlain"],
+  [/\boffline\b/gi, "oflain"],
+  [/\breview\b/gi, "rivyu"],
+  [/\bpreview\b/gi, "privyu"],
+  [/\bchannel\b/gi, "cenel"],
+  [/\bshare\b/gi, "syer"],
+  [/\bscreenshot\b/gi, "skrinsyot"],
+  [/\bflexing\b/gi, "fleksing"],
+  [/\bbestie\b/gi, "besti"],
+  [/\bfix\b/gi, "fiks"],
 ];
 
 /**
- * Merapikan pelafalan akronim & istilah kreator populer agar mesin Edge Neural TTS
- * membacakannya natural dalam Bahasa Indonesia (tanpa mengubah kata umum).
+ * Merapikan pelafalan angka Rupiah, persen, singkatan chat, akronim, & istilah Inggris/gaul
+ * agar mesin Voice Over Indonesia (Edge Neural / Web Speech) membacakannya natural tanpa mengubah teks subtitle layar.
  */
 export function normalizeIndonesianTtsPronunciation(text: string): string {
   let working = text.trim();
   for (const [pattern, replacement] of EDGE_PRONUNCIATION_MAP) {
     working = working.replace(pattern, replacement);
   }
-  return working;
+  return working.replace(/\s{2,}/g, " ").trim();
 }
 
 /**
@@ -505,7 +619,7 @@ export function buildEdgeSsmlBody(
   );
 
   withPauses = withPauses.replace(
-    /(;)(\s+)(?=\S)/g,
+    /([;:])(\s+)(?=\S)/g,
     `$1<break time="${clauseBreakMs}ms"/> `,
   );
 

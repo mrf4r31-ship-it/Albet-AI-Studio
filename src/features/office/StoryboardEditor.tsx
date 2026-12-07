@@ -149,6 +149,10 @@ import {
   type VoiceEmotion,
 } from "../../agents/voice-emotion.ts";
 import {
+  getPreferredSlangStyle,
+  resolveStyleSyncedVoiceDirection,
+} from "../../agents/voice-style-presets.ts";
+import {
   VOICE_ENGINE_OPTIONS,
   buildDefaultWorkspaceMediaConfig,
   getLastUsedVoicePreferences,
@@ -659,6 +663,10 @@ function StoryboardEditorWorkspace({
         : "Pixabay / Pexels";
 
   const activeContentPreset = getContentPresetById(script.contentPresetId);
+  const activeSlangStyleId =
+    record.context?.brief.slangStyleId ?? getPreferredSlangStyle();
+  const resolveEffectiveVoiceDirection = (sceneDir?: string) =>
+    resolveStyleSyncedVoiceDirection(activeSlangStyleId, sceneDir);
   const [flowStyle, setFlowStyle] = useState<GoogleFlowStickmanStyleId>(
     DEFAULT_GOOGLE_FLOW_STYLE,
   );
@@ -2663,7 +2671,7 @@ function StoryboardEditorWorkspace({
       voiceURI: mediaConfig.ttsVoiceURI,
       preferredGender: activeVoiceGender,
       emotion: sceneEmotion,
-      voiceDirection: scene.voiceDirection,
+      voiceDirection: resolveEffectiveVoiceDirection(scene.voiceDirection),
       onStart: () => setSpeakingSceneNumber(scene.sceneNumber),
       onEnd: () => setSpeakingSceneNumber(null),
       onError: () => setSpeakingSceneNumber(null),
@@ -2946,7 +2954,7 @@ function StoryboardEditorWorkspace({
               voiceName: activeGeminiVoice,
               tone: script.tone,
               emotion: sceneEmotion,
-              voiceDirection: scene.voiceDirection,
+              voiceDirection: resolveEffectiveVoiceDirection(scene.voiceDirection),
               forceRegenerate,
               rateLimitRetries: GEMINI_TTS_RATE_LIMIT_RETRIES,
               rateLimitBackoffMs: GEMINI_TTS_RATE_LIMIT_BACKOFF_MS,
@@ -2978,7 +2986,7 @@ function StoryboardEditorWorkspace({
             voice: fallbackEdgeVoice,
             rate: mediaConfig.ttsRate,
             emotion: sceneEmotion,
-            voiceDirection: scene.voiceDirection,
+            voiceDirection: resolveEffectiveVoiceDirection(scene.voiceDirection),
             forceRegenerate,
             fallbackFromGeminiVoice: activeGeminiVoice,
           });
@@ -2999,7 +3007,7 @@ function StoryboardEditorWorkspace({
             voiceId: activeElevenLabsVoice,
             modelId: activeElevenLabsModel,
             emotion: sceneEmotion,
-            voiceDirection: scene.voiceDirection,
+            voiceDirection: resolveEffectiveVoiceDirection(scene.voiceDirection),
             forceRegenerate,
           },
         );
@@ -3017,7 +3025,7 @@ function StoryboardEditorWorkspace({
           voice: activeNeuralVoice,
           rate: mediaConfig.ttsRate,
           emotion: sceneEmotion,
-          voiceDirection: scene.voiceDirection,
+          voiceDirection: resolveEffectiveVoiceDirection(scene.voiceDirection),
           forceRegenerate,
         });
         setAudioFeedback(
@@ -3082,7 +3090,7 @@ function StoryboardEditorWorkspace({
             sceneNumber: scene.sceneNumber,
             narration: scene.narration,
             emotion: resolveSceneVoiceEmotion(scene, script.tone),
-            voiceDirection: scene.voiceDirection,
+            voiceDirection: resolveEffectiveVoiceDirection(scene.voiceDirection),
           })),
           {
             projectId: record.projectId,
@@ -3170,7 +3178,7 @@ function StoryboardEditorWorkspace({
             sceneId: `scene_${scene.sceneNumber}`,
             narration: scene.narration,
             emotion: resolveSceneVoiceEmotion(scene, script.tone),
-            voiceDirection: scene.voiceDirection,
+            voiceDirection: resolveEffectiveVoiceDirection(scene.voiceDirection),
           })),
           {
             projectId: record.projectId,
@@ -3261,7 +3269,7 @@ function StoryboardEditorWorkspace({
               voiceId: activeElevenLabsVoice,
               modelId: activeElevenLabsModel,
               emotion: sceneEmotion,
-              voiceDirection: scene.voiceDirection,
+              voiceDirection: resolveEffectiveVoiceDirection(scene.voiceDirection),
               signal: controller.signal,
             },
           );
@@ -3353,7 +3361,7 @@ function StoryboardEditorWorkspace({
           sceneId: `scene_${scene.sceneNumber}`,
           narration: scene.narration,
           emotion: resolveSceneVoiceEmotion(scene, script.tone),
-          voiceDirection: scene.voiceDirection,
+          voiceDirection: resolveEffectiveVoiceDirection(scene.voiceDirection),
         })),
         {
           projectId: record.projectId,
@@ -3700,7 +3708,7 @@ function StoryboardEditorWorkspace({
             sceneNumber: s.sceneNumber,
             narration: s.narration,
             emotion: resolveSceneVoiceEmotion(s, script.tone),
-            voiceDirection: s.voiceDirection,
+            voiceDirection: resolveEffectiveVoiceDirection(s.voiceDirection),
           })),
           {
             projectId: record.projectId,
@@ -3732,7 +3740,7 @@ function StoryboardEditorWorkspace({
               sceneId: `scene_${s.sceneNumber}`,
               narration: s.narration,
               emotion: resolveSceneVoiceEmotion(s, script.tone),
-              voiceDirection: s.voiceDirection,
+              voiceDirection: resolveEffectiveVoiceDirection(s.voiceDirection),
             })),
             {
               projectId: record.projectId,
@@ -3754,7 +3762,7 @@ function StoryboardEditorWorkspace({
             sceneId: `scene_${s.sceneNumber}`,
             narration: s.narration,
             emotion: resolveSceneVoiceEmotion(s, script.tone),
-            voiceDirection: s.voiceDirection,
+            voiceDirection: resolveEffectiveVoiceDirection(s.voiceDirection),
           })),
           {
             projectId: record.projectId,
@@ -3781,7 +3789,7 @@ function StoryboardEditorWorkspace({
             voiceId: activeElevenLabsVoice,
             modelId: activeElevenLabsModel,
             emotion: resolveSceneVoiceEmotion(s, script.tone),
-            voiceDirection: s.voiceDirection,
+            voiceDirection: resolveEffectiveVoiceDirection(s.voiceDirection),
           });
         }
       }
@@ -4307,7 +4315,7 @@ function StoryboardEditorWorkspace({
                 sceneId: `scene_${s.sceneNumber}`,
                 narration: s.narration,
                 emotion: resolveSceneVoiceEmotion(s, script.tone),
-                voiceDirection: s.voiceDirection,
+                voiceDirection: resolveEffectiveVoiceDirection(s.voiceDirection),
               })),
               {
                 projectId: record.projectId,
@@ -4345,7 +4353,7 @@ function StoryboardEditorWorkspace({
                 sceneNumber: s.sceneNumber,
                 narration: s.narration,
                 emotion: resolveSceneVoiceEmotion(s, script.tone),
-                voiceDirection: s.voiceDirection,
+                voiceDirection: resolveEffectiveVoiceDirection(s.voiceDirection),
               })),
               {
                 projectId: record.projectId,
