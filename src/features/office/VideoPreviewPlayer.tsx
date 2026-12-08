@@ -320,49 +320,8 @@ function PreviewMotionOverlay({
   displayTimeSec: number;
   reducedMotion: boolean;
 }) {
-  if (overlay === "none") {
+  if (overlay === "none" || overlay === "floating-particles") {
     return null;
-  }
-
-  if (overlay === "floating-particles") {
-    const particles = Array.from({ length: 14 }, (_, i) => {
-      const seed = (i + 1) * 19.37 + sceneIndex * 7.13;
-      const leftPct = (((Math.sin(seed * 1.7) + 1) / 2) * 90 + 5 + (reducedMotion ? 0 : Math.sin(displayTimeSec * 0.9 + seed) * 4));
-      const baseTop = ((Math.cos(seed) + 1) / 2) * 100;
-      const topPct = reducedMotion
-        ? baseTop
-        : 100 - ((displayTimeSec * (8 + (i % 4) * 4) + baseTop) % 105);
-      const sizePx = 4 + (i % 3) * 3;
-      return { i, leftPct, topPct, sizePx };
-    });
-
-    return (
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-0 z-[2] overflow-hidden"
-      >
-        {particles.map((p) => (
-          <span
-            key={p.i}
-            style={{
-              left: `${p.leftPct.toFixed(1)}%`,
-              top: `${p.topPct.toFixed(1)}%`,
-              width: `${p.sizePx}px`,
-              height: `${p.sizePx}px`,
-              background:
-                p.i % 2 === 0
-                  ? "rgba(34, 211, 238, 0.72)"
-                  : "rgba(232, 121, 249, 0.68)",
-              boxShadow:
-                p.i % 2 === 0
-                  ? "0 0 10px rgba(34, 211, 238, 0.7)"
-                  : "0 0 10px rgba(232, 121, 249, 0.7)",
-            }}
-            className="absolute rounded-full opacity-75"
-          />
-        ))}
-      </div>
-    );
   }
 
   if (overlay === "tech-grid") {
@@ -457,26 +416,20 @@ function getMoodBadgeClasses(mood: SceneMood): string {
   }
 }
 
-function PreviewMoodMotionGraphics({
+function PreviewMoodVignette({
   spec,
-  sceneIndex,
   sceneElapsedSec,
   sceneDurationSec,
-  displayTimeSec,
-  isPortrait,
   isPlaying,
   reducedMotion,
 }: {
   spec?: MoodMotionGraphicsSpec;
-  sceneIndex: number;
   sceneElapsedSec: number;
   sceneDurationSec: number;
-  displayTimeSec: number;
-  isPortrait: boolean;
   isPlaying: boolean;
   reducedMotion: boolean;
 }) {
-  if (!spec) {
+  if (!spec || spec.calloutStyle !== "ambient_motion_layer" || !spec.ambientDarkVignette) {
     return null;
   }
 
@@ -486,177 +439,18 @@ function PreviewMoodMotionGraphics({
     !staticPreview && sceneDurationSec > 1.0 && remaining < 0.28
       ? Math.max(0, remaining / 0.28)
       : 1;
-
-  // Story / Emosional: Ambient Motion Layer (partikel cahaya melayang pelan + vignette gelap), hindari pop-up mendadak
-  if (spec.calloutStyle === "ambient_motion_layer") {
-    const fadeIn = staticPreview ? 1 : Math.min(1, sceneElapsedSec / 0.65);
-    const layerAlpha = fadeIn * exitAlpha;
-    const particles = Array.from({ length: 12 }, (_, i) => {
-      const seed = (i + 1) * 17.13 + sceneIndex * 11.7;
-      const leftPct =
-        ((Math.sin(seed * 1.9) + 1) / 2) * 86 +
-        7 +
-        (reducedMotion ? 0 : Math.sin(displayTimeSec * 0.45 + seed) * 3);
-      const baseTop = ((Math.cos(seed) + 1) / 2) * 85;
-      const topPct = reducedMotion
-        ? baseTop
-        : 92 - ((displayTimeSec * (3.5 + (i % 3) * 1.8) + baseTop) % 96);
-      const sizePx = 5 + (i % 3) * 3;
-      return { i, leftPct, topPct, sizePx };
-    });
-
-    return (
-      <div
-        aria-hidden="true"
-        style={{ opacity: layerAlpha }}
-        className="pointer-events-none absolute inset-0 z-[4] overflow-hidden"
-      >
-        {spec.ambientDarkVignette && (
-          <div
-            className="absolute inset-0"
-            style={{
-              background:
-                "radial-gradient(circle at 50% 45%, rgba(2,6,23,0) 32%, rgba(2,6,23,0.34) 100%)",
-            }}
-          />
-        )}
-        {spec.ambientParticles &&
-          particles.map((p) => (
-            <span
-              key={p.i}
-              style={{
-                left: `${p.leftPct.toFixed(1)}%`,
-                top: `${p.topPct.toFixed(1)}%`,
-                width: `${p.sizePx}px`,
-                height: `${p.sizePx}px`,
-                background:
-                  p.i % 2 === 0
-                    ? "rgba(253, 230, 138, 0.55)"
-                    : "rgba(196, 181, 253, 0.50)",
-                boxShadow:
-                  p.i % 2 === 0
-                    ? "0 0 12px rgba(253, 230, 138, 0.55)"
-                    : "0 0 12px rgba(196, 181, 253, 0.5)",
-              }}
-              className="absolute rounded-full blur-[0.5px]"
-            />
-          ))}
-      </div>
-    );
-  }
-
-  const labelText = (spec.calloutText || "").trim();
-  if (!labelText) {
-    return null;
-  }
-
-  const expOut = (x: number) => (x >= 1 ? 1 : 1 - Math.pow(2, -10 * x));
-  const enterDur = spec.mood === "hook_shock" ? 0.22 : 0.34;
-  const enterP = staticPreview
-    ? 1
-    : expOut(Math.max(0, Math.min(1, (sceneElapsedSec - 0.04) / enterDur)));
-  const alpha = enterP * exitAlpha;
-  if (alpha <= 0.02) {
-    return null;
-  }
-
-  const underlinePct = staticPreview
-    ? 100
-    : Math.round(
-        expOut(Math.max(0, Math.min(1, (sceneElapsedSec - 0.14) / 0.42))) * 100,
-      );
-  const highlightPct = staticPreview
-    ? 100
-    : Math.round(
-        expOut(Math.max(0, Math.min(1, (sceneElapsedSec - 0.12) / 0.38))) * 100,
-      );
-  const translateY = (1 - enterP) * (spec.mood === "hook_shock" ? -8 : 10);
+  const fadeIn = staticPreview ? 1 : Math.min(1, sceneElapsedSec / 0.65);
 
   return (
     <div
       aria-hidden="true"
       style={{
-        opacity: alpha,
-        transform: `translate3d(0, ${translateY.toFixed(1)}px, 0) scale(${(0.94 + enterP * 0.06).toFixed(3)})`,
+        opacity: fadeIn * exitAlpha,
+        background:
+          "radial-gradient(circle at 50% 45%, rgba(2,6,23,0) 32%, rgba(2,6,23,0.34) 100%)",
       }}
-      className={`pointer-events-none absolute z-[12] ${
-        isPortrait
-          ? "left-[5.5%] top-[16.5%] max-w-[62%]"
-          : "left-[3.8%] top-[5.5%] max-w-[38%]"
-      }`}
-    >
-      <div
-        style={{
-          borderColor: spec.accentPrimary,
-          boxShadow: `0 6px 18px rgba(2,6,23,0.52), 0 0 0 1px ${spec.accentSecondary}44`,
-        }}
-        className="inline-flex items-center gap-1.5 rounded-lg border bg-[#080d18]/85 px-2.5 py-1.5 backdrop-blur-sm"
-      >
-        {spec.accentIcon === "warning_exclamation" && (
-          <span
-            style={{
-              background: `linear-gradient(135deg, ${spec.accentPrimary}, ${spec.accentSecondary})`,
-            }}
-            className="flex size-5 shrink-0 items-center justify-center rounded-md text-[11px] font-black text-[#090c12]"
-          >
-            !
-          </span>
-        )}
-        {spec.accentIcon === "insight_spark" && (
-          <span
-            style={{
-              borderColor: `${spec.accentPrimary}99`,
-              color: spec.accentPrimary,
-            }}
-            className="flex size-5 shrink-0 items-center justify-center rounded-full border bg-cyan-500/15 text-[10px] font-black"
-          >
-            ↗
-          </span>
-        )}
-        {spec.accentIcon === "check_arrow_up" && (
-          <span
-            style={{
-              borderColor: `${spec.accentPrimary}aa`,
-              color: spec.accentPrimary,
-            }}
-            className="flex size-5 shrink-0 items-center justify-center rounded-full border bg-teal-500/20 text-[10px] font-black"
-          >
-            ✓
-          </span>
-        )}
-        <div className="min-w-0">
-          <div className="relative inline-block">
-            {spec.highlighterMark && (
-              <span
-                style={{
-                  width: `${highlightPct}%`,
-                  background: "rgba(20, 184, 166, 0.32)",
-                }}
-                className="absolute inset-y-0 left-0 rounded-sm"
-              />
-            )}
-            <span
-              className={`relative block truncate font-extrabold tracking-wide uppercase ${
-                isPortrait ? "text-[10px]" : "text-[11px]"
-              } ${spec.mood === "hook_shock" ? "text-amber-200" : "text-white"}`}
-            >
-              {labelText}
-            </span>
-          </div>
-          {spec.animatedUnderline && (
-            <div className="mt-0.5 h-[2.5px] w-full overflow-hidden rounded-full bg-white/10">
-              <div
-                style={{
-                  width: `${underlinePct}%`,
-                  background: `linear-gradient(90deg, ${spec.accentPrimary}, ${spec.accentSecondary})`,
-                }}
-                className="h-full rounded-full"
-              />
-            </div>
-          )}
-        </div>
-      </div>
-    </div>
+      className="pointer-events-none absolute inset-0 z-[4]"
+    />
   );
 }
 
@@ -3029,15 +2823,12 @@ export function VideoPreviewPlayer({
                 />
               )}
 
-              {/* Context-Aware Mood Director Motion Graphics Layer (Safe Zone kiri-atas / Ambient Layer) */}
+              {/* Vignette lembut untuk mood story_emotional (tanpa badge pojok kiri atas & tanpa efek partikel kunang-kunang) */}
               {!isPaperCutoutMode && !isStickmanLowPolyMode && (
-                <PreviewMoodMotionGraphics
+                <PreviewMoodVignette
                   spec={activeAnimation.moodGraphics}
-                  sceneIndex={safeSceneIndex}
                   sceneElapsedSec={sceneElapsedSec}
                   sceneDurationSec={effectiveSceneDurationSec}
-                  displayTimeSec={displayTimeSec}
-                  isPortrait={stageViewportIsPortrait}
                   isPlaying={isPlaying}
                   reducedMotion={reducedMotion}
                 />
