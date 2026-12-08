@@ -630,7 +630,7 @@ export const AI_IMAGE_STYLE_PRESETS: readonly AiImageStylePreset[] = [
     description:
       "Ilustrasi anime 2D lukisan tangan bergaya Studio Ghibli dengan langit awan lembut, cahaya golden-hour, dan suasana hangat penuh emosi.",
     promptDirective:
-      "Studio Ghibli 2D anime art style, warm golden sunlight, vibrant hand-painted cel shading, cozy cinematic atmosphere, lush painterly background, delicate linework",
+      "Studio Ghibli 2D anime art style, warm golden sunlight, vibrant hand-painted anime cel shading, delicate ink linework, lush gouache clouds, pure 2D Japanese animation art, not a photograph",
   },
   {
     id: "cartoon_2d",
@@ -1778,6 +1778,76 @@ export function extractNarrativeVisualDirectives(
   };
 }
 
+const PHOTO_CONFLICT_PATTERN =
+  /\b(?:photorealistic|photo-realistic|hyperrealistic|realistic\s+photo(?:graph)?|photograph(?:y)?|35mm\s+film(?:\s+still)?|film\s+still|dslr|live\s+action|cinematic\s+photo(?:graphy)?|cinematic\s+atmosphere|cinematic|editorial\s+shot|depth\s+of\s+field|bokeh\s+blur)\b/gi;
+
+const DARK_MOOD_CONFLICT_PATTERN =
+  /\b(?:dim\s+moody\s+evening\s+lighting|moody\s+deep\s+indigo\s+evening\s+lighting|moody\s+night\s+studio|dark\s+smoky\s+charcoal|somber\s+moody\s+overcast\s+lighting|deep\s+nocturnal\s+shadows|tense\s+moody\s+nocturnal\s+lighting|gloomy|dimly\s+lit|shadowy\s+quiet)\b/gi;
+
+function stripConflictingStyleWords(
+  text: string,
+  styleId: AiImageStyleId,
+): string {
+  let clean = text.replace(/\(\s*#[0-9a-fA-F]{6}(?:\s*\/\s*#[0-9a-fA-F]{6})*\s*\)/g, "");
+  clean = clean.replace(/#[0-9a-fA-F]{6}\b/g, "");
+  const isPhotoStyle = styleId === "cinematic";
+  if (!isPhotoStyle) {
+    clean = clean.replace(PHOTO_CONFLICT_PATTERN, "illustrated");
+  }
+  if (isBrightAiImageStyle(styleId)) {
+    clean = clean.replace(DARK_MOOD_CONFLICT_PATTERN, "warm sunlit lighting");
+  }
+  return clean
+    .replace(/\s*,\s*,+\s*/g, ", ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function getClosingStyleReinforcement(styleId: AiImageStyleId): string {
+  if (styleId === "cinematic") {
+    return "cinematic 35mm film still";
+  }
+  if (styleId === "anime_ghibli") {
+    return "2D hand-drawn Studio Ghibli anime cel-shaded illustration, not a photograph";
+  }
+  if (
+    styleId === "comic_opinion_2d" ||
+    styleId === "stickman_moody_glow" ||
+    styleId === "stickman_spotlight" ||
+    styleId === "stickman"
+  ) {
+    return "flat 2D minimalist black-ink stickman explainer illustration, not realistic, not a photograph";
+  }
+  if (styleId === "chalkboard_sketch") {
+    return "hand-drawn white chalk illustration on dark green chalkboard, not a photograph";
+  }
+  if (styleId === "pixel_art_cozy") {
+    return "crisp 16-bit retro pixel art sprite illustration, hard pixel edges, not photorealistic";
+  }
+  if (styleId === "cartoon_2d") {
+    return "vibrant flat 2D cartoon animation illustration, cel-shaded, not photorealistic";
+  }
+  if (styleId === "watercolor_book") {
+    return "soft hand-painted watercolor book illustration on cream paper, not a photograph";
+  }
+  if (styleId === "paper_cutout_craft") {
+    return "handcrafted layered paper-cutout diorama illustration, not a photograph";
+  }
+  if (styleId === "editorial_kurzgesagt") {
+    return "clean flat vector geometric Kurzgesagt illustration, not photorealistic";
+  }
+  if (styleId === "isometric_3d") {
+    return "cute stylized 3D clay isometric miniature diorama render";
+  }
+  if (styleId === "noir_comic") {
+    return "high-contrast 2D noir dramatic ink illustration, not a photograph";
+  }
+  if (styleId === "cyberpunk_neon") {
+    return "stylized 2D anime cyberpunk neon illustration, not a photograph";
+  }
+  return "stylized 2D illustration strictly matching the specified art style, not photorealistic";
+}
+
 export function buildAiImagePrompt(input: {
   scene: Pick<
     ScriptScene,
@@ -1818,73 +1888,64 @@ export function buildAiImagePrompt(input: {
   const rawConcreteAction = hasCleanDirectedEn
     ? directedEn!
     : narrativeVisual.concreteScene;
+  const styleCleanedAction = stripConflictingStyleWords(
+    sanitizeSingleFrameVisualText(rawConcreteAction),
+    style.id,
+  );
   const concreteAction = ensureEnglishImagePrompt(
-    compactPromptSegment(sanitizeSingleFrameVisualText(rawConcreteAction), 200),
+    compactPromptSegment(styleCleanedAction, 155),
     "a warm sunlit room with a clear central storytelling object on a wooden table",
   );
 
-  const effectiveShot = compactPromptSegment(
-    sanitizeSingleFrameVisualText(
-      input.shotDirectiveOverride?.trim() || narrativeVisual.shotType,
-    ),
-    65,
-  );
-  // Letakkan gaya pilihan dropdown user di BAGIAN PALING AWAL prompt agar model memprioritaskannya 100%!
+  // Gunakan shot ringkas agar tidak memakan jendela 77 token CLIP & tidak memicu gaya foto dokumenter
+  const rawShot = input.shotDirectiveOverride?.trim() || narrativeVisual.shotType;
+  const compactShot = /\bover-the-shoulder\b/i.test(rawShot)
+    ? "over-the-shoulder shot"
+    : /\bwide\b/i.test(rawShot)
+      ? "wide shot"
+      : "medium shot";
+
+  // Letakkan gaya pilihan user di BAGIAN PALING AWAL prompt (token 1..30) agar model memprioritaskannya 100%!
   const leadingStyle = compactPromptSegment(
-    sanitizeSingleFrameVisualText(style.promptDirective),
-    180,
-  );
-  const compactPalette = compactPromptSegment(
-    sanitizeSingleFrameVisualText(bible.colorPaletteLock),
-    95,
+    stripConflictingStyleWords(sanitizeSingleFrameVisualText(style.promptDirective), style.id),
+    150,
   );
   const compactProtagonist = compactPromptSegment(
-    sanitizeSingleFrameVisualText(bible.protagonistAnchor),
-    90,
+    stripConflictingStyleWords(sanitizeSingleFrameVisualText(bible.protagonistAnchor), style.id),
+    88,
   );
-  const isBrightStyle = isBrightAiImageStyle(style.id);
-  const compactMood = isBrightStyle
-    ? compactPromptSegment(
-        narrativeVisual.moodLighting.replace(/\b(dark|moody|dim|gloomy|shadowy)\b/gi, "warm"),
-        55,
-      )
-    : compactPromptSegment(narrativeVisual.moodLighting, 55);
-
-  const prevContextCueRaw = compactPromptSegment(
-    sanitizeSingleFrameVisualText(input.previousVisualCue),
-    65,
+  const compactPalette = compactPromptSegment(
+    stripConflictingStyleWords(sanitizeSingleFrameVisualText(bible.colorPaletteLock), style.id),
+    68,
   );
-  const prevContextCue =
-    prevContextCueRaw && !containsIndonesianWords(prevContextCueRaw)
-      ? prevContextCueRaw
-      : "";
-  const continuityClause = prevContextCue
-    ? `smooth scene continuity after ${prevContextCue}`
-    : "";
+  const closingStyleLock = getClosingStyleReinforcement(style.id);
 
-  // Urutan wajib: [Selected Style] + [Concrete English Scene from Narration] + [Clean Composition, no text]
+  // Urutan wajib padat & utuh (~620-780 char, muat penuh tanpa terpotong di Pollinations / FLUX / SDXL):
+  // [Selected Style] + [Shot + Framing] + [Protagonist + Concrete Scene] + [Palette] + [Safe Zone] + [Closing Style Lock + No Text]
   const rawAssembled = [
     `${leadingStyle},`,
-    `${effectiveShot} in ${framing},`,
-    `${concreteAction}, featuring ${compactProtagonist},`,
-    `${compactPalette}, ${compactMood},`,
-    continuityClause ? `${continuityClause},` : "",
-    `${SAFE_ZONE_COMPOSITION_DIRECTIVE},`,
-    "clean single full-bleed standalone composition, strictly one unified scene, no multi-panel layout, no comic grid, no split screen, avoid close-up hands or dense crowds, no text, no letters, no numbers, no watermark",
+    `${compactShot} in ${framing},`,
+    `${compactProtagonist}, ${concreteAction},`,
+    `${compactPalette},`,
+    "off-center composition with clean bottom-right corner,",
+    `${closingStyleLock}, clean single full-bleed standalone composition, no multi-panel layout, no comic grid, no split screen, no text, no watermark`,
   ]
     .filter(Boolean)
     .join(" ");
 
   const sanitized = sanitizeImagePrompt(rawAssembled, {
     appendStyleSuffix: false,
-    ensureSafeZone: true,
-    maxBodyChars: 1150,
+    ensureSafeZone: false,
+    maxBodyChars: 880,
   });
 
-  return ensureEnglishImagePrompt(
+  const finalPrompt = ensureEnglishImagePrompt(
     sanitized,
-    `${leadingStyle}, ${concreteAction}, clean composition, no text, no watermark`,
+    `${leadingStyle}, ${compactProtagonist}, ${concreteAction}, ${closingStyleLock}, clean single full-bleed standalone composition, no multi-panel layout, no comic grid, no split screen, no text, no watermark`,
   );
+  return /\bno\s+text\b/i.test(finalPrompt)
+    ? finalPrompt
+    : `${finalPrompt}, clean single full-bleed standalone composition, no multi-panel layout, no comic grid, no split screen, no text, no watermark`;
 }
 
 export function buildPollinationsImageUrl(
@@ -1906,7 +1967,7 @@ export function buildPollinationsImageUrl(
   let sanitized = sanitizeImagePrompt(englishOnly, {
     appendStyleSuffix: false,
     ensureSafeZone: false,
-    maxBodyChars: 520,
+    maxBodyChars: 880,
   });
   if (!/\bno\s+text\b/i.test(sanitized)) {
     sanitized = `${sanitized}, clean composition, no text, no watermark`;
@@ -4635,11 +4696,20 @@ export async function generateSceneAiImage(
       : "";
   const hasPromptOverride =
     typeof options.promptOverride === "string" && options.promptOverride.trim().length >= 16;
+  const previousAppliedStyle =
+    "media" in scene && scene.media && typeof scene.media === "object"
+      ? (scene.media as { aiStyle?: string }).aiStyle
+      : undefined;
+  const styleChangedSinceLastDirection =
+    Boolean(previousAppliedStyle) && previousAppliedStyle !== styleId;
   const shouldRunLlmDirector =
     !hasPromptOverride &&
     Boolean(geminiKeyForDirector) &&
     !options.fetchImpl &&
-    (!existingDirected || containsIndonesianWords(existingDirected));
+    (!existingDirected ||
+      containsIndonesianWords(existingDirected) ||
+      styleChangedSinceLastDirection ||
+      Boolean(options.forceRegenerate));
 
   if (shouldRunLlmDirector) {
     try {

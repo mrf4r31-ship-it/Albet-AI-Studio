@@ -464,6 +464,7 @@ function PreviewMoodMotionGraphics({
   sceneDurationSec,
   displayTimeSec,
   isPortrait,
+  isPlaying,
   reducedMotion,
 }: {
   spec?: MoodMotionGraphicsSpec;
@@ -472,21 +473,23 @@ function PreviewMoodMotionGraphics({
   sceneDurationSec: number;
   displayTimeSec: number;
   isPortrait: boolean;
+  isPlaying: boolean;
   reducedMotion: boolean;
 }) {
   if (!spec) {
     return null;
   }
 
+  const staticPreview = reducedMotion || (!isPlaying && sceneElapsedSec <= 0.08);
   const remaining = Math.max(0, sceneDurationSec - sceneElapsedSec);
   const exitAlpha =
-    sceneDurationSec > 1.0 && remaining < 0.28
+    !staticPreview && sceneDurationSec > 1.0 && remaining < 0.28
       ? Math.max(0, remaining / 0.28)
       : 1;
 
   // Story / Emosional: Ambient Motion Layer (partikel cahaya melayang pelan + vignette gelap), hindari pop-up mendadak
   if (spec.calloutStyle === "ambient_motion_layer") {
-    const fadeIn = reducedMotion ? 1 : Math.min(1, sceneElapsedSec / 0.65);
+    const fadeIn = staticPreview ? 1 : Math.min(1, sceneElapsedSec / 0.65);
     const layerAlpha = fadeIn * exitAlpha;
     const particles = Array.from({ length: 12 }, (_, i) => {
       const seed = (i + 1) * 17.13 + sceneIndex * 11.7;
@@ -549,23 +552,23 @@ function PreviewMoodMotionGraphics({
 
   const expOut = (x: number) => (x >= 1 ? 1 : 1 - Math.pow(2, -10 * x));
   const enterDur = spec.mood === "hook_shock" ? 0.22 : 0.34;
-  const enterP = reducedMotion
+  const enterP = staticPreview
     ? 1
-    : expOut(Math.max(0, Math.min(1, (sceneElapsedSec - 0.06) / enterDur)));
+    : expOut(Math.max(0, Math.min(1, (sceneElapsedSec - 0.04) / enterDur)));
   const alpha = enterP * exitAlpha;
   if (alpha <= 0.02) {
     return null;
   }
 
-  const underlinePct = reducedMotion
+  const underlinePct = staticPreview
     ? 100
     : Math.round(
-        expOut(Math.max(0, Math.min(1, (sceneElapsedSec - 0.18) / 0.42))) * 100,
+        expOut(Math.max(0, Math.min(1, (sceneElapsedSec - 0.14) / 0.42))) * 100,
       );
-  const highlightPct = reducedMotion
+  const highlightPct = staticPreview
     ? 100
     : Math.round(
-        expOut(Math.max(0, Math.min(1, (sceneElapsedSec - 0.16) / 0.38))) * 100,
+        expOut(Math.max(0, Math.min(1, (sceneElapsedSec - 0.12) / 0.38))) * 100,
       );
   const translateY = (1 - enterP) * (spec.mood === "hook_shock" ? -8 : 10);
 
@@ -2337,6 +2340,18 @@ export function VideoPreviewPlayer({
     ? Math.max(0, Math.min(1, 1 - remainingInSceneSec / transitionWindowSec))
     : 0;
 
+  const nextScenePreview =
+    safeSceneIndex < scenes.length - 1 ? scenes[safeSceneIndex + 1] : undefined;
+  const nextScenePreviewMedia = nextScenePreview
+    ? resolveActiveSceneMedia(nextScenePreview, 0).media ?? nextScenePreview.media
+    : undefined;
+  const nextSceneGradient = nextScenePreview
+    ? getSceneGradientPreset(
+        safeSceneIndex + 1,
+        nextScenePreview.media?.gradientPresetId,
+      )
+    : undefined;
+
   const stageTransitionStyle = (() => {
     if (!isInTransitionOut) {
       return undefined;
@@ -2352,63 +2367,63 @@ export function VideoPreviewPlayer({
     switch (activeAnimation.transitionOut) {
       case "zoom_punch":
         return {
-          transform: `scale(${(1 + expEase * 0.22).toFixed(3)})`,
-          opacity: 1 - eased * 0.45,
+          transform: `scale(${(1 + expEase * 0.28).toFixed(3)})`,
+          opacity: 1 - eased * 0.92,
         };
       case "micro_glitch": {
-        const jitterX = (Math.sin(transitionProgress * 45) * midPeak * 3.5).toFixed(1);
+        const jitterX = (Math.sin(transitionProgress * 55) * midPeak * 5.2).toFixed(1);
         return {
-          transform: `translate3d(${jitterX}%, 0, 0) scale(${(1 + midPeak * 0.04).toFixed(3)})`,
-          filter: `contrast(${(1 + midPeak * 0.35).toFixed(2)}) saturate(${(1 + midPeak * 0.4).toFixed(2)})`,
-          opacity: 1 - eased * 0.35,
+          transform: `translate3d(${jitterX}%, 0, 0) scale(${(1 + midPeak * 0.05).toFixed(3)})`,
+          filter: `contrast(${(1 + midPeak * 0.55).toFixed(2)}) saturate(${(1 + midPeak * 0.6).toFixed(2)})`,
+          opacity: transitionProgress < 0.55 ? 1 : 1 - ((transitionProgress - 0.55) / 0.45),
         };
       }
       case "whip_pan":
         return {
-          transform: `translate3d(${(-expEase * 34).toFixed(1)}%, 0, 0)`,
-          filter: `blur(${(midPeak * 4.2).toFixed(1)}px)`,
-          opacity: 1 - expEase * 0.55,
+          transform: `translate3d(${(-expEase * 100).toFixed(1)}%, 0, 0)`,
+          filter: `blur(${(midPeak * 5.5).toFixed(1)}px)`,
+          opacity: 1 - expEase * 0.25,
         };
       case "whip_pan_right":
         return {
-          transform: `translate3d(${(expEase * 34).toFixed(1)}%, 0, 0)`,
-          filter: `blur(${(midPeak * 4.2).toFixed(1)}px)`,
-          opacity: 1 - expEase * 0.55,
+          transform: `translate3d(${(expEase * 100).toFixed(1)}%, 0, 0)`,
+          filter: `blur(${(midPeak * 5.5).toFixed(1)}px)`,
+          opacity: 1 - expEase * 0.25,
         };
       case "diagonal_wipe":
         return {
           clipPath: `polygon(${(expEase * 124).toFixed(1)}% 0%, 100% 0%, 100% 100%, ${Math.max(0, expEase * 124 - 24).toFixed(1)}% 100%)`,
-          opacity: 1 - eased * 0.25,
         };
       case "slide_up":
         return {
-          transform: `translate3d(0, ${(-expEase * 24).toFixed(1)}%, 0)`,
-          opacity: 1 - expEase * 0.55,
+          transform: `translate3d(0, ${(-expEase * 100).toFixed(1)}%, 0)`,
+          opacity: 1 - expEase * 0.2,
         };
       case "light_flash":
         return {
-          transform: `scale(${(1 + eased * 0.025).toFixed(3)})`,
-          opacity: 1 - eased * 0.72,
+          transform: `scale(${(1 + eased * 0.035).toFixed(3)})`,
+          opacity: 1 - eased,
         };
       case "crossfade":
         return {
           transform: `scale(${(1 + eased * 0.022).toFixed(3)})`,
-          opacity: 1 - eased * 0.85,
+          opacity: 1 - eased,
         };
       case "slide-left":
         return {
-          transform: `translate3d(${(-eased * 26).toFixed(1)}%, 0, 0)`,
+          transform: `translate3d(${(-eased * 100).toFixed(1)}%, 0, 0)`,
           filter: `blur(${(midPeak * 3.5).toFixed(1)}px)`,
-          opacity: 1 - eased * 0.55,
         };
       case "zoom-blur":
         return {
-          transform: `scale(${(1 + eased * 0.12).toFixed(3)})`,
+          transform: `scale(${(1 + eased * 0.16).toFixed(3)})`,
           filter: `blur(${(midPeak * 4.5).toFixed(1)}px)`,
-          opacity: 1 - eased * 0.65,
+          opacity: 1 - eased,
         };
       case "flash-cut":
-        return undefined;
+        return {
+          opacity: transitionProgress < 0.5 ? 1 : 0,
+        };
     }
   })();
 
@@ -2760,14 +2775,48 @@ export function VideoPreviewPlayer({
               </div>
             )}
 
+            {/* Incoming Scene Preview Layer (di bawah layar keluar saat transisi aktif agar whip_pan/diagonal_wipe/slide_up/crossfade menyambung mulus ke Scene berikutnya!) */}
+            {isInTransitionOut && nextScenePreview && (
+              <div
+                aria-hidden="true"
+                className={
+                  isViralLetterbox
+                    ? "pointer-events-none absolute inset-x-0 top-[34.18%] z-[9] h-[31.64%] overflow-hidden"
+                    : "pointer-events-none absolute inset-0 z-0 overflow-hidden"
+                }
+                style={
+                  nextSceneGradient
+                    ? {
+                        background: `linear-gradient(145deg, ${nextSceneGradient.from}, ${nextSceneGradient.via} 50%, ${nextSceneGradient.to})`,
+                      }
+                    : undefined
+                }
+              >
+                {nextScenePreviewMedia?.url &&
+                  nextScenePreviewMedia.kind === "image" &&
+                  !failedImageUrls[nextScenePreviewMedia.url] && (
+                    <img
+                      src={nextScenePreviewMedia.url}
+                      alt=""
+                      style={{
+                        objectPosition: resolveImageObjectPosition(
+                          nextScenePreviewMedia.url,
+                        ),
+                      }}
+                      className="absolute inset-0 size-full scale-[1.03] object-cover"
+                    />
+                  )}
+              </div>
+            )}
+
             {/* Visual Layer: Video B-Roll / Foto / Komik 16:9 di tengah bila Letterbox aktif */}
             <div
               key={`stage-scene-${currentScene.sceneNumber}`}
-              className={`${
+              className={
                 isViralLetterbox
                   ? "absolute inset-x-0 top-[34.18%] z-10 h-[31.64%] overflow-hidden border-y-2 border-slate-950 will-change-transform"
                   : "absolute inset-0 overflow-hidden will-change-transform"
-              } ${!reducedMotion && isPlaying ? "animate-studio-scene-enter" : ""}`}
+              }
               style={{
                 ...(isViralLetterbox
                   ? {
@@ -2994,6 +3043,7 @@ export function VideoPreviewPlayer({
                   sceneDurationSec={effectiveSceneDurationSec}
                   displayTimeSec={displayTimeSec}
                   isPortrait={stageViewportIsPortrait}
+                  isPlaying={isPlaying}
                   reducedMotion={reducedMotion}
                 />
               )}

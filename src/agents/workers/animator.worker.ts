@@ -315,6 +315,8 @@ export interface SceneAnimationOverride {
   motionOverlay?: MotionOverlayPreset;
 }
 
+export const MOOD_DIRECTOR_PLAN_VERSION = 2;
+
 export interface AnimationPlanArtifact {
   mode: ScriptArtifactMode;
   modelUsed?: string;
@@ -323,6 +325,8 @@ export interface AnimationPlanArtifact {
   scenes: readonly SceneAnimationPlan[];
   outputRef: string;
   fallbackReason?: string;
+  /** Versi Context-Aware Mood Director (v2+). Plan lama tanpa versi ini otomatis di-upgrade saat render/preview. */
+  moodDirectorVersion?: number;
 }
 
 export interface AnimatorGeminiOptions {
@@ -596,8 +600,13 @@ export function resolveSceneAnimation(
     },
   );
 
+  const isLegacyPreMoodPlan =
+    Boolean(options.animationPlan) &&
+    (options.animationPlan!.moodDirectorVersion ?? 1) <
+      MOOD_DIRECTOR_PLAN_VERSION;
+
   const base: SceneAnimationPlan =
-    fromPlan && !moodChangedFromPlan
+    fromPlan && !moodChangedFromPlan && !isLegacyPreMoodPlan
       ? {
           ...deterministicBase,
           ...fromPlan,
@@ -1098,6 +1107,10 @@ export function sanitizeAnimationPlanArtifactForPersistence(
     sourceScriptRef: value.sourceScriptRef,
     scenes,
     outputRef: value.outputRef,
+    ...(typeof value.moodDirectorVersion === "number" &&
+    Number.isFinite(value.moodDirectorVersion)
+      ? { moodDirectorVersion: value.moodDirectorVersion }
+      : {}),
     ...(typeof value.fallbackReason === "string" && value.fallbackReason.trim()
       ? { fallbackReason: value.fallbackReason.trim() }
       : {}),
@@ -1171,6 +1184,7 @@ export async function runAnimatorWorker(
         sourceScriptRef: script.outputRef,
         scenes: aiResult.scenes,
         outputRef,
+        moodDirectorVersion: MOOD_DIRECTOR_PLAN_VERSION,
       };
 
       return {
@@ -1197,6 +1211,7 @@ export async function runAnimatorWorker(
         scenes: fallbackScenes,
         outputRef,
         fallbackReason: `Fallback otomatis ke Mode DEMO (${sanitizedError.code}).`,
+        moodDirectorVersion: MOOD_DIRECTOR_PLAN_VERSION,
       };
 
       return {
@@ -1223,6 +1238,7 @@ export async function runAnimatorWorker(
     sourceScriptRef: script.outputRef,
     scenes: deterministicScenes,
     outputRef,
+    moodDirectorVersion: MOOD_DIRECTOR_PLAN_VERSION,
   };
 
   return {

@@ -403,12 +403,8 @@ async function proxyPollinationsImage(params: {
     }
   }
 
-  // Jalur publik gratis Pollinations: prioritaskan `turbo` lebih dulu karena `flux` gratis sering dibatasi HTTP 402
-  attempts.push({
-    baseUrl: POLLINATIONS_PUBLIC_IMAGE_BASE_URL,
-    model: "turbo",
-    label: "pollinations-free/turbo",
-  });
+  // Jalur publik gratis Pollinations: coba model pilihan (`flux` jauh lebih patuh pada gaya 2D/Anime/Stickman/Pixel Art),
+  // lalu fallback otomatis ke `turbo` bila dibatasi HTTP 402/rate-limit
   if (safeModel !== "turbo") {
     attempts.push({
       baseUrl: POLLINATIONS_PUBLIC_IMAGE_BASE_URL,
@@ -416,6 +412,11 @@ async function proxyPollinationsImage(params: {
       label: `pollinations-free/${safeModel}`,
     });
   }
+  attempts.push({
+    baseUrl: POLLINATIONS_PUBLIC_IMAGE_BASE_URL,
+    model: "turbo",
+    label: "pollinations-free/turbo",
+  });
 
   let lastError: Error | null = null;
   const exhaustedKeys = new Set<string>();
@@ -432,7 +433,7 @@ async function proxyPollinationsImage(params: {
       ? Math.min(1024, params.height)
       : params.height;
     const attemptPrompt = isPublicFree
-      ? encodeURIComponent(compactPollinationsPrompt(params.prompt, 420))
+      ? encodeURIComponent(compactPollinationsPrompt(params.prompt, 880))
       : encodedPrompt;
     const query = new URLSearchParams({
       width: String(reqWidth),
