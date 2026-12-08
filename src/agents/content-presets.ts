@@ -225,7 +225,7 @@ export const CONTENT_PRESETS: readonly ContentPresetDefinition[] = [
     colorGrade: "vibrant_pop",
     defaultSfx: "sparkle_chime",
     preferredLayout: "fullscreen",
-    puppetPreset: "cute_bot",
+    puppetPreset: "chibi_comic",
     gradientPresetId: "studio-coral",
     thumbnailArchetype: "editorial_cutout",
     animatorDefaults: {
@@ -281,7 +281,7 @@ export const CONTENT_PRESETS: readonly ContentPresetDefinition[] = [
     colorGrade: "vibrant_pop",
     defaultSfx: "tape_stop",
     preferredLayout: "fullscreen",
-    puppetPreset: "creator_hoodie",
+    puppetPreset: "chibi_comic",
     gradientPresetId: "studio-coral",
     thumbnailArchetype: "editorial_cutout",
     animatorDefaults: {
@@ -337,7 +337,7 @@ export const CONTENT_PRESETS: readonly ContentPresetDefinition[] = [
     colorGrade: "editorial_clean",
     defaultSfx: "soft_pop",
     preferredLayout: "infographic_slide",
-    puppetPreset: "mentor_glasses",
+    puppetPreset: "chibi_comic",
     gradientPresetId: "cyber-ocean",
     thumbnailArchetype: "depth_text_behind",
     animatorDefaults: {
@@ -505,7 +505,7 @@ export const CONTENT_PRESETS: readonly ContentPresetDefinition[] = [
     colorGrade: "editorial_clean",
     defaultSfx: "marker_scribble",
     preferredLayout: "infographic_slide",
-    puppetPreset: "mentor_glasses",
+    puppetPreset: "chibi_comic",
     gradientPresetId: "cyber-ocean",
     thumbnailArchetype: "proof_magnifier",
     animatorDefaults: {
@@ -841,7 +841,7 @@ export const CONTENT_PRESETS: readonly ContentPresetDefinition[] = [
     colorGrade: "editorial_clean",
     defaultSfx: "soft_pop",
     preferredLayout: "infographic_slide",
-    puppetPreset: "creator_hoodie",
+    puppetPreset: "chibi_comic",
     gradientPresetId: "aurora-emerald",
     thumbnailArchetype: "split_vs",
     animatorDefaults: {
@@ -897,7 +897,7 @@ export const CONTENT_PRESETS: readonly ContentPresetDefinition[] = [
     colorGrade: "vibrant_pop",
     defaultSfx: "sparkle_chime",
     preferredLayout: "fullscreen",
-    puppetPreset: "creator_hoodie",
+    puppetPreset: "chibi_comic",
     gradientPresetId: "studio-coral",
     thumbnailArchetype: "editorial_cutout",
     animatorDefaults: {

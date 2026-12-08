@@ -466,6 +466,79 @@ class TestAutopilotMachine(unittest.TestCase):
         xml = '<transcript><text start="0">Gaji &amp; tabungan</text><text start="2">Gaji &amp; tabungan</text><text start="3">bocor halus</text></transcript>'
         self.assertEqual(_clean_subtitle_text(xml), "Gaji & tabungan bocor halus")
 
+    def test_subtitle_vo_sync_alignment_karaoke_gaps_and_zero_drift_xfade(self) -> None:
+        from backend.headless_renderer import (
+            _build_scene_karaoke_ass,
+            _estimate_id_word_weight,
+            compute_zero_drift_xfade_plan,
+        )
+        from backend.pipeline import align_spoken_boundaries_to_display_words
+
+        # 1) Bobot suku kata Indonesia akurat untuk Rupiah, persen, rasio, & akronim
+        self.assertGreater(_estimate_id_word_weight("Rp300.000"), _estimate_id_word_weight("gaji") * 2.5)
+        self.assertGreater(_estimate_id_word_weight("15%"), _estimate_id_word_weight("dua"))
+        self.assertGreater(_estimate_id_word_weight("UMKM"), _estimate_id_word_weight("dan"))
+
+        # 2) Penyelarasan WordBoundary (teks pelafalan) kembali ke teks layar rapi (Rp300.000, 15%, AI)
+        display_text = "Gaji Rp300.000 habis 15% untuk AI."
+        spoken_bounds = [
+            {"word": "Gaji", "start": 0.10, "end": 0.42},
+            {"word": "300", "start": 0.46, "end": 0.80},
+            {"word": "ribu", "start": 0.82, "end": 1.05},
+            {"word": "rupiah", "start": 1.06, "end": 1.48},
+            {"word": "habis", "start": 1.55, "end": 1.90},
+            {"word": "15", "start": 1.95, "end": 2.30},
+            {"word": "persen", "start": 2.32, "end": 2.70},
+            {"word": "untuk", "start": 2.75, "end": 3.05},
+            {"word": "E", "start": 3.08, "end": 3.22},
+            {"word": "Ai", "start": 3.24, "end": 3.55},
+        ]
+        aligned = align_spoken_boundaries_to_display_words(display_text, spoken_bounds, 3.80)
+        self.assertEqual([w["word"] for w in aligned], ["Gaji", "Rp300.000", "habis", "15%", "untuk", "AI."])
+        # Rp300.000 harus mencakup rentang "300 ribu rupiah" (0.46..1.48)
+        self.assertAlmostEqual(aligned[1]["start"], 0.46, places=2)
+        self.assertAlmostEqual(aligned[1]["end"], 1.48, places=2)
+        # AI. harus mencakup rentang "E Ai" (3.08..3.55)
+        self.assertAlmostEqual(aligned[5]["start"], 3.08, places=2)
+        self.assertAlmostEqual(aligned[5]["end"], 3.55, places=2)
+        # Monoton & tidak tumpang tindih
+        for i in range(1, len(aligned)):
+            self.assertGreaterEqual(aligned[i]["start"], aligned[i - 1]["end"])
+
+        # 3) Karaoke ASS menghormati jeda napas antar-kata dan tidak membuat chunk bertabrakan
+        gapped_wts = [
+            {"word": "Stop", "start": 0.10, "end": 0.40},
+            {"word": "boros,", "start": 0.42, "end": 0.78},
+            {"word": "mulai", "start": 1.45, "end": 1.80},  # Jeda 0.67s -> pecah chunk baru!
+            {"word": "nabung", "start": 2.10, "end": 2.50},  # Jeda 0.30s dalam 1 chunk -> tag {\k30}
+            {"word": "sekarang.", "start": 2.52, "end": 3.10},
+        ]
+        ass_path = _build_scene_karaoke_ass(
+            self._tmp / "synced_gap_test.ass",
+            "Stop boros, mulai nabung sekarang.",
+            duration_sec=3.5,
+            width=1080,
+            height=1920,
+            subtitle_style="dynamic_shorts",
+            word_timestamps=gapped_wts,
+        )
+        dialogues = [
+            ln for ln in ass_path.read_text(encoding="utf-8").splitlines() if ln.startswith("Dialogue:")
+        ]
+        self.assertGreaterEqual(len(dialogues), 2)
+        # Chunk kedua harus menyisipkan gap tag {\k30} sebelum "NABUNG"
+        self.assertTrue(any("{\\k30}" in d for d in dialogues), f"Tag jeda karaoke tidak ditemukan: {dialogues}")
+
+        # 4) Rencana xfade nol-drift (total durasi & offset scene 100% akurat 0ms drift)
+        plan = compute_zero_drift_xfade_plan([4.0, 5.0, 3.5], xfade_dur=0.28)
+        self.assertTrue(plan["use_xfade"])
+        self.assertEqual(plan["clip_render_durs"], [4.28, 5.28, 3.5])
+        self.assertEqual(plan["offsets"], [4.0, 9.0])
+        self.assertEqual(plan["expected_total_dur"], 12.5)
+        # Verifikasi total durasi aktual rantai xfade = offset_terakhir + clip_terakhir
+        actual_xfade_total = plan["offsets"][-1] + plan["clip_render_durs"][-1]
+        self.assertAlmostEqual(actual_xfade_total, 12.5, places=3)
+
 
 if __name__ == "__main__":
     unittest.main()

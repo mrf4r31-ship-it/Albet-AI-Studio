@@ -6,12 +6,17 @@ import {
 } from "./anti-ai-rules.ts";
 import {
   COLOR_GRADE_OPTIONS,
+  DEFAULT_BRAND_MASCOT_CONFIG,
+  DEFAULT_CINEMATIC_CONFIG,
   EDITING_STYLE_OPTIONS,
+  MASCOT_CHARACTER_OPTIONS,
   VISUAL_STYLE_OPTIONS,
   isValidColorGradePreset,
   isValidEditingStylePreset,
   isValidVisualStyleMode,
+  normalizeBrandMascotConfig,
   normalizeCinematicConfig,
+  resolveActiveMascotCharacter,
   resolveEditingStyleBehavior,
 } from "./cinematic-types.ts";
 import { CONTENT_PRESETS, getContentPresetById } from "./content-presets.ts";
@@ -415,6 +420,30 @@ await runCase(
     assert(
       story.hideMiddleSceneHeadline && story.framelessSubtitle,
       "Gaya Fokus Ilustrasi harus menyembunyikan judul di scene tengah agar gambar ilustrasi tampil penuh",
+    );
+
+    // Verifikasi Sistem Pemilih Karakter (Default: Karakter 1 Albet Manhwa Baru vs Karakter 2 Albet Classic Lama)
+    assert(
+      MASCOT_CHARACTER_OPTIONS.length === 2 &&
+        MASCOT_CHARACTER_OPTIONS[0].id === "manhwa" &&
+        MASCOT_CHARACTER_OPTIONS[1].id === "classic",
+      "MASCOT_CHARACTER_OPTIONS wajib menyediakan 2 opsi: manhwa (Default) dan classic (Lama)",
+    );
+    assert(
+      DEFAULT_BRAND_MASCOT_CONFIG.characterId === "manhwa" &&
+        DEFAULT_CINEMATIC_CONFIG.puppetPreset === "chibi_comic" &&
+        resolveActiveMascotCharacter(DEFAULT_CINEMATIC_CONFIG) === "manhwa",
+      "Default proyek baru wajib memakai Karakter 1: Albet Manhwa (Baru)",
+    );
+    const classicByPreset = normalizeCinematicConfig({
+      puppetPreset: "creator_hoodie",
+      brandMascot: { ...DEFAULT_BRAND_MASCOT_CONFIG, characterId: "classic" },
+    });
+    assert(
+      resolveActiveMascotCharacter(classicByPreset) === "classic" &&
+        normalizeBrandMascotConfig({ characterId: "classic" }).characterId === "classic" &&
+        normalizeBrandMascotConfig({}).characterId === "manhwa",
+      "Switching antara Karakter 1 (Manhwa) dan Karakter 2 (Classic) harus tervalidasi & tersimpan di state",
     );
   },
 );

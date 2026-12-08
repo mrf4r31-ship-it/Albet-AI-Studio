@@ -73,9 +73,13 @@ export type PuppetPresetId =
   | "mentor_glasses"
   | "cute_bot";
 
+export type MascotCharacterId = "manhwa" | "classic";
+
 export type MascotAccessoryId = "backpack" | "glasses" | "cap" | "none";
 
 export interface BrandMascotConfig {
+  /** Pilihan karakter maskot utama: "manhwa" (Karakter 1 - Default) atau "classic" (Karakter 2 - Lama) */
+  characterId?: MascotCharacterId;
   /** Nama channel yang tercetak di kaos maskot & CTA YouTube */
   channelName: string;
   /** Warna kaos ciri khas maskot (hex) */
@@ -93,6 +97,7 @@ export interface BrandMascotConfig {
 }
 
 export const DEFAULT_BRAND_MASCOT_CONFIG: BrandMascotConfig = {
+  characterId: "manhwa",
   channelName: "ALBET STUDIO",
   shirtColor: "#2563EB",
   hairColor: "#111827",
@@ -101,6 +106,23 @@ export const DEFAULT_BRAND_MASCOT_CONFIG: BrandMascotConfig = {
   highlightPhrase: "",
   partLabel: "PART 1",
 };
+
+export const MASCOT_CHARACTER_OPTIONS: readonly PresetOption<MascotCharacterId>[] = [
+  {
+    id: "manhwa",
+    label: "Albet Manhwa (Baru)",
+    shortLabel: "Karakter 1: Manhwa",
+    description:
+      "Maskot Korean Manhwa ALBET STUDIO (PNG transparan) di pojok kanan bawah dengan animasi napas, bounce bicara, & lip-sync halus.",
+  },
+  {
+    id: "classic",
+    label: "Albet Classic (Lama)",
+    shortLabel: "Karakter 2: Classic",
+    description:
+      "Karakter maskot vektor klasik lama dengan animasi lip-sync 2D.",
+  },
+] as const;
 
 /**
  * Konfigurasi Prompt AI Image & Video Maskot Korean Manhwa v4.0 (ALBET STUDIO).
@@ -662,28 +684,28 @@ export const PUPPET_PRESET_OPTIONS: readonly PresetOption<PuppetPresetId>[] = [
   },
   {
     id: "chibi_comic",
-    label: "Maskot Korean Manhwa (Host Karismatik ALBET STUDIO)",
-    shortLabel: "Maskot Manhwa",
+    label: "Karakter 1: Albet Manhwa (Baru — Default)",
+    shortLabel: "Karakter 1: Manhwa",
     description:
-      "Pria muda Korean Manhwa/Webtoon waist-up three-quarter (bahu bidang, hoodie ALBET STUDIO, jaket dark teal di bahu, mata safir tajam, 5 jari anatomis, lip-sync & animasi halus 24/30fps).",
+      "Pria muda Korean Manhwa/Webtoon waist-up (PNG transparan, hoodie ALBET STUDIO, jaket dark teal, animasi napas, bounce bicara, & lip-sync halus).",
+  },
+  {
+    id: "creator_hoodie",
+    label: "Karakter 2: Albet Classic (Lama — Creator Hoodie)",
+    shortLabel: "Karakter 2: Classic",
+    description: "Karakter presenter vektor klasik lama bergaya kreator hoodie dengan gerak mulut sinkron suara.",
+  },
+  {
+    id: "mentor_glasses",
+    label: "Karakter 2: Albet Classic (Mentor Kacamata)",
+    shortLabel: "Classic Mentor",
+    description: "Varian karakter klasik lama berkacamata cocok untuk konten edukasi & bisnis.",
   },
   {
     id: "stickman_sketch",
     label: "Stickman Sketsa (Lip-Sync 2D)",
     shortLabel: "Stickman 2D",
     description: "Karakter stickman ekspresif bergaya coretan tangan dengan gerak tangan & mulut sinkron suara.",
-  },
-  {
-    id: "creator_hoodie",
-    label: "Kreator Hoodie (Lip-Sync 2D)",
-    shortLabel: "Kreator Hoodie",
-    description: "Presenter kartun 2D bergaya kreator muda dengan gerak mulut sinkron suara.",
-  },
-  {
-    id: "mentor_glasses",
-    label: "Mentor Kacamata (Edukasi 2D)",
-    shortLabel: "Mentor 2D",
-    description: "Karakter mentor cerdas berkacamata cocok untuk konten edukasi & bisnis.",
   },
   {
     id: "cute_bot",
@@ -820,6 +842,29 @@ export function isValidPuppetPresetId(value: unknown): value is PuppetPresetId {
   );
 }
 
+export function isValidMascotCharacterId(
+  value: unknown,
+): value is MascotCharacterId {
+  return value === "manhwa" || value === "classic";
+}
+
+export function resolveActiveMascotCharacter(
+  cinematic?: Pick<CinematicProductionConfig, "puppetPreset" | "brandMascot"> | null,
+): MascotCharacterId {
+  if (!cinematic) {
+    return "manhwa";
+  }
+  if (
+    cinematic.puppetPreset === "creator_hoodie" ||
+    cinematic.puppetPreset === "mentor_glasses" ||
+    cinematic.puppetPreset === "cute_bot" ||
+    cinematic.puppetPreset === "stickman_sketch"
+  ) {
+    return "classic";
+  }
+  return cinematic.brandMascot?.characterId === "classic" ? "classic" : "manhwa";
+}
+
 export function isValidMascotAccessoryId(
   value: unknown,
 ): value is MascotAccessoryId {
@@ -857,6 +902,9 @@ export function normalizeBrandMascotConfig(
       ? raw.highlightPhrase.trim().slice(0, 42)
       : "";
   return {
+    characterId: isValidMascotCharacterId(raw.characterId)
+      ? raw.characterId
+      : DEFAULT_BRAND_MASCOT_CONFIG.characterId,
     channelName,
     shirtColor: sanitizeHexColor(
       raw.shirtColor,

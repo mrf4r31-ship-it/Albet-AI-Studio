@@ -905,6 +905,40 @@ export function resolveManhwaGesture(params: {
   return cycle[idx % cycle.length];
 }
 
+const manhwaSpriteListeners = new Set<() => void>();
+
+function notifyManhwaSpriteListeners(): void {
+  for (const listener of manhwaSpriteListeners) {
+    try {
+      listener();
+    } catch {
+      // Abaikan error listener eksternal
+    }
+  }
+}
+
+/**
+ * Berlangganan pembaruan saat sprite PNG transparan Albet Manhwa selesai dimuat,
+ * agar kanvas Live Preview langsung re-render walau dalam kondisi jeda (paused).
+ */
+export function subscribeManhwaMascotSprites(listener: () => void): () => void {
+  manhwaSpriteListeners.add(listener);
+  if (typeof window !== "undefined" && !manhwaMasterCache.started) {
+    void preloadManhwaMascotSprites();
+  }
+  return () => {
+    manhwaSpriteListeners.delete(listener);
+  };
+}
+
+export function areManhwaMascotSpritesLoaded(): boolean {
+  const keys = Object.keys(MANHWA_MASTER_ASSETS) as ManhwaSpriteKey[];
+  return keys.some((key) => {
+    const img = manhwaMasterCache[key];
+    return Boolean(img && img.complete && img.naturalWidth > 0 && img.naturalHeight > 0);
+  });
+}
+
 /**
  * Memuat seluruh 7 sprite cutout RGBA Masterpiece Korean Manhwa v4.0 (6 gesture, termasuk point kiri/kanan).
  * Aman dipanggil di SSR / Node.js test runner (langsung resolve tanpa error).
@@ -924,12 +958,15 @@ export function preloadManhwaMascotSprites(): Promise<void> {
       img.decoding = "async";
       img.onload = () => {
         manhwaMasterCache[key] = img;
+        notifyManhwaSpriteListeners();
         resolve();
       };
       img.onerror = () => resolve();
       img.src = MANHWA_MASTER_ASSETS[key];
     });
-  manhwaPreloadPromise = Promise.all(keys.map(loadKey)).then(() => undefined);
+  manhwaPreloadPromise = Promise.all(keys.map(loadKey)).then(() => {
+    notifyManhwaSpriteListeners();
+  });
   return manhwaPreloadPromise;
 }
 
@@ -974,6 +1011,7 @@ function drawManhwaMasterSpriteRig(
     elapsedSec: number;
     popScale: number;
     popOffsetY: number;
+    transAlpha?: number;
     mouthLevel: number;
     blinkAmt: number;
     isCurious: boolean;
@@ -992,6 +1030,7 @@ function drawManhwaMasterSpriteRig(
     elapsedSec,
     popScale,
     popOffsetY,
+    transAlpha = 1,
     mouthLevel,
     blinkAmt,
     isCurious,
@@ -1006,25 +1045,40 @@ function drawManhwaMasterSpriteRig(
   const baseH = heightPx * 1.12;
   const baseW = baseH * aspect;
 
-  // Live2D-style subtle breathing + calm weight sway + micro speech head-nod emphasis
+  // Animasi halus karakter Manhwa: subtle breathing + floating motion + scale/bounce lembut saat berbicara
   const mlClamped = isStaticThumbnail ? 0 : Math.max(0, Math.min(1, mouthLevel));
-  const breathScale = isStaticThumbnail ? 1 : 1 + Math.sin(elapsedSec * 2.1) * 0.01;
-  const swayX = isStaticThumbnail ? 0 : Math.sin(elapsedSec * 1.65 - 0.5) * Math.max(1.2, baseW * 0.0055);
-  const speechTiltDeg = mlClamped * Math.sin(elapsedSec * 4.4) * 0.42;
+  const breathWave = Math.sin(elapsedSec * 2.15);
+  const breathScaleY = isStaticThumbnail ? 1 : 1 + breathWave * 0.012;
+  const breathScaleX = isStaticThumbnail ? 1 : 1 - breathWave * 0.004;
+  const floatY = isStaticThumbnail ? 0 : Math.sin(elapsedSec * 1.9) * Math.max(1.5, baseH * 0.008);
+  const speakScale = isStaticThumbnail ? 1 : 1 + mlClamped * 0.022;
+  const swayX = isStaticThumbnail ? 0 : Math.sin(elapsedSec * 1.65 - 0.5) * Math.max(1.2, baseW * 0.006);
+  const speechTiltDeg = mlClamped * Math.sin(elapsedSec * 4.4) * 0.52;
   const tiltRad = isStaticThumbnail
     ? 0
-    : ((Math.sin(elapsedSec * 1.55 + 0.3) * 0.48 + speechTiltDeg) * Math.PI) / 180;
-  const speechBob = isStaticThumbnail ? 0 : -mlClamped * Math.max(0.8, baseH * 0.0032);
+    : ((Math.sin(elapsedSec * 1.55 + 0.3) * 0.52 + speechTiltDeg) * Math.PI) / 180;
+  const speechBob = isStaticThumbnail ? 0 : -mlClamped * Math.max(1.8, baseH * 0.01);
 
   ctx.save();
-  ctx.translate(anchorX + swayX, anchorY + popOffsetY + speechBob);
-  ctx.scale(popScale, popScale);
+  ctx.globalAlpha = Math.max(0, Math.min(1, transAlpha));
+  ctx.translate(anchorX + swayX, anchorY + popOffsetY + floatY + speechBob);
+  ctx.scale(popScale * speakScale, popScale * speakScale);
   ctx.rotate(tiltRad);
-  ctx.scale(1, breathScale);
+  ctx.scale(breathScaleX, breathScaleY);
 
   const drawX = -baseW / 2;
   const drawY = -baseH;
-  ctx.drawImage(sprite, drawX, drawY, baseW, baseH);
+  // Drop-shadow lembut pada siluet transparan PNG agar karakter tegas di atas latar gelap maupun terang
+  if (!isStaticThumbnail) {
+    ctx.save();
+    ctx.shadowColor = "rgba(2, 6, 23, 0.42)";
+    ctx.shadowBlur = 14;
+    ctx.shadowOffsetY = 4;
+    ctx.drawImage(sprite, drawX, drawY, baseW, baseH);
+    ctx.restore();
+  } else {
+    ctx.drawImage(sprite, drawX, drawY, baseW, baseH);
+  }
 
   const spriteKey: ManhwaSpriteKey =
     gesture === "point"
@@ -1504,6 +1558,7 @@ export function drawChibiComicMascot(
     isPortrait: boolean;
     elapsedSec: number;
     sceneElapsedSec?: number;
+    sceneDurationSec?: number;
     sceneIndex?: number;
     mouthLevel: number;
     emotion: VoiceEmotion;
@@ -1524,6 +1579,7 @@ export function drawChibiComicMascot(
     isPortrait,
     elapsedSec,
     sceneElapsedSec = 1,
+    sceneDurationSec,
     sceneIndex = 0,
     mouthLevel,
     emotion,
@@ -1532,34 +1588,39 @@ export function drawChibiComicMascot(
   const mascot = normalizeBrandMascotConfig(
     params.brandMascot ?? DEFAULT_BRAND_MASCOT_CONFIG,
   );
+  const useManhwaSprite = overrideAnchor ? true : mascot.characterId !== "classic";
   const level = Math.max(0, Math.min(1, mouthLevel));
   const blinkAmt = overrideAnchor ? 0 : computeNaturalBlinkAmount(elapsedSec);
 
-  // Spring pop-in halus di 0.35 detik pertama saat masuk scene baru
-  const enterT = overrideAnchor ? 1 : Math.max(0, Math.min(1, sceneElapsedSec / 0.35));
+  // Transisi masuk/keluar mulus di awal (0.36s) & akhir scene (0.24s)
+  const enterT = overrideAnchor ? 1 : Math.max(0, Math.min(1, sceneElapsedSec / 0.36));
+  const exitT =
+    overrideAnchor || sceneDurationSec === undefined || sceneDurationSec <= 0.8
+      ? 1
+      : Math.max(0, Math.min(1, (sceneDurationSec - sceneElapsedSec) / 0.24));
+  const transAlpha = overrideAnchor
+    ? 1
+    : smoothstep(0, 0.78, enterT) * smoothstep(0, 1, exitT);
   const popScale =
-    enterT < 1
-      ? 0.82 + Math.sin(enterT * Math.PI * 0.65) * 0.21
-      : 1;
-  const popOffsetY = (1 - enterT) * 20;
+    (enterT < 1 ? 0.88 + Math.sin(enterT * Math.PI * 0.62) * 0.13 : 1) *
+    (0.94 + 0.06 * exitT);
+  const popOffsetY =
+    (1 - smoothstep(0, 1, enterT)) * 22 + (1 - exitT) * 10;
 
-  const onLeftSide = sceneIndex % 3 === 1;
-  const facingDir = overrideAnchor?.facingDir ?? (onLeftSide ? 1 : -1);
+  // Posisi rapi di pojok kanan bawah tanpa menutupi subtitle (menghadap ke kiri/konten tengah)
+  const facingDir = overrideAnchor?.facingDir ?? -1;
   const d = facingDir;
 
   const baseH = overrideAnchor
     ? overrideAnchor.heightPx
     : isPortrait
-      ? Math.min(height * 0.34, width * 0.48, 280)
-      : Math.min(height * 0.54, width * 0.27, 320);
+      ? Math.min(height * 0.27, width * 0.44, 240)
+      : Math.min(height * 0.49, width * 0.25, 310);
   const unit = baseH / 198;
   const anchorX =
-    overrideAnchor?.anchorX ??
-    (onLeftSide
-      ? width * (isPortrait ? 0.22 : 0.15)
-      : width * (isPortrait ? 0.78 : 0.85));
+    overrideAnchor?.anchorX ?? width * (isPortrait ? 0.8 : 0.865);
   const anchorY =
-    overrideAnchor?.anchorY ?? height * (isPortrait ? 0.96 : 0.995);
+    overrideAnchor?.anchorY ?? height * (isPortrait ? 0.99 : 1.0);
 
   // Animasi halus 24/30/60fps: subtle shoulder breathing, hair/ahoge sway, smooth pointing ease
   const breathY = overrideAnchor ? 0 : Math.sin(elapsedSec * 2.1) * 1.25 * unit;
@@ -1604,9 +1665,8 @@ export function drawChibiComicMascot(
   const isHappy = expr ? expr === "happy" : emotion === "enthusiastic" && Math.sin(elapsedSec * 1.4) > 0.6;
   const isWink = expr === "wink";
 
-  // Jalur Utama Browser/Vercel: Cutout Masterpiece Korean Manhwa v4.0 (6 Gesture Dinamis Anti-Monoton!) + Live2D Rig
-  const cleanChannel = (mascot.channelName || "ALBET STUDIO").trim().toUpperCase();
-  if (cleanChannel === "" || cleanChannel === "ALBET STUDIO") {
+  // Jalur Utama (Karakter 1: Albet Manhwa Baru): Cutout PNG Transparan Korean Manhwa + Live2D Rig
+  if (useManhwaSprite) {
     const activeGesture = resolveManhwaGesture({
       emotion,
       expressionOverride: expr,
@@ -1624,6 +1684,7 @@ export function drawChibiComicMascot(
         elapsedSec,
         popScale,
         popOffsetY,
+        transAlpha,
         mouthLevel: level,
         blinkAmt,
         isCurious,
@@ -2276,6 +2337,7 @@ export function drawProceduralPuppet(
     isPortrait: boolean;
     elapsedSec: number;
     sceneElapsedSec?: number;
+    sceneDurationSec?: number;
     sceneIndex?: number;
     mouthLevel: number;
     emotion: VoiceEmotion;
@@ -2290,6 +2352,7 @@ export function drawProceduralPuppet(
     isPortrait,
     elapsedSec,
     sceneElapsedSec,
+    sceneDurationSec,
     sceneIndex,
     mouthLevel,
     emotion,
@@ -2308,6 +2371,7 @@ export function drawProceduralPuppet(
       isPortrait,
       elapsedSec,
       sceneElapsedSec,
+      sceneDurationSec,
       sceneIndex,
       mouthLevel,
       emotion,

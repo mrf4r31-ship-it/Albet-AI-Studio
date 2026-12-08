@@ -60,6 +60,7 @@ import {
   drawNotesCalloutLayer,
   getActiveKineticSubtitleLine,
   getSubtitleAnchorYRatio,
+  scaleSpeechAudioBounds,
   type SpeechAudioBounds,
 } from "./fx-organic.ts";
 import {
@@ -70,6 +71,7 @@ import {
   drawProceduralPuppet,
   extractAudioLipSyncEnvelope,
   getMouthLevelAt,
+  preloadManhwaMascotSprites,
   type LipSyncEnvelope,
 } from "./puppet-engine.ts";
 import {
@@ -2052,11 +2054,7 @@ function drawSceneFrame(
   if (showSubtitles && scene.narration.trim()) {
     const hasMascotOnCanvas =
       cinematic.puppetPreset !== "none" && !isPaperCutoutMode && !isStickmanLowPolyMode;
-    const mascotSide: "left" | "right" | null = hasMascotOnCanvas
-      ? sceneIndex % 3 === 1
-        ? "left"
-        : "right"
-      : null;
+    const mascotSide: "left" | "right" | null = hasMascotOnCanvas ? "right" : null;
 
     if (cinematic.subtitleStyle !== "classic_pill") {
       drawKineticSubtitle(ctx, {
@@ -2164,6 +2162,7 @@ function drawSceneFrame(
       isPortrait,
       elapsedSec: totalElapsedSec,
       sceneElapsedSec,
+      sceneDurationSec,
       sceneIndex,
       mouthLevel,
       emotion,
@@ -2554,6 +2553,12 @@ export async function renderStoryboardToWebm(
   const isComicMascotExport =
     cinematic.editingStyle === "comic_mascot" ||
     cinematic.puppetPreset === "chibi_comic";
+  if (
+    cinematic.puppetPreset === "chibi_comic" &&
+    cinematic.brandMascot?.characterId !== "classic"
+  ) {
+    await preloadManhwaMascotSprites();
+  }
   const isViralLetterbox =
     isComicMascotExport &&
     aspectRatio === "9:16" &&
@@ -2896,10 +2901,7 @@ export async function renderStoryboardToWebm(
     const bound = boundaries[sceneIdx];
     const rate = Math.max(0.5, bound?.relativePlaybackRate ?? 1);
     const rawBounds = detectAudioSpeechBounds(audioBuffer);
-    speechBoundsBySceneIndex.set(sceneIdx, {
-      speechStartSec: rawBounds.speechStartSec / rate,
-      speechEndSec: rawBounds.speechEndSec / rate,
-    });
+    speechBoundsBySceneIndex.set(sceneIdx, scaleSpeechAudioBounds(rawBounds, rate));
   }
 
   const jCutOffsetBySceneIndex = new Map<number, number>();

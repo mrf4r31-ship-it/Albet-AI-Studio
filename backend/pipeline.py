@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
+import difflib
 import json
 import math
 import os
@@ -27,6 +28,8 @@ from backend.scene_prompt_director import (
     sanitize_image_prompt,
 )
 from backend.headless_renderer import (
+    _estimate_id_word_weight,
+    _probe_audio_duration_sec,
     build_curiosity_thumbnail_prompt,
     build_curiosity_thumbnail_variants,
     export_project_srt,
@@ -1080,29 +1083,255 @@ def _build_default_publish_schedule(theme: str, fmt: str, scenes: list[dict[str,
     }
 
 
+SCENE_BREATH_GAP_SEC = 0.28
+SCENE_OUTRO_TAIL_SEC = 0.35
+
+
+def _estimate_scene_local_word_timestamps(
+    narration: str,
+    duration_sec: float,
+) -> list[dict[str, Any]]:
+    words = [w for w in re.split(r"\s+", (narration or "").strip()) if w]
+    if not words:
+        return []
+    safe_dur = max(0.3, float(duration_sec))
+    weights = [_estimate_id_word_weight(w) for w in words]
+    total_w = sum(weights) or 1.0
+    lead_pad = min(0.05, safe_dur * 0.02)
+    tail_pad = min(0.14, safe_dur * 0.05)
+    usable = max(0.25, safe_dur - lead_pad - tail_pad)
+    cursor = lead_pad
+    out: list[dict[str, Any]] = []
+    for idx_w, (word, weight) in enumerate(zip(words, weights)):
+        seg = usable * (weight / total_w)
+        end_t = (lead_pad + usable) if idx_w == len(words) - 1 else min(safe_dur, cursor + seg)
+        out.append(
+            {
+                "word": word,
+                "start": round(cursor, 3),
+                "end": round(max(cursor + 0.05, end_t), 3),
+            }
+        )
+        cursor = end_t
+    return out
+
+
+def align_spoken_boundaries_to_display_words(
+    display_text: str,
+    spoken_boundaries: list[dict[str, Any]],
+    audio_duration_sec: float,
+) -> list[dict[str, Any]]:
+    """
+    Menyelaraskan WordBoundary asli Edge-TTS (dari teks yang sudah dinormalisasi pelafalannya)
+    kembali ke kata-kata rapi `display_text` (mis. `Rp300.000`, `15%`, `AI`, `YouTube`)
+    sehingga subtitle layar tetap rapi sekaligus sinkron milidetik dengan suara VO.
+    """
+    display_words = [w for w in re.split(r"\s+", (display_text or "").strip()) if w]
+    if not display_words:
+        return []
+
+    safe_dur = max(0.3, float(audio_duration_sec or 0.0))
+    clean_actual: list[tuple[str, float, float]] = []
+    for item in spoken_boundaries or []:
+        raw_tok = str(item.get("word") or item.get("text") or "").strip()
+        norm_tok = re.sub(r"[^a-z0-9]", "", raw_tok.lower())
+        if not norm_tok:
+            continue
+        ws = max(0.0, min(safe_dur - 0.04, float(item.get("start", 0.0))))
+        we = max(ws + 0.03, min(safe_dur, float(item.get("end", ws + 0.12))))
+        clean_actual.append((norm_tok, ws, we))
+
+    if not clean_actual:
+        return _estimate_scene_local_word_timestamps(display_text, safe_dur)
+
+    clean_actual.sort(key=lambda x: x[1])
+
+    # Ekspansi tiap display word ke token pelafalan untuk pencocokan anchor SequenceMatcher
+    expected_flat: list[tuple[int, str]] = []
+    for d_idx, d_word in enumerate(display_words):
+        spoken_piece = normalize_indonesian_tts_pronunciation(d_word)
+        sub_tokens = re.findall(r"[a-z0-9]+", spoken_piece.lower())
+        if not sub_tokens:
+            fallback_tok = re.sub(r"[^a-z0-9]", "", d_word.lower()) or "x"
+            sub_tokens = [fallback_tok]
+        for tok in sub_tokens:
+            expected_flat.append((d_idx, tok))
+
+    exp_tokens = [tok for _, tok in expected_flat]
+    act_tokens = [tok for tok, _, _ in clean_actual]
+    matcher = difflib.SequenceMatcher(None, exp_tokens, act_tokens, autojunk=False)
+
+    matched_spans: dict[int, list[tuple[float, float]]] = {}
+    for block in matcher.get_matching_blocks():
+        for offset in range(block.size):
+            d_idx = expected_flat[block.a + offset][0]
+            _, ws, we = clean_actual[block.b + offset]
+            matched_spans.setdefault(d_idx, []).append((ws, we))
+
+    # Jika rasio kecocokan sangat rendah (mis. perubahan teks drastis), petakan proporsional di dalam rentang suara asli
+    speech_first = clean_actual[0][1]
+    speech_last = max(speech_first + 0.2, clean_actual[-1][2])
+    if len(matched_spans) < max(1, int(len(display_words) * 0.25)):
+        weights = [_estimate_id_word_weight(w) for w in display_words]
+        total_w = sum(weights) or 1.0
+        span = max(0.2, speech_last - speech_first)
+        cur = speech_first
+        fallback_out: list[dict[str, Any]] = []
+        for idx_w, (word, wt) in enumerate(zip(display_words, weights)):
+            seg = span * (wt / total_w)
+            end_t = speech_last if idx_w == len(display_words) - 1 else min(safe_dur, cur + seg)
+            fallback_out.append(
+                {
+                    "word": word,
+                    "start": round(cur, 3),
+                    "end": round(max(cur + 0.05, end_t), 3),
+                }
+            )
+            cur = end_t
+        return fallback_out
+
+    # Isi anchor yang cocok, lalu interpolasi celah tak-cocok berdasarkan bobot suku kata Indonesia
+    anchored: list[tuple[float, float] | None] = [None] * len(display_words)
+    for d_idx, spans in matched_spans.items():
+        anchored[d_idx] = (min(s for s, _ in spans), max(e for _, e in spans))
+
+    # Pastikan anchor monoton (buang anomali terbalik bila kata duplikat salah pasang)
+    last_anchor_s = -1.0
+    for idx_a in range(len(anchored)):
+        val = anchored[idx_a]
+        if val is None:
+            continue
+        if val[0] < last_anchor_s - 0.02:
+            anchored[idx_a] = None
+        else:
+            last_anchor_s = val[0]
+
+    idx_i = 0
+    while idx_i < len(anchored):
+        if anchored[idx_i] is not None:
+            idx_i += 1
+            continue
+        run_start = idx_i
+        while idx_i < len(anchored) and anchored[idx_i] is None:
+            idx_i += 1
+        run_end = idx_i  # exclusive
+
+        left_t = anchored[run_start - 1][1] if run_start > 0 and anchored[run_start - 1] is not None else speech_first
+        right_t = anchored[run_end][0] if run_end < len(anchored) and anchored[run_end] is not None else speech_last
+        if right_t <= left_t + 0.04:
+            right_t = min(safe_dur, left_t + 0.14 * (run_end - run_start))
+
+        run_words = display_words[run_start:run_end]
+        weights = [_estimate_id_word_weight(w) for w in run_words]
+        total_w = sum(weights) or 1.0
+        span = max(0.05 * len(run_words), right_t - left_t)
+        cur = left_t
+        for rel_k, wt in enumerate(weights):
+            seg = span * (wt / total_w)
+            w_end = right_t if rel_k == len(weights) - 1 else min(safe_dur, cur + seg)
+            anchored[run_start + rel_k] = (cur, max(cur + 0.04, w_end))
+            cur = w_end
+
+    # Pass keamanan monoton & bebas tumpang tindih
+    result: list[dict[str, Any]] = []
+    for d_word, pair in zip(display_words, anchored):
+        ws, we = pair if pair is not None else (0.0, 0.1)
+        ws = max(0.0, min(safe_dur - 0.04, ws))
+        we = max(ws + 0.04, min(safe_dur, we))
+        if result:
+            prev = result[-1]
+            if ws < prev["start"]:
+                ws = prev["start"]
+            if prev["end"] > ws:
+                prev["end"] = round(max(prev["start"] + 0.04, ws), 3)
+            if we <= ws + 0.03:
+                we = min(safe_dur, ws + 0.05)
+        result.append({"word": d_word, "start": round(ws, 3), "end": round(we, 3)})
+    return result
+
+
 def _estimate_word_timestamps(scenes: list[dict[str, Any]]) -> list[dict[str, Any]]:
     timestamps: list[dict[str, Any]] = []
     for scene in scenes:
-        words = [w for w in re.split(r"\s+", scene["narration"].strip()) if w]
-        if not words:
-            continue
-        start = float(scene["start_sec"])
-        end = float(scene["end_sec"])
-        weights = [max(1, len(re.sub(r"[^a-zA-Z0-9]", "", w))) for w in words]
-        total_w = sum(weights) or 1
-        cursor = start
+        start = float(scene.get("start_sec", 0.0))
+        end = float(scene.get("end_sec", start + 4.0))
         span = max(0.5, end - start)
-        for word, weight in zip(words, weights):
-            seg = span * (weight / total_w)
+        local_wts = _estimate_scene_local_word_timestamps(str(scene.get("narration") or ""), span)
+        scene["word_timestamps"] = local_wts
+        for item in local_wts:
             timestamps.append(
                 {
-                    "word": word,
-                    "start": round(cursor, 2),
-                    "end": round(cursor + seg, 2),
+                    "word": item["word"],
+                    "start": round(start + float(item["start"]), 3),
+                    "end": round(start + float(item["end"]), 3),
                 }
             )
-            cursor += seg
     return timestamps
+
+
+async def _synthesize_edge_tts_with_boundaries(
+    text: str,
+    voice_id: str,
+    output_path: Path,
+    rate: str = "+0%",
+    pitch: str = "+0Hz",
+) -> tuple[bool, list[dict[str, Any]]]:
+    if os.environ.get("ALBET_OFFLINE_RENDER", "").strip() == "1":
+        return False, []
+    if not _module_exists("edge_tts"):
+        return False, []
+    try:
+        import edge_tts  # type: ignore
+
+        spoken_text = normalize_indonesian_tts_pronunciation(text)
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            communicate = edge_tts.Communicate(
+                text=spoken_text,
+                voice=voice_id,
+                rate=rate,
+                pitch=pitch,
+                boundary="WordBoundary",
+            )
+        except TypeError:
+            communicate = edge_tts.Communicate(
+                text=spoken_text,
+                voice=voice_id,
+                rate=rate,
+                pitch=pitch,
+            )
+
+        boundaries: list[dict[str, Any]] = []
+
+        async def _stream_to_file() -> None:
+            with output_path.open("wb") as fh:
+                async for chunk in communicate.stream():
+                    ctype = chunk.get("type")
+                    if ctype == "audio":
+                        data = chunk.get("data")
+                        if data:
+                            fh.write(data)
+                    elif ctype == "WordBoundary":
+                        offset_100ns = float(chunk.get("offset") or 0.0)
+                        dur_100ns = float(chunk.get("duration") or 0.0)
+                        w_txt = str(chunk.get("text") or "").strip()
+                        if w_txt:
+                            start_s = offset_100ns / 10_000_000.0
+                            end_s = (offset_100ns + max(dur_100ns, 300_000.0)) / 10_000_000.0
+                            boundaries.append(
+                                {
+                                    "word": w_txt,
+                                    "start": round(start_s, 3),
+                                    "end": round(end_s, 3),
+                                }
+                            )
+
+        await asyncio.wait_for(_stream_to_file(), timeout=150)
+        ok = output_path.exists() and output_path.stat().st_size > 1000
+        return ok, boundaries if ok else []
+    except Exception:
+        ok = output_path.exists() and output_path.stat().st_size > 5000
+        return ok, []
 
 
 async def _synthesize_edge_tts(
@@ -1112,29 +1341,49 @@ async def _synthesize_edge_tts(
     rate: str = "+0%",
     pitch: str = "+0Hz",
 ) -> bool:
-    if os.environ.get("ALBET_OFFLINE_RENDER", "").strip() == "1":
-        return False
-    if not _module_exists("edge_tts"):
-        return False
-    try:
-        import edge_tts  # type: ignore
+    ok, _ = await _synthesize_edge_tts_with_boundaries(text, voice_id, output_path, rate=rate, pitch=pitch)
+    return ok
 
-        spoken_text = normalize_indonesian_tts_pronunciation(text)
-        output_path.parent.mkdir(parents=True, exist_ok=True)
-        communicate = edge_tts.Communicate(
-            text=spoken_text,
-            voice=voice_id,
+
+async def _synthesize_scenes_edge_tts(
+    scenes: list[dict[str, Any]],
+    voice_id: str,
+    scene_vo_dir: Path,
+    version_slug: str,
+    rate: str,
+    pitch: str,
+) -> list[tuple[Path, list[dict[str, Any]]]] | None:
+    """Menyintesis VO per scene agar durasi tiap adegan dan WordBoundary 100% sinkron."""
+    scene_vo_dir.mkdir(parents=True, exist_ok=True)
+    results: list[tuple[Path, list[dict[str, Any]]]] = []
+    for idx, sc in enumerate(scenes, start=1):
+        narration = str(sc.get("narration") or sc.get("on_screen_text") or "").strip()
+        if not narration:
+            return None
+        out_mp3 = scene_vo_dir / f"vo_{version_slug}_s{idx:02d}.mp3"
+        ok, boundaries = await _synthesize_edge_tts_with_boundaries(
+            narration,
+            voice_id,
+            out_mp3,
             rate=rate,
             pitch=pitch,
         )
-        await asyncio.wait_for(communicate.save(str(output_path)), timeout=150)
-        return output_path.exists() and output_path.stat().st_size > 1000
-    except Exception:
-        return output_path.exists() and output_path.stat().st_size > 5000
+        if not ok:
+            return None
+        results.append((out_mp3, boundaries))
+    return results
+
+
+def _run_async_safely(coro: Any, timeout: float = 240.0) -> Any:
+    try:
+        return asyncio.run(coro)
+    except RuntimeError:
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            return pool.submit(lambda: asyncio.run(coro)).result(timeout=timeout)
 
 
 def run_audio_engineer(blueprint: dict[str, Any]) -> dict[str, Any]:
-    """Karyawan 6: Voice & Sound Engineer (Edge-TTS + pelafalan sinkron gaya bahasa + timestamps + SFX + -14 LUFS)."""
+    """Karyawan 6: Voice & Sound Engineer (Edge-TTS per-scene WordBoundary sync + EQ + SFX + -14 LUFS)."""
     ensure_all_audio_assets(ROOT_DIR)
     version_slug = blueprint["version"].replace(".", "_")
     proj_dir = _project_output_dir(blueprint)
@@ -1145,28 +1394,114 @@ def run_audio_engineer(blueprint: dict[str, Any]) -> dict[str, Any]:
     lang_profile = LANGUAGE_STYLE_PROFILES.get(lang_style) or LANGUAGE_STYLE_PROFILES["santai_hangat"]
     tts_rate = lang_profile["tts_rate"]
     tts_pitch = lang_profile["tts_pitch"]
-    # Teks subtitle di blueprint["scenes"] tetap rapi; hanya input ke Edge-TTS yang dinormalisasi pelafalannya!
-    full_narration = " ".join(scene["narration"] for scene in blueprint["scenes"])
+    scenes = blueprint.get("scenes") or []
+    ffmpeg_bin = resolve_ffmpeg_bin()
 
     synthesized = False
-    if os.environ.get("ALBET_OFFLINE_RENDER", "").strip() != "1" and _module_exists("edge_tts"):
-        try:
-            synthesized = asyncio.run(
-                _synthesize_edge_tts(full_narration, voice_id, vo_full, rate=tts_rate, pitch=tts_pitch)
-            )
-        except RuntimeError:
-            # Jika dipanggil dari dalam event loop async (FastAPI), jalankan di worker thread tersendiri
-            with ThreadPoolExecutor(max_workers=1) as pool:
-                synthesized = pool.submit(
-                    lambda: asyncio.run(
-                        _synthesize_edge_tts(full_narration, voice_id, vo_full, rate=tts_rate, pitch=tts_pitch)
-                    )
-                ).result(timeout=155)
-        if not synthesized and vo_full.exists() and vo_full.stat().st_size > 5000:
-            synthesized = True
+    per_scene_synced = False
+    has_word_boundaries = False
+    word_timestamps: list[dict[str, Any]] = []
 
-    word_timestamps = _estimate_word_timestamps(blueprint["scenes"])
-    if synthesized and _module_exists("faster_whisper"):
+    can_use_edge = os.environ.get("ALBET_OFFLINE_RENDER", "").strip() != "1" and _module_exists("edge_tts")
+
+    # 1) Jalur utama (Akurasi 100%): Sintesis VO PER SCENE + ambil WordBoundary asli + gabung presisi dengan jeda napas
+    if can_use_edge and ffmpeg_bin and scenes:
+        scene_vo_dir = proj_dir / "_vo_scenes"
+        per_scene_res = _run_async_safely(
+            _synthesize_scenes_edge_tts(scenes, voice_id, scene_vo_dir, version_slug, tts_rate, tts_pitch),
+            timeout=260.0,
+        )
+        if per_scene_res and len(per_scene_res) == len(scenes):
+            concat_cmd = [ffmpeg_bin, "-y"]
+            concat_filters: list[str] = []
+            concat_labels: list[str] = []
+            cursor = 0.0
+            global_wts: list[dict[str, Any]] = []
+            scene_meta_updates: list[tuple[float, float, float, list[dict[str, Any]]]] = []
+            any_boundaries = False
+
+            for idx_s, (sc, (sc_mp3, boundaries)) in enumerate(zip(scenes, per_scene_res)):
+                probed_dur = _probe_audio_duration_sec(sc_mp3)
+                if not probed_dur:
+                    if boundaries:
+                        probed_dur = max(0.8, max(float(b["end"]) for b in boundaries) + 0.14)
+                    else:
+                        probed_dur = max(1.6, float(sc.get("end_sec", 4.0)) - float(sc.get("start_sec", 0.0)))
+                breath = SCENE_OUTRO_TAIL_SEC if idx_s == len(scenes) - 1 else SCENE_BREATH_GAP_SEC
+                scene_total_dur = max(1.6, round(probed_dur + breath, 3))
+                pad_dur = max(0.05, round(scene_total_dur - probed_dur + 0.25, 3))
+
+                local_wts = align_spoken_boundaries_to_display_words(
+                    str(sc.get("narration") or sc.get("on_screen_text") or ""),
+                    boundaries,
+                    probed_dur,
+                )
+                if boundaries:
+                    any_boundaries = True
+
+                scene_meta_updates.append((cursor, cursor + scene_total_dur, probed_dur, local_wts))
+                for wt in local_wts:
+                    global_wts.append(
+                        {
+                            "word": wt["word"],
+                            "start": round(cursor + float(wt["start"]), 3),
+                            "end": round(cursor + float(wt["end"]), 3),
+                        }
+                    )
+                cursor += scene_total_dur
+
+                concat_cmd.extend(["-i", str(sc_mp3)])
+                lbl = f"[s{idx_s}]"
+                concat_filters.append(
+                    f"[{idx_s}:a]aresample=44100,aformat=channel_layouts=stereo,"
+                    f"apad=pad_dur={pad_dur:.3f},atrim=0:{scene_total_dur:.3f},asetpts=PTS-STARTPTS{lbl}"
+                )
+                concat_labels.append(lbl)
+
+            concat_filters.append(f"{''.join(concat_labels)}concat=n={len(scenes)}:v=0:a=1[vo_all]")
+            concat_cmd.extend(
+                [
+                    "-filter_complex",
+                    ";".join(concat_filters),
+                    "-map",
+                    "[vo_all]",
+                    "-c:a",
+                    "libmp3lame",
+                    "-b:a",
+                    "192k",
+                    str(vo_full),
+                ]
+            )
+            cproc = subprocess.run(concat_cmd, capture_output=True, timeout=90, check=False)
+            if cproc.returncode == 0 and vo_full.exists() and vo_full.stat().st_size > 2000:
+                for sc, (s_st, s_en, vo_d, local_wts) in zip(scenes, scene_meta_updates):
+                    sc["start_sec"] = round(s_st, 3)
+                    sc["end_sec"] = round(s_en, 3)
+                    sc["vo_duration_sec"] = round(vo_d, 3)
+                    sc["word_timestamps"] = local_wts
+                word_timestamps = global_wts
+                synthesized = True
+                per_scene_synced = True
+                has_word_boundaries = any_boundaries
+
+    # 2) Fallback aman: single-pass Edge-TTS (tetap tangkap WordBoundary bila tersedia)
+    if not synthesized and can_use_edge:
+        full_narration = " ".join(str(scene.get("narration") or "") for scene in scenes)
+        ok_single, single_boundaries = _run_async_safely(
+            _synthesize_edge_tts_with_boundaries(full_narration, voice_id, vo_full, rate=tts_rate, pitch=tts_pitch),
+            timeout=160.0,
+        )
+        synthesized = bool(ok_single) or (vo_full.exists() and vo_full.stat().st_size > 5000)
+        if synthesized and single_boundaries:
+            probed_full = _probe_audio_duration_sec(vo_full) or max(float(b["end"]) for b in single_boundaries)
+            word_timestamps = align_spoken_boundaries_to_display_words(full_narration, single_boundaries, probed_full)
+            has_word_boundaries = True
+
+    if not word_timestamps:
+        word_timestamps = _estimate_word_timestamps(scenes)
+
+    # Gunakan faster_whisper hanya jika belum mendapat WordBoundary asli dari Edge-TTS
+    if synthesized and not has_word_boundaries and _module_exists("faster_whisper"):
         try:
             from faster_whisper import WhisperModel  # type: ignore
 
@@ -1176,10 +1511,13 @@ def run_audio_engineer(blueprint: dict[str, Any]) -> dict[str, Any]:
             for seg in segments:
                 for w in getattr(seg, "words", []) or []:
                     extracted.append(
-                        {"word": w.word.strip(), "start": round(w.start, 2), "end": round(w.end, 2)}
+                        {"word": w.word.strip(), "start": round(w.start, 3), "end": round(w.end, 3)}
                     )
             if extracted:
-                word_timestamps = extracted
+                full_narration = " ".join(str(scene.get("narration") or "") for scene in scenes)
+                probed_full = _probe_audio_duration_sec(vo_full) or extracted[-1]["end"]
+                word_timestamps = align_spoken_boundaries_to_display_words(full_narration, extracted, probed_full)
+                has_word_boundaries = True
         except Exception:
             pass
 
@@ -1188,7 +1526,6 @@ def run_audio_engineer(blueprint: dict[str, Any]) -> dict[str, Any]:
     bgm_full = ROOT_DIR / bgm_rel
     master_audio_full = proj_dir / f"audio_master_{version_slug}.wav"
     master_audio_rel = master_audio_full.relative_to(ROOT_DIR).as_posix()
-    ffmpeg_bin = resolve_ffmpeg_bin()
     cfg = blueprint.get("config", {})
     enable_voice_eq = cfg.get("enable_voice_eq", True) is not False
     enable_sfx = cfg.get("enable_sfx", True) is not False
@@ -1263,6 +1600,16 @@ def run_audio_engineer(blueprint: dict[str, Any]) -> dict[str, Any]:
         "bgm_ducking_db": -18,
         "target_lufs": -14,
         "word_timestamps": word_timestamps,
+        "per_scene_synced": per_scene_synced,
+        "sync_source": (
+            "edge_tts_per_scene_word_boundary"
+            if (per_scene_synced and has_word_boundaries)
+            else (
+                "edge_tts_per_scene_duration"
+                if per_scene_synced
+                else ("word_boundary_aligned" if has_word_boundaries else "syllable_estimated")
+            )
+        ),
     }
     return blueprint
 

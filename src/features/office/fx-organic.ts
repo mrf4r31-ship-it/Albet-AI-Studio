@@ -139,32 +139,153 @@ function classifySubtitleWord(word: string): WordHighlightKind {
   return "none";
 }
 
+const ID_SPOKEN_SYLLABLE_OVERRIDES: Record<string, number> = {
+  ai: 2.0,
+  chatgpt: 4.0,
+  youtube: 2.2,
+  youtuber: 3.0,
+  tiktok: 2.0,
+  whatsapp: 2.2,
+  instagram: 3.0,
+  shorts: 1.6,
+  reels: 1.5,
+  hp: 2.0,
+  pc: 2.0,
+  wifi: 2.2,
+  broll: 2.0,
+  burnout: 2.4,
+  mindset: 2.2,
+  deadline: 2.2,
+  overthinking: 4.2,
+  overwhelmed: 3.2,
+  workflow: 2.4,
+  subscribe: 2.5,
+  subscriber: 3.5,
+  subscribers: 3.5,
+  thumbnail: 2.2,
+  thumbnails: 2.2,
+  clickbait: 2.2,
+  scrolling: 2.4,
+  budgeting: 3.0,
+  freelance: 2.4,
+  freelancer: 3.2,
+  storytelling: 4.2,
+  autopilot: 4.0,
+  cashflow: 2.4,
+  screenshot: 2.6,
+  umkm: 4.0,
+  seo: 3.0,
+  roi: 3.0,
+  kpi: 3.0,
+  cta: 3.0,
+  ctr: 3.0,
+  fyp: 3.0,
+  wib: 3.0,
+  api: 3.0,
+  ceo: 3.0,
+  hrd: 3.0,
+  pdf: 3.0,
+  tts: 3.0,
+  mp4: 3.8,
+};
+
+function estimateIndonesianNumberSyllables(digits: string): number {
+  const n = digits.length;
+  if (n <= 0) return 1;
+  if (n === 1) return 2.0;
+  if (n === 2) return 3.5;
+  if (n === 3) return 5.0;
+  if (n <= 6) return 6.6;
+  return Math.min(10, 7.2 + (n - 6) * 0.9);
+}
+
 /**
  * Menghitung perkiraan jumlah suku kata Bahasa Indonesia agar bobot durasi kata di subtitle
- * jauh lebih akurat mengikuti tempo ucapan narator (vokal, diftong, angka, & jeda tanda baca).
+ * jauh lebih akurat mengikuti tempo ucapan narator (Rupiah, persen, rasio, akronim, vokal, & angka).
  */
 export function countIndonesianSyllables(word: string): number {
-  const clean = word.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const lowerRaw = word.trim().toLowerCase();
+  const strippedPunct = lowerRaw.replace(
+    /^["'([{\u201c\u2018]+|["'.,!?;:)\]}\u201d\u2019…]+$/g,
+    "",
+  );
+
+  // 1) Rupiah: Rp300.000, Rp5jt, Rp1,5m, Rp50rb
+  const rpMatch = strippedPunct.match(
+    /^rp\.?\s*([0-9][0-9.,]*)(rb|ribu|jt|juta|m|miliar|k)?$/,
+  );
+  if (rpMatch) {
+    const digits = rpMatch[1].replace(/[^0-9]/g, "");
+    const unit = rpMatch[2] ?? "";
+    const unitSyl =
+      unit === "m" || unit === "miliar" ? 2.5 : unit ? 2.0 : 0;
+    return estimateIndonesianNumberSyllables(digits) + unitSyl + 3.0;
+  }
+
+  // 2) Persen: 15%, 99,5%
+  if (/^[0-9][0-9.,]*%$/.test(strippedPunct)) {
+    const digits = strippedPunct.replace(/[^0-9]/g, "");
+    return estimateIndonesianNumberSyllables(digits) + 2.2;
+  }
+
+  // 3) Rasio / waktu: 24/7, 16:9
+  if (/^[0-9]+[/:-][0-9]+$/.test(strippedPunct)) {
+    const parts = strippedPunct.split(/[/:-]/);
+    const total = parts.reduce(
+      (sum, part) => sum + estimateIndonesianNumberSyllables(part),
+      0,
+    );
+    return total + 1.5;
+  }
+
+  // 4) Pengali: 2x, 10x
+  if (/^[0-9][0-9.,]*x$/.test(strippedPunct)) {
+    const digits = strippedPunct.replace(/[^0-9]/g, "");
+    return estimateIndonesianNumberSyllables(digits) + 2.0;
+  }
+
+  const clean = strippedPunct.replace(/[^a-z0-9]/g, "");
   if (!clean) {
     return 1;
   }
-  // Angka biasanya diucapkan lebih panjang ("100" -> seratus, "2025" -> dua ribu...)
+  if (clean in ID_SPOKEN_SYLLABLE_OVERRIDES) {
+    return ID_SPOKEN_SYLLABLE_OVERRIDES[clean];
+  }
   if (/^\d+$/.test(clean)) {
-    return Math.min(8, Math.max(2, clean.length * 1.6));
+    return estimateIndonesianNumberSyllables(clean);
   }
   const vowelClusters = clean.match(/[aiueo]+/g);
-  const baseSyllables = vowelClusters ? vowelClusters.length : Math.ceil(clean.length / 3);
+  const baseSyllables = vowelClusters
+    ? vowelClusters.length
+    : Math.ceil(clean.length / 2);
   return Math.max(1, Math.min(9, baseSyllables));
 }
 
 export interface SpeechAudioBounds {
   speechStartSec: number;
   speechEndSec: number;
+  /**
+   * Kurva kumulatif aktivitas suara (0..1) di dalam rentang `speechStartSec..speechEndSec`
+   * agar progres subtitle melambat otomatis saat narator mengambil jeda napas di tengah kalimat.
+   */
+  activityCurve?: readonly number[];
+}
+
+export function scaleSpeechAudioBounds(
+  bounds: SpeechAudioBounds,
+  playbackRate: number,
+): SpeechAudioBounds {
+  const safeRate = Math.max(0.5, playbackRate || 1);
+  return {
+    speechStartSec: bounds.speechStartSec / safeRate,
+    speechEndSec: bounds.speechEndSec / safeRate,
+    ...(bounds.activityCurve ? { activityCurve: bounds.activityCurve } : {}),
+  };
 }
 
 /**
- * Mendeteksi awal (onset) dan akhir (offset) suara bicara nyata dari sampel PCM mentah
- * berbasis RMS window 20ms, mengabaikan leading/trailing silence dari mesin TTS.
+ * Mendeteksi awal (onset), akhir (offset), dan kurva jeda-napas (`activityCurve`) suara bicara nyata
+ * dari sampel PCM mentah berbasis RMS window 20ms, mengabaikan leading/trailing silence dari mesin TTS.
  */
 export function detectSpeechBoundsFromSamples(
   samples: ArrayLike<number>,
@@ -212,7 +333,56 @@ export function detectSpeechBoundsFromSamples(
     totalSec,
     Math.max(speechStartSec + 0.15, ((lastActive + 1) * windowSize) / sampleRate),
   );
-  return { speechStartSec, speechEndSec };
+
+  // Bangun kurva kumulatif aktivitas suara agar jeda napas (>= 100ms) di tengah scene tidak membuat subtitle mendahului suara
+  const activeCount = lastActive - firstActive + 1;
+  let activityCurve: number[] | undefined;
+  if (activeCount >= 6) {
+    const pauseThreshold = Math.max(0.014, maxRms * 0.11);
+    const frameWeights = new Array<number>(activeCount).fill(1);
+    let silentRun = 0;
+    for (let k = 0; k < activeCount; k += 1) {
+      const rms = rmsFrames[firstActive + k];
+      if (rms < pauseThreshold) {
+        silentRun += 1;
+      } else {
+        if (silentRun >= 5) {
+          for (let back = k - silentRun; back < k; back += 1) {
+            frameWeights[back] = 0.08;
+          }
+        }
+        silentRun = 0;
+      }
+    }
+    if (silentRun >= 5) {
+      for (let back = activeCount - silentRun; back < activeCount; back += 1) {
+        frameWeights[back] = 0.08;
+      }
+    }
+
+    const cumulative = new Array<number>(activeCount + 1);
+    cumulative[0] = 0;
+    for (let k = 0; k < activeCount; k += 1) {
+      cumulative[k + 1] = cumulative[k] + frameWeights[k];
+    }
+    const totalWeight = cumulative[activeCount] || 1;
+    const targetSamples = Math.min(160, activeCount + 1);
+    activityCurve = new Array<number>(targetSamples);
+    for (let s = 0; s < targetSamples; s += 1) {
+      const pos = (s / (targetSamples - 1)) * activeCount;
+      const lo = Math.floor(pos);
+      const hi = Math.min(activeCount, lo + 1);
+      const frac = pos - lo;
+      const val = cumulative[lo] * (1 - frac) + cumulative[hi] * frac;
+      activityCurve[s] = val / totalWeight;
+    }
+    activityCurve[0] = 0;
+    activityCurve[targetSamples - 1] = 1;
+  }
+
+  return activityCurve
+    ? { speechStartSec, speechEndSec, activityCurve }
+    : { speechStartSec, speechEndSec };
 }
 
 export function detectAudioSpeechBounds(
@@ -222,9 +392,48 @@ export function detectAudioSpeechBounds(
   return detectSpeechBoundsFromSamples(channel, audioBuffer.sampleRate);
 }
 
+function sampleActivityCurve(
+  curve: readonly number[],
+  linearProgress: number,
+): number {
+  const clamped = Math.max(0, Math.min(1, linearProgress));
+  if (curve.length < 2) {
+    return clamped;
+  }
+  const scaled = clamped * (curve.length - 1);
+  const lo = Math.floor(scaled);
+  const hi = Math.min(curve.length - 1, lo + 1);
+  const frac = scaled - lo;
+  return Math.max(0, Math.min(1, curve[lo] * (1 - frac) + curve[hi] * frac));
+}
+
+function invertActivityCurve(
+  curve: readonly number[],
+  targetSpeechRatio: number,
+): number {
+  const target = Math.max(0, Math.min(1, targetSpeechRatio));
+  if (curve.length < 2) {
+    return target;
+  }
+  let lo = 0;
+  let hi = curve.length - 1;
+  while (lo + 1 < hi) {
+    const mid = (lo + hi) >> 1;
+    if (curve[mid] <= target) {
+      lo = mid;
+    } else {
+      hi = mid;
+    }
+  }
+  const v0 = curve[lo];
+  const v1 = curve[hi];
+  const frac = v1 > v0 + 1e-6 ? (target - v0) / (v1 - v0) : 0;
+  return Math.max(0, Math.min(1, (lo + frac) / (curve.length - 1)));
+}
+
 /**
  * Memetakan waktu berjalan di dalam scene (`sceneElapsedSec`) ke progres suara bicara (0..1)
- * yang terkunci ketat pada rentang bicara nyata (`speechStartSec..speechEndSec`),
+ * yang terkunci ketat pada rentang bicara nyata (`speechStartSec..speechEndSec`) dan kurva jeda napas,
  * sehingga subtitle & poin penjelasan tidak meleset akibat jeda napas (+0.35s) atau silence TTS.
  */
 export function computeVoiceSyncedProgress(
@@ -235,7 +444,14 @@ export function computeVoiceSyncedProgress(
   const safeDuration = Math.max(0.1, effectiveDurationSec);
   if (bounds && bounds.speechEndSec > bounds.speechStartSec + 0.08) {
     const span = bounds.speechEndSec - bounds.speechStartSec;
-    return Math.max(0, Math.min(1, (sceneElapsedSec - bounds.speechStartSec) / span));
+    const linear = Math.max(
+      0,
+      Math.min(1, (sceneElapsedSec - bounds.speechStartSec) / span),
+    );
+    if (bounds.activityCurve && bounds.activityCurve.length >= 2) {
+      return sampleActivityCurve(bounds.activityCurve, linear);
+    }
+    return linear;
   }
   // Fallback bila belum ada AudioBuffer: kompensasi leading silence 0.06s & trailing breath 0.35s
   const estStart = Math.min(0.08, safeDuration * 0.04);
@@ -405,6 +621,7 @@ export function generateProjectSrt(
     narration: string;
     startSec: number;
     endSec: number;
+    speechBounds?: SpeechAudioBounds | null;
   }[],
   options: {
     isPortrait?: boolean;
@@ -422,12 +639,37 @@ export function generateProjectSrt(
     const sceneSpan = Math.max(0.25, scene.endSec - scene.startSec);
     if (!cleanText) continue;
 
+    const bounds = scene.speechBounds;
+    const hasBounds = Boolean(bounds && bounds.speechEndSec > bounds.speechStartSec + 0.08);
+    const activeStartOffset = hasBounds
+      ? Math.max(0, Math.min(sceneSpan - 0.15, bounds!.speechStartSec))
+      : Math.min(0.08, sceneSpan * 0.04);
+    const activeEndOffset = hasBounds
+      ? Math.max(activeStartOffset + 0.15, Math.min(sceneSpan, bounds!.speechEndSec))
+      : Math.max(activeStartOffset + 0.2, sceneSpan - 0.28);
+    const activeSpan = activeEndOffset - activeStartOffset;
+    const mapRatioToSec = (ratio: number): number => {
+      const linearPos =
+        hasBounds && bounds?.activityCurve && bounds.activityCurve.length >= 2
+          ? invertActivityCurve(bounds.activityCurve, ratio)
+          : Math.max(0, Math.min(1, ratio));
+      return scene.startSec + activeStartOffset + linearPos * activeSpan;
+    };
+
     const chunks = buildSubtitleChunks(cleanText, maxWords);
-    for (const chunk of chunks) {
+    for (let cIdx = 0; cIdx < chunks.length; cIdx += 1) {
+      const chunk = chunks[cIdx];
       if (chunk.length === 0) continue;
-      const startSec = scene.startSec + chunk[0].startRatio * sceneSpan;
-      const rawEndSec = scene.startSec + chunk[chunk.length - 1].endRatio * sceneSpan;
-      const endSec = Math.max(startSec + 0.18, Math.min(scene.endSec, rawEndSec));
+      const startSec = mapRatioToSec(chunk[0].startRatio);
+      const rawEndSec = mapRatioToSec(chunk[chunk.length - 1].endRatio);
+      const nextChunkStart =
+        cIdx + 1 < chunks.length && chunks[cIdx + 1].length > 0
+          ? mapRatioToSec(chunks[cIdx + 1][0].startRatio)
+          : scene.endSec;
+      const endSec = Math.max(
+        startSec + 0.16,
+        Math.min(scene.endSec, Math.min(rawEndSec + 0.06, Math.max(startSec + 0.16, nextChunkStart - 0.02))),
+      );
 
       // Untuk horizontal 16:9 (> maxWordsPerLine), pecah rapi menjadi maksimal 2 baris seimbang
       let formattedText: string;

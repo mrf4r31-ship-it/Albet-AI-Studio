@@ -19,6 +19,13 @@ import {
   HumanVoiceAudioStore,
   resolveProjectSceneAudioMap,
 } from "./voice-engine-store.ts";
+import {
+  computeVoiceSyncedProgress,
+  countIndonesianSyllables,
+  detectSpeechBoundsFromSamples,
+  generateProjectSrt,
+  scaleSpeechAudioBounds,
+} from "../features/office/fx-organic.ts";
 import { pickPreferredIndonesianVoice } from "../features/office/tts-player.ts";
 import { computeRenderSceneBoundaries } from "../features/office/video-canvas-renderer.ts";
 
@@ -392,6 +399,94 @@ test("pickPreferredIndonesianVoice menghormati preferensi gender saat memilih su
   assert(
     femalePick?.voiceURI === "gadis",
     `Preferensi wanita harus memilih Gadis, aktual: ${femalePick?.voiceURI ?? "null"}`,
+  );
+});
+
+test("countIndonesianSyllables menghitung suku kata akurat untuk Rupiah, persen, rasio, dan akronim", () => {
+  assert(
+    countIndonesianSyllables("Rp300.000") > countIndonesianSyllables("gaji") * 3,
+    `Rp300.000 harus jauh lebih panjang dari 'gaji', aktual: ${countIndonesianSyllables("Rp300.000")}`,
+  );
+  assert(
+    countIndonesianSyllables("15%") >= 5.5,
+    `15% harus >= 5.5 suku kata ('lima belas persen'), aktual: ${countIndonesianSyllables("15%")}`,
+  );
+  assert(
+    countIndonesianSyllables("24/7") >= 6.5,
+    `24/7 harus >= 6.5 suku kata, aktual: ${countIndonesianSyllables("24/7")}`,
+  );
+  assert(
+    countIndonesianSyllables("UMKM") === 4,
+    `UMKM harus 4 suku kata, aktual: ${countIndonesianSyllables("UMKM")}`,
+  );
+});
+
+test("detectSpeechBoundsFromSamples & computeVoiceSyncedProgress menahan progres subtitle saat jeda napas di tengah kalimat", () => {
+  // Simulasikan PCM 10 kHz sepanjang 4.0 detik:
+  // 0.0-0.2s: hening awal
+  // 0.2-1.4s: bicara kalimat 1 (1.2s)
+  // 1.4-2.4s: jeda napas panjang di tengah scene (1.0s)
+  // 2.4-3.6s: bicara kalimat 2 (1.2s)
+  // 3.6-4.0s: hening akhir
+  const sr = 10_000;
+  const totalSamples = sr * 4;
+  const samples = new Float32Array(totalSamples);
+  for (let i = Math.floor(0.2 * sr); i < Math.floor(1.4 * sr); i += 1) {
+    samples[i] = 0.5 * Math.sin((2 * Math.PI * 220 * i) / sr);
+  }
+  for (let i = Math.floor(2.4 * sr); i < Math.floor(3.6 * sr); i += 1) {
+    samples[i] = 0.5 * Math.sin((2 * Math.PI * 220 * i) / sr);
+  }
+
+  const bounds = detectSpeechBoundsFromSamples(samples, sr);
+  assert(
+    Math.abs(bounds.speechStartSec - 0.2) < 0.05 &&
+      Math.abs(bounds.speechEndSec - 3.6) < 0.05,
+    `Speech bounds harus ~0.2..3.6s, aktual: ${bounds.speechStartSec}..${bounds.speechEndSec}`,
+  );
+  assert(
+    Array.isArray(bounds.activityCurve) && bounds.activityCurve.length >= 10,
+    "activityCurve harus terhitung untuk waveform dengan jeda tengah",
+  );
+
+  // Selama jeda napas (1.5s -> 2.3s), progres harus hampir diam (< 0.08 lonjakan), bukan melonjak +0.24 seperti interpolasi linear!
+  const pStartPause = computeVoiceSyncedProgress(1.5, 4.0, bounds);
+  const pEndPause = computeVoiceSyncedProgress(2.3, 4.0, bounds);
+  const pauseDelta = pEndPause - pStartPause;
+  assert(
+    pauseDelta < 0.08,
+    `Selama jeda 0.8s, progres subtitle harus tertahan (<0.08), aktual: ${pauseDelta.toFixed(3)}`,
+  );
+  // Di akhir kalimat 1 (1.4s) progres harus mendekati 0.50 (karena kalimat 1 & 2 sama panjang 1.2s!)
+  const pAfterSentence1 = computeVoiceSyncedProgress(1.4, 4.0, bounds);
+  assert(
+    pAfterSentence1 > 0.44 && pAfterSentence1 < 0.54,
+    `Setelah kalimat 1 (1.4s), progres harus ~0.48, aktual: ${pAfterSentence1.toFixed(3)}`,
+  );
+
+  // Skala playbackRate harus menjaga activityCurve tetap utuh
+  const scaled = scaleSpeechAudioBounds(bounds, 1.25);
+  assert(
+    Math.abs(scaled.speechStartSec - bounds.speechStartSec / 1.25) < 0.001 &&
+      scaled.activityCurve === bounds.activityCurve,
+    "scaleSpeechAudioBounds harus menskalakan start/end dan menjaga activityCurve",
+  );
+
+  // SRT export dengan speechBounds harus menghormati onset 0.2s
+  const srt = generateProjectSrt(
+    [
+      {
+        narration: "Kalimat pertama selesai. Kalimat kedua mulai.",
+        startSec: 0,
+        endSec: 4,
+        speechBounds: bounds,
+      },
+    ],
+    { isPortrait: true, style: "dynamic_shorts" },
+  );
+  assert(
+    srt.includes("00:00:00,200 -->"),
+    `SRT harus mulai di onset bicara 0.200s, aktual:\n${srt}`,
   );
 });
 

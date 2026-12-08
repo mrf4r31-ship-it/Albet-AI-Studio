@@ -1714,25 +1714,126 @@ def _probe_audio_duration_sec(audio_path: Path | None) -> float | None:
                 check=False,
             )
             val = float((proc.stdout or "").strip())
-            if val > 1.0:
+            if val > 0.15:
                 return val
         except Exception:
             pass
     return None
 
 
+_ID_SPOKEN_SYLLABLE_OVERRIDES: dict[str, float] = {
+    "ai": 2.0,
+    "chatgpt": 4.0,
+    "youtube": 2.2,
+    "youtuber": 3.0,
+    "tiktok": 2.0,
+    "whatsapp": 2.2,
+    "instagram": 3.0,
+    "shorts": 1.6,
+    "reels": 1.5,
+    "hp": 2.0,
+    "pc": 2.0,
+    "wifi": 2.2,
+    "broll": 2.0,
+    "burnout": 2.4,
+    "mindset": 2.2,
+    "deadline": 2.2,
+    "overthinking": 4.2,
+    "overwhelmed": 3.2,
+    "workflow": 2.4,
+    "subscribe": 2.5,
+    "subscriber": 3.5,
+    "subscribers": 3.5,
+    "thumbnail": 2.2,
+    "thumbnails": 2.2,
+    "clickbait": 2.2,
+    "scrolling": 2.4,
+    "budgeting": 3.0,
+    "freelance": 2.4,
+    "freelancer": 3.2,
+    "storytelling": 4.2,
+    "autopilot": 4.0,
+    "cashflow": 2.4,
+    "screenshot": 2.6,
+    "umkm": 4.0,
+    "seo": 3.0,
+    "roi": 3.0,
+    "kpi": 3.0,
+    "cta": 3.0,
+    "ctr": 3.0,
+    "fyp": 3.0,
+    "wib": 3.0,
+    "api": 3.0,
+    "ceo": 3.0,
+    "hrd": 3.0,
+    "pdf": 3.0,
+    "tts": 3.0,
+    "mp4": 3.8,
+}
+
+
+def _estimate_number_syllables_id(digits: str) -> float:
+    n = len(digits)
+    if n <= 0:
+        return 1.0
+    if n == 1:
+        return 2.0
+    if n == 2:
+        return 3.5
+    if n == 3:
+        return 5.0
+    if n <= 6:
+        return 6.6
+    return min(10.0, 7.2 + (n - 6) * 0.9)
+
+
 def _estimate_id_word_weight(word: str) -> float:
-    """Estimasi bobot durasi kata Bahasa Indonesia (suku kata + jeda tanda baca) untuk word-level highlight halus."""
-    clean = re.sub(r"[^a-z0-9]", "", word.lower())
-    if not clean:
-        syllables = 1.0
-    elif clean.isdigit():
-        syllables = min(8.0, max(2.0, len(clean) * 1.6))
+    """Estimasi bobot durasi kata Bahasa Indonesia (suku kata + Rupiah/persen/akronim + jeda tanda baca)."""
+    raw = (word or "").strip()
+    lower_raw = raw.lower()
+    stripped_punct = re.sub(r"^[\"'(\[{\u201c\u2018]+|[\"'.,!?;:)\]}\u201d\u2019…]+$", "", lower_raw)
+
+    # 1) Rupiah: Rp300.000, Rp5jt, Rp1,5m, Rp50rb
+    rp_match = re.match(r"^rp\.?\s*([0-9][0-9.,]*)(rb|ribu|jt|juta|m|miliar|k)?$", stripped_punct)
+    if rp_match:
+        digits = re.sub(r"[^0-9]", "", rp_match.group(1))
+        unit = rp_match.group(2) or ""
+        unit_syl = 2.5 if unit in ("m", "miliar") else (2.0 if unit else 0.0)
+        syllables = _estimate_number_syllables_id(digits) + unit_syl + 3.0
+    # 2) Persen: 15%, 99,5%
+    elif re.match(r"^[0-9][0-9.,]*%$", stripped_punct):
+        digits = re.sub(r"[^0-9]", "", stripped_punct)
+        syllables = _estimate_number_syllables_id(digits) + 2.2
+    # 3) Rasio / waktu: 24/7, 16:9
+    elif re.match(r"^[0-9]+[/:\-][0-9]+$", stripped_punct):
+        parts = re.split(r"[/:\-]", stripped_punct)
+        syllables = sum(_estimate_number_syllables_id(p) for p in parts) + 1.5
+    # 4) Pengali: 2x, 10x
+    elif re.match(r"^[0-9][0-9.,]*x$", stripped_punct):
+        digits = re.sub(r"[^0-9]", "", stripped_punct)
+        syllables = _estimate_number_syllables_id(digits) + 2.0
     else:
-        vowels = re.findall(r"[aiueo]+", clean)
-        syllables = float(max(1, min(9, len(vowels) if vowels else max(1, len(clean) // 3))))
-    pause = 5.2 if word.endswith(("...", "…")) else (3.8 if word.endswith((".", "!", "?")) else (2.2 if word.endswith((",", ";", ":", "—", "-")) else 0.0))
-    return syllables * 2.1 + min(4.0, len(word) * 0.25) + pause
+        clean = re.sub(r"[^a-z0-9]", "", stripped_punct)
+        if not clean:
+            syllables = 1.0
+        elif clean in _ID_SPOKEN_SYLLABLE_OVERRIDES:
+            syllables = _ID_SPOKEN_SYLLABLE_OVERRIDES[clean]
+        elif clean.isdigit():
+            syllables = _estimate_number_syllables_id(clean)
+        else:
+            vowels = re.findall(r"[aiueo]+", clean)
+            syllables = float(max(1, min(9, len(vowels) if vowels else max(1, len(clean) // 2))))
+
+    pause = (
+        4.8
+        if raw.endswith(("...", "…"))
+        else (
+            3.6
+            if raw.endswith((".", "!", "?"))
+            else (2.0 if raw.endswith((",", ";", ":", "—", "–", "-")) else 0.0)
+        )
+    )
+    return syllables * 2.1 + min(3.5, len(raw) * 0.22) + pause
 
 
 def _chunk_subtitle_words(words: list[str], max_words: int) -> list[list[str]]:
@@ -1752,6 +1853,93 @@ def _chunk_subtitle_words(words: list[str], max_words: int) -> list[list[str]]:
         else:
             chunks.append(buf)
     return chunks
+
+
+def _chunk_timed_subtitle_words(
+    timed_words: list[tuple[str, float, float]],
+    max_words: int,
+    pause_break_sec: float = 0.36,
+) -> list[list[tuple[str, float, float]]]:
+    """
+    Memecah kata bertimestamp menjadi chunk subtitle yang menghormati batas kalimat & jeda napas VO asli.
+    Bila ada jeda suara >= pause_break_sec, chunk dipecah agar teks lama bersih sebelum kalimat baru mulai.
+    """
+    safe_max = max(2, int(max_words))
+    chunks: list[list[tuple[str, float, float]]] = []
+    buf: list[tuple[str, float, float]] = []
+
+    for idx_w, item in enumerate(timed_words):
+        w_txt, ws, we = item
+        if buf:
+            prev_txt, _, prev_end = buf[-1]
+            gap = ws - prev_end
+            strong_pause = gap >= pause_break_sec and (len(buf) >= 2 or gap >= 0.55 or prev_txt.endswith((".", "!", "?", "…")))
+            if strong_pause:
+                chunks.append(buf)
+                buf = []
+        buf.append(item)
+        ends_sentence = w_txt.endswith((".", "!", "?", "…"))
+        ends_clause = w_txt.endswith((",", ":", ";"))
+        next_gap = (timed_words[idx_w + 1][1] - we) if idx_w + 1 < len(timed_words) else 0.0
+        if (
+            len(buf) >= safe_max
+            or (ends_sentence and len(buf) >= max(2, int(safe_max * 0.45)))
+            or (ends_clause and len(buf) >= max(2, int(safe_max * 0.55)))
+            or (next_gap >= pause_break_sec and len(buf) >= 2)
+        ):
+            chunks.append(buf)
+            buf = []
+
+    if buf:
+        if chunks and len(buf) == 1:
+            last_gap = buf[0][1] - chunks[-1][-1][2]
+            if last_gap < pause_break_sec and len(chunks[-1]) + 1 <= safe_max + 1:
+                chunks[-1].extend(buf)
+            else:
+                chunks.append(buf)
+        else:
+            chunks.append(buf)
+    return chunks
+
+
+def compute_zero_drift_xfade_plan(
+    scene_durs: list[float],
+    xfade_dur: float = 0.28,
+) -> dict[str, Any]:
+    """
+    Menghitung durasi render tiap klip & offset xfade tanpa geser audio/video (0 ms drift).
+    - Klip 0..N-2 dirender sepanjang `dur + xfade_dur` (tail ekstra hanya visual bersih saat fade-out).
+    - Klip N-1 dirender sepanjang `dur`.
+    - Offset xfade untuk klip `i` (i >= 1) jatuh tepat di `sum(scene_durs[:i])`, sehingga
+      t=0 klip `i` (subtitle & maskot scene `i`) sinkron 100% dengan awal audio scene `i`,
+      dan total durasi video akhir tepat sama dengan `sum(scene_durs)`.
+    """
+    clean_durs = [max(0.5, float(d)) for d in scene_durs]
+    if len(clean_durs) < 2 or xfade_dur <= 0.0:
+        return {
+            "use_xfade": False,
+            "xfade_dur": 0.0,
+            "clip_render_durs": clean_durs,
+            "offsets": [],
+            "expected_total_dur": round(sum(clean_durs), 3),
+        }
+    safe_xf = min(float(xfade_dur), min(clean_durs) * 0.35)
+    clip_render_durs = [
+        round(d + (safe_xf if i < len(clean_durs) - 1 else 0.0), 3)
+        for i, d in enumerate(clean_durs)
+    ]
+    offsets: list[float] = []
+    logical_cursor = clean_durs[0]
+    for i in range(1, len(clean_durs)):
+        offsets.append(round(logical_cursor, 3))
+        logical_cursor += clean_durs[i]
+    return {
+        "use_xfade": True,
+        "xfade_dur": round(safe_xf, 3),
+        "clip_render_durs": clip_render_durs,
+        "offsets": offsets,
+        "expected_total_dur": round(sum(clean_durs), 3),
+    }
 
 
 def _hex_to_ass_bgr(hex_color: str, alpha_hex: str = "00") -> str:
@@ -1791,16 +1979,22 @@ def _build_scene_karaoke_ass(
     else:
         max_words = 3 if is_portrait else (4 if is_dynamic else 10)
 
-    # Gunakan word_timestamps asli (Whisper) bila tersedia untuk scene ini; jika belum ada, hitung proporsional suku kata Indonesia
+    # Gunakan word_timestamps asli (Edge-TTS WordBoundary / Whisper) bila tersedia untuk scene ini;
+    # jika belum ada, hitung proporsional suku kata Indonesia yang akurat.
     timed_words: list[tuple[str, float, float]] = []
     if word_timestamps:
+        prev_s = 0.0
         for item in word_timestamps:
             w_txt = str(item.get("word") or "").strip()
             if not w_txt:
                 continue
-            w_s = max(0.0, float(item.get("start", 0.0)))
-            w_e = max(w_s + 0.06, min(duration_sec, float(item.get("end", w_s + 0.2))))
+            w_s = max(prev_s, min(max(0.0, duration_sec - 0.06), float(item.get("start", prev_s))))
+            w_e = max(w_s + 0.05, min(duration_sec, float(item.get("end", w_s + 0.2))))
+            if timed_words and timed_words[-1][2] > w_s:
+                last_txt, last_s, _ = timed_words[-1]
+                timed_words[-1] = (last_txt, last_s, max(last_s + 0.04, w_s))
             timed_words.append((w_txt, w_s, w_e))
+            prev_s = w_s
 
     if not timed_words:
         raw_words = [w.strip() for w in re.split(r"\s+", (narration or "").strip()) if w.strip()]
@@ -1808,21 +2002,19 @@ def _build_scene_karaoke_ass(
             raw_words = ["ALBET", "AI", "STUDIO"]
         weights = [_estimate_id_word_weight(w) for w in raw_words]
         total_w = sum(weights) or 1.0
-        cur = 0.0
+        # Sisakan napas awal/akhir ringan agar teks selaras onset suara
+        lead_pad = min(0.06, duration_sec * 0.02)
+        tail_pad = min(0.18, duration_sec * 0.06)
+        usable_dur = max(0.35, duration_sec - lead_pad - tail_pad)
+        cur = lead_pad
         for idx_w, (w_txt, wt) in enumerate(zip(raw_words, weights)):
-            span = duration_sec * (wt / total_w)
-            end_w = duration_sec if idx_w == len(raw_words) - 1 else min(duration_sec, cur + span)
-            timed_words.append((w_txt, cur, max(cur + 0.06, end_w)))
+            span = usable_dur * (wt / total_w)
+            end_w = (lead_pad + usable_dur) if idx_w == len(raw_words) - 1 else min(duration_sec, cur + span)
+            timed_words.append((w_txt, cur, max(cur + 0.05, end_w)))
             cur = end_w
 
-    # Kelompokkan timed_words sesuai chunking (2-4 kata 9:16; 5-8 kata/baris maks 2 baris 16:9)
-    word_texts = [t[0] for t in timed_words]
-    text_chunks = _chunk_subtitle_words(word_texts, max_words)
-    timed_chunks: list[list[tuple[str, float, float]]] = []
-    w_cursor = 0
-    for ch in text_chunks:
-        timed_chunks.append(timed_words[w_cursor : w_cursor + len(ch)])
-        w_cursor += len(ch)
+    # Kelompokkan timed_words sesuai chunking + jeda napas VO asli (2-4 kata 9:16; 5-8 kata/baris maks 2 baris 16:9)
+    timed_chunks = _chunk_timed_subtitle_words(timed_words, max_words)
 
     def _ass_ts(sec: float) -> str:
         s = max(0.0, sec)
@@ -1868,35 +2060,51 @@ def _build_scene_karaoke_ass(
 
     events: list[str] = []
     max_words_per_line = 4 if is_portrait else 7
-    for chunk in timed_chunks:
+    prev_chunk_end = 0.0
+    for ch_idx, chunk in enumerate(timed_chunks):
         if not chunk:
             continue
-        start_t = chunk[0][1]
-        end_t = max(start_t + 0.18, chunk[-1][2])
+        raw_start = chunk[0][1]
+        # Lead-in visual 30ms agar mata siap tepat saat suara kata pertama keluar (tanpa tumpang tindih chunk sebelumnya)
+        start_t = max(prev_chunk_end + 0.01 if ch_idx > 0 else 0.0, raw_start - 0.03)
+        next_raw_start = timed_chunks[ch_idx + 1][0][1] if ch_idx + 1 < len(timed_chunks) and timed_chunks[ch_idx + 1] else duration_sec
+        natural_end = min(duration_sec, chunk[-1][2] + 0.12)
+        end_t = min(natural_end, max(start_t + 0.16, next_raw_start - 0.02))
+        end_t = min(duration_sec, max(start_t + 0.14, end_t))
+        prev_chunk_end = end_t
+
         split_at = (len(chunk) + 1) // 2 if (not is_portrait and len(chunk) > max_words_per_line) else -1
 
-        kara_parts: list[str] = []
-        rel_ms_cursor = 0
+        kara_pieces: list[str] = []
+        cursor_sec = start_t
         for w_idx, (w_txt, ws, we) in enumerate(chunk):
-            w_dur_ms = max(80, int(round((we - ws) * 1000)))
-            w_dur_cs = max(8, int(round(w_dur_ms / 10.0)))
+            # Hormati jeda hening antar kata (mis. koma / napas) agar highlight karaoke tidak mendahului suara!
+            gap_sec = max(0.0, ws - cursor_sec)
+            gap_cs = int(round(gap_sec * 100.0))
+            eff_start = max(cursor_sec, ws)
+            w_dur_sec = max(0.05, we - eff_start)
+            w_dur_ms = max(50, int(round(w_dur_sec * 1000.0)))
+            w_dur_cs = max(5, int(round(w_dur_sec * 100.0)))
+
             disp = w_txt.upper() if is_dynamic else w_txt
             safe_w = disp.replace("{", "").replace("}", "").replace("\\", "")
-            prefix_break = "\\N" if w_idx == split_at else ""
+            prefix_break = "\\N" if w_idx == split_at else ("" if w_idx == 0 else " ")
+            gap_tag = f"{{\\k{gap_cs}}}" if gap_cs >= 2 else ""
+
             if is_dynamic:
-                # Active Word Highlight + smooth spring scale-up (110%) pada jendela kata aktif
-                t0 = rel_ms_cursor
-                t1 = t0 + min(90, w_dur_ms // 2)
+                # Active Word Highlight + smooth spring scale-up (110%) tepat di milidetik kata aktif diucapkan
+                t0 = max(0, int(round((eff_start - start_t) * 1000.0)))
+                t1 = t0 + min(85, max(25, w_dur_ms // 2))
                 t2 = t0 + w_dur_ms
-                kara_parts.append(
-                    f"{prefix_break}{{\\k{w_dur_cs}\\t({t0},{t1},\\fscx110\\fscy110)\\t({t1},{t2},\\fscx100\\fscy100)}}{safe_w}"
+                kara_pieces.append(
+                    f"{prefix_break}{gap_tag}{{\\k{w_dur_cs}\\t({t0},{t1},\\fscx110\\fscy110)\\t({t1},{t2},\\fscx100\\fscy100)}}{safe_w}"
                 )
             else:
-                kara_parts.append(f"{prefix_break}{{\\k{w_dur_cs}}}{safe_w}")
-            rel_ms_cursor += w_dur_ms
+                kara_pieces.append(f"{prefix_break}{gap_tag}{{\\k{w_dur_cs}}}{safe_w}")
+            cursor_sec = eff_start + w_dur_sec
 
         chunk_anim = "{\\blur1.1\\fscx92\\fscy92\\t(0,110,\\fscx100\\fscy100)}" if is_dynamic else "{\\blur0.8}"
-        events.append(f"Dialogue: 0,{_ass_ts(start_t)},{_ass_ts(end_t)},Karaoke,,0,0,0,,{chunk_anim}{' '.join(kara_parts)}")
+        events.append(f"Dialogue: 0,{_ass_ts(start_t)},{_ass_ts(end_t)},Karaoke,,0,0,0,,{chunk_anim}{''.join(kara_pieces)}")
 
     ass_path.parent.mkdir(parents=True, exist_ok=True)
     ass_path.write_text(header + "\n" + "\n".join(events) + "\n", encoding="utf-8")
@@ -1932,20 +2140,21 @@ def export_project_srt(
 
     whisper_words = blueprint.get("audio", {}).get("word_timestamps") or []
     if isinstance(whisper_words, list) and len(whisper_words) >= 3:
-        clean_timed = [
-            (str(it.get("word") or "").strip(), max(0.0, float(it.get("start", 0.0))), max(0.06, float(it.get("end", 0.2))))
-            for it in whisper_words
-            if str(it.get("word") or "").strip()
-        ]
-        text_chunks = _chunk_subtitle_words([t[0] for t in clean_timed], max_words)
-        cur = 0
-        for ch in text_chunks:
-            seg = clean_timed[cur : cur + len(ch)]
-            cur += len(ch)
+        clean_timed: list[tuple[str, float, float]] = []
+        for it in whisper_words:
+            w_txt = str(it.get("word") or "").strip()
+            if not w_txt:
+                continue
+            ws = max(0.0, float(it.get("start", 0.0)))
+            we = max(ws + 0.05, float(it.get("end", ws + 0.2)))
+            clean_timed.append((w_txt, ws, we))
+        timed_chunks = _chunk_timed_subtitle_words(clean_timed, max_words)
+        for ch_idx, seg in enumerate(timed_chunks):
             if not seg:
                 continue
-            s_t = seg[0][1]
-            e_t = max(s_t + 0.18, seg[-1][2])
+            s_t = max(0.0, seg[0][1] - 0.02)
+            next_s = timed_chunks[ch_idx + 1][0][1] if ch_idx + 1 < len(timed_chunks) and timed_chunks[ch_idx + 1] else (seg[-1][2] + 0.2)
+            e_t = min(max(s_t + 0.16, seg[-1][2] + 0.08), max(s_t + 0.16, next_s - 0.02))
             words_only = [x[0] for x in seg]
             if not is_portrait and len(words_only) > max_words_per_line:
                 mid = (len(words_only) + 1) // 2
@@ -1962,24 +2171,32 @@ def export_project_srt(
             s_start = float(scene.get("start_sec", 0.0))
             s_end = max(s_start + 0.4, float(scene.get("end_sec", s_start + 4.0)))
             s_dur = s_end - s_start
-            raw_words = narr.split(" ")
-            weights = [_estimate_id_word_weight(w_tok) for w_tok in raw_words]
-            tot_w = sum(weights) or 1.0
+            scene_local_wts = scene.get("word_timestamps")
             timed: list[tuple[str, float, float]] = []
-            c_t = s_start
-            for w_tok, wt in zip(raw_words, weights):
-                sp = s_dur * (wt / tot_w)
-                timed.append((w_tok, c_t, min(s_end, c_t + sp)))
-                c_t = min(s_end, c_t + sp)
-            text_chunks = _chunk_subtitle_words(raw_words, max_words)
-            cur = 0
-            for ch in text_chunks:
-                seg = timed[cur : cur + len(ch)]
-                cur += len(ch)
+            if isinstance(scene_local_wts, list) and len(scene_local_wts) >= 2:
+                for it in scene_local_wts:
+                    w_txt = str(it.get("word") or "").strip()
+                    if not w_txt:
+                        continue
+                    ws = s_start + max(0.0, float(it.get("start", 0.0)))
+                    we = s_start + max(0.05, float(it.get("end", 0.2)))
+                    timed.append((w_txt, ws, min(s_end, max(ws + 0.05, we))))
+            if not timed:
+                raw_words = narr.split(" ")
+                weights = [_estimate_id_word_weight(w_tok) for w_tok in raw_words]
+                tot_w = sum(weights) or 1.0
+                c_t = s_start
+                for w_tok, wt in zip(raw_words, weights):
+                    sp = s_dur * (wt / tot_w)
+                    timed.append((w_tok, c_t, min(s_end, c_t + sp)))
+                    c_t = min(s_end, c_t + sp)
+            timed_chunks = _chunk_timed_subtitle_words(timed, max_words)
+            for ch_idx, seg in enumerate(timed_chunks):
                 if not seg:
                     continue
                 ws = seg[0][1]
-                we = max(ws + 0.18, seg[-1][2])
+                next_s = timed_chunks[ch_idx + 1][0][1] if ch_idx + 1 < len(timed_chunks) and timed_chunks[ch_idx + 1] else s_end
+                we = min(max(ws + 0.16, seg[-1][2] + 0.08), max(ws + 0.16, next_s - 0.02))
                 words_only = [x[0] for x in seg]
                 if not is_portrait and len(words_only) > max_words_per_line:
                     mid = (len(words_only) + 1) // 2
@@ -2026,16 +2243,38 @@ def render_headless_mp4_from_scenes(
     audio_full = (ROOT_DIR / audio_rel) if audio_rel else None
     real_audio_dur = _probe_audio_duration_sec(audio_full) if blueprint.get("audio", {}).get("vo_path") else None
 
-    # Sinkronkan durasi tiap scene secara proporsional ke durasi asli voiceover agar narasi & gambar pas 100%!
-    raw_durs = [max(2.5, float(sc.get("end_sec", 4.0)) - float(sc.get("start_sec", 0.0))) for sc in scenes]
-    total_raw = sum(raw_durs) or 1.0
-    if real_audio_dur and real_audio_dur > 4.0:
-        scale_t = real_audio_dur / total_raw
-        synced_durs = [max(2.2, d * scale_t) for d in raw_durs]
+    # Sinkronisasi durasi tiap scene:
+    # 1) Bila Audio Engineer sudah menyintesis VO per scene (`per_scene_synced=True`), pakai durasi asli tiap scene 1:1 (0ms drift!).
+    # 2) Bila masih legacy single-pass audio, bagi durasi asli audio berdasarkan bobot suku kata narasi tiap scene (bukan tebakan rata LLM).
+    is_per_scene_synced = bool(blueprint.get("audio", {}).get("per_scene_synced"))
+    raw_durs = [max(1.5, float(sc.get("end_sec", 4.0)) - float(sc.get("start_sec", 0.0))) for sc in scenes]
+    if is_per_scene_synced and raw_durs:
+        synced_durs = list(raw_durs)
+        if real_audio_dur and real_audio_dur > 1.0:
+            diff = real_audio_dur - sum(synced_durs)
+            # Serap selisih pembulatan kecil kontainer di scene terakhir tanpa menggeser awal scene sebelumnya
+            if abs(diff) <= 0.65 and synced_durs[-1] + diff >= 1.2:
+                synced_durs[-1] = round(synced_durs[-1] + diff, 3)
         cursor = 0.0
         for sc, sd in zip(scenes, synced_durs):
-            sc["start_sec"] = round(cursor, 2)
-            sc["end_sec"] = round(cursor + sd, 2)
+            sc["start_sec"] = round(cursor, 3)
+            sc["end_sec"] = round(cursor + sd, 3)
+            cursor += sd
+    elif real_audio_dur and real_audio_dur > 4.0 and scenes:
+        speech_weights: list[float] = []
+        for sc, fallback_d in zip(scenes, raw_durs):
+            words = [w for w in re.split(r"\s+", str(sc.get("narration") or "").strip()) if w]
+            w_sum = sum(_estimate_id_word_weight(w) for w in words) if words else fallback_d * 10.0
+            speech_weights.append(max(4.0, w_sum))
+        total_sw = sum(speech_weights) or 1.0
+        synced_durs = [max(1.6, real_audio_dur * (sw / total_sw)) for sw in speech_weights]
+        # Normalkan ulang agar total persis sama dengan real_audio_dur
+        norm_ratio = real_audio_dur / (sum(synced_durs) or 1.0)
+        synced_durs = [round(d * norm_ratio, 3) for d in synced_durs]
+        cursor = 0.0
+        for sc, sd in zip(scenes, synced_durs):
+            sc["start_sec"] = round(cursor, 3)
+            sc["end_sec"] = round(cursor + sd, 3)
             cursor += sd
     else:
         synced_durs = raw_durs
@@ -2082,11 +2321,26 @@ def render_headless_mp4_from_scenes(
     grade_vf = grade_vf_map.get(color_grade, grade_vf_map["kodak_warm"])
     grade_chain = f",{grade_vf}" if grade_vf else ""
 
+    # Rencana xfade nol-drift: klip 0..N-2 diperpanjang +xfade_dur untuk tail fade visual bersih,
+    # sehingga scene berikutnya masuk di offset tepat sum(synced_durs[:i]) tanpa menggeser audio/subtitle!
+    can_xfade = enable_crossfade and len(scenes) >= 2 and all(d >= 1.5 for d in synced_durs)
+    xfade_plan = compute_zero_drift_xfade_plan(synced_durs, xfade_dur=0.28) if can_xfade else {
+        "use_xfade": False,
+        "xfade_dur": 0.0,
+        "clip_render_durs": list(synced_durs),
+        "offsets": [],
+        "expected_total_dur": round(sum(synced_durs), 3),
+    }
+    clip_render_durs: list[float] = xfade_plan["clip_render_durs"]
+
     clip_paths: list[Path] = []
     clip_durs: list[float] = []
+    clip_logical_durs: list[float] = []
     elapsed_so_far = 0.0
-    for idx, (scene, img_path, dur) in enumerate(zip(scenes, scene_image_paths, synced_durs), start=1):
-        frames = max(30, int(round(dur * fps)))
+    for idx, (scene, img_path, dur, render_dur) in enumerate(
+        zip(scenes, scene_image_paths, synced_durs, clip_render_durs), start=1
+    ):
+        frames = max(30, int(round(render_dur * fps)))
         clip_path = temp_dir / f"clip_{idx:02d}.mp4"
 
         # 1) Siapkan subtitle ASS karaoke word-by-word sinkron narasi (dynamic_shorts / clean_longform + anti-tabrak maskot)
@@ -2102,22 +2356,32 @@ def render_headless_mp4_from_scenes(
             or os.environ.get("ALBET_SUBTITLE_ACCENT", "").strip()
             or "#FFD600"
         )
-        all_wts = blueprint.get("audio", {}).get("word_timestamps") or []
         scene_wts: list[dict[str, Any]] = []
-        if isinstance(all_wts, list) and all_wts:
-            s_win_start = elapsed_so_far
-            s_win_end = elapsed_so_far + dur
-            for wt in all_wts:
-                w_st = float(wt.get("start", -1.0))
-                w_en = float(wt.get("end", -1.0))
-                if w_st >= s_win_start - 0.05 and w_st < s_win_end:
-                    scene_wts.append(
-                        {
-                            "word": wt.get("word", ""),
-                            "start": max(0.0, w_st - s_win_start),
-                            "end": max(0.06, min(dur, w_en - s_win_start)),
-                        }
-                    )
+        direct_scene_wts = scene.get("word_timestamps")
+        if isinstance(direct_scene_wts, list) and len(direct_scene_wts) >= 1:
+            for wt in direct_scene_wts:
+                w_txt = str(wt.get("word") or "").strip()
+                if not w_txt:
+                    continue
+                w_st = max(0.0, min(dur - 0.05, float(wt.get("start", 0.0))))
+                w_en = max(w_st + 0.05, min(dur, float(wt.get("end", w_st + 0.2))))
+                scene_wts.append({"word": w_txt, "start": w_st, "end": w_en})
+        else:
+            all_wts = blueprint.get("audio", {}).get("word_timestamps") or []
+            if isinstance(all_wts, list) and all_wts:
+                s_win_start = elapsed_so_far
+                s_win_end = elapsed_so_far + dur
+                for wt in all_wts:
+                    w_st = float(wt.get("start", -1.0))
+                    w_en = float(wt.get("end", -1.0))
+                    if w_st >= s_win_start - 0.05 and w_st < s_win_end:
+                        scene_wts.append(
+                            {
+                                "word": wt.get("word", ""),
+                                "start": max(0.0, w_st - s_win_start),
+                                "end": max(0.06, min(dur, w_en - s_win_start)),
+                            }
+                        )
 
         ass_file = _build_scene_karaoke_ass(
             temp_dir / f"sub_{idx:02d}.ass",
@@ -2127,7 +2391,7 @@ def render_headless_mp4_from_scenes(
             h,
             subtitle_style=sub_style,
             accent_hex=sub_accent,
-            word_timestamps=scene_wts if len(scene_wts) >= 2 else None,
+            word_timestamps=scene_wts if len(scene_wts) >= 1 else None,
             avoid_mascot_side=("left" if on_left else "right") if show_mascot else None,
         )
         ass_escaped = ass_file.resolve().as_posix().replace(":", "\\:")
@@ -2151,7 +2415,10 @@ def render_headless_mp4_from_scenes(
             if (show_mascot and has_real_vo)
             else None
         )
-        mascot_anim_dur = dur if scene_mouth_env else min(dur, 4.0)
+        if scene_mouth_env and render_dur > dur + 0.01:
+            tail_frames = max(0, int(round((render_dur - dur) * mascot_fps)))
+            scene_mouth_env = list(scene_mouth_env) + [0.0] * tail_frames
+        mascot_anim_dur = render_dur if scene_mouth_env else min(render_dur, 4.0)
         mascot_apng = (
             build_chibi_mascot_animation_apng(
                 temp_dir / f"mascot_{idx:02d}.png",
@@ -2228,7 +2495,7 @@ def render_headless_mp4_from_scenes(
         cmd.extend(
             [
                 "-t",
-                f"{dur:.2f}",
+                f"{render_dur:.3f}",
                 "-c:v",
                 "libx264",
                 "-preset",
@@ -2242,7 +2509,8 @@ def render_headless_mp4_from_scenes(
         proc = subprocess.run(cmd, capture_output=True, timeout=150, check=False)
         if proc.returncode == 0 and clip_path.exists() and clip_path.stat().st_size > 1000:
             clip_paths.append(clip_path)
-            clip_durs.append(dur)
+            clip_durs.append(render_dur)
+            clip_logical_durs.append(dur)
 
     if not clip_paths:
         return False
@@ -2251,9 +2519,10 @@ def render_headless_mp4_from_scenes(
     audio_full = (ROOT_DIR / audio_rel) if audio_rel else None
     has_vo = bool(blueprint.get("audio", {}).get("vo_path"))
 
-    # Transisi crossfade mulus antar-scene ala Studio Lab (xfade 0.30s) bila >= 2 clip & durasi cukup
-    if enable_crossfade and len(clip_paths) >= 2 and all(d >= 1.5 for d in clip_durs):
-        xfade_dur = 0.30
+    # Transisi crossfade mulus nol-drift (offset = sum(logical_durs[:i])) bila >= 2 clip lengkap
+    if xfade_plan["use_xfade"] and len(clip_paths) == len(synced_durs) and len(clip_paths) >= 2:
+        xfade_dur = float(xfade_plan["xfade_dur"])
+        xfade_offsets: list[float] = xfade_plan["offsets"]
         xfade_cmd = [ffmpeg_bin, "-y"]
         for cp in clip_paths:
             xfade_cmd.extend(["-i", str(cp)])
@@ -2266,15 +2535,13 @@ def render_headless_mp4_from_scenes(
 
         xfade_filters: list[str] = []
         prev_label = "[0:v]"
-        running_dur = clip_durs[0]
         for i in range(1, len(clip_paths)):
-            offset = max(0.2, round(running_dur - xfade_dur, 3))
+            offset = max(0.2, float(xfade_offsets[i - 1]))
             out_label = "[vfinal]" if i == len(clip_paths) - 1 else f"[vx{i}]"
             xfade_filters.append(
-                f"{prev_label}[{i}:v]xfade=transition=fade:duration={xfade_dur:.2f}:offset={offset:.3f}{out_label}"
+                f"{prev_label}[{i}:v]xfade=transition=fade:duration={xfade_dur:.3f}:offset={offset:.3f}{out_label}"
             )
             prev_label = out_label
-            running_dur = offset + clip_durs[i]
 
         xfade_cmd.extend(["-filter_complex", ";".join(xfade_filters), "-map", "[vfinal]"])
         if audio_input_idx is not None:
@@ -2298,12 +2565,13 @@ def render_headless_mp4_from_scenes(
         if xproc.returncode == 0 and master_full.exists() and master_full.stat().st_size > 2000:
             return True
 
-    # Fallback aman: concat copy berkecepatan tinggi bila xfade tidak dipakai/gagal
+    # Fallback aman: concat dengan outpoint durasi logis agar tetap 0ms drift meski xfade gagal
     concat_list = temp_dir / "concat.txt"
-    concat_list.write_text(
-        "\n".join(f"file '{p.resolve().as_posix()}'" for p in clip_paths),
-        encoding="utf-8",
-    )
+    concat_lines: list[str] = []
+    for p, l_dur in zip(clip_paths, clip_logical_durs):
+        concat_lines.append(f"file '{p.resolve().as_posix()}'")
+        concat_lines.append(f"outpoint {l_dur:.3f}")
+    concat_list.write_text("\n".join(concat_lines), encoding="utf-8")
 
     mux_cmd = [
         ffmpeg_bin,

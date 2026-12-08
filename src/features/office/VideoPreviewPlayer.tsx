@@ -51,6 +51,7 @@ import {
   COLOR_GRADE_OPTIONS,
   DEFAULT_BRAND_MASCOT_CONFIG,
   EDITING_STYLE_OPTIONS,
+  MASCOT_CHARACTER_OPTIONS,
   PUPPET_PRESET_OPTIONS,
   SUBTITLE_ACCENT_OPTIONS,
   SUBTITLE_STYLE_OPTIONS,
@@ -59,6 +60,7 @@ import {
   getSceneLayoutLabel,
   normalizeBrandMascotConfig,
   normalizeCinematicConfig,
+  resolveActiveMascotCharacter,
   resolveEditingStyleBehavior,
   resolveLetterboxHighlightParts,
   type BgmPresetId,
@@ -67,6 +69,7 @@ import {
   type ColorGradePreset,
   type EditingStylePreset,
   type MascotAccessoryId,
+  type MascotCharacterId,
   type PuppetPresetId,
   type SubtitleAccentColor,
   type SubtitleStylePreset,
@@ -142,10 +145,13 @@ import {
   computeHandheldDrift,
   computePatternInterruptScale,
   computeVoiceSyncedProgress,
+  detectAudioSpeechBounds,
   generateProjectSrt,
   getActiveKineticSubtitleLine,
   getSubtitleAnchorYRatio,
   resolveSubtitleMaxWords,
+  scaleSpeechAudioBounds,
+  type SpeechAudioBounds,
 } from "./fx-organic.ts";
 import {
   drawPaperCutoutScene,
@@ -155,6 +161,7 @@ import {
   computeOrganicSpeechMouthLevel,
   drawProceduralPuppet,
   preloadManhwaMascotSprites,
+  subscribeManhwaMascotSprites,
 } from "./puppet-engine.ts";
 if (typeof window !== "undefined") {
   void preloadManhwaMascotSprites();
@@ -474,6 +481,10 @@ export function VideoPreviewPlayer({
   const [localAudioDurations, setLocalAudioDurations] = useState<
     Record<string, number>
   >({});
+  const [localSpeechBounds, setLocalSpeechBounds] = useState<
+    Record<string, SpeechAudioBounds>
+  >({});
+  const speechBoundsDecodedKeysRef = useRef<Set<string>>(new Set());
   const [loadedImageDims, setLoadedImageDims] = useState<
     Record<string, { w: number; h: number }>
   >({});
@@ -521,6 +532,73 @@ export function VideoPreviewPlayer({
       cancelled = true;
     };
   }, [sceneAudioMap, localAudioDurations, onAudioDurationMeasured]);
+
+  // Ekstrak speech onset, offset, dan activityCurve (jeda napas) dari blob audio scene agar Live Preview & SRT 100% sinkron VO.
+  useEffect(() => {
+    if (typeof window === "undefined") {
+      return;
+    }
+    const AudioCtxCtor =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext })
+        .webkitAudioContext;
+    if (!AudioCtxCtor) {
+      return;
+    }
+    const pendingEntries: Array<{ key: string; blob: Blob }> = [];
+    for (const asset of Object.values(sceneAudioMap)) {
+      if (!asset?.blob) {
+        continue;
+      }
+      const key = buildAudioAssetDurationKey(asset);
+      if (speechBoundsDecodedKeysRef.current.has(key)) {
+        continue;
+      }
+      speechBoundsDecodedKeysRef.current.add(key);
+      pendingEntries.push({ key, blob: asset.blob });
+    }
+    if (pendingEntries.length === 0) {
+      return;
+    }
+
+    let cancelled = false;
+    let ctx: AudioContext | null = null;
+    const decodeAll = async () => {
+      try {
+        ctx = new AudioCtxCtor();
+        for (const entry of pendingEntries) {
+          if (cancelled) {
+            break;
+          }
+          try {
+            const arrBuf = await entry.blob.arrayBuffer();
+            if (cancelled) {
+              break;
+            }
+            const decoded = await ctx.decodeAudioData(arrBuf.slice(0));
+            const bounds = detectAudioSpeechBounds(decoded);
+            if (!cancelled) {
+              setLocalSpeechBounds((prev) => ({
+                ...prev,
+                [entry.key]: bounds,
+              }));
+            }
+          } catch {
+            // Abaikan bila blob belum bisa di-decode; fallback estimasi aman tetap berjalan.
+          }
+        }
+      } finally {
+        if (ctx) {
+          void ctx.close().catch(() => {});
+        }
+      }
+    };
+    void decodeAll();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [sceneAudioMap]);
 
   const resolvedAudioDurationsByScene = useMemo(() => {
     const map: Record<number, number> = {};
@@ -656,8 +734,9 @@ export function VideoPreviewPlayer({
     null,
   );
   const firedSfxCueIdsRef = useRef<Set<string>>(new Set());
+  const [manhwaSpriteRevision, setManhwaSpriteRevision] = useState(0);
   const lastAvatarPresetRef = useRef<Exclude<PuppetPresetId, "none">>(
-    "mentor_glasses",
+    "chibi_comic",
   );
   const speakingSceneRef = useRef<number | null>(null);
   const audioPreRollPendingRef = useRef(false);
@@ -676,9 +755,21 @@ export function VideoPreviewPlayer({
     () => normalizeBrandMascotConfig(cinematic.brandMascot ?? DEFAULT_BRAND_MASCOT_CONFIG),
     [cinematic.brandMascot],
   );
+  const activeMascotCharacter: MascotCharacterId = useMemo(
+    () => resolveActiveMascotCharacter(cinematic),
+    [cinematic],
+  );
   const isComicMascotMode =
     cinematic.editingStyle === "comic_mascot" ||
     cinematic.puppetPreset === "chibi_comic";
+
+  // Pastikan kanvas Live Preview langsung re-render segera setelah sprite PNG transparan Manhwa selesai dimuat (meski sedang jeda!)
+  useEffect(() => {
+    void preloadManhwaMascotSprites();
+    return subscribeManhwaMascotSprites(() => {
+      setManhwaSpriteRevision((rev) => rev + 1);
+    });
+  }, []);
   const isViralLetterbox =
     isComicMascotMode &&
     mediaConfig.aspectRatio === "9:16" &&
@@ -1501,12 +1592,26 @@ export function VideoPreviewPlayer({
     effectiveSceneDurationSec > 0
       ? Math.min(1, sceneElapsedSec / effectiveSceneDurationSec)
       : 0;
-  // Progres bicara sinkron 100%: memakai Web Speech onboundary (real-time per kata) atau durasi audio AI asli!
+  // Progres bicara sinkron 100%: memakai Web Speech onboundary (real-time per kata) atau waveform speech bounds + activityCurve asli!
   const previewVoiceDurationSec =
     currentRange?.isAudioSynced && currentRange.audioDurationSeconds
       ? currentRange.audioDurationSeconds /
         Math.max(0.5, currentRange.relativePlaybackRate)
       : undefined;
+  const currentDecodedSpeechBounds = currentNeuralAudio
+    ? localSpeechBounds[buildAudioAssetDurationKey(currentNeuralAudio)]
+    : undefined;
+  const activeScaledSpeechBounds = currentDecodedSpeechBounds
+    ? scaleSpeechAudioBounds(
+        currentDecodedSpeechBounds,
+        currentRange?.relativePlaybackRate ?? 1,
+      )
+    : previewVoiceDurationSec
+      ? {
+          speechStartSec: Math.min(0.07, previewVoiceDurationSec * 0.03),
+          speechEndSec: Math.max(0.25, previewVoiceDurationSec - 0.09),
+        }
+      : null;
   const activeWebSpeechRatio =
     isPlaying &&
     !currentNeuralAudio &&
@@ -1521,12 +1626,7 @@ export function VideoPreviewPlayer({
       : computeVoiceSyncedProgress(
           sceneElapsedSec,
           effectiveSceneDurationSec,
-          previewVoiceDurationSec
-            ? {
-                speechStartSec: Math.min(0.07, previewVoiceDurationSec * 0.03),
-                speechEndSec: Math.max(0.25, previewVoiceDurationSec - 0.09),
-              }
-            : null,
+          activeScaledSpeechBounds,
         );
   const isPortrait = mediaConfig.aspectRatio === "9:16";
   const gradientPreset = getSceneGradientPreset(
@@ -1609,8 +1709,8 @@ export function VideoPreviewPlayer({
       return;
     }
     const stageIsPortrait = isPortrait && !isViralLetterbox;
-    const targetW = stageIsPortrait ? 360 : 640;
-    const targetH = stageIsPortrait ? 640 : 360;
+    const targetW = stageIsPortrait ? 540 : 960;
+    const targetH = stageIsPortrait ? 960 : 540;
     if (canvas.width !== targetW || canvas.height !== targetH) {
       canvas.width = targetW;
       canvas.height = targetH;
@@ -1687,6 +1787,7 @@ export function VideoPreviewPlayer({
         isPortrait: stageIsPortrait,
         elapsedSec: reducedMotion ? 0 : displayTimeSec,
         sceneElapsedSec: reducedMotion ? 0.6 : sceneElapsedSec,
+        sceneDurationSec: effectiveSceneDurationSec,
         sceneIndex: safeSceneIndex,
         mouthLevel: previewMouthLevel,
         emotion: resolveSceneVoiceEmotion(currentScene, tone),
@@ -1708,6 +1809,7 @@ export function VideoPreviewPlayer({
     isPlaying,
     voiceSyncedProgress,
     sceneElapsedSec,
+    effectiveSceneDurationSec,
     displayTimeSec,
     reducedMotion,
     gradientPreset.accent,
@@ -1717,6 +1819,7 @@ export function VideoPreviewPlayer({
     speakingSceneNumber,
     currentScene,
     tone,
+    manhwaSpriteRevision,
   ]);
 
   const shortcutActionsRef = useRef({
@@ -1910,11 +2013,21 @@ export function VideoPreviewPlayer({
   );
   const handleDownloadSrt = () => {
     const srtContent = generateProjectSrt(
-      scenes.map((scene, idx) => ({
-        narration: scene.narration,
-        startSec: sceneRanges[idx]?.startSecond ?? 0,
-        endSec: sceneRanges[idx]?.endSecond ?? scene.durationSeconds,
-      })),
+      scenes.map((scene, idx) => {
+        const asset = sceneAudioMap[scene.sceneNumber];
+        const rawBounds = asset
+          ? localSpeechBounds[buildAudioAssetDurationKey(asset)]
+          : undefined;
+        const relRate = sceneRanges[idx]?.relativePlaybackRate ?? 1;
+        return {
+          narration: scene.narration,
+          startSec: sceneRanges[idx]?.startSecond ?? 0,
+          endSec: sceneRanges[idx]?.endSecond ?? scene.durationSeconds,
+          speechBounds: rawBounds
+            ? scaleSpeechAudioBounds(rawBounds, relRate)
+            : null,
+        };
+      }),
       {
         isPortrait,
         style: cinematic.subtitleStyle,
@@ -2132,6 +2245,70 @@ export function VideoPreviewPlayer({
             <Subtitles size={13} aria-hidden="true" />
             Subtitle
           </button>
+
+          {/* Pemilih Cepat Karakter Maskot: Karakter 1 (Manhwa - Default) vs Karakter 2 (Classic - Lama) */}
+          <div
+            className="inline-flex items-center rounded-lg border border-white/[0.09] bg-[#080d18] p-0.5 text-[11px]"
+            role="group"
+            aria-label="Pemilih Cepat Karakter Maskot"
+          >
+            <button
+              type="button"
+              aria-pressed={
+                cinematic.puppetPreset !== "none" &&
+                activeMascotCharacter === "manhwa"
+              }
+              onClick={() =>
+                updateCinematicConfig({
+                  puppetPreset: "chibi_comic",
+                  brandMascot: {
+                    ...brandMascot,
+                    characterId: "manhwa",
+                  },
+                })
+              }
+              title="Karakter 1 (Default): Albet Manhwa Baru — PNG transparan pojok kanan bawah"
+              className={`rounded-md px-2 py-1 font-semibold transition-colors ${
+                cinematic.puppetPreset !== "none" &&
+                activeMascotCharacter === "manhwa"
+                  ? "bg-cyan-500/25 text-cyan-100"
+                  : "text-slate-400 hover:text-white"
+              }`}
+            >
+              Karakter 1: Manhwa
+            </button>
+            <button
+              type="button"
+              aria-pressed={
+                cinematic.puppetPreset !== "none" &&
+                activeMascotCharacter === "classic"
+              }
+              onClick={() =>
+                updateCinematicConfig({
+                  puppetPreset:
+                    cinematic.puppetPreset === "creator_hoodie" ||
+                    cinematic.puppetPreset === "mentor_glasses" ||
+                    cinematic.puppetPreset === "stickman_sketch" ||
+                    cinematic.puppetPreset === "cute_bot"
+                      ? cinematic.puppetPreset
+                      : "creator_hoodie",
+                  brandMascot: {
+                    ...brandMascot,
+                    characterId: "classic",
+                  },
+                })
+              }
+              title="Karakter 2 (Alternatif): Albet Classic Lama"
+              className={`rounded-md px-2 py-1 font-semibold transition-colors ${
+                cinematic.puppetPreset !== "none" &&
+                activeMascotCharacter === "classic"
+                  ? "bg-violet-500/25 text-violet-100"
+                  : "text-slate-400 hover:text-white"
+              }`}
+            >
+              Karakter 2: Classic
+            </button>
+          </div>
 
           {/* Toggle Mode Fokus Preview */}
           <button
@@ -2773,15 +2950,11 @@ export function VideoPreviewPlayer({
                 (cinematic.subtitleStyle === "kinetic_glow" ? "#00E5FF" : "#FFD600");
               const hasMascot =
                 cinematic.puppetPreset !== "none" && !hideRedundantStickmanPuppet;
-              const mascotOnLeft = safeSceneIndex % 3 === 1;
               return (
                 <div
                   style={{
                     top: `${isViralLetterbox ? 58.8 : subtitleAnchorTopPct}%`,
-                    paddingLeft:
-                      !isPortrait && hasMascot && mascotOnLeft ? "22%" : undefined,
-                    paddingRight:
-                      !isPortrait && hasMascot && !mascotOnLeft ? "22%" : undefined,
+                    paddingRight: !isPortrait && hasMascot ? "22%" : undefined,
                   }}
                   className="pointer-events-none absolute inset-x-4 z-20 flex -translate-y-1/2 justify-center text-center"
                 >
@@ -4022,23 +4195,26 @@ export function VideoPreviewPlayer({
                 )}
               </div>
 
-              {/* 0B. Overlay Maskot Chibi (Opsional — Matikan untuk gaya Stickman / Pixel Art agar tidak tabrakan) */}
-              <div className="rounded-lg border border-white/10 bg-[#0c1220] p-2.5 space-y-2">
+              {/* 0B. Pemilih Karakter Maskot Video (Default: Karakter 1 Albet Manhwa Baru | Opsi 2: Albet Classic Lama) */}
+              <div className="rounded-lg border border-white/10 bg-[#0c1220] p-2.5 space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <div className="min-w-0">
-                    <p className="text-[11px] font-bold text-slate-200">
-                      Overlay Maskot Chibi (Opsional)
+                    <p className="text-[11px] font-bold text-slate-100">
+                      Karakter Maskot Video
                     </p>
                     <p className="text-[10px] text-slate-400">
-                      Matikan saat memakai gaya Stickman/Pixel agar tidak ada 2 karakter tabrakan di layar.
+                      Default Karakter 1 (Albet Manhwa Baru) — pojok kanan bawah transparan &amp; bebas tabrak subtitle.
                     </p>
                   </div>
                   <button
                     type="button"
                     onClick={() => {
-                      if (isComicMascotMode) {
+                      if (cinematic.puppetPreset !== "none") {
                         updateCinematicConfig({
-                          editingStyle: "clean_viral",
+                          editingStyle:
+                            cinematic.editingStyle === "comic_mascot"
+                              ? "clean_viral"
+                              : cinematic.editingStyle,
                           puppetPreset: "none",
                           brandMascot: {
                             ...brandMascot,
@@ -4050,23 +4226,140 @@ export function VideoPreviewPlayer({
                           visualStyle: "ai_illustration",
                           editingStyle: "comic_mascot",
                           puppetPreset: "chibi_comic",
-                          subtitleStyle: "kinetic_marker",
                           brandMascot: {
                             ...brandMascot,
+                            characterId: "manhwa",
                             viralLetterboxFrame: mediaConfig.aspectRatio === "9:16",
                           },
                         });
                       }
                     }}
                     className={`shrink-0 rounded-lg border px-2.5 py-1 text-[10px] font-bold transition ${
-                      isComicMascotMode
+                      cinematic.puppetPreset !== "none"
                         ? "border-rose-400/50 bg-rose-500/20 text-rose-100 hover:bg-rose-500/30"
-                        : "border-white/15 bg-[#070b14] text-slate-300 hover:text-white"
+                        : "border-cyan-400/45 bg-cyan-500/15 text-cyan-100 hover:bg-cyan-500/25"
                     }`}
                   >
-                    {isComicMascotMode ? "Matikan Maskot" : "Aktifkan"}
+                    {cinematic.puppetPreset !== "none" ? "Matikan" : "Aktifkan"}
                   </button>
                 </div>
+
+                {/* Tombol Switch Karakter 1: Manhwa (Default) vs Karakter 2: Classic (Lama) */}
+                <div
+                  className="grid grid-cols-2 gap-1.5"
+                  role="group"
+                  aria-label="Pilihan Karakter Maskot Video"
+                >
+                  {MASCOT_CHARACTER_OPTIONS.map((charOpt) => {
+                    const isSelected =
+                      cinematic.puppetPreset !== "none" &&
+                      activeMascotCharacter === charOpt.id;
+                    return (
+                      <button
+                        key={charOpt.id}
+                        type="button"
+                        aria-pressed={isSelected}
+                        onClick={() => {
+                          if (charOpt.id === "manhwa") {
+                            updateCinematicConfig({
+                              puppetPreset: "chibi_comic",
+                              brandMascot: {
+                                ...brandMascot,
+                                characterId: "manhwa",
+                              },
+                            });
+                          } else {
+                            updateCinematicConfig({
+                              puppetPreset:
+                                cinematic.puppetPreset === "creator_hoodie" ||
+                                cinematic.puppetPreset === "mentor_glasses" ||
+                                cinematic.puppetPreset === "stickman_sketch" ||
+                                cinematic.puppetPreset === "cute_bot"
+                                  ? cinematic.puppetPreset
+                                  : "creator_hoodie",
+                              brandMascot: {
+                                ...brandMascot,
+                                characterId: "classic",
+                              },
+                            });
+                          }
+                        }}
+                        className={`flex items-center gap-2 rounded-lg border p-2 text-left transition ${
+                          isSelected
+                            ? "border-cyan-400/65 bg-cyan-500/15 text-white shadow-[0_0_12px_rgba(34,211,238,0.16)]"
+                            : "border-white/10 bg-[#070b14] text-slate-300 hover:border-white/25 hover:text-white"
+                        }`}
+                      >
+                        {charOpt.id === "manhwa" ? (
+                          <img
+                            src="/assets/mascot-manhwa-right.png"
+                            alt="Albet Manhwa"
+                            className="h-9 w-9 shrink-0 rounded-md bg-slate-900/80 object-contain p-0.5 ring-1 ring-cyan-400/35"
+                          />
+                        ) : (
+                          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-indigo-950/80 text-indigo-300 ring-1 ring-white/15">
+                            <UserRound size={18} aria-hidden="true" />
+                          </div>
+                        )}
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1">
+                            <span className="truncate text-[10px] font-bold">
+                              {charOpt.shortLabel}
+                            </span>
+                            {charOpt.id === "manhwa" && (
+                              <span className="rounded bg-cyan-500/25 px-1 py-0.2 text-[8px] font-bold text-cyan-200">
+                                Default
+                              </span>
+                            )}
+                          </div>
+                          <p className="truncate text-[9px] text-slate-400">
+                            {charOpt.label}
+                          </p>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {cinematic.puppetPreset !== "none" && activeMascotCharacter === "classic" && (
+                  <div className="border-t border-white/[0.08] pt-2">
+                    <label
+                      htmlFor="classic-mascot-variant"
+                      className="mb-1 block text-[10px] text-slate-400"
+                    >
+                      Varian Karakter 2 (Albet Classic)
+                    </label>
+                    <select
+                      id="classic-mascot-variant"
+                      value={
+                        cinematic.puppetPreset === "chibi_comic"
+                          ? "classic_vector"
+                          : cinematic.puppetPreset
+                      }
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        if (val === "classic_vector") {
+                          updateCinematicConfig({
+                            puppetPreset: "chibi_comic",
+                            brandMascot: { ...brandMascot, characterId: "classic" },
+                          });
+                        } else {
+                          updateCinematicConfig({
+                            puppetPreset: val as PuppetPresetId,
+                            brandMascot: { ...brandMascot, characterId: "classic" },
+                          });
+                        }
+                      }}
+                      className="w-full rounded-md border border-white/[0.1] bg-[#070b14] px-2 py-1 text-[11px] text-slate-100 focus:border-cyan-400/60 focus:outline-none"
+                    >
+                      <option value="creator_hoodie">Albet Classic — Creator Hoodie</option>
+                      <option value="mentor_glasses">Albet Classic — Mentor Kacamata</option>
+                      <option value="classic_vector">Albet Classic — Vektor Full-Body</option>
+                      <option value="stickman_sketch">Stickman Sketsa 2D</option>
+                      <option value="cute_bot">Albet Bot 2D</option>
+                    </select>
+                  </div>
+                )}
 
                 {isComicMascotMode && (
                   <div className="grid grid-cols-2 gap-2 border-t border-white/[0.08] pt-2">
@@ -4337,7 +4630,7 @@ export function VideoPreviewPlayer({
                 </div>
               </div>
 
-              {/* 4. Avatar Lip-Sync (Default Mati untuk B-Roll / Sinematik) */}
+              {/* 4. Avatar & Karakter Lip-Sync (Sinkron real-time dengan Karakter 1: Manhwa / Karakter 2: Classic) */}
               <div className="space-y-2 rounded-lg border border-white/[0.08] bg-[#0c1220] p-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5">
@@ -4355,7 +4648,11 @@ export function VideoPreviewPlayer({
                         Avatar Lip-Sync
                       </p>
                       <p className="text-[9px] text-slate-400">
-                        Default mati untuk B-Roll &amp; Sinematik
+                        {cinematic.puppetPreset === "none"
+                          ? "Nonaktif"
+                          : activeMascotCharacter === "manhwa"
+                            ? "Aktif: Karakter 1 — Albet Manhwa (Baru)"
+                            : "Aktif: Karakter 2 — Albet Classic (Lama)"}
                       </p>
                     </div>
                   </div>
@@ -4363,12 +4660,20 @@ export function VideoPreviewPlayer({
                     type="button"
                     aria-pressed={cinematic.puppetPreset !== "none"}
                     onClick={() =>
-                      updateCinematicConfig({
-                        puppetPreset:
-                          cinematic.puppetPreset === "none"
-                            ? lastAvatarPresetRef.current
-                            : "none",
-                      })
+                      updateCinematicConfig(
+                        cinematic.puppetPreset === "none"
+                          ? {
+                              puppetPreset: lastAvatarPresetRef.current || "chibi_comic",
+                              brandMascot: {
+                                ...brandMascot,
+                                characterId:
+                                  lastAvatarPresetRef.current === "chibi_comic"
+                                    ? "manhwa"
+                                    : brandMascot.characterId ?? "manhwa",
+                              },
+                            }
+                          : { puppetPreset: "none" },
+                      )
                     }
                     className={`rounded-md border px-2 py-1 text-[10px] font-semibold transition-colors ${
                       cinematic.puppetPreset === "none"
@@ -4376,9 +4681,7 @@ export function VideoPreviewPlayer({
                         : "border-cyan-400/45 bg-cyan-500/20 text-cyan-100"
                     }`}
                   >
-                    {cinematic.puppetPreset === "none"
-                      ? "Matikan Avatar"
-                      : "Aktif"}
+                    {cinematic.puppetPreset === "none" ? "Aktifkan" : "Aktif"}
                   </button>
                 </div>
 
@@ -4388,16 +4691,22 @@ export function VideoPreviewPlayer({
                       htmlFor="cinematic-puppet-preset"
                       className="mb-1 block text-[10px] text-slate-400"
                     >
-                      Pilih Karakter Vektor Floating
+                      Pilih Preset Karakter
                     </label>
                     <select
                       id="cinematic-puppet-preset"
                       value={cinematic.puppetPreset}
-                      onChange={(event) =>
+                      onChange={(event) => {
+                        const nextPreset = event.target.value as PuppetPresetId;
                         updateCinematicConfig({
-                          puppetPreset: event.target.value as PuppetPresetId,
-                        })
-                      }
+                          puppetPreset: nextPreset,
+                          brandMascot: {
+                            ...brandMascot,
+                            characterId:
+                              nextPreset === "chibi_comic" ? "manhwa" : "classic",
+                          },
+                        });
+                      }}
                       className="w-full rounded-md border border-white/[0.1] bg-[#080d18] px-2 py-1.5 text-[11px] text-slate-100 focus:border-cyan-400/60 focus:outline-none"
                     >
                       {PUPPET_PRESET_OPTIONS.map((opt) => (
