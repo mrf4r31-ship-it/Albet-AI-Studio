@@ -630,7 +630,7 @@ export const AI_IMAGE_STYLE_PRESETS: readonly AiImageStylePreset[] = [
     description:
       "Ilustrasi anime 2D lukisan tangan bergaya Studio Ghibli dengan langit awan lembut, cahaya golden-hour, dan suasana hangat penuh emosi.",
     promptDirective:
-      "Hand-painted 2D Studio Ghibli anime film still illustration, lush painterly background, warm golden-hour sunlight filtering through soft clouds, expressive Japanese anime cel-shading with delicate linework, serene nostalgic cinematic atmosphere",
+      "Studio Ghibli 2D anime art style, warm golden sunlight, vibrant hand-painted cel shading, cozy cinematic atmosphere, lush painterly background, delicate linework",
   },
   {
     id: "cartoon_2d",
@@ -959,7 +959,11 @@ export interface ProjectVisualBible {
 const VISUAL_NARRATIVE_PATTERNS: readonly [RegExp, string][] = [
   [
     /(gaji\s+bocor|bocor\s+halus|boros|habis\s+di\s+tengah\s+bulan|belanja\s+impulsif|ludes)/i,
-    "an empty leather wallet resting on the left side of a wooden desk next to scattered coffee cups and crumpled blank paper sheets with soft shadows, no readable text, dim moody evening lighting",
+    "an empty leather wallet resting on the left side of a wooden desk next to scattered coffee cups and crumpled blank paper sheets with soft shadows, no readable text",
+  ],
+  [
+    /(lengan|otot|bisep|bicep|trisep|tricep|dumbbell|dumbel|barbel|gym|fitness|fitnes|workout|push\s*up|pull\s*up|angkat\s*beban|latihan\s*beban|bulking|cutting|kekar|berotot|bahu|dada|sixpack|kurus)/i,
+    "a gym locker room and workout corner with iron dumbbells on a rack beside a tall mirror and training bench, warm sunlight streaming through a window, energetic fitness atmosphere",
   ],
   [
     /(investasi|saham|reksadana|obligasi|portofolio|dividen|crypto|kripto|bitcoin|trading|emas|aset)/i,
@@ -1102,7 +1106,8 @@ const ID_EN_VISUAL_GLOSSARY: readonly [RegExp, string][] = [
   [/\b(youtube|konten|kreator|thumbnail|viral|algoritma)\b/i, "creator studio desk with microphone and glowing screen with abstract blurred shapes, no readable text"],
   [/\b(hp|ponsel|sosmed|tiktok|instagram|scroll)\b/i, "small glowing screen with abstract blurred shapes, no readable text, in a dim bedroom at night"],
   [/\b(tidur|begadang|kasur|kamar)\b/i, "quiet dimly lit minimalist bedroom at night"],
-  [/\b(olahraga|lari|gym|sehat|jantung)\b/i, "lone morning runner on a sunlit park path"],
+  [/\b(lengan|otot|bisep|bicep|trisep|tricep|dumbbell|dumbel|barbel|gym|fitness|fitnes|workout|push\s*up|pull\s*up|bulking|kekar|kurus)\b/i, "a sunlit gym workout corner with iron dumbbells on a rack and a tall mirror, fitness atmosphere"],
+  [/\b(olahraga|lari|sehat|jantung|badan|tubuh)\b/i, "lone morning runner on a sunlit park path"],
   [/\b(makan|masak|dapur|kopi|kafe|kuliner|gula|puasa|diet)\b/i, "warm cafe counter with a steaming ceramic coffee cup"],
   [/\b(sejarah|kerajaan|nusantara|perang|kemerdekaan)\b/i, "traditional Nusantara wooden sailing ship at twilight"],
   [/\b(horor|misteri|hantu|seram|lorong)\b/i, "shadowy night hallway with a single warm flashlight beam"],
@@ -1113,7 +1118,7 @@ const ID_EN_VISUAL_GLOSSARY: readonly [RegExp, string][] = [
   [/\b(psikologi|otak|pikiran|dopamin|manipulasi|karisma)\b/i, "lone silhouette standing by a reflective window in moody light"],
   [/\b(penipuan|scam|hacker|privasi|keamanan)\b/i, "dark desk with metallic padlock and glowing screen with abstract blurred shapes, no readable text"],
   [/\b(kucing|hewan|burung)\b/i, "lone cat resting peacefully by a moonlit window"],
-  [/\b(mobil|motor|jalan|kota|macet|kereta|liburan)\b/i, "rain-slicked quiet city avenue under twilight streetlights"],
+  [/\b(mobil|motor|jalan raya|jalanan|lalu lintas|macet|kereta|pesawat|bandara|liburan)\b/i, "quiet scenic avenue with a parked car under soft twilight streetlights"],
 ];
 
 const MULTI_PANEL_NOISE_PATTERNS: readonly RegExp[] = [
@@ -1125,12 +1130,55 @@ const INDONESIAN_CUE_STOPWORDS =
   /\b(yang|dan|dengan|untuk|pada|dari|dalam|akan|bisa|atau|tidak|masalah|umum|dampaknya|langkah|berulang|mudah|diikuti|muncul|bertahap|utama|penekanan|angka|kunci|sebelum|sesudah|lengkap|tampilan|bagian|bawah|layar|penanda|durasi|menit|detik|kontras|tinggi|warna|merah|hijau|solusi|peringatan|hasil|nyata|penerapan|ajakan|aksi|penutup|komentar|bab|pola|transisi|antar|penonton|dipadukan|contoh)\b/gi;
 
 /**
+ * Daftar kata Bahasa Indonesia yang TIDAK BOLEH lolos ke URL prompt Pollinations / generator gambar AI.
+ */
+const INDONESIAN_LEAK_WORD_PATTERN =
+  /\b(yang|dan|dengan|untuk|pada|dari|dalam|akan|bisa|atau|tidak|tak|bukan|jangan|harus|sudah|belum|sedang|telah|karena|sebab|kalau|kalo|jika|bila|tapi|tetapi|namun|cuma|hanya|sangat|sekali|banget|lebih|paling|biar|supaya|agar|saat|ketika|waktu|hari|minggu|bulan|tahun|selalu|sering|jarang|pernah|semua|setiap|banyak|sedikit|cepat|lambat|mudah|sulit|susah|penting|rahasia|fakta|kesalahan|masalah|solusi|hasil|langkah|cara|kenapa|mengapa|bagaimana|apa|siapa|dimana|kapan|berapa|ini|itu|adalah|ialah|yaitu|orang|kamu|anda|kita|kami|mereka|saya|aku|gue|gw|lu|lo|lengan|kecil|besar|otot|bisep|trisep|badan|tubuh|tangan|kaki|wajah|rambut|kulit|bahu|dada|perut|kurus|gemuk|kekar|kuat|lemah|berat|tinggi|makan|minum|tidur|kerja|uang|gaji|hidup|dunia|rumah|kamar|meja|kursi|buku|layar|gambar|topik|narasi|adegan|latihan|olahraga|sehat|bikin|buat|jadi|punya|pakai|coba|lihat|mulai|berhenti|ubah|ganti|naik|turun|masuk|keluar|jalan|pintas|ternyata|padahal|malah|justru|memang|sebenarnya|seringkali|biasanya|berikut|berikutnya|sebelum|sesudah|antara|tentang|terhadap|melalui|seperti|bagaikan|tanpa|hingga|sampai|oleh|sebagai|bagi|demi|sehingga|meskipun|walaupun|sementara|selama|setelah|sejak|sebelumnya)\b/gi;
+
+/**
+ * Memeriksa apakah teks prompt masih mengandung kata Bahasa Indonesia.
+ */
+export function containsIndonesianWords(text: string | undefined): boolean {
+  if (!text) return false;
+  INDONESIAN_LEAK_WORD_PATTERN.lastIndex = 0;
+  return INDONESIAN_LEAK_WORD_PATTERN.test(text);
+}
+
+/**
+ * Memastikan prompt yang dikirim ke Pollinations / AI Image Provider 100% bebas kata Bahasa Indonesia.
+ * Kata Indonesia yang lolos akan dibersihkan; jika terlalu banyak yang hilang, otomatis disisipkan fallback adegan Inggris.
+ */
+export function ensureEnglishImagePrompt(
+  prompt: string,
+  fallbackConcreteScene = "a warm sunlit everyday workspace with tidy props and clear storytelling atmosphere",
+): string {
+  if (!containsIndonesianWords(prompt)) {
+    return prompt;
+  }
+  const cleaned = prompt
+    .replace(INDONESIAN_LEAK_WORD_PATTERN, " ")
+    .replace(/\(\s*[,;:\-–—]*\s*\)/g, "")
+    .replace(/\s*,\s*,+\s*/g, ", ")
+    .replace(/\s{2,}/g, " ")
+    .replace(/^[\s,;.:]+|[\s,;.:]+$/g, "")
+    .trim();
+
+  if (cleaned.length < 36 || containsIndonesianWords(cleaned)) {
+    return fallbackConcreteScene;
+  }
+  return cleaned;
+}
+
+/**
  * Mendeteksi apakah visualCue masih didominasi Bahasa Indonesia / deskripsi UI abstrak
  * agar tidak bocor mentah ke generator gambar berbahasa Inggris (FLUX/SDXL/Gemini).
  */
 export function isIndonesianOrAbstractVisualCue(text: string | undefined): boolean {
   const clean = (text ?? "").trim();
   if (clean.length < 4) return true;
+  if (containsIndonesianWords(clean)) {
+    return true;
+  }
   const matches = clean.match(INDONESIAN_CUE_STOPWORDS);
   const words = clean.split(/\s+/).filter(Boolean);
   if (!matches || words.length === 0) return false;
@@ -1140,6 +1188,14 @@ export function isIndonesianOrAbstractVisualCue(text: string | undefined): boole
 export const AI_IMAGE_NEGATIVE_PROMPT = GLOBAL_NEGATIVE_PROMPT;
 
 export function buildAiImageNegativePrompt(styleId?: AiImageStyleId): string {
+  const parts: string[] = [AI_IMAGE_NEGATIVE_PROMPT];
+  const is2DStyle = styleId !== "cinematic" && styleId !== "isometric_3d";
+  if (is2DStyle) {
+    parts.push("3d render, photorealistic");
+  }
+  if (isBrightAiImageStyle(styleId)) {
+    parts.push("dark gloomy fog, muddy dark shadows, horror dark moody, gloomy smog");
+  }
   const isStickman =
     styleId === "stickman" ||
     styleId === "comic_opinion_2d" ||
@@ -1147,12 +1203,12 @@ export function buildAiImageNegativePrompt(styleId?: AiImageStyleId): string {
     styleId === "stickman_spotlight" ||
     styleId === "chalkboard_sketch";
   if (isStickman) {
-    return `${AI_IMAGE_NEGATIVE_PROMPT}, messy overlapping lines, extra heads, floating detached limbs`;
+    parts.push("messy overlapping lines, extra heads, floating detached limbs");
   }
   if (styleId === "pixel_art_cozy") {
-    return `${AI_IMAGE_NEGATIVE_PROMPT}, blurry anti-aliasing, soft airbrush, bokeh blur, mixels, smudged pixels`;
+    parts.push("blurry anti-aliasing, soft airbrush, bokeh blur, mixels, smudged pixels");
   }
-  return AI_IMAGE_NEGATIVE_PROMPT;
+  return parts.join(", ");
 }
 
 /**
@@ -1226,7 +1282,10 @@ function resolveTopicCharacterArchetype(fullContext: string): string {
   if (/(masak|dapur|koki|chef|kuliner|makanan|kopi|kafe)/.test(fullContext)) {
     return "warm Indonesian home cook or barista in a sunlit cozy kitchen";
   }
-  if (/(sehat|olahraga|lari|gym|dokter|gizi|tubuh|jantung)/.test(fullContext)) {
+  if (/(lengan|otot|bisep|bicep|trisep|tricep|dumbbell|dumbel|barbel|gym|fitness|fitnes|workout|push\s*up|pull\s*up|bulking|kekar|kurus)/.test(fullContext)) {
+    return "energetic young Indonesian fitness enthusiast in athletic training attire inside a sunlit gym";
+  }
+  if (/(sehat|olahraga|lari|dokter|gizi|tubuh|jantung)/.test(fullContext)) {
     return "energetic young Indonesian adult in activewear enjoying a healthy morning routine";
   }
   if (/(sejarah|kerajaan|nusantara|kolonial|perang|kemerdekaan|zaman dulu|biografi)/.test(fullContext)) {
@@ -1694,10 +1753,15 @@ export function extractNarrativeVisualDirectives(
   if (momentCue && concreteParts.length <= 2) {
     concreteParts.push(momentCue);
   }
-  if (concreteParts.length === 0 && topic) {
-    concreteParts.push(
-      `expressive visual storytelling scene depicting ${compactPromptSegment(sanitizeSingleFrameVisualText(topic), 80)}`,
-    );
+  if (concreteParts.length === 0) {
+    const cleanTopicEn = compactPromptSegment(sanitizeSingleFrameVisualText(topic), 80);
+    if (cleanTopicEn && !containsIndonesianWords(cleanTopicEn)) {
+      concreteParts.push(`expressive visual storytelling scene depicting ${cleanTopicEn}`);
+    } else {
+      concreteParts.push(
+        "a tidy sunlit indoor room with a focused everyday prop on a wooden table, warm natural window light, expressive storytelling atmosphere",
+      );
+    }
   }
 
   const moodLighting =
@@ -1746,55 +1810,81 @@ export function buildAiImagePrompt(input: {
       scenes: [input.scene],
     });
   const narrativeVisual = extractNarrativeVisualDirectives(input.scene, input.topic);
-  const topic = compactPromptSegment(sanitizeSingleFrameVisualText(input.topic), 55);
-  const concreteAction = compactPromptSegment(
-    input.scene.imagePrompt?.trim() || narrativeVisual.concreteScene,
-    175,
+
+  // Prioritaskan scene.imagePrompt dari LLM Scene Director jika sudah bersih Bahasa Inggris; jika tidak, pakai terjemahan konkret
+  const directedEn = input.scene.imagePrompt?.trim();
+  const hasCleanDirectedEn =
+    Boolean(directedEn && directedEn.length >= 24 && !containsIndonesianWords(directedEn));
+  const rawConcreteAction = hasCleanDirectedEn
+    ? directedEn!
+    : narrativeVisual.concreteScene;
+  const concreteAction = ensureEnglishImagePrompt(
+    compactPromptSegment(sanitizeSingleFrameVisualText(rawConcreteAction), 200),
+    "a warm sunlit room with a clear central storytelling object on a wooden table",
   );
+
   const effectiveShot = compactPromptSegment(
     sanitizeSingleFrameVisualText(
       input.shotDirectiveOverride?.trim() || narrativeVisual.shotType,
     ),
     65,
   );
-  const compactStyle = compactPromptSegment(
+  // Letakkan gaya pilihan dropdown user di BAGIAN PALING AWAL prompt agar model memprioritaskannya 100%!
+  const leadingStyle = compactPromptSegment(
     sanitizeSingleFrameVisualText(style.promptDirective),
-    120,
+    180,
   );
   const compactPalette = compactPromptSegment(
     sanitizeSingleFrameVisualText(bible.colorPaletteLock),
-    80,
+    95,
   );
   const compactProtagonist = compactPromptSegment(
     sanitizeSingleFrameVisualText(bible.protagonistAnchor),
     90,
   );
-  const compactMood = compactPromptSegment(narrativeVisual.moodLighting, 55);
-  const prevContextCue = compactPromptSegment(
+  const isBrightStyle = isBrightAiImageStyle(style.id);
+  const compactMood = isBrightStyle
+    ? compactPromptSegment(
+        narrativeVisual.moodLighting.replace(/\b(dark|moody|dim|gloomy|shadowy)\b/gi, "warm"),
+        55,
+      )
+    : compactPromptSegment(narrativeVisual.moodLighting, 55);
+
+  const prevContextCueRaw = compactPromptSegment(
     sanitizeSingleFrameVisualText(input.previousVisualCue),
     65,
   );
+  const prevContextCue =
+    prevContextCueRaw && !containsIndonesianWords(prevContextCueRaw)
+      ? prevContextCueRaw
+      : "";
   const continuityClause = prevContextCue
-    ? `Scene continuity: smooth atmosphere transition after ${prevContextCue}.`
+    ? `smooth scene continuity after ${prevContextCue}`
     : "";
 
+  // Urutan wajib: [Selected Style] + [Concrete English Scene from Narration] + [Clean Composition, no text]
   const rawAssembled = [
-    `Single full-bleed standalone ${framing} illustration, ${effectiveShot}.`,
-    `Main subject & action (${topic || "story"}, strictly 1 main focal subject): ${concreteAction}, anchored by ${compactProtagonist}.`,
-    `Environment & art style: ${compactStyle}.`,
-    continuityClause,
-    `Lighting & mood: ${compactPalette}, ${compactMood}.`,
-    `Composition safe zone: ${SAFE_ZONE_COMPOSITION_DIRECTIVE}.`,
-    "Strict single-image rules: strictly one unified scene, no multi-panel layout, no comic grid, no split screen, avoid close-up hands or dense crowds, no readable text, no letters, no numbers, no watermark.",
+    `${leadingStyle},`,
+    `${effectiveShot} in ${framing},`,
+    `${concreteAction}, featuring ${compactProtagonist},`,
+    `${compactPalette}, ${compactMood},`,
+    continuityClause ? `${continuityClause},` : "",
+    `${SAFE_ZONE_COMPOSITION_DIRECTIVE},`,
+    "clean single full-bleed standalone composition, strictly one unified scene, no multi-panel layout, no comic grid, no split screen, avoid close-up hands or dense crowds, no text, no letters, no numbers, no watermark",
   ]
     .filter(Boolean)
     .join(" ");
 
-  return sanitizeImagePrompt(rawAssembled, {
-    appendStyleSuffix: true,
+  const sanitized = sanitizeImagePrompt(rawAssembled, {
+    appendStyleSuffix: false,
     ensureSafeZone: true,
     maxBodyChars: 1150,
   });
+
+  return ensureEnglishImagePrompt(
+    sanitized,
+    `${leadingStyle}, ${concreteAction}, clean composition, no text, no watermark`,
+  );
 }
 
 export function buildPollinationsImageUrl(
@@ -1808,11 +1898,19 @@ export function buildPollinationsImageUrl(
     negativePrompt?: string;
   },
 ): string {
-  const sanitized = sanitizeImagePrompt(prompt.trim() || "minimalist visual scene", {
-    appendStyleSuffix: true,
+  // Jangan tempel GLOBAL_STYLE_SUFFIX hardcoded (manhwa/dark moody); jaga urutan [Selected Style] di awal!
+  const englishOnly = ensureEnglishImagePrompt(
+    prompt.trim() || "minimalist visual scene, clean composition, no text",
+    "warm sunlit visual storytelling scene, clean composition, no text, no watermark",
+  );
+  let sanitized = sanitizeImagePrompt(englishOnly, {
+    appendStyleSuffix: false,
     ensureSafeZone: false,
-    maxBodyChars: 420,
+    maxBodyChars: 520,
   });
+  if (!/\bno\s+text\b/i.test(sanitized)) {
+    sanitized = `${sanitized}, clean composition, no text, no watermark`;
+  }
   const encodedPrompt = encodeURIComponent(sanitized);
   const params = new URLSearchParams({
     width: String(options.width),
@@ -2044,6 +2142,8 @@ export function aiImageAssetToSceneVisual(
     query: asset.prompt.slice(0, 140),
     aiStyle: asset.styleId,
     aiModel: asset.modelUsed,
+    aiPrompt: asset.prompt,
+    aiSeed: asset.seed,
   };
 }
 
@@ -4383,6 +4483,10 @@ export interface GenerateSceneAiImageOptions {
   beatCount?: number;
   shotDirectiveOverride?: string;
   beatCaption?: string;
+  /** Override exact prompt Bahasa Inggris langsung (mis. untuk background thumbnail tanpa karakter/wajah manusia) */
+  promptOverride?: string;
+  /** Override negative prompt khusus (mis. larangan keras wajah/orang/karakter di background thumbnail) */
+  negativePromptOverride?: string;
   variantOffset?: number;
   forceRegenerate?: boolean;
   fetchImpl?: typeof fetch;
@@ -4516,19 +4620,97 @@ export async function generateSceneAiImage(
     aspectRatio,
     variantOffset,
   });
-  const prompt = buildAiImagePrompt({
-    scene,
-    topic: options.topic,
-    styleId,
-    aspectRatio,
-    visualBible: options.visualBible,
-    previousVisualCue: options.previousVisualCue,
-    totalScenes: options.totalScenes,
-    beatIndex,
-    beatCount: options.beatCount,
-    shotDirectiveOverride: options.shotDirectiveOverride,
-  });
-  const negativePrompt = buildAiImageNegativePrompt(styleId);
+
+  // Terjemahkan narasi Indonesia + topik menjadi 1 adegan fisik konkret Bahasa Inggris via LLM Scene Director bila Gemini key tersedia
+  const geminiKeyForDirector =
+    options.geminiApiKey?.trim() || getGeminiApiKey(options.storage) || "";
+  let enrichedScene: Pick<
+    ScriptScene,
+    "sceneNumber" | "label" | "narration" | "onScreenText" | "visualCue" | "voiceEmotion"
+  > & { imagePrompt?: string; visualConcept?: string } = scene;
+  const stylePreset = getAiImageStylePreset(styleId);
+  const existingDirected =
+    "imagePrompt" in scene && typeof (scene as { imagePrompt?: string }).imagePrompt === "string"
+      ? (scene as { imagePrompt?: string }).imagePrompt?.trim()
+      : "";
+  const hasPromptOverride =
+    typeof options.promptOverride === "string" && options.promptOverride.trim().length >= 16;
+  const shouldRunLlmDirector =
+    !hasPromptOverride &&
+    Boolean(geminiKeyForDirector) &&
+    !options.fetchImpl &&
+    (!existingDirected || containsIndonesianWords(existingDirected));
+
+  if (shouldRunLlmDirector) {
+    try {
+      const directed = await directScenePromptWithGemini({
+        sceneId: `scene-${String(scene.sceneNumber).padStart(2, "0")}`,
+        narration: scene.narration,
+        topic: options.topic,
+        aspectRatio,
+        emotion: scene.voiceEmotion,
+        styleLabel: stylePreset.label,
+        styleDirective: stylePreset.promptDirective,
+        existingVisualPrompt: scene.visualCue,
+        previousScene: options.previousVisualCue
+          ? {
+              scene_id: `scene-${String(Math.max(1, scene.sceneNumber - 1)).padStart(2, "0")}`,
+              visual_concept: options.previousVisualCue,
+            }
+          : null,
+        apiKey: geminiKeyForDirector,
+        signal: options.signal,
+        storage: options.storage,
+      });
+      if (directed.image_prompt && !containsIndonesianWords(directed.image_prompt)) {
+        enrichedScene = {
+          ...scene,
+          visualConcept: directed.visual_concept,
+          imagePrompt: directed.image_prompt,
+        };
+      }
+    } catch {
+      // Fallback deterministik tetap jalan di buildAiImagePrompt
+    }
+  }
+
+  const prompt = hasPromptOverride
+    ? ensureEnglishImagePrompt(
+        options.promptOverride!.trim(),
+        "dramatic atmospheric dark studio table with a glowing symbolic object under a focused spotlight, modern Korean manhwa webtoon background art style, cinematic moody lighting, no people, no human face, no characters, no text, no watermark",
+      )
+    : buildAiImagePrompt({
+        scene: enrichedScene,
+        topic: options.topic,
+        styleId,
+        aspectRatio,
+        visualBible: options.visualBible,
+        previousVisualCue: options.previousVisualCue,
+        totalScenes: options.totalScenes,
+        beatIndex,
+        beatCount: options.beatCount,
+        shotDirectiveOverride: options.shotDirectiveOverride,
+      });
+  const negativePrompt =
+    typeof options.negativePromptOverride === "string" &&
+    options.negativePromptOverride.trim().length > 0
+      ? options.negativePromptOverride.trim()
+      : buildAiImageNegativePrompt(styleId);
+
+  // Debug transparansi prompt agar user bisa langsung memverifikasi style & topik di DevTools Console
+  if (typeof console !== "undefined" && typeof console.log === "function" && !options.fetchImpl) {
+    console.log(
+      `[Albet AI Image Prompt] Scene #${scene.sceneNumber}${beatIndex > 0 ? `.${beatIndex + 1}` : ""} | Style: ${stylePreset.label} (${styleId}) | Seed: ${seed}`,
+      {
+        topic: options.topic,
+        styleId,
+        styleLabel: stylePreset.label,
+        seed,
+        exactPrompt: prompt,
+        negativePrompt,
+      },
+    );
+  }
   const timeoutMs = options.timeoutMs ?? DEFAULT_IMAGE_TIMEOUT_MS;
   const pollinationsModel =
     options.pollinationsModel?.trim() || DEFAULT_POLLINATIONS_MODEL;

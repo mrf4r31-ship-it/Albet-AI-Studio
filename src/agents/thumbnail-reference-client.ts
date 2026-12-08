@@ -1,7 +1,8 @@
 import {
+  containsIndonesianWords,
+  ensureEnglishImagePrompt,
   extractTopicVisualContext,
   generateSceneAiImage,
-  getAiImageStylePreset,
   type AiImageStyleId,
 } from "./ai-image-client.ts";
 import {
@@ -63,6 +64,10 @@ export interface GenerateRefThumbnailBgResult {
   modelUsed: string;
   isFallback: boolean;
   notice?: string;
+  /** Exact prompt Bahasa Inggris bebas wajah/karakter yang dikirim ke generator gambar */
+  exactPrompt?: string;
+  /** Seed yang digunakan saat render background */
+  seed?: number;
 }
 
 interface BrowserCanvasLike {
@@ -507,67 +512,266 @@ function isRecord(v: unknown): v is Record<string, unknown> {
   return v !== null && typeof v === "object" && !Array.isArray(v);
 }
 
+export const THUMBNAIL_BG_STYLE_SUFFIX =
+  ", modern Korean manhwa webtoon background art style, cinematic moody lighting, rich depth of field, blurred background bokeh, dark vignette edges, no people, no human face, no characters, no text, no watermark";
+
+export const THUMBNAIL_BG_NEGATIVE_PROMPT =
+  "person, people, human, man, woman, face, human face, portrait, anime character, character, boy, girl, figure, silhouette, crowd, stickman, hands, fingers, text, letters, numbers, words, watermark, signature, logo, gibberish text, split screen, collage";
+
+const THUMBNAIL_HEADLINE_OBJECT_RULES: readonly [RegExp, string][] = [
+  [
+    /(makan|piring|nasi|ayam|kalori|porsi|kenyang|lapar|bulking|protein|diet|gula|puasa|sarapan|kuliner|makanan)/i,
+    "close-up of a dining table piled high with bowls of rice, grilled chicken, and empty plates in a moody dark room, dramatic spotlight from above",
+  ],
+  [
+    /(beban|barbel|dumbbell|dumbel|otot|lengan|bisep|bicep|trisep|tricep|gym|fitness|fitnes|workout|angkat|latihan|kekar|kurus|push\s*up|pull\s*up|bahu|dada|sixpack)/i,
+    "heavy black iron gym barbell and dumbbells on a dark gym floor with dramatic rim lighting and subtle chalk dust in the air",
+  ],
+  [
+    /(gaji\s*bocor|bocor|boros|ludes|habis|dompet|gaji|uang|duit|rupiah|utang|cicilan|tagihan|pinjol)/i,
+    "close-up of an empty open leather wallet beside scattered crumpled blank paper sheets and dim brass coins on a dark wooden table, dramatic overhead spotlight",
+  ],
+  [
+    /(investasi|saham|reksadana|dividen|crypto|kripto|trading|emas|aset|tabung|menabung|hemat|frugal|celengan)/i,
+    "a stack of glowing metallic brass coins beside a clear glass savings jar on a dark polished desk, dramatic warm rim lighting and shallow depth of field",
+  ],
+  [
+    /(hp|ponsel|smartphone|scroll|sosmed|tiktok|instagram|begadang|tidur|insomnia|dopamin|notifikasi)/i,
+    "a sleek smartphone resting face-up on a dark wooden nightstand casting a cold blue glow across a dim quiet bedroom, glowing screen with abstract blurred shapes, no readable text",
+  ],
+  [
+    /(waktu|jam|deadline|tunda|menunda|prokrastinasi|malas|fokus|produktif|kebiasaan|habit|pagi)/i,
+    "an antique brass hourglass with falling golden sand on a dark wooden desk beside a closed leather notebook, dramatic warm side spotlight",
+  ],
+  [
+    /(youtube|views|sepi|thumbnail|algoritma|konten|kreator|viral|monetisasi|subscriber)/i,
+    "a studio condenser microphone and matte black headphones on a dark minimalist creator desk with subtle cyan and amber rim light",
+  ],
+  [
+    /(guru|sekolah|kuliah|skripsi|ijazah|sarjana|ujian|belajar|pendidikan|kampus)/i,
+    "a stack of weathered closed hardcover textbooks and a rolled blank scroll on a dark wooden classroom desk, dramatic warm beam of light through dust motes",
+  ],
+  [
+    /(bisnis|umkm|jualan|omzet|cuan|toko|warung|paket|bangkrut|rugi|marketing|ecommerce|shopee|tokopedia)/i,
+    "neatly stacked blank brown kraft shipping boxes on a dark workshop table illuminated by a single warm overhead industrial lamp",
+  ],
+  [
+    /(stres|burnout|overthinking|cemas|otak|pikiran|mental|lelah|capek|tekanan|psikologi|stoik)/i,
+    "a rain-streaked glass window overlooking distant blurred glowing city bokeh lights from inside a dark quiet room with a solitary steaming ceramic mug on the sill",
+  ],
+  [
+    /(kopi|kafe|kafein|minum|air\s*putih|jantung|sehat|olahraga|lari)/i,
+    "a dark ceramic cup of steaming black coffee resting on a moody dark wooden counter with dramatic warm backlight and rising steam wisps",
+  ],
+  [
+    /(ai|robot|teknologi|coding|koding|otomasi|laptop|komputer|aplikasi)/i,
+    "an open sleek dark laptop on a minimalist desk casting a soft glowing screen with abstract blurred shapes, no readable text, subtle cyan rim light in a dark studio",
+  ],
+  [
+    /(horor|misteri|seram|hantu|malam|lorong|rahasia|konspirasi)/i,
+    "an empty vintage wooden hallway at night with a single warm flashlight beam illuminating dust motes on the dark floor and deep atmospheric shadows",
+  ],
+  [
+    /(rumah|properti|kpr|kos|apartemen|mobil|motor|listrik)/i,
+    "a single metallic house key resting on a dark wooden window sill overlooking distant blurred twilight city lights",
+  ],
+];
+
+const HUMAN_OR_FACE_LEAK_PATTERN =
+  /\b(person|people|human|man|woman|men|women|face|portrait|character|characters|boy|girl|anime\s+girl|anime\s+boy|protagonist|silhouette|figure|crowd|stickman|teacher|student|jogger|runner|official|cook|barista|traveler|enthusiast)\b/i;
+
 /**
- * Menyusun prompt visual khusus Thumbnail YouTube High-CTR (penuh rasa penasaran,
- * ekspresi kuat, kontras rim-light dramatis, ruang negatif bersih untuk headline, bebas teks AI).
+ * Menerjemahkan headline aktif (top_text + highlight_text) + topic_keyword menjadi
+ * 1 adegan objek/lingkungan konkret Bahasa Inggris TANPA wajah/karakter manusia.
+ * Headline aktif selalu diprioritaskan lebih dulu sebelum topik agar variasi A/B/C menghasilkan latar berbeda & nyambung.
+ */
+export function mapHeadlineToConcreteBackgroundScene(
+  activeHeadline: string,
+  topicKeyword: string,
+  narration = "",
+): string {
+  const headlineLower = (activeHeadline || "").trim().toLowerCase();
+  const topicLower = `${topicKeyword || ""} ${narration || ""}`.trim().toLowerCase();
+
+  // 1) Prioritas utama: cocokkan kata kunci langsung dari HEADLINE AKTIF
+  if (headlineLower) {
+    for (const [pattern, concreteScene] of THUMBNAIL_HEADLINE_OBJECT_RULES) {
+      if (pattern.test(headlineLower)) {
+        return concreteScene;
+      }
+    }
+  }
+
+  // 2) Fallback kedua: cocokkan dari topik utama & narasi
+  if (topicLower) {
+    for (const [pattern, concreteScene] of THUMBNAIL_HEADLINE_OBJECT_RULES) {
+      if (pattern.test(topicLower)) {
+        return concreteScene;
+      }
+    }
+  }
+
+  // 3) Fallback ketiga: ekstrak konteks objek topik (saring agar nol manusia/karakter)
+  const extracted = extractTopicVisualContext(`${activeHeadline} ${topicKeyword}`);
+  if (extracted && !HUMAN_OR_FACE_LEAK_PATTERN.test(extracted) && !containsIndonesianWords(extracted)) {
+    return `close-up still-life environment of ${extracted} in a moody dark room with dramatic overhead spotlight`;
+  }
+
+  return "close-up of a dark atmospheric studio wooden table with a single dramatic glowing symbolic metallic object under a focused overhead spotlight, subtle floating dust particles";
+}
+
+const THUMBNAIL_BG_DIRECTOR_SYSTEM_PROMPT = [
+  "You are a Thumbnail Background Art Director for ALBET STUDIO.",
+  "Convert the given Indonesian YouTube thumbnail headline and topic into ONE concrete physical object or room environment scene in English.",
+  "",
+  "STRICT MANDATORY RULES:",
+  "1. ZERO PEOPLE / ZERO FACES / ZERO CHARACTERS:",
+  "   - NEVER include any human, person, man, woman, face, portrait, anime character, stickman, silhouette, hands, or crowd.",
+  "   - Focus ONLY on physical objects, props, food, gym equipment, desk items, or moody room environments that visually prove the headline.",
+  "2. DIRECTLY MATCH THE ACTIVE HEADLINE:",
+  "   - Example: headline 'PADAHAL KAMU SUDAH MAKAN BANYAK?' + topic muscle -> 'close-up of a dining table piled high with bowls of rice, grilled chicken, and empty plates in a moody dark room, dramatic spotlight from above'.",
+  "   - Example: headline 'OTOT BUTUH BEBAN' -> 'heavy black iron gym barbell and dumbbells on a dark gym floor with dramatic rim lighting and subtle chalk dust in the air'.",
+  "3. CLEAN DARK CONTRAST SPACE:",
+  "   - Keep the left-center area (for headline text) and right edge (for mascot overlay) darker and uncluttered.",
+  "4. ENGLISH ONLY, ZERO TEXT IN IMAGE:",
+  "   - Output ONLY a single plain English descriptive sentence (15-35 words), no quotes, no markdown, no Indonesian words, no readable text or letters inside the scene.",
+].join("\n");
+
+async function translateHeadlineToThumbnailBgWithGemini(params: {
+  activeHeadline: string;
+  topic: string;
+  narration?: string;
+  apiKey?: string;
+  fetchImpl?: typeof fetch;
+}): Promise<string | null> {
+  const apiKey = params.apiKey?.trim();
+  if (!apiKey || !params.fetchImpl) {
+    return null;
+  }
+  try {
+    const endpoint = `${GEMINI_API_BASE_URL}/${encodeURIComponent(DEFAULT_GEMINI_MODEL)}:generateContent`;
+    const userPrompt = [
+      `Active Thumbnail Headline: ${params.activeHeadline || params.topic}`,
+      `Video Topic Keyword: ${params.topic}`,
+      ...(params.narration ? [`Brief Context: ${params.narration.slice(0, 220)}`] : []),
+      "Return ONLY one concrete physical object/environment scene in English (no people, no faces, no characters, no text).",
+    ].join("\n");
+
+    const response = await params.fetchImpl(endpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-goog-api-key": apiKey,
+      },
+      body: JSON.stringify({
+        systemInstruction: {
+          parts: [{ text: THUMBNAIL_BG_DIRECTOR_SYSTEM_PROMPT }],
+        },
+        contents: [{ parts: [{ text: userPrompt }] }],
+        generationConfig: {
+          temperature: 0.5,
+          maxOutputTokens: 120,
+        },
+      }),
+    });
+    if (!response.ok) return null;
+    const payload = (await response.json().catch(() => null)) as {
+      candidates?: Array<{
+        content?: { parts?: Array<{ text?: string; thought?: boolean }> };
+      }>;
+    } | null;
+    const parts = payload?.candidates?.[0]?.content?.parts ?? [];
+    const text = parts
+      .filter((p) => p.thought !== true && typeof p.text === "string")
+      .map((p) => p.text ?? "")
+      .join(" ")
+      .replace(/["'`“”‘’*#]+/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+
+    if (
+      text.length < 18 ||
+      containsIndonesianWords(text) ||
+      HUMAN_OR_FACE_LEAK_PATTERN.test(text)
+    ) {
+      return null;
+    }
+    return text.slice(0, 260);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Menyusun prompt visual khusus Background Thumbnail YouTube High-CTR:
+ * - Digerakkan langsung oleh `activeHeadline` (top_text + highlight_text) + `topic`
+ * - DILARANG keras memunculkan wajah manusia / orang / karakter anime (karena maskot ALBET STUDIO tampil di kanan)
+ * - Fokus pada objek, benda, atau suasana ruangan konkret dengan ruang gelap bersih di kiri-tengah (headline) & kanan (maskot)
+ * - Akhiran gaya seragam estetika maskot Manhwa ALBET STUDIO (tanpa bentrok Stickman).
  */
 export function buildCuriosityThumbnailVisualPrompt(params: {
   topic: string;
+  activeHeadline?: string;
   narration?: string;
   spec: ThumbnailSpec;
-  aiStyleId: AiImageStyleId;
+  aiStyleId?: AiImageStyleId;
   visualHookDirective?: string;
   scenePromptOverride?: string;
+  translatedObjectScene?: string;
   imageRefAnalysis?: ReferenceThumbnailAnalysis | null;
   videoRefDna?: ReferenceStyleDna | null;
 }): string {
-  const stylePreset = getAiImageStylePreset(params.aiStyleId);
-  const topicVisualEn =
-    extractTopicVisualContext(`${params.topic} ${params.narration ?? ""}`) ||
-    "dramatic storytelling hero scene with an intriguing glowing symbolic object";
+  const activeHeadline =
+    params.activeHeadline?.trim() ||
+    `${params.spec.headlineTop ?? ""} ${params.spec.headlineAccent ?? ""}`.trim();
+
+  const concreteObjectScene =
+    params.translatedObjectScene?.trim() ||
+    mapHeadlineToConcreteBackgroundScene(
+      activeHeadline,
+      params.topic,
+      params.narration,
+    );
+
   const isPortrait = params.spec.aspect === "9:16";
+  const safeSpaceDirective = isPortrait
+    ? "clean dark uncluttered negative space in the upper half for bold headline typography and clean darker lower-right corner for mascot overlay"
+    : "clean dark uncluttered negative space on the left-center for bold headline typography and clean darker right edge for mascot overlay";
 
-  const archetypeComposition = (() => {
-    switch (params.spec.archetype) {
-      case "split_vs":
-        return "dramatic high-contrast dual-mood thumbnail composition: left side shrouded in tense crimson-red shadows showing chaos/mistake, right side glowing in vibrant emerald-and-gold clarity showing the breakthrough victory";
-      case "proof_magnifier":
-        return `high-suspense mystery reveal thumbnail composition: dramatic spotlight beam illuminating an intriguing glowing key detail of ${topicVisualEn} on the ${isPortrait ? "lower center" : "right third"}, sparking immediate curiosity about what is hidden inside`;
-      case "depth_text_behind":
-        return `iconic centered dramatic thumbnail composition: expressive protagonist in the lower center foreground with strong golden-cyan rim backlight against a clean open atmospheric backdrop at the top for giant billboard text behind the subject`;
-      default:
-        return `high-CTR YouTube thumbnail composition: expressive wide-eyed curious or amazed subject interacting with a vivid glowing focal prop of ${topicVisualEn} positioned cleanly on the ${isPortrait ? "lower half" : "right 45% of the frame"}, leaving clean dark uncluttered negative space on the ${isPortrait ? "upper half" : "left 45%"} for bold typography`;
-    }
-  })();
+  const accentGlow = params.spec.accentColor
+    ? `subtle ${params.spec.accentColor} rim-light accent`
+    : "dramatic warm rim-light accent";
 
-  const moodAndRef = params.scenePromptOverride?.trim()
-    ? params.scenePromptOverride.trim()
-    : params.imageRefAnalysis
-      ? `replicate the exact lighting drama, camera framing, and color grading (${params.imageRefAnalysis.dominantBgColor}, ${params.imageRefAnalysis.secondaryBgColor}, pop accent ${params.imageRefAnalysis.accentColor})`
-      : params.videoRefDna
-        ? `match the visual DNA of "${params.videoRefDna.label}" with punchy thumbnail contrast`
-        : `ultra-vibrant studio rim lighting with bold ${params.spec.accentColor} glow accents, deep cinematic contrast, and shallow depth of field`;
+  const cleanRefLighting =
+    params.imageRefAnalysis
+      ? `color grading inspired by ${params.imageRefAnalysis.dominantBgColor} and ${params.imageRefAnalysis.accentColor}`
+      : "";
 
-  return [
-    archetypeComposition,
-    params.visualHookDirective?.trim() || "",
-    `Subject world directly illustrating: ${topicVisualEn}`,
-    `Art style: ${stylePreset.promptDirective}`,
-    moodAndRef,
-    "sharp well-defined silhouette, clean well-proportioned anatomy and hands, vivid eye-catching thumbnail lighting readable even at tiny mobile size, strictly zero text, zero letters, zero words, zero numbers, zero logos, zero watermarks",
+  const body = [
+    concreteObjectScene,
+    safeSpaceDirective,
+    accentGlow,
+    cleanRefLighting,
+    "strictly environment and physical objects only",
   ]
     .filter(Boolean)
-    .join(". ");
+    .join(", ");
+
+  const englishBody = ensureEnglishImagePrompt(
+    body,
+    "close-up of a dark moody studio table with a glowing symbolic object under a dramatic overhead spotlight, clean dark negative space on the left-center and right edge",
+  );
+
+  return `${englishBody}${THUMBNAIL_BG_STYLE_SUFFIX}`;
 }
 
 /**
  * Menghasilkan latar belakang visual thumbnail AI yang memicu rasa penasaran (High-CTR)
- * sekaligus meniru atmosfer/komposisi referensi bila tersedia.
- * - Jika ada Gemini API Key & data URL referensi: kirim multimodal image-to-image ke Gemini Image.
- * - Jika terkena kuota 429 atau tanpa API Key: fallback mulus ke Pollinations / Cloudflare / HF / Studio Lokal Rp 0.
+ * berbasis headline aktif + topik, 100% bebas wajah/karakter manusia & bebas teks AI.
  */
 export async function generateAiThumbnailBackgroundFromReference(params: {
   topic: string;
+  activeHeadline?: string;
   narration?: string;
   spec: ThumbnailSpec;
   aiStyleId?: AiImageStyleId;
@@ -575,6 +779,8 @@ export async function generateAiThumbnailBackgroundFromReference(params: {
   scenePromptOverride?: string;
   imageRefAnalysis?: ReferenceThumbnailAnalysis | null;
   videoRefDna?: ReferenceStyleDna | null;
+  variationKey?: string;
+  regenNonce?: number;
   geminiApiKey?: string;
   storage?: GeminiStorageLike | null;
   fetchImpl?: typeof fetch;
@@ -583,24 +789,51 @@ export async function generateAiThumbnailBackgroundFromReference(params: {
   const fetchImpl = resolveSafeFetch(params.fetchImpl);
   const chosenStyleId: AiImageStyleId =
     params.aiStyleId ?? mapStyleToAiImageStyle(params.videoRefDna);
-  const stylePreset = getAiImageStylePreset(chosenStyleId);
+
+  const activeHeadline =
+    params.activeHeadline?.trim() ||
+    `${params.spec.headlineTop ?? ""} ${params.spec.headlineAccent ?? ""}`.trim();
+
+  // 1) Terjemahkan activeHeadline + topic via LLM (saat Gemini key tersedia & di browser nyata) -> 1 adegan objek/lingkungan konkret bebas wajah
+  const llmTranslatedScene =
+    apiKey && !params.fetchImpl
+      ? await translateHeadlineToThumbnailBgWithGemini({
+          activeHeadline,
+          topic: params.topic,
+          narration: params.narration,
+          apiKey,
+          fetchImpl: fetchImpl ?? undefined,
+        })
+      : null;
 
   const curiosityCue = buildCuriosityThumbnailVisualPrompt({
     topic: params.topic,
+    activeHeadline,
     narration: params.narration,
     spec: params.spec,
     aiStyleId: chosenStyleId,
-    visualHookDirective: params.visualHookDirective,
-    scenePromptOverride: params.scenePromptOverride,
+    translatedObjectScene: llmTranslatedScene ?? undefined,
     imageRefAnalysis: params.imageRefAnalysis,
     videoRefDna: params.videoRefDna,
   });
 
+  if (typeof console !== "undefined" && typeof console.log === "function" && !params.fetchImpl) {
+    console.log("[Albet Thumbnail BG Prompt]", {
+      activeHeadline,
+      topic: params.topic,
+      variationKey: params.variationKey ?? "active",
+      regenNonce: params.regenNonce ?? 0,
+      usedLlmDirector: Boolean(llmTranslatedScene),
+      exactPrompt: curiosityCue,
+      negativePrompt: THUMBNAIL_BG_NEGATIVE_PROMPT,
+    });
+  }
+
   const multimodalPrompt = [
-    `Create an irresistible, curiosity-sparking YouTube/Shorts thumbnail BACKGROUND illustration for the topic: "${params.topic}".`,
+    `Create a moody High-CTR YouTube/Shorts thumbnail BACKGROUND (physical objects and environment ONLY, NO PEOPLE, NO FACES, NO CHARACTERS) illustrating: "${activeHeadline || params.topic}".`,
     curiosityCue,
     `Aspect ratio: ${params.spec.aspect === "9:16" ? "9:16 vertical portrait" : "16:9 widescreen landscape"}.`,
-    "CRITICAL RULE: REMOVE all original text/logos/watermarks from the reference. Leave clean negative space for editable headline typography. ABSOLUTELY ZERO text, ZERO letters, ZERO words, ZERO numbers inside the generated image.",
+    "CRITICAL RULE: REMOVE all people, human faces, anime characters, and original text/logos/watermarks. Keep darker uncluttered negative space on the left-center for headline text and on the right for the ALBET STUDIO mascot.",
   ].join(" ");
 
   if (apiKey && fetchImpl && params.imageRefAnalysis?.referenceDataUrl) {
@@ -661,7 +894,8 @@ export async function generateAiThumbnailBackgroundFromReference(params: {
                     providerUsed: "gemini_reference_multimodal",
                     modelUsed: modelName,
                     isFallback: false,
-                    notice: `Latar thumbnail bersih (tanpa teks lama) berhasil dikloning dari referensi oleh ${modelName}.`,
+                    exactPrompt: curiosityCue,
+                    notice: `Latar thumbnail bersih (tanpa wajah/karakter & tanpa teks lama) berhasil dibuat oleh ${modelName}.`,
                   };
                 }
               }
@@ -674,30 +908,37 @@ export async function generateAiThumbnailBackgroundFromReference(params: {
     }
   }
 
-  // Fallback ke mesin generateSceneAiImage (Pollinations / Cloudflare / HuggingFace / Gemini / Studio Lokal Rp 0)
+  // Kunci projectId unik per headline + variasi + regenNonce agar seed & cache SELALU segar tiap klik / ganti variasi A/B/C!
+  const headlineSlug = (activeHeadline || params.topic || "thumb")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .slice(0, 40);
+  const dynamicProjectId = `thumb_bg_${params.variationKey ?? "v"}_${headlineSlug}_${params.regenNonce ?? Date.now()}`;
+
+  // Panggil mesin generateSceneAiImage (Pollinations / Cloudflare / HuggingFace / Gemini / AI Horde / Studio Lokal Rp 0)
+  // dengan promptOverride & negativePromptOverride agar TIDAK disisipi karakter/wajah/stickman!
   const fallbackRes = await generateSceneAiImage(
     {
       sceneNumber: 99,
       label: "Thumbnail Curiosity High-CTR",
       visualCue: curiosityCue,
-      narration: params.narration?.trim() || params.topic,
-      onScreenText: params.spec.headlineTop,
+      narration: activeHeadline || params.narration?.trim() || params.topic,
+      onScreenText: activeHeadline,
       voiceEmotion: "curious",
     },
     {
-      projectId: "thumbnail_reference_lab",
+      projectId: dynamicProjectId,
       topic: params.topic,
       aspectRatio: params.spec.aspect,
-      styleId: chosenStyleId,
+      styleId: "anime_ghibli",
+      promptOverride: curiosityCue,
+      negativePromptOverride: THUMBNAIL_BG_NEGATIVE_PROMPT,
       geminiApiKey: apiKey || undefined,
       storage: params.storage,
       fetchImpl: fetchImpl ?? undefined,
       forceRegenerate: true,
+      variantOffset: params.regenNonce,
       allowLocalFallback: true,
-      shotDirectiveOverride:
-        params.spec.archetype === "split_vs"
-          ? "dramatic symmetrical split-contrast thumbnail framing"
-          : "dramatic high-CTR YouTube thumbnail close-up framing with subject on right and clean negative space on left",
     },
   );
 
@@ -707,9 +948,11 @@ export async function generateAiThumbnailBackgroundFromReference(params: {
     providerUsed: isLocal ? "local_vector_studio" : "gemini_image",
     modelUsed: fallbackRes.asset.modelUsed,
     isFallback: isLocal,
+    exactPrompt: fallbackRes.asset.prompt || curiosityCue,
+    seed: fallbackRes.asset.seed,
     notice: isLocal
-      ? `Latar thumbnail dibuat instan via Studio Lokal (${stylePreset.shortLabel}, Rp 0) dengan palet warna referensi — siap dibongkar & diedit.`
-      : `Latar thumbnail bersih dibuat via ${fallbackRes.asset.modelUsed} (${stylePreset.shortLabel}) mengikuti komposisi referensi.`,
+      ? `Latar thumbnail dibuat instan via Studio Lokal (Rp 0) mengikuti headline "${activeHeadline || params.topic}".`
+      : `Latar thumbnail bersih (tanpa wajah/karakter & tanpa teks) dibuat via ${fallbackRes.asset.modelUsed} untuk headline "${activeHeadline || params.topic}".`,
   };
 }
 

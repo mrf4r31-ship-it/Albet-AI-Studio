@@ -6,7 +6,6 @@ import {
   DEFAULT_AI_IMAGE_DENSITY,
   DEFAULT_AI_IMAGE_STYLE,
   GLOBAL_NEGATIVE_PROMPT,
-  GLOBAL_STYLE_SUFFIX,
   POLLINATIONS_IMAGE_BASE_URL,
   SCENE_DIRECTOR_SYSTEM_PROMPT,
   SceneAiImageCacheStore,
@@ -1256,11 +1255,12 @@ await runCase(
         aspectRatio: "16:9",
       });
       const lower = prompt.toLowerCase();
-      const positivePart = lower.split("strict single-image rules:")[0] ?? lower;
+      const positivePart = lower.split("clean single full-bleed standalone composition")[0] ?? lower;
 
       assert(
-        lower.startsWith("single full-bleed standalone 16:9 widescreen"),
-        `Gaya ${preset.id} wajib diawali aturan single full-bleed frame: ${prompt}`,
+        lower.includes("clean single full-bleed standalone composition") &&
+          lower.includes("16:9 widescreen"),
+        `Gaya ${preset.id} wajib menyertakan aturan single full-bleed frame & 16:9 widescreen: ${prompt}`,
       );
       assert(
         lower.includes("no multi-panel layout") &&
@@ -1279,9 +1279,9 @@ await runCase(
         `visualCue lama "Split screen" wajib dibersihkan dari bagian positif prompt (${preset.id}): ${positivePart}`,
       );
       assert(
-        lower.includes("investasi") &&
-          (lower.includes("financial") || lower.includes("investing") || lower.includes("chart")),
-        `Scene bridging wajib tetap sinkron dengan topik investasi (${preset.id}): ${prompt}`,
+        !lower.includes("investasi") &&
+          (lower.includes("financial") || lower.includes("investing") || lower.includes("coins")),
+        `Scene bridging wajib sinkron dengan topik investasi dalam Bahasa Inggris (tanpa kata Indonesia bocor) (${preset.id}): ${prompt}`,
       );
     }
 
@@ -1338,11 +1338,13 @@ await runCase(
       `Frasa UI Indonesia mentah tidak boleh bocor ke prompt: ${prompt}`,
     );
     assert(
-      prompt.toLowerCase().includes("off-center composition") &&
+      prompt.toLowerCase().startsWith("studio ghibli 2d anime art style") &&
+        prompt.toLowerCase().includes("off-center composition") &&
         prompt.toLowerCase().includes("bottom-right corner") &&
-        prompt.endsWith(GLOBAL_STYLE_SUFFIX) &&
+        prompt.toLowerCase().includes("no text") &&
+        !prompt.toLowerCase().includes("modern korean manhwa") &&
         !prompt.toLowerCase().includes("five-finger hands"),
-      `Prompt wajib menyertakan safe-zone maskot, GLOBAL_STYLE_SUFFIX, dan bebas pemicu close-up tangan: ${prompt}`,
+      `Prompt Ghibli wajib diawali Studio Ghibli 2D, menyertakan safe-zone maskot, bebas manhwa hardcoded, dan bebas pemicu close-up tangan: ${prompt}`,
     );
     assert(
       prompt.toLowerCase().includes("creator") || prompt.toLowerCase().includes("studio"),
@@ -1370,11 +1372,12 @@ await runCase(
 
     const neg = buildAiImageNegativePrompt("anime_ghibli");
     assert(
-      neg === GLOBAL_NEGATIVE_PROMPT &&
+      neg.startsWith(GLOBAL_NEGATIVE_PROMPT) &&
         neg.includes("deformed hands") &&
         neg.includes("extra fingers") &&
-        neg.includes("gibberish text"),
-      `Negative prompt wajib sesuai GLOBAL_NEGATIVE_PROMPT (anti-bug anatomi & teks acak): ${neg}`,
+        neg.includes("gibberish text") &&
+        neg.includes("dark gloomy fog"),
+      `Negative prompt Ghibli wajib memuat GLOBAL_NEGATIVE_PROMPT + anti-dark-gloomy-fog: ${neg}`,
     );
 
     const dirtyPrompt = sanitizeImagePrompt(
@@ -1384,8 +1387,8 @@ await runCase(
       !dirtyPrompt.includes('"') &&
         !dirtyPrompt.toLowerCase().includes("financial chart monitor") &&
         dirtyPrompt.toLowerCase().includes("glowing screen with abstract blurred shapes, no readable text") &&
-        dirtyPrompt.endsWith(GLOBAL_STYLE_SUFFIX),
-      `sanitizeImagePrompt wajib menghapus tanda kutip, mengganti chart/close-up tangan, & menempel GLOBAL_STYLE_SUFFIX: ${dirtyPrompt}`,
+        !dirtyPrompt.toLowerCase().includes("modern korean manhwa"),
+      `sanitizeImagePrompt wajib menghapus tanda kutip, mengganti chart/close-up tangan, & tidak menempel paksaan manhwa: ${dirtyPrompt}`,
     );
 
     const parsedDir = parseAndValidateSceneDirectorJson(
@@ -1407,9 +1410,9 @@ await runCase(
     });
     assert(
       gajiBocorScene.image_prompt.toLowerCase().includes("empty leather wallet") &&
-        gajiBocorScene.image_prompt.endsWith(GLOBAL_STYLE_SUFFIX) &&
+        !gajiBocorScene.image_prompt.toLowerCase().includes("modern korean manhwa") &&
         SCENE_DIRECTOR_SYSTEM_PROMPT.includes("gaji bocor"),
-      `Metafora visual gaji bocor wajib konkret & terkunci GLOBAL_STYLE_SUFFIX: ${gajiBocorScene.image_prompt}`,
+      `Metafora visual gaji bocor wajib konkret & bebas paksaan manhwa: ${gajiBocorScene.image_prompt}`,
     );
 
     assert(
@@ -1483,6 +1486,64 @@ await runCase(
     assert(
       upgraded.asset.provider === "pollinations" && upgraded.cached === false,
       `Percobaan ulang tidak boleh terjebak cache local_studio; harus otomatis upgrade ke gambar AI asli, aktual: ${upgraded.asset.provider} (cached=${upgraded.cached})`,
+    );
+  },
+);
+
+await runCase(
+  "Prioritas Style Dropdown (Ghibli di awal tanpa dark moody/manhwa) & terjemahan konkret topik 'Lengan Kecil?' bebas kata Indonesia",
+  () => {
+    const ghibliPrompt = buildAiImagePrompt({
+      scene: {
+        sceneNumber: 1,
+        label: "Hook",
+        narration:
+          "Kenapa lengan kecil susah besar padahal sudah cari jalan keluar dengan latihan setiap hari?",
+        visualCue: "Lengan kecil dan latihan dumbbell",
+        voiceEmotion: "curious",
+      },
+      topic: "Lengan Kecil?",
+      styleId: "anime_ghibli",
+      aspectRatio: "16:9",
+    });
+
+    const lowerPrompt = ghibliPrompt.toLowerCase();
+    assert(
+      lowerPrompt.startsWith("studio ghibli 2d anime art style, warm golden sunlight"),
+      `Prompt Ghibli wajib menempatkan style dropdown di BAGIAN PALING AWAL: ${ghibliPrompt}`,
+    );
+    assert(
+      !lowerPrompt.includes("modern korean manhwa") &&
+        !lowerPrompt.includes("dark moody") &&
+        !lowerPrompt.includes("cohesive moody atmospheric lighting"),
+      `Prompt Ghibli tidak boleh ditimpa suffix hardcoded manhwa/dark moody: ${ghibliPrompt}`,
+    );
+    assert(
+      lowerPrompt.includes("gym") &&
+        lowerPrompt.includes("dumbbell") &&
+        !lowerPrompt.includes("city avenue"),
+      `Topik 'Lengan Kecil?' wajib diterjemahkan ke adegan gym/dumbbell (bukan jalanan kota): ${ghibliPrompt}`,
+    );
+    assert(
+      !lowerPrompt.includes("lengan") &&
+        !lowerPrompt.includes("kecil") &&
+        !lowerPrompt.includes("jalan"),
+      `Tidak boleh ada kata Bahasa Indonesia yang lolos ke prompt: ${ghibliPrompt}`,
+    );
+
+    const pollinationsUrl = buildPollinationsImageUrl(ghibliPrompt, {
+      width: 1280,
+      height: 720,
+      seed: 123456,
+    });
+    const decodedUrl = decodeURIComponent(pollinationsUrl).toLowerCase();
+    assert(
+      decodedUrl.includes("studio ghibli 2d anime art style") &&
+        decodedUrl.includes("gym") &&
+        !decodedUrl.includes("modern korean manhwa") &&
+        !decodedUrl.includes("lengan") &&
+        !decodedUrl.includes("kecil"),
+      `URL Pollinations wajib menjaga style Ghibli di awal & 100% bebas kata Indonesia: ${decodedUrl}`,
     );
   },
 );

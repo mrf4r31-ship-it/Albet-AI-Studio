@@ -1,4 +1,5 @@
 import type { TaskError, WorkTask } from "../agent-types.ts";
+import type { FoleySfxType } from "../cinematic-types.ts";
 import {
   getContentPresetById,
   type ContentPresetId,
@@ -12,6 +13,23 @@ import {
   toGeminiTaskError,
   type GeminiStorageLike,
 } from "../gemini-client.ts";
+import {
+  ENERGY_LEVEL_VALUES,
+  SCENE_MOOD_META,
+  SCENE_MOOD_OPTIONS,
+  SCENE_MOOD_VALUES,
+  buildMoodMotionGraphicsSpec,
+  classifySceneMood,
+  getEnergyLevelLabel,
+  getSceneMoodMeta,
+  getTransitionDurationForPreset,
+  isValidEnergyLevel,
+  isValidSceneMood,
+  resolveMoodDirectedMotion,
+  type EnergyLevel,
+  type MoodMotionGraphicsSpec,
+  type SceneMood,
+} from "../mood-director.ts";
 import { resolveSceneVoiceEmotion } from "../voice-emotion.ts";
 import type {
   ScriptArtifactMode,
@@ -21,9 +39,29 @@ import type {
   WorkerBriefTone,
 } from "./scriptwriter.worker.ts";
 
+export {
+  ENERGY_LEVEL_VALUES,
+  SCENE_MOOD_META,
+  SCENE_MOOD_OPTIONS,
+  SCENE_MOOD_VALUES,
+  buildMoodMotionGraphicsSpec,
+  classifySceneMood,
+  getEnergyLevelLabel,
+  getSceneMoodMeta,
+  getTransitionDurationForPreset,
+  isValidEnergyLevel,
+  isValidSceneMood,
+  resolveMoodDirectedMotion,
+  type EnergyLevel,
+  type MoodMotionGraphicsSpec,
+  type SceneMood,
+};
+
 export const CAMERA_MOTION_VALUES = [
   "ken-burns-in",
   "ken-burns-out",
+  "slow-ken-burns",
+  "fast-zoom-shake",
   "pan-left",
   "pan-right",
   "pulse",
@@ -40,6 +78,13 @@ export const TEXT_ANIMATION_VALUES = [
 export type TextAnimationPreset = (typeof TEXT_ANIMATION_VALUES)[number];
 
 export const TRANSITION_OUT_VALUES = [
+  "zoom_punch",
+  "micro_glitch",
+  "whip_pan",
+  "whip_pan_right",
+  "diagonal_wipe",
+  "light_flash",
+  "slide_up",
   "crossfade",
   "slide-left",
   "zoom-blur",
@@ -76,6 +121,18 @@ export const CAMERA_MOTION_PRESETS: readonly AnimationPresetOption<CameraMotionP
       label: "Ken Burns Out (Zoom Keluar)",
       shortLabel: "Zoom Out",
       description: "Kamera menjauh halus untuk menampilkan konteks luas atau penutup.",
+    },
+    {
+      id: "slow-ken-burns",
+      label: "Slow Ken Burns (Drift Tenang)",
+      shortLabel: "Slow Drift",
+      description: "Drift lambat dan tenang untuk cerita, analogi, dan refleksi emosional.",
+    },
+    {
+      id: "fast-zoom-shake",
+      label: "Fast Zoom + Shake (Hook Shock)",
+      shortLabel: "Zoom Shake",
+      description: "Zoom-in cepat dengan getaran halus untuk pembuka mengejutkan dan peringatan.",
     },
     {
       id: "pan-left",
@@ -134,14 +191,56 @@ export const TEXT_ANIMATION_PRESETS: readonly AnimationPresetOption<TextAnimatio
 export const TRANSITION_OUT_PRESETS: readonly AnimationPresetOption<TransitionOutPreset>[] =
   [
     {
+      id: "zoom_punch",
+      label: "Zoom Punch (0.2d · Hook Shock)",
+      shortLabel: "Zoom Punch",
+      description: "Hentakan zoom-in super cepat 0.2 detik untuk energi tinggi & pembuka tajam.",
+    },
+    {
+      id: "micro_glitch",
+      label: "Micro Glitch (0.2d · Hook Shock)",
+      shortLabel: "Micro Glitch",
+      description: "Distorsi RGB singkat 0.2 detik untuk fakta mengejutkan & kontras masalah.",
+    },
+    {
+      id: "whip_pan",
+      label: "Whip Pan Kiri (0.35d · Insight Data)",
+      shortLabel: "Whip Pan ←",
+      description: "Sapuan cepat ke kiri 0.35 detik dengan kurva ease-out halus untuk data & tips.",
+    },
+    {
+      id: "whip_pan_right",
+      label: "Whip Pan Kanan (0.35d · Anti-Repetisi)",
+      shortLabel: "Whip Pan →",
+      description: "Sapuan cepat ke kanan 0.35 detik sebagai variasi arah anti-monoton.",
+    },
+    {
+      id: "diagonal_wipe",
+      label: "Diagonal Wipe (0.35d · Insight / Solusi)",
+      shortLabel: "Diagonal Wipe",
+      description: "Sapuan diagonal bersih dengan garis aksen bercahaya untuk langkah & solusi.",
+    },
+    {
+      id: "slide_up",
+      label: "Slide Up Energetik (0.32d · Solution Action)",
+      shortLabel: "Slide Up",
+      description: "Geser naik energik untuk solusi jitu, pencapaian, dan ajakan CTA.",
+    },
+    {
+      id: "light_flash",
+      label: "Light Flash Lembut (0.6d · Story Emosional)",
+      shortLabel: "Light Flash",
+      description: "Kilau cahaya lembut 0.6 detik untuk cerita, analogi, dan refleksi emosional.",
+    },
+    {
       id: "crossfade",
-      label: "Crossfade (Pudar Halus)",
+      label: "Crossfade Halus (0.6d · Elegan)",
       shortLabel: "Crossfade",
-      description: "Peralihan mulus antar-scene tanpa patahan tajam.",
+      description: "Peralihan pudar mulus 0.6 detik untuk cerita tenang dan penutup tuntas.",
     },
     {
       id: "slide-left",
-      label: "Slide Left (Geser Bab)",
+      label: "Slide Left (Geser Bab Klasik)",
       shortLabel: "Slide Left",
       description: "Scene berikutnya masuk menggeser dari kanan seperti pergantian bab.",
     },
@@ -195,14 +294,21 @@ export const MOTION_OVERLAY_PRESETS: readonly AnimationPresetOption<MotionOverla
 
 export interface SceneAnimationPlan {
   sceneNumber: number;
+  scene_mood: SceneMood;
+  energy_level: EnergyLevel;
   cameraMotion: CameraMotionPreset;
   textAnimation: TextAnimationPreset;
   transitionOut: TransitionOutPreset;
+  transitionDurationSec: number;
   motionOverlay: MotionOverlayPreset;
+  moodGraphics: MoodMotionGraphicsSpec;
+  recommendedSfx?: FoleySfxType;
   rationale?: string;
 }
 
 export interface SceneAnimationOverride {
+  scene_mood?: SceneMood;
+  energy_level?: EnergyLevel;
   cameraMotion?: CameraMotionPreset;
   textAnimation?: TextAnimationPreset;
   transitionOut?: TransitionOutPreset;
@@ -282,6 +388,12 @@ export function normalizeSceneAnimationOverride(
   const record = value as Record<string, unknown>;
   const normalized: SceneAnimationOverride = {};
 
+  if (isValidSceneMood(record.scene_mood)) {
+    normalized.scene_mood = record.scene_mood;
+  }
+  if (isValidEnergyLevel(record.energy_level)) {
+    normalized.energy_level = record.energy_level;
+  }
   if (isValidCameraMotion(record.cameraMotion)) {
     normalized.cameraMotion = record.cameraMotion;
   }
@@ -343,7 +455,14 @@ function buildOutputRef(
 export function deriveDeterministicSceneAnimation(
   scene: Pick<
     ScriptScene,
-    "sceneNumber" | "label" | "narration" | "onScreenText" | "visualCue" | "voiceEmotion"
+    | "sceneNumber"
+    | "label"
+    | "narration"
+    | "onScreenText"
+    | "visualCue"
+    | "voiceEmotion"
+    | "scene_mood"
+    | "energy_level"
   >,
   sceneIndex: number,
   totalScenes: number,
@@ -351,133 +470,46 @@ export function deriveDeterministicSceneAnimation(
     tone?: WorkerBriefTone;
     format?: WorkerBriefInput["format"];
     contentPresetId?: ContentPresetId;
+    previous?: {
+      scene_mood?: SceneMood;
+      transitionOut?: TransitionOutPreset;
+      cameraMotion?: CameraMotionPreset;
+    };
+    overrideMood?: SceneMood;
+    overrideEnergy?: EnergyLevel;
   } = {},
 ): SceneAnimationPlan {
+  const directed = resolveMoodDirectedMotion({
+    scene,
+    sceneIndex,
+    totalScenes,
+    tone: options.tone,
+    format: options.format,
+    previous: options.previous,
+    overrideMood: options.overrideMood,
+    overrideEnergy: options.overrideEnergy,
+  });
+
   const preset = getContentPresetById(options.contentPresetId);
-  if (preset) {
-    const isLast = totalScenes > 1 && sceneIndex === totalScenes - 1;
-    const altCameras: readonly CameraMotionPreset[] = [
-      preset.animatorDefaults.cameraMotion,
-      preset.animatorDefaults.cameraMotion === "ken-burns-in"
-        ? "pan-right"
-        : "ken-burns-in",
-      preset.animatorDefaults.cameraMotion === "pan-left"
-        ? "ken-burns-out"
-        : "pan-left",
-    ];
-    return {
-      sceneNumber: scene.sceneNumber,
-      cameraMotion: isLast
-        ? "ken-burns-out"
-        : sceneIndex === 0
-          ? preset.animatorDefaults.cameraMotion
-          : altCameras[sceneIndex % altCameras.length],
-      textAnimation: preset.animatorDefaults.textAnimation,
-      transitionOut: isLast ? "crossfade" : preset.animatorDefaults.transitionOut,
-      motionOverlay: preset.animatorDefaults.motionOverlay,
-      rationale: `Mengikuti preset "${preset.label}": ${preset.visualSignature}`,
-    };
-  }
-
-  const tone = options.tone ?? "edukatif";
-  const format = options.format ?? "voice";
-  const combinedText =
-    `${scene.label} ${scene.onScreenText} ${scene.visualCue} ${scene.narration}`.toLowerCase();
-  const emotion = resolveSceneVoiceEmotion(scene, tone);
-
-  const isFirst = sceneIndex === 0;
-  const isLast = totalScenes > 1 && sceneIndex === totalScenes - 1;
-
-  const isTechOrData =
-    /\b(data|metrik|diagram|grafik|sistem|kode|ai|teknologi|checklist|langkah|pilar|timeline|roadmap|storyboard|alur|angka|persen|studi kasus)\b/i.test(
-      combinedText,
-    );
-  const isContrastOrWarning =
-    /\b(masalah|kesalahan|gagal|hambatan|jebakan|jangan|peringatan|bahaya|salah|tersendat|kontras|vs)\b/i.test(
-      combinedText,
-    );
-  const isCtaOrClosing =
-    isLast ||
-    /\b(cta|simpan|bagikan|subscribe|komentar|ikuti|terapkan|penutup|end-card|end-screen|ringkasan)\b/i.test(
-      combinedText,
-    );
-  const isStoryOrCalm =
-    tone === "storytelling" ||
-    tone === "santai" ||
-    emotion === "empathetic" ||
-    emotion === "conversational" ||
-    /\b(bayangkan|kisah|cerita|pengalaman|suasana)\b/i.test(combinedText);
-  const isHighEnergy =
-    tone === "energik" ||
-    emotion === "enthusiastic" ||
-    emotion === "authoritative" ||
-    emotion === "curious" ||
-    /\b(hook|cepat|sekarang|langsung|energi|dinamis|tajam)\b/i.test(combinedText);
-
-  let cameraMotion: CameraMotionPreset;
-  let textAnimation: TextAnimationPreset;
-  let transitionOut: TransitionOutPreset;
-  let motionOverlay: MotionOverlayPreset;
-  let rationale: string;
-
-  if (isFirst) {
-    cameraMotion = isHighEnergy ? "pulse" : "ken-burns-in";
-    textAnimation = isContrastOrWarning
-      ? "glitch-in"
-      : isHighEnergy || format === "text"
-        ? "pop-bounce"
-        : "slide-up";
-    transitionOut = isHighEnergy ? "flash-cut" : "zoom-blur";
-    motionOverlay = isTechOrData ? "tech-grid" : "spotlight-glow";
-    rationale = "Hook pembuka butuh tarikan visual cepat di 3 detik pertama.";
-  } else if (isCtaOrClosing) {
-    cameraMotion = "ken-burns-out";
-    textAnimation = isHighEnergy ? "pop-bounce" : "fade-scale";
-    transitionOut = "crossfade";
-    motionOverlay = "spotlight-glow";
-    rationale = "Scene penutup memakai zoom-out & sorotan halus agar CTA menonjol.";
-  } else if (isContrastOrWarning) {
-    cameraMotion = sceneIndex % 2 === 0 ? "pulse" : "pan-left";
-    textAnimation = "glitch-in";
-    transitionOut = "flash-cut";
-    motionOverlay = isTechOrData ? "tech-grid" : "spotlight-glow";
-    rationale = "Kontras masalah diperkuat distorsi teks singkat dan cut tajam.";
-  } else if (isTechOrData) {
-    cameraMotion = sceneIndex % 2 === 0 ? "pan-right" : "ken-burns-in";
-    textAnimation = format === "text" || sceneIndex % 2 === 1 ? "typewriter" : "slide-up";
-    transitionOut = "slide-left";
-    motionOverlay = "tech-grid";
-    rationale = "Materi struktur/data dipadukan grid futuristik & teks terstruktur.";
-  } else if (isStoryOrCalm) {
-    cameraMotion = sceneIndex % 2 === 0 ? "ken-burns-in" : "ken-burns-out";
-    textAnimation = "fade-scale";
-    transitionOut = "crossfade";
-    motionOverlay = format === "voice" ? "audio-wave" : "floating-particles";
-    rationale = "Nuansa naratif lembut memakai pudar halus & atmosfer organik.";
-  } else {
-    const rotatingCameras: readonly CameraMotionPreset[] = [
-      "ken-burns-in",
-      "pan-right",
-      "pan-left",
-      "ken-burns-out",
-    ];
-    cameraMotion = rotatingCameras[sceneIndex % rotatingCameras.length];
-    textAnimation = format === "text" ? "pop-bounce" : "slide-up";
-    transitionOut = sceneIndex % 2 === 0 ? "slide-left" : "zoom-blur";
-    motionOverlay =
-      format === "voice" && sceneIndex % 2 === 1
-        ? "audio-wave"
-        : "floating-particles";
-    rationale = "Menjaga variasi gerak kamera dan ritme visual antar-scene.";
-  }
+  const motionOverlay =
+    preset && sceneIndex === 0
+      ? preset.animatorDefaults.motionOverlay
+      : directed.motionOverlay;
 
   return {
     sceneNumber: scene.sceneNumber,
-    cameraMotion,
-    textAnimation,
-    transitionOut,
+    scene_mood: directed.scene_mood,
+    energy_level: directed.energy_level,
+    cameraMotion: directed.cameraMotion,
+    textAnimation: directed.textAnimation,
+    transitionOut: directed.transitionOut,
+    transitionDurationSec: directed.transitionDurationSec,
     motionOverlay,
-    rationale,
+    moodGraphics: directed.moodGraphics,
+    recommendedSfx: directed.recommendedSfx,
+    rationale: preset
+      ? `${directed.rationale} · Preset "${preset.shortLabel}"`
+      : directed.rationale,
   };
 }
 
@@ -489,9 +521,27 @@ export function buildDeterministicAnimationPlans(
     contentPresetId?: ContentPresetId;
   } = {},
 ): SceneAnimationPlan[] {
-  return scenes.map((scene, index) =>
-    deriveDeterministicSceneAnimation(scene, index, scenes.length, options),
-  );
+  const plans: SceneAnimationPlan[] = [];
+  for (let index = 0; index < scenes.length; index += 1) {
+    const prev = index > 0 ? plans[index - 1] : undefined;
+    const plan = deriveDeterministicSceneAnimation(
+      scenes[index],
+      index,
+      scenes.length,
+      {
+        ...options,
+        previous: prev
+          ? {
+              scene_mood: prev.scene_mood,
+              transitionOut: prev.transitionOut,
+              cameraMotion: prev.cameraMotion,
+            }
+          : undefined,
+      },
+    );
+    plans.push(plan);
+  }
+  return plans;
 }
 
 export function resolveSceneAnimation(
@@ -502,38 +552,113 @@ export function resolveSceneAnimation(
     animationPlan?: AnimationPlanArtifact;
     tone?: WorkerBriefTone;
     format?: WorkerBriefInput["format"];
+    previousPlan?: Pick<
+      SceneAnimationPlan,
+      "scene_mood" | "transitionOut" | "cameraMotion"
+    >;
   } = {},
 ): SceneAnimationPlan {
   const fromPlan =
     options.animationPlan?.scenes.find(
       (item) => item.sceneNumber === scene.sceneNumber,
     ) ?? options.animationPlan?.scenes[sceneIndex];
-  const base =
-    fromPlan ??
-    deriveDeterministicSceneAnimation(scene, sceneIndex, totalScenes, {
+  const override = scene.animation;
+
+  // Jika user meng-override scene_mood / energy_level di UI (baik di scene maupun override),
+  // hitung ulang pemetaan Context-Aware Mood Director agar kamera, transisi, & motion graphics langsung selaras!
+  const explicitMood = isValidSceneMood(override?.scene_mood)
+    ? override.scene_mood
+    : isValidSceneMood(scene.scene_mood)
+      ? scene.scene_mood
+      : undefined;
+  const explicitEnergy = isValidEnergyLevel(override?.energy_level)
+    ? override.energy_level
+    : isValidEnergyLevel(scene.energy_level)
+      ? scene.energy_level
+      : undefined;
+
+  const moodChangedFromPlan =
+    Boolean(fromPlan) &&
+    ((explicitMood !== undefined && explicitMood !== fromPlan!.scene_mood) ||
+      (explicitEnergy !== undefined &&
+        explicitEnergy !== fromPlan!.energy_level));
+
+  const deterministicBase = deriveDeterministicSceneAnimation(
+    scene,
+    sceneIndex,
+    totalScenes,
+    {
       tone: options.tone,
       format: options.format,
-    });
-  const override = scene.animation;
+      previous: options.previousPlan,
+      overrideMood: explicitMood,
+      overrideEnergy: explicitEnergy,
+    },
+  );
+
+  const base: SceneAnimationPlan =
+    fromPlan && !moodChangedFromPlan
+      ? {
+          ...deterministicBase,
+          ...fromPlan,
+          scene_mood: isValidSceneMood(fromPlan.scene_mood)
+            ? fromPlan.scene_mood
+            : deterministicBase.scene_mood,
+          energy_level: isValidEnergyLevel(fromPlan.energy_level)
+            ? fromPlan.energy_level
+            : deterministicBase.energy_level,
+          transitionDurationSec:
+            typeof fromPlan.transitionDurationSec === "number" &&
+            Number.isFinite(fromPlan.transitionDurationSec) &&
+            fromPlan.transitionDurationSec > 0
+              ? fromPlan.transitionDurationSec
+              : getTransitionDurationForPreset(
+                  fromPlan.transitionOut,
+                  isValidSceneMood(fromPlan.scene_mood)
+                    ? fromPlan.scene_mood
+                    : deterministicBase.scene_mood,
+                ),
+          moodGraphics:
+            fromPlan.moodGraphics ??
+            buildMoodMotionGraphicsSpec(
+              scene,
+              isValidSceneMood(fromPlan.scene_mood)
+                ? fromPlan.scene_mood
+                : deterministicBase.scene_mood,
+              isValidEnergyLevel(fromPlan.energy_level)
+                ? fromPlan.energy_level
+                : deterministicBase.energy_level,
+            ),
+        }
+      : deterministicBase;
 
   if (!override) {
     return base;
   }
 
+  const finalTransition = isValidTransitionOut(override.transitionOut)
+    ? override.transitionOut
+    : base.transitionOut;
+
   return {
     sceneNumber: scene.sceneNumber,
+    scene_mood: base.scene_mood,
+    energy_level: base.energy_level,
     cameraMotion: isValidCameraMotion(override.cameraMotion)
       ? override.cameraMotion
       : base.cameraMotion,
     textAnimation: isValidTextAnimation(override.textAnimation)
       ? override.textAnimation
       : base.textAnimation,
-    transitionOut: isValidTransitionOut(override.transitionOut)
-      ? override.transitionOut
-      : base.transitionOut,
+    transitionOut: finalTransition,
+    transitionDurationSec: isValidTransitionOut(override.transitionOut)
+      ? getTransitionDurationForPreset(finalTransition, base.scene_mood)
+      : base.transitionDurationSec,
     motionOverlay: isValidMotionOverlay(override.motionOverlay)
       ? override.motionOverlay
       : base.motionOverlay,
+    moodGraphics: base.moodGraphics,
+    ...(base.recommendedSfx ? { recommendedSfx: base.recommendedSfx } : {}),
     ...(base.rationale ? { rationale: base.rationale } : {}),
   };
 }
@@ -600,18 +725,30 @@ function buildAnimatorPrompt(
     sceneNumber: scene.sceneNumber,
     label: scene.label,
     durationSeconds: scene.durationSeconds,
+    narration: scene.narration.slice(0, 180),
     onScreenText: scene.onScreenText,
     visualCue: scene.visualCue,
     voiceEmotion: resolveSceneVoiceEmotion(scene, brief.tone),
+    scene_mood: scene.scene_mood,
+    energy_level: scene.energy_level,
   }));
 
   return [
-    "Anda adalah Animator AI (Motion Graphics Designer) profesional di Albet AI Studio.",
-    "Tentukan paket animasi visual yang paling cocok dan variatif untuk setiap scene berikut berdasarkan konteks naskah, visualCue, onScreenText, dan voiceEmotion.",
+    "Anda adalah Context-Aware Mood Director & Animator AI profesional di Albet AI Studio.",
+    "Analisis emosi, tema, dan dinamika narasi setiap scene — JANGAN memilih animasi secara acak!",
     `Topik: ${brief.topic}`,
     `Gaya Bahasa: ${brief.tone} · Format: ${brief.format} · Durasi: ${brief.durationSeconds}d`,
     "",
+    "Aturan Wajib Pemetaan Mood -> Animasi:",
+    "1. `hook_shock` (energy_level: high): pembuka/fakta mengejutkan/bahaya/masalah krusial -> transitionOut `zoom_punch` atau `micro_glitch` (0.2s), cameraMotion `fast-zoom-shake` atau `pulse`.",
+    "2. `insight_data` (energy_level: medium): penjelasan logis/tips/angka/perbandingan/langkah -> transitionOut `whip_pan`, `diagonal_wipe`, atau `whip_pan_right` (0.35s), cameraMotion `pan-right`, `pan-left`, atau `ken-burns-in`.",
+    "3. `story_emotional` (energy_level: low): cerita/analogi/refleksi/penutup mendalam -> transitionOut `light_flash` atau `crossfade` (0.6s), cameraMotion `slow-ken-burns` atau `ken-burns-out`.",
+    "4. `solution_action` (energy_level: medium/high): solusi/trik jitu/pencapaian/CTA -> transitionOut `diagonal_wipe` atau `slide_up` (0.32s), cameraMotion `ken-burns-in`, `pan-right`, atau `ken-burns-out`.",
+    "5. ATURAN ANTI-REPETISI & KURVA DINAMIKA: Scene 1 WAJIB energy_level `high`; jika 2 scene berurutan bermood sama, WAJIB ganti jenis/arah transitionOut; scene terakhir ditutup elegan (`crossfade` atau `light_flash`).",
+    "",
     "Daftar nilai preset yang DIIZINKAN (gunakan persis string ini):",
+    `- scene_mood: ${SCENE_MOOD_VALUES.join(" | ")}`,
+    `- energy_level: ${ENERGY_LEVEL_VALUES.join(" | ")}`,
     `- cameraMotion: ${CAMERA_MOTION_VALUES.join(" | ")}`,
     `- textAnimation: ${TEXT_ANIMATION_VALUES.join(" | ")}`,
     `- transitionOut: ${TRANSITION_OUT_VALUES.join(" | ")}`,
@@ -623,7 +760,7 @@ function buildAnimatorPrompt(
     "Kembalikan HANYA JSON valid tanpa markdown fence dalam format:",
     "{",
     '  "scenes": [',
-    '    { "sceneNumber": 1, "cameraMotion": "ken-burns-in", "textAnimation": "pop-bounce", "transitionOut": "zoom-blur", "motionOverlay": "spotlight-glow", "rationale": "Alasan singkat Bahasa Indonesia" }',
+    '    { "sceneNumber": 1, "scene_mood": "hook_shock", "energy_level": "high", "cameraMotion": "fast-zoom-shake", "textAnimation": "pop-bounce", "transitionOut": "zoom_punch", "motionOverlay": "spotlight-glow", "rationale": "Alasan kontekstual Bahasa Indonesia" }',
     "  ]",
     "}",
   ].join("\n");
@@ -683,16 +820,59 @@ function parseAnimatorGeminiJson(
   const fallbackPlans = buildDeterministicAnimationPlans(script.scenes, {
     tone: brief.tone,
     format: brief.format,
+    contentPresetId: brief.contentPresetId ?? script.contentPresetId,
   });
 
-  return script.scenes.map((scene, index) => {
+  const resolvedList: SceneAnimationPlan[] = [];
+  for (let index = 0; index < script.scenes.length; index += 1) {
+    const scene = script.scenes[index];
     const fallback = fallbackPlans[index];
+    const prev = index > 0 ? resolvedList[index - 1] : undefined;
     const candidate =
       bySceneNumber.get(scene.sceneNumber) ??
-      (isPlainRecord(rawList[index]) ? (rawList[index] as Record<string, unknown>) : undefined);
+      (isPlainRecord(rawList[index])
+        ? (rawList[index] as Record<string, unknown>)
+        : undefined);
 
     if (!candidate) {
-      return fallback;
+      resolvedList.push(fallback);
+      continue;
+    }
+
+    const rawMood = candidate.scene_mood ?? candidate.sceneMood ?? candidate.mood;
+    const rawEnergy =
+      candidate.energy_level ?? candidate.energyLevel ?? candidate.energy;
+    const resolvedMood: SceneMood = isValidSceneMood(rawMood)
+      ? rawMood
+      : fallback.scene_mood;
+    const resolvedEnergy: EnergyLevel =
+      index === 0
+        ? "high"
+        : isValidEnergyLevel(rawEnergy)
+          ? rawEnergy
+          : fallback.energy_level;
+
+    let transitionOut: TransitionOutPreset = isValidTransitionOut(
+      candidate.transitionOut,
+    )
+      ? candidate.transitionOut
+      : fallback.transitionOut;
+
+    // Pacing Engine Anti-Repetisi untuk output Gemini:
+    // jika dua scene berurutan memakai transisi yang sama, pilih alternatif kontekstual.
+    if (prev && prev.transitionOut === transitionOut) {
+      const antiRepeatPool: Record<SceneMood, readonly TransitionOutPreset[]> = {
+        hook_shock: ["zoom_punch", "micro_glitch"],
+        insight_data: ["whip_pan", "diagonal_wipe", "whip_pan_right"],
+        story_emotional: ["light_flash", "crossfade"],
+        solution_action: ["diagonal_wipe", "slide_up"],
+      };
+      const alt = antiRepeatPool[resolvedMood].find(
+        (item) => item !== prev.transitionOut,
+      );
+      if (alt) {
+        transitionOut = alt;
+      }
     }
 
     const rationale =
@@ -700,23 +880,35 @@ function parseAnimatorGeminiJson(
         ? candidate.rationale.trim().slice(0, 140)
         : fallback.rationale;
 
-    return {
+    resolvedList.push({
       sceneNumber: scene.sceneNumber,
+      scene_mood: resolvedMood,
+      energy_level: resolvedEnergy,
       cameraMotion: isValidCameraMotion(candidate.cameraMotion)
         ? candidate.cameraMotion
         : fallback.cameraMotion,
       textAnimation: isValidTextAnimation(candidate.textAnimation)
         ? candidate.textAnimation
         : fallback.textAnimation,
-      transitionOut: isValidTransitionOut(candidate.transitionOut)
-        ? candidate.transitionOut
-        : fallback.transitionOut,
+      transitionOut,
+      transitionDurationSec: getTransitionDurationForPreset(
+        transitionOut,
+        resolvedMood,
+      ),
       motionOverlay: isValidMotionOverlay(candidate.motionOverlay)
         ? candidate.motionOverlay
         : fallback.motionOverlay,
+      moodGraphics: buildMoodMotionGraphicsSpec(
+        scene,
+        resolvedMood,
+        resolvedEnergy,
+      ),
+      recommendedSfx: fallback.recommendedSfx,
       ...(rationale ? { rationale } : {}),
-    };
-  });
+    });
+  }
+
+  return resolvedList;
 }
 
 async function generateAnimationPlanWithGemini(
@@ -849,12 +1041,44 @@ export function sanitizeAnimationPlanArtifactForPersistence(
     ) {
       continue;
     }
+    const safeMood: SceneMood = isValidSceneMood(item.scene_mood)
+      ? item.scene_mood
+      : scenes.length === 0
+        ? "hook_shock"
+        : "insight_data";
+    const safeEnergy: EnergyLevel = isValidEnergyLevel(item.energy_level)
+      ? item.energy_level
+      : SCENE_MOOD_META[safeMood].defaultEnergy;
+    const safeDuration =
+      typeof item.transitionDurationSec === "number" &&
+      Number.isFinite(item.transitionDurationSec) &&
+      item.transitionDurationSec > 0
+        ? Math.max(0.15, Math.min(1.0, item.transitionDurationSec))
+        : getTransitionDurationForPreset(item.transitionOut, safeMood);
+    const safeGraphics: MoodMotionGraphicsSpec =
+      isPlainRecord(item.moodGraphics) &&
+      isValidSceneMood(item.moodGraphics.mood) &&
+      isValidEnergyLevel(item.moodGraphics.energy)
+        ? (item.moodGraphics as unknown as MoodMotionGraphicsSpec)
+        : buildMoodMotionGraphicsSpec(
+            {
+              narration: "",
+              onScreenText: "",
+              label: "",
+            },
+            safeMood,
+            safeEnergy,
+          );
     scenes.push({
       sceneNumber: Math.max(1, Math.round(item.sceneNumber)),
+      scene_mood: safeMood,
+      energy_level: safeEnergy,
       cameraMotion: item.cameraMotion,
       textAnimation: item.textAnimation,
       transitionOut: item.transitionOut,
+      transitionDurationSec: safeDuration,
       motionOverlay: item.motionOverlay,
+      moodGraphics: safeGraphics,
       ...(typeof item.rationale === "string" && item.rationale.trim()
         ? { rationale: item.rationale.trim() }
         : {}),

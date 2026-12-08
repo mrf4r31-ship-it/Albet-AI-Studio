@@ -34,6 +34,7 @@ import {
   normalizeSceneAnimationOverride,
   sanitizeAnimationPlanArtifactForPersistence,
 } from "./workers/animator.worker.ts";
+import { isValidEnergyLevel, isValidSceneMood } from "./mood-director.ts";
 import type {
   SceneVisualMedia,
   ScriptDraftArtifact,
@@ -366,6 +367,12 @@ function sanitizeScriptArtifactForPersistence(
         ? scene.voiceEmotion
         : undefined;
       const safeDirection = normalizeVoiceDirection(scene.voiceDirection);
+      const safeMood = isValidSceneMood(scene.scene_mood)
+        ? scene.scene_mood
+        : undefined;
+      const safeEnergy = isValidEnergyLevel(scene.energy_level)
+        ? scene.energy_level
+        : undefined;
       const safeAnimation = normalizeSceneAnimationOverride(scene.animation);
       const safeLayout = isValidSceneLayoutType(scene.layoutType)
         ? scene.layoutType
@@ -389,6 +396,8 @@ function sanitizeScriptArtifactForPersistence(
         ...(safeMedia ? { media: safeMedia } : {}),
         ...(safeEmotion ? { voiceEmotion: safeEmotion } : {}),
         ...(safeDirection ? { voiceDirection: safeDirection } : {}),
+        ...(safeMood ? { scene_mood: safeMood } : {}),
+        ...(safeEnergy ? { energy_level: safeEnergy } : {}),
         ...(safeAnimation ? { animation: safeAnimation } : {}),
         ...(safeLayout ? { layoutType: safeLayout } : {}),
         ...(safeSlidePoints && safeSlidePoints.length > 0

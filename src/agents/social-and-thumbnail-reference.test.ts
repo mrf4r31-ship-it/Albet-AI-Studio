@@ -493,12 +493,50 @@ await runCase(
       visualHookDirective: seoPkg.variations[0].visualHookDirective,
     });
     assert(
-      curiosityPrompt.toLowerCase().includes("zero text") &&
+      curiosityPrompt.toLowerCase().includes("no text") &&
+        curiosityPrompt.toLowerCase().includes("no people, no human face, no characters") &&
         curiosityPrompt.toLowerCase().includes("negative space") &&
-        (curiosityPrompt.toLowerCase().includes("rupiah") ||
+        (curiosityPrompt.toLowerCase().includes("wallet") ||
           curiosityPrompt.toLowerCase().includes("savings") ||
-          curiosityPrompt.toLowerCase().includes("paycheck")),
-      `Prompt thumbnail penasaran harus sinkron topik & bebas teks: ${curiosityPrompt}`,
+          curiosityPrompt.toLowerCase().includes("coins")),
+      `Prompt thumbnail penasaran harus sinkron topik, bebas wajah/karakter & bebas teks: ${curiosityPrompt}`,
+    );
+
+    // Uji pemetaan langsung dari Headline Aktif (A/B/C) ke objek/suasana konkret tanpa wajah manusia/karakter anime
+    const foodHeadlinePrompt = buildCuriosityThumbnailVisualPrompt({
+      topic: "Cara Membesarkan Otot Lengan",
+      activeHeadline: "PADAHAL KAMU SUDAH MAKAN BANYAK?",
+      spec: seoPkg.variations[0].spec,
+      aiStyleId: "stickman",
+    });
+    const lowerFood = foodHeadlinePrompt.toLowerCase();
+    assert(
+      lowerFood.includes("dining table") &&
+        lowerFood.includes("bowls of rice") &&
+        lowerFood.includes("grilled chicken") &&
+        lowerFood.includes("modern korean manhwa webtoon background art style") &&
+        lowerFood.includes("no people, no human face, no characters, no text, no watermark") &&
+        !lowerFood.includes("stickman") &&
+        !lowerFood.includes("makan") &&
+        !lowerFood.includes("padahal"),
+      `Headline 'PADAHAL KAMU SUDAH MAKAN BANYAK?' wajib menghasilkan latar meja makan & piring tanpa wajah/stickman: ${foodHeadlinePrompt}`,
+    );
+
+    const barbellHeadlinePrompt = buildCuriosityThumbnailVisualPrompt({
+      topic: "Cara Membesarkan Otot Lengan",
+      activeHeadline: "OTOT BUTUH BEBAN",
+      spec: seoPkg.variations[1].spec,
+      aiStyleId: "stickman",
+    });
+    const lowerBarbell = barbellHeadlinePrompt.toLowerCase();
+    assert(
+      lowerBarbell.includes("barbell") &&
+        lowerBarbell.includes("dumbbells") &&
+        lowerBarbell.includes("chalk dust") &&
+        lowerBarbell.includes("no people, no human face, no characters, no text, no watermark") &&
+        !lowerBarbell.includes("stickman") &&
+        !lowerBarbell.includes("beban"),
+      `Headline 'OTOT BUTUH BEBAN' wajib menghasilkan latar barbel & dumbbell gym tanpa wajah/stickman: ${barbellHeadlinePrompt}`,
     );
 
     // Regression test: topik listicle "3 fakta pahit Indonesia 2026" TIDAK BOLEH menghasilkan teks ambigu "CUMA 3 ?" atau "PAHIT CUAN"!

@@ -24,6 +24,7 @@ import {
   resolveSceneAnimation,
   type AnimationPlanArtifact,
   type CameraMotionPreset,
+  type MoodMotionGraphicsSpec,
   type MotionOverlayPreset,
   type SceneAnimationPlan,
   type TextAnimationPreset,
@@ -203,6 +204,26 @@ export function computeCameraMotionTransform(
         panXRatio: (0.011 - glideP * 0.022) * dirSign,
         panYRatio: -0.005 + glideP * 0.011,
       };
+    case "slow-ken-burns":
+      // Drift lambat dan tenang untuk mood story_emotional
+      return {
+        scale: 1.024 + glideP * 0.044,
+        panXRatio: (-0.006 + glideP * 0.012) * dirSign,
+        panYRatio: 0.003 - glideP * 0.006,
+      };
+    case "fast-zoom-shake": {
+      // Zoom-in cepat + sedikit micro-shake halus di 0.65 detik awal untuk mood hook_shock
+      const punchT = Math.min(1, Math.max(0, sceneElapsedSec) / 0.55);
+      const punchEase = 1 - Math.pow(2, -9 * punchT);
+      const shakeDecay = Math.exp(-Math.max(0, sceneElapsedSec) * 6.5);
+      const shakeX = Math.sin(sceneElapsedSec * 42) * 0.0065 * shakeDecay;
+      const shakeY = Math.cos(sceneElapsedSec * 35) * 0.0045 * shakeDecay;
+      return {
+        scale: 1.042 + punchEase * 0.072 + glideP * 0.036,
+        panXRatio: shakeX + (-0.006 + glideP * 0.012) * dirSign,
+        panYRatio: shakeY + (0.004 - glideP * 0.008),
+      };
+    }
     case "pan-left":
       return {
         scale: 1.132 + glideP * 0.024,
@@ -1055,6 +1076,252 @@ function drawMediaCover(
   ctx.restore();
 }
 
+
+/**
+ * Merender layer Motion Graphics kontekstual berdasarkan `scene_mood` & `energy_level`
+ * dengan kepatuhan ketat Safe Zone (kiri-atas aman: bebas tabrakan dengan maskot ALBET STUDIO di kanan-bawah
+ * maupun subtitle di zona bawah, dan bebas pop-up mendadak pada `story_emotional`).
+ */
+function drawMoodMotionGraphicsLayer(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  spec: MoodMotionGraphicsSpec | undefined,
+  sceneElapsedSec: number,
+  sceneDurationSec: number,
+  totalElapsedSec: number,
+  sceneIndex: number,
+  isPortrait: boolean,
+): void {
+  if (!spec) {
+    return;
+  }
+
+  const expOut = (x: number) => (x >= 1 ? 1 : 1 - Math.pow(2, -10 * x));
+  const remaining = Math.max(0, sceneDurationSec - sceneElapsedSec);
+  const exitAlpha =
+    sceneDurationSec > 1.0 && remaining < 0.28
+      ? Math.max(0, remaining / 0.28)
+      : 1;
+
+  // 1. Story / Emosional: Ambient Motion Layer (partikel cahaya melayang pelan + vignette gelap), hindari pop-up mendadak
+  if (spec.calloutStyle === "ambient_motion_layer") {
+    ctx.save();
+    const fadeIn = Math.min(1, sceneElapsedSec / 0.65);
+    const layerAlpha = fadeIn * exitAlpha;
+    if (spec.ambientDarkVignette) {
+      const vig = ctx.createRadialGradient(
+        width * 0.5,
+        height * 0.45,
+        Math.min(width, height) * 0.24,
+        width * 0.5,
+        height * 0.5,
+        Math.max(width, height) * 0.72,
+      );
+      vig.addColorStop(0, "rgba(2, 6, 23, 0)");
+      vig.addColorStop(1, `rgba(2, 6, 23, ${(0.34 * layerAlpha).toFixed(3)})`);
+      ctx.fillStyle = vig;
+      ctx.fillRect(0, 0, width, height);
+    }
+    if (spec.ambientParticles) {
+      const count = 16;
+      for (let i = 0; i < count; i += 1) {
+        const seed = (i + 1) * 17.13 + sceneIndex * 11.7;
+        const baseX = ((Math.sin(seed * 1.9) + 1) / 2) * width * 0.9 + width * 0.05;
+        const speed = 10 + (i % 4) * 5;
+        const driftX = Math.sin(totalElapsedSec * 0.45 + seed) * 18;
+        const x = (baseX + driftX + width) % width;
+        const y =
+          height * 0.85 -
+          (((totalElapsedSec * speed + ((Math.cos(seed) + 1) / 2) * height * 0.8) %
+            (height * 0.9)) -
+            20);
+        const r = (isPortrait ? 3.2 : 4.2) + (i % 3) * 2.2;
+        const pulse = 0.14 + 0.12 * Math.sin(totalElapsedSec * 1.1 + seed);
+        const alpha = pulse * layerAlpha;
+        const glow = ctx.createRadialGradient(x, y, 0, x, y, r * 3.5);
+        glow.addColorStop(
+          0,
+          i % 2 === 0
+            ? `rgba(253, 230, 138, ${alpha.toFixed(3)})`
+            : `rgba(196, 181, 253, ${alpha.toFixed(3)})`,
+        );
+        glow.addColorStop(1, "rgba(0, 0, 0, 0)");
+        ctx.fillStyle = glow;
+        ctx.beginPath();
+        ctx.arc(x, y, r * 3.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+    return;
+  }
+
+  // Untuk hook_shock, insight_data, solution_action:
+  // Tampilkan callout/badge di ZONA AMAN KIRI-ATAS (bebas dari 15% atas 9:16, bebas dari subtitle bawah, & bebas dari maskot kanan-bawah)
+  const labelText = (spec.calloutText || "").trim();
+  if (!labelText) {
+    return;
+  }
+
+  const enterDur = spec.mood === "hook_shock" ? 0.22 : 0.34;
+  const enterP = expOut(Math.max(0, Math.min(1, (sceneElapsedSec - 0.06) / enterDur)));
+  const alpha = enterP * exitAlpha;
+  if (alpha <= 0.02) {
+    return;
+  }
+
+  ctx.save();
+  ctx.globalAlpha = alpha;
+
+  const fontSize = isPortrait ? 19 : 22;
+  ctx.font = `800 ${fontSize}px "Montserrat", "Inter", system-ui, sans-serif`;
+  const maxCardW = isPortrait ? width * 0.62 : width * 0.38;
+  const iconBoxW = isPortrait ? 30 : 34;
+  const padX = isPortrait ? 14 : 16;
+  const padY = isPortrait ? 10 : 12;
+  const rawTextW = ctx.measureText(labelText.toUpperCase()).width;
+  const textW = Math.min(rawTextW, maxCardW - iconBoxW - padX * 2 - 10);
+  const cardW = Math.min(maxCardW, iconBoxW + textW + padX * 2 + 12);
+  const cardH = fontSize + padY * 2 + (spec.animatedUnderline ? 7 : 2);
+
+  // Koordinat Safe Zone Kiri-Atas
+  const x = isPortrait ? width * 0.055 : width * 0.038;
+  const baseY = isPortrait ? height * 0.165 : height * 0.055;
+  const slideOffsetY = (1 - enterP) * (spec.mood === "hook_shock" ? -10 : 14);
+  const y = baseY + slideOffsetY;
+  const scale =
+    spec.mood === "hook_shock"
+      ? 0.9 + enterP * 0.1 + Math.sin(enterP * Math.PI) * 0.05
+      : 0.95 + enterP * 0.05;
+
+  ctx.translate(x + cardW / 2, y + cardH / 2);
+  ctx.scale(scale, scale);
+  ctx.translate(-cardW / 2, -cardH / 2);
+
+  // Kartu latar gelap semi-transparan kontras tinggi
+  ctx.fillStyle = "rgba(8, 13, 24, 0.84)";
+  ctx.shadowColor = "rgba(2, 6, 23, 0.55)";
+  ctx.shadowBlur = 14;
+  ctx.shadowOffsetY = 4;
+  drawRoundedRect(ctx, 0, 0, cardW, cardH, 12);
+  ctx.fill();
+  ctx.shadowBlur = 0;
+  ctx.shadowOffsetY = 0;
+
+  // Border gradasi sesuai warna mood
+  const borderGrad = ctx.createLinearGradient(0, 0, cardW, cardH);
+  borderGrad.addColorStop(0, spec.accentPrimary);
+  borderGrad.addColorStop(1, spec.accentSecondary);
+  ctx.strokeStyle = borderGrad;
+  ctx.lineWidth = 2;
+  drawRoundedRect(ctx, 0, 0, cardW, cardH, 12);
+  ctx.stroke();
+
+  // Badge Ikon Aksen (kiri)
+  const iconCx = padX + iconBoxW * 0.42;
+  const iconCy = cardH / 2;
+  const iconR = iconBoxW * 0.4;
+
+  if (spec.accentIcon === "warning_exclamation") {
+    // Segitiga warning kuning-merah + tanda seru
+    const warnGrad = ctx.createLinearGradient(
+      iconCx,
+      iconCy - iconR,
+      iconCx,
+      iconCy + iconR,
+    );
+    warnGrad.addColorStop(0, spec.accentPrimary);
+    warnGrad.addColorStop(1, spec.accentSecondary);
+    ctx.fillStyle = warnGrad;
+    ctx.beginPath();
+    ctx.moveTo(iconCx, iconCy - iconR);
+    ctx.lineTo(iconCx + iconR, iconCy + iconR * 0.85);
+    ctx.lineTo(iconCx - iconR, iconCy + iconR * 0.85);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = "#090C12";
+    ctx.font = `900 ${Math.round(fontSize * 0.78)}px system-ui, sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("!", iconCx, iconCy + 2);
+  } else if (spec.accentIcon === "insight_spark") {
+    // Lingkaran cyan-biru + ikon grafik/spark
+    ctx.fillStyle = "rgba(0, 229, 255, 0.2)";
+    ctx.beginPath();
+    ctx.arc(iconCx, iconCy, iconR, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = spec.accentPrimary;
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(iconCx - iconR * 0.45, iconCy + iconR * 0.28);
+    ctx.lineTo(iconCx - iconR * 0.1, iconCy - iconR * 0.12);
+    ctx.lineTo(iconCx + iconR * 0.16, iconCy + iconR * 0.08);
+    ctx.lineTo(iconCx + iconR * 0.48, iconCy - iconR * 0.36);
+    ctx.stroke();
+  } else if (spec.accentIcon === "check_arrow_up") {
+    // Lingkaran hijau-teal + ceklis / panah naik
+    ctx.fillStyle = "rgba(20, 184, 166, 0.24)";
+    ctx.beginPath();
+    ctx.arc(iconCx, iconCy, iconR, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = spec.accentPrimary;
+    ctx.lineWidth = 2.6;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    ctx.beginPath();
+    ctx.moveTo(iconCx - iconR * 0.42, iconCy + iconR * 0.04);
+    ctx.lineTo(iconCx - iconR * 0.1, iconCy + iconR * 0.36);
+    ctx.lineTo(iconCx + iconR * 0.46, iconCy - iconR * 0.34);
+    ctx.stroke();
+  }
+
+  const textX = padX + iconBoxW + 6;
+  const textY = cardH / 2 - (spec.animatedUnderline ? 2 : 0);
+
+  // Highlight Stabilo untuk solution_action
+  if (spec.highlighterMark) {
+    const hlProgress = expOut(
+      Math.max(0, Math.min(1, (sceneElapsedSec - 0.16) / 0.38)),
+    );
+    ctx.fillStyle = "rgba(20, 184, 166, 0.28)";
+    drawRoundedRect(
+      ctx,
+      textX - 4,
+      textY - fontSize * 0.56,
+      (textW + 8) * hlProgress,
+      fontSize * 1.12,
+      5,
+    );
+    ctx.fill();
+  }
+
+  // Teks Kata Kunci
+  ctx.font = `800 ${fontSize}px "Montserrat", "Inter", system-ui, sans-serif`;
+  ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
+  ctx.fillStyle =
+    spec.mood === "hook_shock" ? "#FEF08A" : "#FFFFFF";
+  ctx.fillText(labelText.toUpperCase(), textX, textY, textW);
+
+  // Animated Underline untuk insight_data
+  if (spec.animatedUnderline) {
+    const lineProgress = expOut(
+      Math.max(0, Math.min(1, (sceneElapsedSec - 0.18) / 0.42)),
+    );
+    const lineY = textY + fontSize * 0.62;
+    const lineGrad = ctx.createLinearGradient(textX, lineY, textX + textW, lineY);
+    lineGrad.addColorStop(0, spec.accentPrimary);
+    lineGrad.addColorStop(1, spec.accentSecondary);
+    ctx.fillStyle = lineGrad;
+    drawRoundedRect(ctx, textX, lineY, Math.max(4, textW * lineProgress), 3.2, 2);
+    ctx.fill();
+  }
+
+  ctx.restore();
+}
+
 /**
  * Vignette radial sinematik halus di tepi frame agar fokus mata tertuju ke subjek tengah & subtitle.
  */
@@ -1080,6 +1347,252 @@ function drawCinematicVignette(
   radial.addColorStop(1, "rgba(2, 6, 23, 0.58)");
   ctx.fillStyle = radial;
   ctx.fillRect(0, 0, width, height);
+  ctx.restore();
+}
+
+
+/**
+ * Merender layer Motion Graphics kontekstual berdasarkan `scene_mood` & `energy_level`
+ * dengan kepatuhan ketat Safe Zone (kiri-atas aman: bebas tabrakan dengan maskot ALBET STUDIO di kanan-bawah
+ * maupun subtitle di zona bawah, dan bebas pop-up mendadak pada `story_emotional`).
+ */
+function drawMoodMotionGraphicsLayer(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  spec: MoodMotionGraphicsSpec | undefined,
+  sceneElapsedSec: number,
+  sceneDurationSec: number,
+  totalElapsedSec: number,
+  sceneIndex: number,
+  isPortrait: boolean,
+): void {
+  if (!spec) {
+    return;
+  }
+
+  const expOut = (x: number) => (x >= 1 ? 1 : 1 - Math.pow(2, -10 * x));
+  const remaining = Math.max(0, sceneDurationSec - sceneElapsedSec);
+  const exitAlpha =
+    sceneDurationSec > 1.0 && remaining < 0.28
+      ? Math.max(0, remaining / 0.28)
+      : 1;
+
+  // 1. Story / Emosional: Ambient Motion Layer (partikel cahaya melayang pelan + vignette gelap), hindari pop-up mendadak
+  if (spec.calloutStyle === "ambient_motion_layer") {
+    ctx.save();
+    const fadeIn = Math.min(1, sceneElapsedSec / 0.65);
+    const layerAlpha = fadeIn * exitAlpha;
+    if (spec.ambientDarkVignette) {
+      const vig = ctx.createRadialGradient(
+        width * 0.5,
+        height * 0.45,
+        Math.min(width, height) * 0.24,
+        width * 0.5,
+        height * 0.5,
+        Math.max(width, height) * 0.72,
+      );
+      vig.addColorStop(0, "rgba(2, 6, 23, 0)");
+      vig.addColorStop(1, `rgba(2, 6, 23, ${(0.34 * layerAlpha).toFixed(3)})`);
+      ctx.fillStyle = vig;
+      ctx.fillRect(0, 0, width, height);
+    }
+    if (spec.ambientParticles) {
+      const count = 16;
+      for (let i = 0; i < count; i += 1) {
+        const seed = (i + 1) * 17.13 + sceneIndex * 11.7;
+        const baseX = ((Math.sin(seed * 1.9) + 1) / 2) * width * 0.9 + width * 0.05;
+        const speed = 10 + (i % 4) * 5;
+        const driftX = Math.sin(totalElapsedSec * 0.45 + seed) * 18;
+        const x = (baseX + driftX + width) % width;
+        const y =
+          height * 0.85 -
+          (((totalElapsedSec * speed + ((Math.cos(seed) + 1) / 2) * height * 0.8) %
+            (height * 0.9)) -
+            20);
+        const r = (isPortrait ? 3.2 : 4.2) + (i % 3) * 2.2;
+        const pulse = 0.14 + 0.12 * Math.sin(totalElapsedSec * 1.1 + seed);
+        const alpha = pulse * layerAlpha;
+        const glow = ctx.createRadialGradient(x, y, 0, x, y, r * 3.5);
+        glow.addColorStop(
+          0,
+          i % 2 === 0
+            ? `rgba(253, 230, 138, ${alpha.toFixed(3)})`
+            : `rgba(196, 181, 253, ${alpha.toFixed(3)})`,
+        );
+        glow.addColorStop(1, "rgba(0, 0, 0, 0)");
+        ctx.fillStyle = glow;
+        ctx.beginPath();
+        ctx.arc(x, y, r * 3.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+    return;
+  }
+
+  // Untuk hook_shock, insight_data, solution_action:
+  // Tampilkan callout/badge di ZONA AMAN KIRI-ATAS (bebas dari 15% atas 9:16, bebas dari subtitle bawah, & bebas dari maskot kanan-bawah)
+  const labelText = (spec.calloutText || "").trim();
+  if (!labelText) {
+    return;
+  }
+
+  const enterDur = spec.mood === "hook_shock" ? 0.22 : 0.34;
+  const enterP = expOut(Math.max(0, Math.min(1, (sceneElapsedSec - 0.06) / enterDur)));
+  const alpha = enterP * exitAlpha;
+  if (alpha <= 0.02) {
+    return;
+  }
+
+  ctx.save();
+  ctx.globalAlpha = alpha;
+
+  const fontSize = isPortrait ? 19 : 22;
+  ctx.font = `800 ${fontSize}px "Montserrat", "Inter", system-ui, sans-serif`;
+  const maxCardW = isPortrait ? width * 0.62 : width * 0.38;
+  const iconBoxW = isPortrait ? 30 : 34;
+  const padX = isPortrait ? 14 : 16;
+  const padY = isPortrait ? 10 : 12;
+  const rawTextW = ctx.measureText(labelText.toUpperCase()).width;
+  const textW = Math.min(rawTextW, maxCardW - iconBoxW - padX * 2 - 10);
+  const cardW = Math.min(maxCardW, iconBoxW + textW + padX * 2 + 12);
+  const cardH = fontSize + padY * 2 + (spec.animatedUnderline ? 7 : 2);
+
+  // Koordinat Safe Zone Kiri-Atas
+  const x = isPortrait ? width * 0.055 : width * 0.038;
+  const baseY = isPortrait ? height * 0.165 : height * 0.055;
+  const slideOffsetY = (1 - enterP) * (spec.mood === "hook_shock" ? -10 : 14);
+  const y = baseY + slideOffsetY;
+  const scale =
+    spec.mood === "hook_shock"
+      ? 0.9 + enterP * 0.1 + Math.sin(enterP * Math.PI) * 0.05
+      : 0.95 + enterP * 0.05;
+
+  ctx.translate(x + cardW / 2, y + cardH / 2);
+  ctx.scale(scale, scale);
+  ctx.translate(-cardW / 2, -cardH / 2);
+
+  // Kartu latar gelap semi-transparan kontras tinggi
+  ctx.fillStyle = "rgba(8, 13, 24, 0.84)";
+  ctx.shadowColor = "rgba(2, 6, 23, 0.55)";
+  ctx.shadowBlur = 14;
+  ctx.shadowOffsetY = 4;
+  drawRoundedRect(ctx, 0, 0, cardW, cardH, 12);
+  ctx.fill();
+  ctx.shadowBlur = 0;
+  ctx.shadowOffsetY = 0;
+
+  // Border gradasi sesuai warna mood
+  const borderGrad = ctx.createLinearGradient(0, 0, cardW, cardH);
+  borderGrad.addColorStop(0, spec.accentPrimary);
+  borderGrad.addColorStop(1, spec.accentSecondary);
+  ctx.strokeStyle = borderGrad;
+  ctx.lineWidth = 2;
+  drawRoundedRect(ctx, 0, 0, cardW, cardH, 12);
+  ctx.stroke();
+
+  // Badge Ikon Aksen (kiri)
+  const iconCx = padX + iconBoxW * 0.42;
+  const iconCy = cardH / 2;
+  const iconR = iconBoxW * 0.4;
+
+  if (spec.accentIcon === "warning_exclamation") {
+    // Segitiga warning kuning-merah + tanda seru
+    const warnGrad = ctx.createLinearGradient(
+      iconCx,
+      iconCy - iconR,
+      iconCx,
+      iconCy + iconR,
+    );
+    warnGrad.addColorStop(0, spec.accentPrimary);
+    warnGrad.addColorStop(1, spec.accentSecondary);
+    ctx.fillStyle = warnGrad;
+    ctx.beginPath();
+    ctx.moveTo(iconCx, iconCy - iconR);
+    ctx.lineTo(iconCx + iconR, iconCy + iconR * 0.85);
+    ctx.lineTo(iconCx - iconR, iconCy + iconR * 0.85);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = "#090C12";
+    ctx.font = `900 ${Math.round(fontSize * 0.78)}px system-ui, sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("!", iconCx, iconCy + 2);
+  } else if (spec.accentIcon === "insight_spark") {
+    // Lingkaran cyan-biru + ikon grafik/spark
+    ctx.fillStyle = "rgba(0, 229, 255, 0.2)";
+    ctx.beginPath();
+    ctx.arc(iconCx, iconCy, iconR, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = spec.accentPrimary;
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(iconCx - iconR * 0.45, iconCy + iconR * 0.28);
+    ctx.lineTo(iconCx - iconR * 0.1, iconCy - iconR * 0.12);
+    ctx.lineTo(iconCx + iconR * 0.16, iconCy + iconR * 0.08);
+    ctx.lineTo(iconCx + iconR * 0.48, iconCy - iconR * 0.36);
+    ctx.stroke();
+  } else if (spec.accentIcon === "check_arrow_up") {
+    // Lingkaran hijau-teal + ceklis / panah naik
+    ctx.fillStyle = "rgba(20, 184, 166, 0.24)";
+    ctx.beginPath();
+    ctx.arc(iconCx, iconCy, iconR, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = spec.accentPrimary;
+    ctx.lineWidth = 2.6;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    ctx.beginPath();
+    ctx.moveTo(iconCx - iconR * 0.42, iconCy + iconR * 0.04);
+    ctx.lineTo(iconCx - iconR * 0.1, iconCy + iconR * 0.36);
+    ctx.lineTo(iconCx + iconR * 0.46, iconCy - iconR * 0.34);
+    ctx.stroke();
+  }
+
+  const textX = padX + iconBoxW + 6;
+  const textY = cardH / 2 - (spec.animatedUnderline ? 2 : 0);
+
+  // Highlight Stabilo untuk solution_action
+  if (spec.highlighterMark) {
+    const hlProgress = expOut(
+      Math.max(0, Math.min(1, (sceneElapsedSec - 0.16) / 0.38)),
+    );
+    ctx.fillStyle = "rgba(20, 184, 166, 0.28)";
+    drawRoundedRect(
+      ctx,
+      textX - 4,
+      textY - fontSize * 0.56,
+      (textW + 8) * hlProgress,
+      fontSize * 1.12,
+      5,
+    );
+    ctx.fill();
+  }
+
+  // Teks Kata Kunci
+  ctx.font = `800 ${fontSize}px "Montserrat", "Inter", system-ui, sans-serif`;
+  ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
+  ctx.fillStyle =
+    spec.mood === "hook_shock" ? "#FEF08A" : "#FFFFFF";
+  ctx.fillText(labelText.toUpperCase(), textX, textY, textW);
+
+  // Animated Underline untuk insight_data
+  if (spec.animatedUnderline) {
+    const lineProgress = expOut(
+      Math.max(0, Math.min(1, (sceneElapsedSec - 0.18) / 0.42)),
+    );
+    const lineY = textY + fontSize * 0.62;
+    const lineGrad = ctx.createLinearGradient(textX, lineY, textX + textW, lineY);
+    lineGrad.addColorStop(0, spec.accentPrimary);
+    lineGrad.addColorStop(1, spec.accentSecondary);
+    ctx.fillStyle = lineGrad;
+    drawRoundedRect(ctx, textX, lineY, Math.max(4, textW * lineProgress), 3.2, 2);
+    ctx.fill();
+  }
+
   ctx.restore();
 }
 
@@ -1212,6 +1725,251 @@ function drawMotionOverlay(
     accentGlow.addColorStop(1, "rgba(0, 0, 0, 0)");
     ctx.fillStyle = accentGlow;
     ctx.fillRect(0, 0, width, height);
+  }
+
+  ctx.restore();
+}
+
+/**
+ * Merender layer Motion Graphics kontekstual berdasarkan `scene_mood` & `energy_level`
+ * dengan kepatuhan ketat Safe Zone (kiri-atas aman: bebas tabrakan dengan maskot ALBET STUDIO di kanan-bawah
+ * maupun subtitle di zona bawah, dan bebas pop-up mendadak pada `story_emotional`).
+ */
+function drawMoodMotionGraphicsLayer(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  spec: MoodMotionGraphicsSpec | undefined,
+  sceneElapsedSec: number,
+  sceneDurationSec: number,
+  totalElapsedSec: number,
+  sceneIndex: number,
+  isPortrait: boolean,
+): void {
+  if (!spec) {
+    return;
+  }
+
+  const expOut = (x: number) => (x >= 1 ? 1 : 1 - Math.pow(2, -10 * x));
+  const remaining = Math.max(0, sceneDurationSec - sceneElapsedSec);
+  const exitAlpha =
+    sceneDurationSec > 1.0 && remaining < 0.28
+      ? Math.max(0, remaining / 0.28)
+      : 1;
+
+  // 1. Story / Emosional: Ambient Motion Layer (partikel cahaya melayang pelan + vignette gelap), hindari pop-up mendadak
+  if (spec.calloutStyle === "ambient_motion_layer") {
+    ctx.save();
+    const fadeIn = Math.min(1, sceneElapsedSec / 0.65);
+    const layerAlpha = fadeIn * exitAlpha;
+    if (spec.ambientDarkVignette) {
+      const vig = ctx.createRadialGradient(
+        width * 0.5,
+        height * 0.45,
+        Math.min(width, height) * 0.24,
+        width * 0.5,
+        height * 0.5,
+        Math.max(width, height) * 0.72,
+      );
+      vig.addColorStop(0, "rgba(2, 6, 23, 0)");
+      vig.addColorStop(1, `rgba(2, 6, 23, ${(0.34 * layerAlpha).toFixed(3)})`);
+      ctx.fillStyle = vig;
+      ctx.fillRect(0, 0, width, height);
+    }
+    if (spec.ambientParticles) {
+      const count = 16;
+      for (let i = 0; i < count; i += 1) {
+        const seed = (i + 1) * 17.13 + sceneIndex * 11.7;
+        const baseX = ((Math.sin(seed * 1.9) + 1) / 2) * width * 0.9 + width * 0.05;
+        const speed = 10 + (i % 4) * 5;
+        const driftX = Math.sin(totalElapsedSec * 0.45 + seed) * 18;
+        const x = (baseX + driftX + width) % width;
+        const y =
+          height * 0.85 -
+          (((totalElapsedSec * speed + ((Math.cos(seed) + 1) / 2) * height * 0.8) %
+            (height * 0.9)) -
+            20);
+        const r = (isPortrait ? 3.2 : 4.2) + (i % 3) * 2.2;
+        const pulse = 0.14 + 0.12 * Math.sin(totalElapsedSec * 1.1 + seed);
+        const alpha = pulse * layerAlpha;
+        const glow = ctx.createRadialGradient(x, y, 0, x, y, r * 3.5);
+        glow.addColorStop(
+          0,
+          i % 2 === 0
+            ? `rgba(253, 230, 138, ${alpha.toFixed(3)})`
+            : `rgba(196, 181, 253, ${alpha.toFixed(3)})`,
+        );
+        glow.addColorStop(1, "rgba(0, 0, 0, 0)");
+        ctx.fillStyle = glow;
+        ctx.beginPath();
+        ctx.arc(x, y, r * 3.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+    return;
+  }
+
+  // Untuk hook_shock, insight_data, solution_action:
+  // Tampilkan callout/badge di ZONA AMAN KIRI-ATAS (bebas dari 15% atas 9:16, bebas dari subtitle bawah, & bebas dari maskot kanan-bawah)
+  const labelText = (spec.calloutText || "").trim();
+  if (!labelText) {
+    return;
+  }
+
+  const enterDur = spec.mood === "hook_shock" ? 0.22 : 0.34;
+  const enterP = expOut(Math.max(0, Math.min(1, (sceneElapsedSec - 0.06) / enterDur)));
+  const alpha = enterP * exitAlpha;
+  if (alpha <= 0.02) {
+    return;
+  }
+
+  ctx.save();
+  ctx.globalAlpha = alpha;
+
+  const fontSize = isPortrait ? 19 : 22;
+  ctx.font = `800 ${fontSize}px "Montserrat", "Inter", system-ui, sans-serif`;
+  const maxCardW = isPortrait ? width * 0.62 : width * 0.38;
+  const iconBoxW = isPortrait ? 30 : 34;
+  const padX = isPortrait ? 14 : 16;
+  const padY = isPortrait ? 10 : 12;
+  const rawTextW = ctx.measureText(labelText.toUpperCase()).width;
+  const textW = Math.min(rawTextW, maxCardW - iconBoxW - padX * 2 - 10);
+  const cardW = Math.min(maxCardW, iconBoxW + textW + padX * 2 + 12);
+  const cardH = fontSize + padY * 2 + (spec.animatedUnderline ? 7 : 2);
+
+  // Koordinat Safe Zone Kiri-Atas
+  const x = isPortrait ? width * 0.055 : width * 0.038;
+  const baseY = isPortrait ? height * 0.165 : height * 0.055;
+  const slideOffsetY = (1 - enterP) * (spec.mood === "hook_shock" ? -10 : 14);
+  const y = baseY + slideOffsetY;
+  const scale =
+    spec.mood === "hook_shock"
+      ? 0.9 + enterP * 0.1 + Math.sin(enterP * Math.PI) * 0.05
+      : 0.95 + enterP * 0.05;
+
+  ctx.translate(x + cardW / 2, y + cardH / 2);
+  ctx.scale(scale, scale);
+  ctx.translate(-cardW / 2, -cardH / 2);
+
+  // Kartu latar gelap semi-transparan kontras tinggi
+  ctx.fillStyle = "rgba(8, 13, 24, 0.84)";
+  ctx.shadowColor = "rgba(2, 6, 23, 0.55)";
+  ctx.shadowBlur = 14;
+  ctx.shadowOffsetY = 4;
+  drawRoundedRect(ctx, 0, 0, cardW, cardH, 12);
+  ctx.fill();
+  ctx.shadowBlur = 0;
+  ctx.shadowOffsetY = 0;
+
+  // Border gradasi sesuai warna mood
+  const borderGrad = ctx.createLinearGradient(0, 0, cardW, cardH);
+  borderGrad.addColorStop(0, spec.accentPrimary);
+  borderGrad.addColorStop(1, spec.accentSecondary);
+  ctx.strokeStyle = borderGrad;
+  ctx.lineWidth = 2;
+  drawRoundedRect(ctx, 0, 0, cardW, cardH, 12);
+  ctx.stroke();
+
+  // Badge Ikon Aksen (kiri)
+  const iconCx = padX + iconBoxW * 0.42;
+  const iconCy = cardH / 2;
+  const iconR = iconBoxW * 0.4;
+
+  if (spec.accentIcon === "warning_exclamation") {
+    // Segitiga warning kuning-merah + tanda seru
+    const warnGrad = ctx.createLinearGradient(
+      iconCx,
+      iconCy - iconR,
+      iconCx,
+      iconCy + iconR,
+    );
+    warnGrad.addColorStop(0, spec.accentPrimary);
+    warnGrad.addColorStop(1, spec.accentSecondary);
+    ctx.fillStyle = warnGrad;
+    ctx.beginPath();
+    ctx.moveTo(iconCx, iconCy - iconR);
+    ctx.lineTo(iconCx + iconR, iconCy + iconR * 0.85);
+    ctx.lineTo(iconCx - iconR, iconCy + iconR * 0.85);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = "#090C12";
+    ctx.font = `900 ${Math.round(fontSize * 0.78)}px system-ui, sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("!", iconCx, iconCy + 2);
+  } else if (spec.accentIcon === "insight_spark") {
+    // Lingkaran cyan-biru + ikon grafik/spark
+    ctx.fillStyle = "rgba(0, 229, 255, 0.2)";
+    ctx.beginPath();
+    ctx.arc(iconCx, iconCy, iconR, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = spec.accentPrimary;
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(iconCx - iconR * 0.45, iconCy + iconR * 0.28);
+    ctx.lineTo(iconCx - iconR * 0.1, iconCy - iconR * 0.12);
+    ctx.lineTo(iconCx + iconR * 0.16, iconCy + iconR * 0.08);
+    ctx.lineTo(iconCx + iconR * 0.48, iconCy - iconR * 0.36);
+    ctx.stroke();
+  } else if (spec.accentIcon === "check_arrow_up") {
+    // Lingkaran hijau-teal + ceklis / panah naik
+    ctx.fillStyle = "rgba(20, 184, 166, 0.24)";
+    ctx.beginPath();
+    ctx.arc(iconCx, iconCy, iconR, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = spec.accentPrimary;
+    ctx.lineWidth = 2.6;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    ctx.beginPath();
+    ctx.moveTo(iconCx - iconR * 0.42, iconCy + iconR * 0.04);
+    ctx.lineTo(iconCx - iconR * 0.1, iconCy + iconR * 0.36);
+    ctx.lineTo(iconCx + iconR * 0.46, iconCy - iconR * 0.34);
+    ctx.stroke();
+  }
+
+  const textX = padX + iconBoxW + 6;
+  const textY = cardH / 2 - (spec.animatedUnderline ? 2 : 0);
+
+  // Highlight Stabilo untuk solution_action
+  if (spec.highlighterMark) {
+    const hlProgress = expOut(
+      Math.max(0, Math.min(1, (sceneElapsedSec - 0.16) / 0.38)),
+    );
+    ctx.fillStyle = "rgba(20, 184, 166, 0.28)";
+    drawRoundedRect(
+      ctx,
+      textX - 4,
+      textY - fontSize * 0.56,
+      (textW + 8) * hlProgress,
+      fontSize * 1.12,
+      5,
+    );
+    ctx.fill();
+  }
+
+  // Teks Kata Kunci
+  ctx.font = `800 ${fontSize}px "Montserrat", "Inter", system-ui, sans-serif`;
+  ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
+  ctx.fillStyle =
+    spec.mood === "hook_shock" ? "#FEF08A" : "#FFFFFF";
+  ctx.fillText(labelText.toUpperCase(), textX, textY, textW);
+
+  // Animated Underline untuk insight_data
+  if (spec.animatedUnderline) {
+    const lineProgress = expOut(
+      Math.max(0, Math.min(1, (sceneElapsedSec - 0.18) / 0.42)),
+    );
+    const lineY = textY + fontSize * 0.62;
+    const lineGrad = ctx.createLinearGradient(textX, lineY, textX + textW, lineY);
+    lineGrad.addColorStop(0, spec.accentPrimary);
+    lineGrad.addColorStop(1, spec.accentSecondary);
+    ctx.fillStyle = lineGrad;
+    drawRoundedRect(ctx, textX, lineY, Math.max(4, textW * lineProgress), 3.2, 2);
+    ctx.fill();
   }
 
   ctx.restore();
@@ -1376,6 +2134,252 @@ function drawGradientBackground(
   ctx.restore();
 }
 
+
+/**
+ * Merender layer Motion Graphics kontekstual berdasarkan `scene_mood` & `energy_level`
+ * dengan kepatuhan ketat Safe Zone (kiri-atas aman: bebas tabrakan dengan maskot ALBET STUDIO di kanan-bawah
+ * maupun subtitle di zona bawah, dan bebas pop-up mendadak pada `story_emotional`).
+ */
+function drawMoodMotionGraphicsLayer(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  spec: MoodMotionGraphicsSpec | undefined,
+  sceneElapsedSec: number,
+  sceneDurationSec: number,
+  totalElapsedSec: number,
+  sceneIndex: number,
+  isPortrait: boolean,
+): void {
+  if (!spec) {
+    return;
+  }
+
+  const expOut = (x: number) => (x >= 1 ? 1 : 1 - Math.pow(2, -10 * x));
+  const remaining = Math.max(0, sceneDurationSec - sceneElapsedSec);
+  const exitAlpha =
+    sceneDurationSec > 1.0 && remaining < 0.28
+      ? Math.max(0, remaining / 0.28)
+      : 1;
+
+  // 1. Story / Emosional: Ambient Motion Layer (partikel cahaya melayang pelan + vignette gelap), hindari pop-up mendadak
+  if (spec.calloutStyle === "ambient_motion_layer") {
+    ctx.save();
+    const fadeIn = Math.min(1, sceneElapsedSec / 0.65);
+    const layerAlpha = fadeIn * exitAlpha;
+    if (spec.ambientDarkVignette) {
+      const vig = ctx.createRadialGradient(
+        width * 0.5,
+        height * 0.45,
+        Math.min(width, height) * 0.24,
+        width * 0.5,
+        height * 0.5,
+        Math.max(width, height) * 0.72,
+      );
+      vig.addColorStop(0, "rgba(2, 6, 23, 0)");
+      vig.addColorStop(1, `rgba(2, 6, 23, ${(0.34 * layerAlpha).toFixed(3)})`);
+      ctx.fillStyle = vig;
+      ctx.fillRect(0, 0, width, height);
+    }
+    if (spec.ambientParticles) {
+      const count = 16;
+      for (let i = 0; i < count; i += 1) {
+        const seed = (i + 1) * 17.13 + sceneIndex * 11.7;
+        const baseX = ((Math.sin(seed * 1.9) + 1) / 2) * width * 0.9 + width * 0.05;
+        const speed = 10 + (i % 4) * 5;
+        const driftX = Math.sin(totalElapsedSec * 0.45 + seed) * 18;
+        const x = (baseX + driftX + width) % width;
+        const y =
+          height * 0.85 -
+          (((totalElapsedSec * speed + ((Math.cos(seed) + 1) / 2) * height * 0.8) %
+            (height * 0.9)) -
+            20);
+        const r = (isPortrait ? 3.2 : 4.2) + (i % 3) * 2.2;
+        const pulse = 0.14 + 0.12 * Math.sin(totalElapsedSec * 1.1 + seed);
+        const alpha = pulse * layerAlpha;
+        const glow = ctx.createRadialGradient(x, y, 0, x, y, r * 3.5);
+        glow.addColorStop(
+          0,
+          i % 2 === 0
+            ? `rgba(253, 230, 138, ${alpha.toFixed(3)})`
+            : `rgba(196, 181, 253, ${alpha.toFixed(3)})`,
+        );
+        glow.addColorStop(1, "rgba(0, 0, 0, 0)");
+        ctx.fillStyle = glow;
+        ctx.beginPath();
+        ctx.arc(x, y, r * 3.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+    return;
+  }
+
+  // Untuk hook_shock, insight_data, solution_action:
+  // Tampilkan callout/badge di ZONA AMAN KIRI-ATAS (bebas dari 15% atas 9:16, bebas dari subtitle bawah, & bebas dari maskot kanan-bawah)
+  const labelText = (spec.calloutText || "").trim();
+  if (!labelText) {
+    return;
+  }
+
+  const enterDur = spec.mood === "hook_shock" ? 0.22 : 0.34;
+  const enterP = expOut(Math.max(0, Math.min(1, (sceneElapsedSec - 0.06) / enterDur)));
+  const alpha = enterP * exitAlpha;
+  if (alpha <= 0.02) {
+    return;
+  }
+
+  ctx.save();
+  ctx.globalAlpha = alpha;
+
+  const fontSize = isPortrait ? 19 : 22;
+  ctx.font = `800 ${fontSize}px "Montserrat", "Inter", system-ui, sans-serif`;
+  const maxCardW = isPortrait ? width * 0.62 : width * 0.38;
+  const iconBoxW = isPortrait ? 30 : 34;
+  const padX = isPortrait ? 14 : 16;
+  const padY = isPortrait ? 10 : 12;
+  const rawTextW = ctx.measureText(labelText.toUpperCase()).width;
+  const textW = Math.min(rawTextW, maxCardW - iconBoxW - padX * 2 - 10);
+  const cardW = Math.min(maxCardW, iconBoxW + textW + padX * 2 + 12);
+  const cardH = fontSize + padY * 2 + (spec.animatedUnderline ? 7 : 2);
+
+  // Koordinat Safe Zone Kiri-Atas
+  const x = isPortrait ? width * 0.055 : width * 0.038;
+  const baseY = isPortrait ? height * 0.165 : height * 0.055;
+  const slideOffsetY = (1 - enterP) * (spec.mood === "hook_shock" ? -10 : 14);
+  const y = baseY + slideOffsetY;
+  const scale =
+    spec.mood === "hook_shock"
+      ? 0.9 + enterP * 0.1 + Math.sin(enterP * Math.PI) * 0.05
+      : 0.95 + enterP * 0.05;
+
+  ctx.translate(x + cardW / 2, y + cardH / 2);
+  ctx.scale(scale, scale);
+  ctx.translate(-cardW / 2, -cardH / 2);
+
+  // Kartu latar gelap semi-transparan kontras tinggi
+  ctx.fillStyle = "rgba(8, 13, 24, 0.84)";
+  ctx.shadowColor = "rgba(2, 6, 23, 0.55)";
+  ctx.shadowBlur = 14;
+  ctx.shadowOffsetY = 4;
+  drawRoundedRect(ctx, 0, 0, cardW, cardH, 12);
+  ctx.fill();
+  ctx.shadowBlur = 0;
+  ctx.shadowOffsetY = 0;
+
+  // Border gradasi sesuai warna mood
+  const borderGrad = ctx.createLinearGradient(0, 0, cardW, cardH);
+  borderGrad.addColorStop(0, spec.accentPrimary);
+  borderGrad.addColorStop(1, spec.accentSecondary);
+  ctx.strokeStyle = borderGrad;
+  ctx.lineWidth = 2;
+  drawRoundedRect(ctx, 0, 0, cardW, cardH, 12);
+  ctx.stroke();
+
+  // Badge Ikon Aksen (kiri)
+  const iconCx = padX + iconBoxW * 0.42;
+  const iconCy = cardH / 2;
+  const iconR = iconBoxW * 0.4;
+
+  if (spec.accentIcon === "warning_exclamation") {
+    // Segitiga warning kuning-merah + tanda seru
+    const warnGrad = ctx.createLinearGradient(
+      iconCx,
+      iconCy - iconR,
+      iconCx,
+      iconCy + iconR,
+    );
+    warnGrad.addColorStop(0, spec.accentPrimary);
+    warnGrad.addColorStop(1, spec.accentSecondary);
+    ctx.fillStyle = warnGrad;
+    ctx.beginPath();
+    ctx.moveTo(iconCx, iconCy - iconR);
+    ctx.lineTo(iconCx + iconR, iconCy + iconR * 0.85);
+    ctx.lineTo(iconCx - iconR, iconCy + iconR * 0.85);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = "#090C12";
+    ctx.font = `900 ${Math.round(fontSize * 0.78)}px system-ui, sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("!", iconCx, iconCy + 2);
+  } else if (spec.accentIcon === "insight_spark") {
+    // Lingkaran cyan-biru + ikon grafik/spark
+    ctx.fillStyle = "rgba(0, 229, 255, 0.2)";
+    ctx.beginPath();
+    ctx.arc(iconCx, iconCy, iconR, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = spec.accentPrimary;
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(iconCx - iconR * 0.45, iconCy + iconR * 0.28);
+    ctx.lineTo(iconCx - iconR * 0.1, iconCy - iconR * 0.12);
+    ctx.lineTo(iconCx + iconR * 0.16, iconCy + iconR * 0.08);
+    ctx.lineTo(iconCx + iconR * 0.48, iconCy - iconR * 0.36);
+    ctx.stroke();
+  } else if (spec.accentIcon === "check_arrow_up") {
+    // Lingkaran hijau-teal + ceklis / panah naik
+    ctx.fillStyle = "rgba(20, 184, 166, 0.24)";
+    ctx.beginPath();
+    ctx.arc(iconCx, iconCy, iconR, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = spec.accentPrimary;
+    ctx.lineWidth = 2.6;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    ctx.beginPath();
+    ctx.moveTo(iconCx - iconR * 0.42, iconCy + iconR * 0.04);
+    ctx.lineTo(iconCx - iconR * 0.1, iconCy + iconR * 0.36);
+    ctx.lineTo(iconCx + iconR * 0.46, iconCy - iconR * 0.34);
+    ctx.stroke();
+  }
+
+  const textX = padX + iconBoxW + 6;
+  const textY = cardH / 2 - (spec.animatedUnderline ? 2 : 0);
+
+  // Highlight Stabilo untuk solution_action
+  if (spec.highlighterMark) {
+    const hlProgress = expOut(
+      Math.max(0, Math.min(1, (sceneElapsedSec - 0.16) / 0.38)),
+    );
+    ctx.fillStyle = "rgba(20, 184, 166, 0.28)";
+    drawRoundedRect(
+      ctx,
+      textX - 4,
+      textY - fontSize * 0.56,
+      (textW + 8) * hlProgress,
+      fontSize * 1.12,
+      5,
+    );
+    ctx.fill();
+  }
+
+  // Teks Kata Kunci
+  ctx.font = `800 ${fontSize}px "Montserrat", "Inter", system-ui, sans-serif`;
+  ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
+  ctx.fillStyle =
+    spec.mood === "hook_shock" ? "#FEF08A" : "#FFFFFF";
+  ctx.fillText(labelText.toUpperCase(), textX, textY, textW);
+
+  // Animated Underline untuk insight_data
+  if (spec.animatedUnderline) {
+    const lineProgress = expOut(
+      Math.max(0, Math.min(1, (sceneElapsedSec - 0.18) / 0.42)),
+    );
+    const lineY = textY + fontSize * 0.62;
+    const lineGrad = ctx.createLinearGradient(textX, lineY, textX + textW, lineY);
+    lineGrad.addColorStop(0, spec.accentPrimary);
+    lineGrad.addColorStop(1, spec.accentSecondary);
+    ctx.fillStyle = lineGrad;
+    drawRoundedRect(ctx, textX, lineY, Math.max(4, textW * lineProgress), 3.2, 2);
+    ctx.fill();
+  }
+
+  ctx.restore();
+}
+
 /**
  * Pra-render lapisan overlay statis (scrim keterbacaan + vignette + color grade + bottom scrim)
  * ke satu kanvas offscreen sekali per render sehingga per frame cukup 1x drawImage.
@@ -1517,12 +2521,14 @@ function drawSceneFrame(
   const drift = computeHandheldDrift(totalElapsedSec, cinematic.handheldStrength);
   const sceneSfx = resolveSceneFoleySfx(scene, sceneIndex, totalScenes, aspectRatio);
   const hasImpactShake =
-    cinematic.chromaticImpact &&
-    (sceneIndex === 0 ||
-      sceneIndex === totalScenes - 1 ||
-      sceneSfx === "sub_drop" ||
-      sceneSfx === "heartbeat_thud" ||
-      sceneSfx === "tape_stop");
+    animation.scene_mood !== "story_emotional" &&
+    (Boolean(animation.moodGraphics?.cameraShake) ||
+      (cinematic.chromaticImpact &&
+        (sceneIndex === 0 ||
+          sceneIndex === totalScenes - 1 ||
+          sceneSfx === "sub_drop" ||
+          sceneSfx === "heartbeat_thud" ||
+          sceneSfx === "tape_stop")));
   const impactShake = computeCameraImpactShake(sceneElapsedSec, hasImpactShake);
   const patternInterruptBoost = computePatternInterruptScale(
     sceneElapsedSec,
@@ -1863,6 +2869,21 @@ function drawSceneFrame(
       opacity: 0.9,
     });
     ctx.restore();
+  }
+
+  // 2e. Context-Aware Mood Director Motion Graphics Layer (Safe Zone kiri-atas / Ambient Layer)
+  if (!isPaperCutoutMode && !isStickmanLowPolyMode) {
+    drawMoodMotionGraphicsLayer(
+      ctx,
+      width,
+      height,
+      animation.moodGraphics,
+      sceneElapsedSec,
+      sceneDurationSec,
+      totalElapsedSec,
+      sceneIndex,
+      isPortrait,
+    );
   }
 
   const padX = isPortrait ? 44 : 64;
@@ -2224,6 +3245,132 @@ function compositeSceneTransition(
     const inH = height * inScale;
     ctx.globalAlpha = eased;
     ctx.drawImage(toCanvas, (width - inW) / 2, (height - inH) / 2, inW, inH);
+  } else if (transition === "zoom_punch") {
+    // Fast 0.2s punch-in zoom cut (hook_shock)
+    const punchOut = 1 - Math.pow(2, -10 * p);
+    if (p < 0.5) {
+      const s = 1 + (p / 0.5) * 0.24;
+      const w = width * s;
+      const h = height * s;
+      ctx.drawImage(fromCanvas, (width - w) / 2, (height - h) / 2, w, h);
+    } else {
+      const inP = (p - 0.5) / 0.5;
+      const s = 0.88 + (1 - Math.pow(2, -8 * inP)) * 0.12;
+      const w = width * s;
+      const h = height * s;
+      ctx.drawImage(toCanvas, (width - w) / 2, (height - h) / 2, w, h);
+    }
+    const flashAlpha = midPeak * 0.36;
+    if (flashAlpha > 0.02) {
+      ctx.fillStyle = `rgba(250, 204, 21, ${(flashAlpha * (0.6 + punchOut * 0.4)).toFixed(2)})`;
+      ctx.fillRect(0, 0, width, height);
+    }
+  } else if (transition === "micro_glitch") {
+    // Fast 0.2s RGB micro-glitch cut (hook_shock)
+    const baseCanvas = p < 0.5 ? fromCanvas : toCanvas;
+    ctx.drawImage(baseCanvas, 0, 0, width, height);
+    const sliceCount = 5;
+    const sliceH = Math.ceil(height / sliceCount);
+    const jitter = Math.round(midPeak * width * 0.042);
+    for (let s = 0; s < sliceCount; s += 1) {
+      const sy = s * sliceH;
+      const dir = s % 2 === 0 ? 1 : -1;
+      const dx = dir * jitter * (0.6 + ((s * 37) % 10) * 0.06);
+      ctx.save();
+      ctx.globalAlpha = 0.78;
+      ctx.drawImage(
+        p < 0.5 ? toCanvas : fromCanvas,
+        0,
+        sy,
+        width,
+        sliceH,
+        dx,
+        sy,
+        width,
+        sliceH,
+      );
+      ctx.restore();
+    }
+    if (midPeak > 0.2) {
+      ctx.fillStyle = `rgba(239, 68, 68, ${(midPeak * 0.22).toFixed(2)})`;
+      ctx.fillRect(0, 0, width, height);
+    }
+  } else if (transition === "whip_pan" || transition === "whip_pan_right") {
+    // 0.35s directional whip pan with smooth ease-out curve (insight_data)
+    const dir = transition === "whip_pan_right" ? -1 : 1;
+    const expEase = p >= 1 ? 1 : 1 - Math.pow(2, -9 * p);
+    const shiftX = expEase * width * dir;
+    const trailPx = midPeak * 28 * dir;
+    ctx.globalAlpha = Math.max(0.15, 1 - expEase * 0.4);
+    ctx.drawImage(fromCanvas, -shiftX, 0, width, height);
+    if (Math.abs(trailPx) > 2) {
+      ctx.globalAlpha = midPeak * 0.26;
+      ctx.drawImage(fromCanvas, -shiftX + trailPx, 0, width, height);
+    }
+    ctx.globalAlpha = Math.min(1, 0.78 + expEase * 0.22);
+    ctx.drawImage(toCanvas, dir * width - shiftX, 0, width, height);
+    if (Math.abs(trailPx) > 2) {
+      ctx.globalAlpha = midPeak * 0.22;
+      ctx.drawImage(toCanvas, dir * width - shiftX + trailPx, 0, width, height);
+    }
+  } else if (transition === "diagonal_wipe") {
+    // 0.32s-0.35s crisp diagonal wipe with glowing accent seam (insight_data / solution_action)
+    const expEase = p >= 1 ? 1 : 1 - Math.pow(2, -8.5 * p);
+    ctx.drawImage(fromCanvas, 0, 0, width, height);
+    const skew = width * 0.24;
+    const edgeX = -skew + expEase * (width + skew * 2);
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(edgeX + skew, 0);
+    ctx.lineTo(edgeX - skew, height);
+    ctx.lineTo(0, height);
+    ctx.closePath();
+    ctx.clip();
+    ctx.drawImage(toCanvas, 0, 0, width, height);
+    ctx.restore();
+    // Garis cahaya diagonal tipis di tepi sapuan
+    if (midPeak > 0.08) {
+      ctx.save();
+      ctx.strokeStyle = `rgba(56, 189, 248, ${(midPeak * 0.82).toFixed(2)})`;
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.moveTo(edgeX + skew, 0);
+      ctx.lineTo(edgeX - skew, height);
+      ctx.stroke();
+      ctx.restore();
+    }
+  } else if (transition === "slide_up") {
+    // 0.32s energetic slide-up (solution_action)
+    const expEase = p >= 1 ? 1 : 1 - Math.pow(2, -9 * p);
+    const shiftY = expEase * height;
+    ctx.globalAlpha = Math.max(0.2, 1 - expEase * 0.45);
+    ctx.drawImage(fromCanvas, 0, -shiftY * 0.35, width, height);
+    ctx.globalAlpha = 1;
+    ctx.drawImage(toCanvas, 0, height - shiftY, width, height);
+  } else if (transition === "light_flash") {
+    // 0.6s soft warm light flash dissolve (story_emotional)
+    ctx.globalAlpha = 1 - eased;
+    ctx.drawImage(fromCanvas, 0, 0, width, height);
+    ctx.globalAlpha = eased;
+    ctx.drawImage(toCanvas, 0, 0, width, height);
+    const glowAlpha = Math.pow(midPeak, 1.35) * 0.48;
+    if (glowAlpha > 0.015) {
+      ctx.globalAlpha = 1;
+      const lightGrad = ctx.createRadialGradient(
+        width * 0.5,
+        height * 0.45,
+        0,
+        width * 0.5,
+        height * 0.5,
+        Math.max(width, height) * 0.72,
+      );
+      lightGrad.addColorStop(0, `rgba(254, 243, 199, ${glowAlpha.toFixed(3)})`);
+      lightGrad.addColorStop(0.55, `rgba(253, 230, 138, ${(glowAlpha * 0.45).toFixed(3)})`);
+      lightGrad.addColorStop(1, "rgba(255, 255, 255, 0)");
+      ctx.fillStyle = lightGrad;
+      ctx.fillRect(0, 0, width, height);
+    }
   } else if (transition === "slide-left") {
     // Slide sinematik ultra-halus tanpa ctx.filter blur (bebas frame-drop 50-150ms):
     // gunakan directional ghost trail ringan berbasis globalAlpha + drawImage GPU-fast.
@@ -2302,6 +3449,252 @@ function compositeSceneTransition(
       ctx.fillStyle = `rgba(224, 242, 254, ${flashAlpha.toFixed(2)})`;
       ctx.fillRect(0, 0, width, height);
     }
+  }
+
+  ctx.restore();
+}
+
+
+/**
+ * Merender layer Motion Graphics kontekstual berdasarkan `scene_mood` & `energy_level`
+ * dengan kepatuhan ketat Safe Zone (kiri-atas aman: bebas tabrakan dengan maskot ALBET STUDIO di kanan-bawah
+ * maupun subtitle di zona bawah, dan bebas pop-up mendadak pada `story_emotional`).
+ */
+function drawMoodMotionGraphicsLayer(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  spec: MoodMotionGraphicsSpec | undefined,
+  sceneElapsedSec: number,
+  sceneDurationSec: number,
+  totalElapsedSec: number,
+  sceneIndex: number,
+  isPortrait: boolean,
+): void {
+  if (!spec) {
+    return;
+  }
+
+  const expOut = (x: number) => (x >= 1 ? 1 : 1 - Math.pow(2, -10 * x));
+  const remaining = Math.max(0, sceneDurationSec - sceneElapsedSec);
+  const exitAlpha =
+    sceneDurationSec > 1.0 && remaining < 0.28
+      ? Math.max(0, remaining / 0.28)
+      : 1;
+
+  // 1. Story / Emosional: Ambient Motion Layer (partikel cahaya melayang pelan + vignette gelap), hindari pop-up mendadak
+  if (spec.calloutStyle === "ambient_motion_layer") {
+    ctx.save();
+    const fadeIn = Math.min(1, sceneElapsedSec / 0.65);
+    const layerAlpha = fadeIn * exitAlpha;
+    if (spec.ambientDarkVignette) {
+      const vig = ctx.createRadialGradient(
+        width * 0.5,
+        height * 0.45,
+        Math.min(width, height) * 0.24,
+        width * 0.5,
+        height * 0.5,
+        Math.max(width, height) * 0.72,
+      );
+      vig.addColorStop(0, "rgba(2, 6, 23, 0)");
+      vig.addColorStop(1, `rgba(2, 6, 23, ${(0.34 * layerAlpha).toFixed(3)})`);
+      ctx.fillStyle = vig;
+      ctx.fillRect(0, 0, width, height);
+    }
+    if (spec.ambientParticles) {
+      const count = 16;
+      for (let i = 0; i < count; i += 1) {
+        const seed = (i + 1) * 17.13 + sceneIndex * 11.7;
+        const baseX = ((Math.sin(seed * 1.9) + 1) / 2) * width * 0.9 + width * 0.05;
+        const speed = 10 + (i % 4) * 5;
+        const driftX = Math.sin(totalElapsedSec * 0.45 + seed) * 18;
+        const x = (baseX + driftX + width) % width;
+        const y =
+          height * 0.85 -
+          (((totalElapsedSec * speed + ((Math.cos(seed) + 1) / 2) * height * 0.8) %
+            (height * 0.9)) -
+            20);
+        const r = (isPortrait ? 3.2 : 4.2) + (i % 3) * 2.2;
+        const pulse = 0.14 + 0.12 * Math.sin(totalElapsedSec * 1.1 + seed);
+        const alpha = pulse * layerAlpha;
+        const glow = ctx.createRadialGradient(x, y, 0, x, y, r * 3.5);
+        glow.addColorStop(
+          0,
+          i % 2 === 0
+            ? `rgba(253, 230, 138, ${alpha.toFixed(3)})`
+            : `rgba(196, 181, 253, ${alpha.toFixed(3)})`,
+        );
+        glow.addColorStop(1, "rgba(0, 0, 0, 0)");
+        ctx.fillStyle = glow;
+        ctx.beginPath();
+        ctx.arc(x, y, r * 3.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+    return;
+  }
+
+  // Untuk hook_shock, insight_data, solution_action:
+  // Tampilkan callout/badge di ZONA AMAN KIRI-ATAS (bebas dari 15% atas 9:16, bebas dari subtitle bawah, & bebas dari maskot kanan-bawah)
+  const labelText = (spec.calloutText || "").trim();
+  if (!labelText) {
+    return;
+  }
+
+  const enterDur = spec.mood === "hook_shock" ? 0.22 : 0.34;
+  const enterP = expOut(Math.max(0, Math.min(1, (sceneElapsedSec - 0.06) / enterDur)));
+  const alpha = enterP * exitAlpha;
+  if (alpha <= 0.02) {
+    return;
+  }
+
+  ctx.save();
+  ctx.globalAlpha = alpha;
+
+  const fontSize = isPortrait ? 19 : 22;
+  ctx.font = `800 ${fontSize}px "Montserrat", "Inter", system-ui, sans-serif`;
+  const maxCardW = isPortrait ? width * 0.62 : width * 0.38;
+  const iconBoxW = isPortrait ? 30 : 34;
+  const padX = isPortrait ? 14 : 16;
+  const padY = isPortrait ? 10 : 12;
+  const rawTextW = ctx.measureText(labelText.toUpperCase()).width;
+  const textW = Math.min(rawTextW, maxCardW - iconBoxW - padX * 2 - 10);
+  const cardW = Math.min(maxCardW, iconBoxW + textW + padX * 2 + 12);
+  const cardH = fontSize + padY * 2 + (spec.animatedUnderline ? 7 : 2);
+
+  // Koordinat Safe Zone Kiri-Atas
+  const x = isPortrait ? width * 0.055 : width * 0.038;
+  const baseY = isPortrait ? height * 0.165 : height * 0.055;
+  const slideOffsetY = (1 - enterP) * (spec.mood === "hook_shock" ? -10 : 14);
+  const y = baseY + slideOffsetY;
+  const scale =
+    spec.mood === "hook_shock"
+      ? 0.9 + enterP * 0.1 + Math.sin(enterP * Math.PI) * 0.05
+      : 0.95 + enterP * 0.05;
+
+  ctx.translate(x + cardW / 2, y + cardH / 2);
+  ctx.scale(scale, scale);
+  ctx.translate(-cardW / 2, -cardH / 2);
+
+  // Kartu latar gelap semi-transparan kontras tinggi
+  ctx.fillStyle = "rgba(8, 13, 24, 0.84)";
+  ctx.shadowColor = "rgba(2, 6, 23, 0.55)";
+  ctx.shadowBlur = 14;
+  ctx.shadowOffsetY = 4;
+  drawRoundedRect(ctx, 0, 0, cardW, cardH, 12);
+  ctx.fill();
+  ctx.shadowBlur = 0;
+  ctx.shadowOffsetY = 0;
+
+  // Border gradasi sesuai warna mood
+  const borderGrad = ctx.createLinearGradient(0, 0, cardW, cardH);
+  borderGrad.addColorStop(0, spec.accentPrimary);
+  borderGrad.addColorStop(1, spec.accentSecondary);
+  ctx.strokeStyle = borderGrad;
+  ctx.lineWidth = 2;
+  drawRoundedRect(ctx, 0, 0, cardW, cardH, 12);
+  ctx.stroke();
+
+  // Badge Ikon Aksen (kiri)
+  const iconCx = padX + iconBoxW * 0.42;
+  const iconCy = cardH / 2;
+  const iconR = iconBoxW * 0.4;
+
+  if (spec.accentIcon === "warning_exclamation") {
+    // Segitiga warning kuning-merah + tanda seru
+    const warnGrad = ctx.createLinearGradient(
+      iconCx,
+      iconCy - iconR,
+      iconCx,
+      iconCy + iconR,
+    );
+    warnGrad.addColorStop(0, spec.accentPrimary);
+    warnGrad.addColorStop(1, spec.accentSecondary);
+    ctx.fillStyle = warnGrad;
+    ctx.beginPath();
+    ctx.moveTo(iconCx, iconCy - iconR);
+    ctx.lineTo(iconCx + iconR, iconCy + iconR * 0.85);
+    ctx.lineTo(iconCx - iconR, iconCy + iconR * 0.85);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = "#090C12";
+    ctx.font = `900 ${Math.round(fontSize * 0.78)}px system-ui, sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("!", iconCx, iconCy + 2);
+  } else if (spec.accentIcon === "insight_spark") {
+    // Lingkaran cyan-biru + ikon grafik/spark
+    ctx.fillStyle = "rgba(0, 229, 255, 0.2)";
+    ctx.beginPath();
+    ctx.arc(iconCx, iconCy, iconR, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = spec.accentPrimary;
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(iconCx - iconR * 0.45, iconCy + iconR * 0.28);
+    ctx.lineTo(iconCx - iconR * 0.1, iconCy - iconR * 0.12);
+    ctx.lineTo(iconCx + iconR * 0.16, iconCy + iconR * 0.08);
+    ctx.lineTo(iconCx + iconR * 0.48, iconCy - iconR * 0.36);
+    ctx.stroke();
+  } else if (spec.accentIcon === "check_arrow_up") {
+    // Lingkaran hijau-teal + ceklis / panah naik
+    ctx.fillStyle = "rgba(20, 184, 166, 0.24)";
+    ctx.beginPath();
+    ctx.arc(iconCx, iconCy, iconR, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = spec.accentPrimary;
+    ctx.lineWidth = 2.6;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    ctx.beginPath();
+    ctx.moveTo(iconCx - iconR * 0.42, iconCy + iconR * 0.04);
+    ctx.lineTo(iconCx - iconR * 0.1, iconCy + iconR * 0.36);
+    ctx.lineTo(iconCx + iconR * 0.46, iconCy - iconR * 0.34);
+    ctx.stroke();
+  }
+
+  const textX = padX + iconBoxW + 6;
+  const textY = cardH / 2 - (spec.animatedUnderline ? 2 : 0);
+
+  // Highlight Stabilo untuk solution_action
+  if (spec.highlighterMark) {
+    const hlProgress = expOut(
+      Math.max(0, Math.min(1, (sceneElapsedSec - 0.16) / 0.38)),
+    );
+    ctx.fillStyle = "rgba(20, 184, 166, 0.28)";
+    drawRoundedRect(
+      ctx,
+      textX - 4,
+      textY - fontSize * 0.56,
+      (textW + 8) * hlProgress,
+      fontSize * 1.12,
+      5,
+    );
+    ctx.fill();
+  }
+
+  // Teks Kata Kunci
+  ctx.font = `800 ${fontSize}px "Montserrat", "Inter", system-ui, sans-serif`;
+  ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
+  ctx.fillStyle =
+    spec.mood === "hook_shock" ? "#FEF08A" : "#FFFFFF";
+  ctx.fillText(labelText.toUpperCase(), textX, textY, textW);
+
+  // Animated Underline untuk insight_data
+  if (spec.animatedUnderline) {
+    const lineProgress = expOut(
+      Math.max(0, Math.min(1, (sceneElapsedSec - 0.18) / 0.42)),
+    );
+    const lineY = textY + fontSize * 0.62;
+    const lineGrad = ctx.createLinearGradient(textX, lineY, textX + textW, lineY);
+    lineGrad.addColorStop(0, spec.accentPrimary);
+    lineGrad.addColorStop(1, spec.accentSecondary);
+    ctx.fillStyle = lineGrad;
+    drawRoundedRect(ctx, textX, lineY, Math.max(4, textW * lineProgress), 3.2, 2);
+    ctx.fill();
   }
 
   ctx.restore();
@@ -2521,12 +3914,17 @@ export async function renderStoryboardToWebm(
 
   const cinematic = normalizeCinematicConfig(rawCinematic);
 
-  const resolvedAnimations: SceneAnimationPlan[] = scenes.map((scene, idx) =>
-    resolveSceneAnimation(scene, idx, scenes.length, {
-      animationPlan,
-      tone,
-    }),
-  );
+  const resolvedAnimations: SceneAnimationPlan[] = [];
+  for (let idx = 0; idx < scenes.length; idx += 1) {
+    const prev = idx > 0 ? resolvedAnimations[idx - 1] : undefined;
+    resolvedAnimations.push(
+      resolveSceneAnimation(scenes[idx], idx, scenes.length, {
+        animationPlan,
+        tone,
+        previousPlan: prev,
+      }),
+    );
+  }
 
   const fps = options.fps ?? 30;
   const width = aspectRatio === "9:16" ? 720 : 1280;
@@ -3262,7 +4660,8 @@ export async function renderStoryboardToWebm(
             const sceneElapsed = Math.max(0, elapsedSec - bound.start);
             const remainingInScene = Math.max(0, bound.end - elapsedSec);
             const transitionWindow = Math.min(
-              SCENE_TRANSITION_DURATION_SEC,
+              resolvedAnimations[sceneIdx]?.transitionDurationSec ??
+                SCENE_TRANSITION_DURATION_SEC,
               bound.duration * 0.35,
             );
             const hasNextScene = sceneIdx < scenes.length - 1;
@@ -3949,7 +5348,8 @@ export async function renderStoryboardToWebm(
       const sceneElapsed = Math.max(0, elapsedSec - bound.start);
       const remainingInScene = bound.end - elapsedSec;
       const transitionWindow = Math.min(
-        SCENE_TRANSITION_DURATION_SEC,
+        resolvedAnimations[sceneIdx]?.transitionDurationSec ??
+          SCENE_TRANSITION_DURATION_SEC,
         bound.duration * 0.35,
       );
       const hasNextScene = sceneIdx < scenes.length - 1;

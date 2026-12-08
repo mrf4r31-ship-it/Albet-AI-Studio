@@ -188,18 +188,24 @@ import { saveRenderedVideoToBackend } from "../../agents/studio-api-client.ts";
 import { TaskStore, taskStore } from "../../agents/task-store.ts";
 import {
   CAMERA_MOTION_PRESETS,
+  ENERGY_LEVEL_VALUES,
   MOTION_OVERLAY_PRESETS,
+  SCENE_MOOD_OPTIONS,
   TEXT_ANIMATION_PRESETS,
   TRANSITION_OUT_PRESETS,
   deriveDeterministicSceneAnimation,
   getCameraMotionLabel,
+  getEnergyLevelLabel,
   getMotionOverlayLabel,
+  getSceneMoodMeta,
   getTextAnimationLabel,
   getTransitionOutLabel,
   resolveSceneAnimation,
   type CameraMotionPreset,
+  type EnergyLevel,
   type MotionOverlayPreset,
   type SceneAnimationOverride,
+  type SceneMood,
   type TextAnimationPreset,
   type TransitionOutPreset,
 } from "../../agents/workers/animator.worker.ts";
@@ -5335,6 +5341,18 @@ function StoryboardEditorWorkspace({
         onVideoExported={handleVideoExported}
         onOpenAssets={onOpenAssets}
         onOpenAutoPublish={onOpenAutoPublish}
+        onSceneMoodOverride={(idx, patch) => {
+          updateSceneAt(
+            idx,
+            {
+              scene_mood: patch.scene_mood,
+              ...(patch.energy_level !== undefined
+                ? { energy_level: patch.energy_level }
+                : {}),
+            },
+            true,
+          );
+        }}
       />
 
       {/* Split Workspace: Daftar Scene Storyboard + Media B-Roll & Form Editor */}
@@ -6462,8 +6480,17 @@ function StoryboardEditorWorkspace({
               )}
             </div>
 
-            {/* Kontrol Cepat Animasi & Motion Graphics per Scene (Animator AI) */}
+            {/* Kontrol Cepat Animasi & Motion Graphics per Scene (Context-Aware Mood Director) */}
             {(() => {
+              const prevResolvedAnim =
+                safeIndex > 0
+                  ? resolveSceneAnimation(
+                      draftScenes[safeIndex - 1],
+                      safeIndex - 1,
+                      draftScenes.length,
+                      { animationPlan, tone: script.tone, format: script.format },
+                    )
+                  : undefined;
               const baseAnimatorPlan =
                 animationPlan?.scenes.find(
                   (item) => item.sceneNumber === currentScene.sceneNumber,
@@ -6472,17 +6499,29 @@ function StoryboardEditorWorkspace({
                   currentScene,
                   safeIndex,
                   draftScenes.length,
-                  { tone: script.tone, format: script.format },
+                  {
+                    tone: script.tone,
+                    format: script.format,
+                    previous: prevResolvedAnim,
+                  },
                 );
               const resolvedCurrentAnim = resolveSceneAnimation(
                 currentScene,
                 safeIndex,
                 draftScenes.length,
-                { animationPlan, tone: script.tone, format: script.format },
+                {
+                  animationPlan,
+                  tone: script.tone,
+                  format: script.format,
+                  previousPlan: prevResolvedAnim,
+                },
               );
+              const currentMoodMeta = getSceneMoodMeta(resolvedCurrentAnim.scene_mood);
               const currentOverride = currentScene.animation;
               const hasManualOverride = Boolean(
-                currentOverride && Object.keys(currentOverride).length > 0,
+                (currentOverride && Object.keys(currentOverride).length > 0) ||
+                  currentScene.scene_mood !== undefined ||
+                  currentScene.energy_level !== undefined,
               );
 
               const updateSceneAnimationField = <
@@ -6540,7 +6579,15 @@ function StoryboardEditorWorkspace({
                       <button
                         type="button"
                         onClick={() =>
-                          updateSceneAt(safeIndex, { animation: undefined }, true)
+                          updateSceneAt(
+                            safeIndex,
+                            {
+                              animation: undefined,
+                              scene_mood: undefined,
+                              energy_level: undefined,
+                            },
+                            true,
+                          )
                         }
                         className="inline-flex items-center gap-1 rounded-md border border-cyan-400/30 bg-cyan-500/10 px-2 py-1 text-[10px] font-medium text-cyan-200 transition-colors hover:bg-cyan-500/20"
                       >
@@ -6550,7 +6597,94 @@ function StoryboardEditorWorkspace({
                     )}
                   </div>
 
+                  {/* Ringkasan Context-Aware Mood Director */}
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/[0.08] bg-[#080d18] px-3 py-2 text-[11px]">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span
+                        style={{
+                          borderColor: `${currentMoodMeta.accentPrimary}88`,
+                          color: currentMoodMeta.accentPrimary,
+                        }}
+                        className="rounded border bg-white/[0.04] px-2 py-0.5 text-[10px] font-bold tracking-wide uppercase"
+                      >
+                        {currentMoodMeta.badgeText}
+                      </span>
+                      <span className="rounded border border-white/10 bg-white/[0.04] px-1.5 py-0.5 text-[10px] text-slate-200">
+                        Energi {getEnergyLevelLabel(resolvedCurrentAnim.energy_level)}
+                      </span>
+                      <span className="rounded border border-violet-400/30 bg-violet-500/10 px-1.5 py-0.5 text-[10px] text-violet-200">
+                        Transisi {resolvedCurrentAnim.transitionDurationSec.toFixed(2)}d
+                      </span>
+                    </div>
+                    {resolvedCurrentAnim.rationale && (
+                      <p className="text-[10px] text-slate-400">
+                        {resolvedCurrentAnim.rationale}
+                      </p>
+                    )}
+                  </div>
+
                   <div className="mt-3.5 grid gap-3 sm:grid-cols-2">
+                    <div>
+                      <label
+                        htmlFor="scene-mood-director"
+                        className="mb-1 block text-[11px] font-medium text-amber-200"
+                      >
+                        Mood / Tema Scene (Mood Director)
+                      </label>
+                      <select
+                        id="scene-mood-director"
+                        value={currentScene.scene_mood ?? ""}
+                        onChange={(event) => {
+                          const raw = event.target.value as SceneMood | "";
+                          updateSceneAt(
+                            safeIndex,
+                            { scene_mood: raw || undefined },
+                            true,
+                          );
+                        }}
+                        className="w-full rounded-lg border border-white/[0.1] bg-[#080d18] px-2.5 py-1.5 text-xs text-white focus:border-amber-400/60 focus:outline-none"
+                      >
+                        <option value="">
+                          Auto · {currentMoodMeta.shortLabel}
+                        </option>
+                        {SCENE_MOOD_OPTIONS.map((opt) => (
+                          <option key={opt.id} value={opt.id}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="scene-energy-level"
+                        className="mb-1 block text-[11px] font-medium text-rose-200"
+                      >
+                        Level Energi Narasi
+                      </label>
+                      <select
+                        id="scene-energy-level"
+                        value={currentScene.energy_level ?? ""}
+                        onChange={(event) => {
+                          const raw = event.target.value as EnergyLevel | "";
+                          updateSceneAt(
+                            safeIndex,
+                            { energy_level: raw || undefined },
+                            true,
+                          );
+                        }}
+                        className="w-full rounded-lg border border-white/[0.1] bg-[#080d18] px-2.5 py-1.5 text-xs text-white focus:border-rose-400/60 focus:outline-none"
+                      >
+                        <option value="">
+                          Auto · Energi {getEnergyLevelLabel(resolvedCurrentAnim.energy_level)}
+                        </option>
+                        {ENERGY_LEVEL_VALUES.map((lvl) => (
+                          <option key={lvl} value={lvl}>
+                            Energi {getEnergyLevelLabel(lvl)} ({lvl})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
                     <div>
                       <label
                         htmlFor="scene-anim-camera"

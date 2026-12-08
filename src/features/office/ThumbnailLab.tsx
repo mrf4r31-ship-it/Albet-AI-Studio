@@ -233,6 +233,12 @@ export function ThumbnailLab({
   }, [activeRecord]);
 
   const [selectedSeoVarId, setSelectedSeoVarId] = useState<"A" | "B" | "C">("A");
+  const bgRegenNonceRef = useRef<number>(0);
+  const [lastBgPromptDebug, setLastBgPromptDebug] = useState<{
+    headline: string;
+    prompt: string;
+    seed?: number;
+  } | null>(null);
   const [aiHeadlineState, setAiHeadlineState] = useState<{
     topic: string;
     items: readonly GeneratedThumbnailHeadline[];
@@ -756,35 +762,47 @@ export function ThumbnailLab({
     }
   };
 
-  // GENERATE / CLONE LATAR THUMBNAIL AI PENASARAN (HIGH-CTR & BEBAS TEKS!)
-  const handleCloneCleanAiBackground = async () => {
+  // GENERATE / CLONE LATAR THUMBNAIL AI PENASARAN (HIGH-CTR, BEBAS WAJAH/KARAKTER & BEBAS TEKS!)
+  const handleCloneCleanAiBackground = async (
+    overrideVariation?: ThumbnailSeoVariation,
+  ) => {
+    const targetVariation = overrideVariation ?? activeSeoVariation;
+    const textLayers = doc.layers.filter(
+      (l): l is ThumbnailTextLayer => l.kind === "text" && l.visible,
+    );
+    const headlineTop = overrideVariation
+      ? overrideVariation.spec.headlineTop
+      : (textLayers[0]?.text ?? targetVariation.spec.headlineTop);
+    const headlineAccent = overrideVariation
+      ? overrideVariation.spec.headlineAccent
+      : (textLayers[1]?.text ?? targetVariation.spec.headlineAccent);
+    const activeHeadline = `${headlineTop ?? ""} ${headlineAccent ?? ""}`.trim();
+
     setBusyLabel(
-      "Merender latar visual thumbnail penasaran (High-CTR, bebas teks) sesuai topik & narasi...",
+      `Merender latar objek/suasana High-CTR untuk "${activeHeadline || activeTopic}" (tanpa wajah & tanpa teks)...`,
     );
     setFeedback(null);
     try {
-      const textLayers = doc.layers.filter(
-        (l): l is ThumbnailTextLayer => l.kind === "text" && l.visible,
-      );
+      bgRegenNonceRef.current += 1;
+      const regenNonce = bgRegenNonceRef.current;
+
       const pseudoSpec = {
-        ...activeSeoVariation.spec,
+        ...targetVariation.spec,
         aspect: doc.aspect,
-        headlineTop: textLayers[0]?.text ?? activeSeoVariation.spec.headlineTop,
-        headlineAccent: textLayers[1]?.text ?? activeSeoVariation.spec.headlineAccent,
+        headlineTop,
+        headlineAccent,
         accentColor:
-          refThumbAnalysis?.accentColor ?? activeSeoVariation.spec.accentColor ?? "#facc15",
+          refThumbAnalysis?.accentColor ?? targetVariation.spec.accentColor ?? "#facc15",
       };
 
       const res = await generateAiThumbnailBackgroundFromReference({
-        topic:
-          activeRecord?.topic ??
-          textLayers.map((t) => t.text).join(" ") ??
-          "Konten YouTube",
+        topic: activeRecord?.topic ?? activeTopic ?? "Konten YouTube",
+        activeHeadline,
         narration: activeNarrationSummary,
         spec: pseudoSpec,
         aiStyleId: preferredStyleId,
-        visualHookDirective: activeSeoVariation.visualHookDirective,
-        scenePromptOverride: doc.referencePrompt,
+        variationKey: targetVariation.id,
+        regenNonce,
         imageRefAnalysis: refThumbAnalysis,
         videoRefDna: studioRefState.activeReferenceDna,
       });
@@ -800,9 +818,16 @@ export function ThumbnailLab({
           blur: 0,
         },
       }));
+      if (res.exactPrompt) {
+        setLastBgPromptDebug({
+          headline: activeHeadline || activeTopic,
+          prompt: res.exactPrompt,
+          seed: res.seed,
+        });
+      }
       setFeedback(
         res.notice ??
-          `Latar bersih berhasil dibuat (${res.modelUsed}). Semua teks kini bisa diedit bebas!`,
+          `Latar bersih berhasil dibuat (${res.modelUsed}) untuk "${activeHeadline}". Semua teks kini bisa diedit bebas!`,
       );
     } catch (err) {
       setFeedback(
@@ -877,8 +902,9 @@ export function ThumbnailLab({
     commitDocUpdate(() => nextDoc);
     setSelectedLayerId(null);
     setFeedback(
-      `Variasi SEO ${variation.id} diterapkan (${variation.spec.headlineTop} · ${variation.spec.headlineAccent}).`,
+      `Variasi SEO ${variation.id} diterapkan (${variation.spec.headlineTop} · ${variation.spec.headlineAccent}) — menyegarkan latar AI sesuai headline baru...`,
     );
+    void handleCloneCleanAiBackground(variation);
   };
 
   const handleCopySeoText = (label: string, text: string) => {
@@ -1255,6 +1281,29 @@ export function ThumbnailLab({
                 )}
                 <span>Generate Latar AI Penasaran · High-CTR (Tanpa Teks)</span>
               </button>
+
+              {lastBgPromptDebug && (
+                <details className="rounded-lg border border-violet-400/25 bg-[#070b14] px-2.5 py-1.5 text-[10px] text-slate-300">
+                  <summary
+                    title={lastBgPromptDebug.prompt}
+                    className="flex cursor-pointer list-none items-center justify-between gap-2 font-medium text-violet-200 hover:text-violet-100"
+                  >
+                    <span className="truncate">
+                      <strong className="text-cyan-300">
+                        Exact Prompt Latar
+                        {lastBgPromptDebug.seed ? ` (Seed ${lastBgPromptDebug.seed})` : ""}:
+                      </strong>{" "}
+                      {lastBgPromptDebug.prompt.slice(0, 85)}…
+                    </span>
+                    <span className="shrink-0 rounded border border-violet-400/30 bg-violet-500/10 px-1.5 py-0.5 text-[9px]">
+                      Lihat
+                    </span>
+                  </summary>
+                  <p className="mt-1.5 select-all break-words rounded border border-white/10 bg-black/40 p-2 font-mono text-[9.5px] leading-relaxed text-slate-200">
+                    {lastBgPromptDebug.prompt}
+                  </p>
+                </details>
+              )}
 
               {/* Paket Metadata SEO Siap Upload */}
               <div className="space-y-2 rounded-xl border border-white/[0.08] bg-[#070b14] p-3 text-[10.5px]">

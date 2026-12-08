@@ -26,6 +26,7 @@ import zlib
 from pathlib import Path
 from typing import Any
 
+from backend.mood_director import direct_scenes_mood_and_motion
 from backend.scene_prompt_director import (
     GLOBAL_NEGATIVE_PROMPT,
     GLOBAL_STYLE_SUFFIX,
@@ -1905,27 +1906,41 @@ def _chunk_timed_subtitle_words(
 def compute_zero_drift_xfade_plan(
     scene_durs: list[float],
     xfade_dur: float = 0.28,
+    transition_durs: list[float] | None = None,
 ) -> dict[str, Any]:
     """
     Menghitung durasi render tiap klip & offset xfade tanpa geser audio/video (0 ms drift).
-    - Klip 0..N-2 dirender sepanjang `dur + xfade_dur` (tail ekstra hanya visual bersih saat fade-out).
-    - Klip N-1 dirender sepanjang `dur`.
+    Mendukung durasi transisi dinamis per scene (`transition_durs`) mengikuti Context-Aware Mood Director:
+    - Klip `i` (0..N-2) dirender sepanjang `dur[i] + xfade_durs[i]` (tail ekstra visual bersih saat transisi).
+    - Klip N-1 dirender sepanjang `dur[N-1]`.
     - Offset xfade untuk klip `i` (i >= 1) jatuh tepat di `sum(scene_durs[:i])`, sehingga
       t=0 klip `i` (subtitle & maskot scene `i`) sinkron 100% dengan awal audio scene `i`,
       dan total durasi video akhir tepat sama dengan `sum(scene_durs)`.
     """
     clean_durs = [max(0.5, float(d)) for d in scene_durs]
-    if len(clean_durs) < 2 or xfade_dur <= 0.0:
+    if len(clean_durs) < 2 or (xfade_dur <= 0.0 and not transition_durs):
         return {
             "use_xfade": False,
             "xfade_dur": 0.0,
+            "xfade_durs": [],
             "clip_render_durs": clean_durs,
             "offsets": [],
             "expected_total_dur": round(sum(clean_durs), 3),
         }
-    safe_xf = min(float(xfade_dur), min(clean_durs) * 0.35)
+
+    num_transitions = len(clean_durs) - 1
+    safe_durs: list[float] = []
+    for i in range(num_transitions):
+        raw_td = (
+            float(transition_durs[i])
+            if transition_durs and i < len(transition_durs)
+            else float(xfade_dur)
+        )
+        max_safe = min(clean_durs[i], clean_durs[i + 1]) * 0.35
+        safe_durs.append(round(max(0.15, min(raw_td, max_safe)), 3))
+
     clip_render_durs = [
-        round(d + (safe_xf if i < len(clean_durs) - 1 else 0.0), 3)
+        round(d + (safe_durs[i] if i < num_transitions else 0.0), 3)
         for i, d in enumerate(clean_durs)
     ]
     offsets: list[float] = []
@@ -1935,7 +1950,8 @@ def compute_zero_drift_xfade_plan(
         logical_cursor += clean_durs[i]
     return {
         "use_xfade": True,
-        "xfade_dur": round(safe_xf, 3),
+        "xfade_dur": safe_durs[0] if safe_durs else 0.0,
+        "xfade_durs": safe_durs,
         "clip_render_durs": clip_render_durs,
         "offsets": offsets,
         "expected_total_dur": round(sum(clean_durs), 3),
@@ -2321,16 +2337,31 @@ def render_headless_mp4_from_scenes(
     grade_vf = grade_vf_map.get(color_grade, grade_vf_map["kodak_warm"])
     grade_chain = f",{grade_vf}" if grade_vf else ""
 
-    # Rencana xfade nol-drift: klip 0..N-2 diperpanjang +xfade_dur untuk tail fade visual bersih,
-    # sehingga scene berikutnya masuk di offset tepat sum(synced_durs[:i]) tanpa menggeser audio/subtitle!
+    # Context-Aware Mood Director: pastikan setiap scene punya scene_mood, energy_level,
+    # camera_motion, dan transisi xfade kontekstual bebas repetisi sebelum render klip
+    direct_scenes_mood_and_motion(scenes)
+
+    # Rencana xfade nol-drift dengan durasi transisi dinamis per mood (0.2s hook_shock, 0.35s insight_data, 0.6s story_emotional, 0.32s solution_action)
     can_xfade = enable_crossfade and len(scenes) >= 2 and all(d >= 1.5 for d in synced_durs)
-    xfade_plan = compute_zero_drift_xfade_plan(synced_durs, xfade_dur=0.28) if can_xfade else {
-        "use_xfade": False,
-        "xfade_dur": 0.0,
-        "clip_render_durs": list(synced_durs),
-        "offsets": [],
-        "expected_total_dur": round(sum(synced_durs), 3),
-    }
+    mood_transition_durs = [
+        float(sc.get("transition_duration_sec") or 0.32) for sc in scenes[:-1]
+    ]
+    xfade_plan = (
+        compute_zero_drift_xfade_plan(
+            synced_durs,
+            xfade_dur=0.28,
+            transition_durs=mood_transition_durs,
+        )
+        if can_xfade
+        else {
+            "use_xfade": False,
+            "xfade_dur": 0.0,
+            "xfade_durs": [],
+            "clip_render_durs": list(synced_durs),
+            "offsets": [],
+            "expected_total_dur": round(sum(synced_durs), 3),
+        }
+    )
     clip_render_durs: list[float] = xfade_plan["clip_render_durs"]
 
     clip_paths: list[Path] = []
@@ -2438,16 +2469,26 @@ def render_headless_mp4_from_scenes(
             else None
         )
 
-        # 3) Variasi 4 pola gerak kamera Ken Burns & pan halus ala Studio Lab (tidak monoton)
-        cam_mode = (idx - 1) % 4
-        if cam_mode == 0:
-            zp = f"zoompan=z='min(zoom+0.00055,1.09)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s={w}x{h}:fps={fps}"
-        elif cam_mode == 1:
+        # 3) Gerak kamera kontekstual mengikuti Context-Aware Mood Director (bukan modulo acak!)
+        cam_motion = str(scene.get("camera_motion") or "").strip().lower()
+        if cam_motion == "fast_zoom_shake":
+            # Hook/Shock: zoom-in cepat + sedikit micro-shake halus di awal scene
+            zp = (
+                f"zoompan=z='min(1.03+0.0018*on,1.11)':"
+                f"x='iw/2-(iw/zoom/2)+if(lt(on,18),sin(on*1.9)*6,0)':"
+                f"y='ih/2-(ih/zoom/2)+if(lt(on,18),cos(on*1.5)*4,0)':d={frames}:s={w}x{h}:fps={fps}"
+            )
+        elif cam_motion == "slow_ken_burns":
+            # Story/Emosional: slow Ken Burns tenang & lembut
+            zp = f"zoompan=z='min(1.01+0.00028*on,1.055)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s={w}x{h}:fps={fps}"
+        elif cam_motion == "ken_burns_out":
             zp = f"zoompan=z='if(eq(on,1),1.09,max(zoom-0.00055,1.0))':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s={w}x{h}:fps={fps}"
-        elif cam_mode == 2:
+        elif cam_motion == "pan_right":
             zp = f"zoompan=z='1.06':x='(iw-iw/zoom)*on/{max(1, frames)}':y='ih/2-(ih/zoom/2)':d={frames}:s={w}x{h}:fps={fps}"
-        else:
+        elif cam_motion == "pan_left":
             zp = f"zoompan=z='1.06':x='(iw-iw/zoom)*(1-on/{max(1, frames)})':y='ih/2-(ih/zoom/2)':d={frames}:s={w}x{h}:fps={fps}"
+        else:
+            zp = f"zoompan=z='min(zoom+0.00055,1.09)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s={w}x{h}:fps={fps}"
 
         # Progress bar tipis cyan di tepi bawah (default OFF; aktifkan via config.show_progress_bar=True / ALBET_ENABLE_PROGRESS_BAR=1)
         prog_start = int(w * (elapsed_so_far / total_video_dur))
@@ -2519,9 +2560,11 @@ def render_headless_mp4_from_scenes(
     audio_full = (ROOT_DIR / audio_rel) if audio_rel else None
     has_vo = bool(blueprint.get("audio", {}).get("vo_path"))
 
-    # Transisi crossfade mulus nol-drift (offset = sum(logical_durs[:i])) bila >= 2 clip lengkap
+    # Transisi xfade kontekstual nol-drift mengikuti Context-Aware Mood Director (offset = sum(logical_durs[:i]))
     if xfade_plan["use_xfade"] and len(clip_paths) == len(synced_durs) and len(clip_paths) >= 2:
-        xfade_dur = float(xfade_plan["xfade_dur"])
+        xfade_durs: list[float] = xfade_plan.get("xfade_durs") or [
+            float(xfade_plan["xfade_dur"]) for _ in range(len(clip_paths) - 1)
+        ]
         xfade_offsets: list[float] = xfade_plan["offsets"]
         xfade_cmd = [ffmpeg_bin, "-y"]
         for cp in clip_paths:
@@ -2533,13 +2576,20 @@ def render_headless_mp4_from_scenes(
                 xfade_cmd.extend(["-stream_loop", "-1"])
             xfade_cmd.extend(["-i", str(audio_full)])
 
+        valid_ffmpeg_xfades = {
+            "fade", "fadewhite", "wipeleft", "wiperight", "slideup", "slidedown",
+            "diagtl", "diagbr", "zoomin", "pixelize", "dissolve",
+        }
         xfade_filters: list[str] = []
         prev_label = "[0:v]"
         for i in range(1, len(clip_paths)):
             offset = max(0.2, float(xfade_offsets[i - 1]))
+            xf_dur = float(xfade_durs[i - 1]) if i - 1 < len(xfade_durs) else float(xfade_plan["xfade_dur"])
+            raw_xf = str(scenes[i - 1].get("ffmpeg_xfade_transition") or "fade").strip().lower()
+            xf_name = raw_xf if raw_xf in valid_ffmpeg_xfades else "fade"
             out_label = "[vfinal]" if i == len(clip_paths) - 1 else f"[vx{i}]"
             xfade_filters.append(
-                f"{prev_label}[{i}:v]xfade=transition=fade:duration={xfade_dur:.3f}:offset={offset:.3f}{out_label}"
+                f"{prev_label}[{i}:v]xfade=transition={xf_name}:duration={xf_dur:.3f}:offset={offset:.3f}{out_label}"
             )
             prev_label = out_label
 

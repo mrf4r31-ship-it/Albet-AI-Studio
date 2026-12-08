@@ -26,6 +26,11 @@ import type {
 import type { ReferenceScriptCloneContext } from "../script-cloner-client.ts";
 import type { SceneAnimationOverride } from "./animator.worker.ts";
 import {
+  classifySceneMood,
+  type EnergyLevel,
+  type SceneMood,
+} from "../mood-director.ts";
+import {
   sanitizeNarration,
   sanitizeOnScreenText,
 } from "../anti-ai-rules.ts";
@@ -106,6 +111,10 @@ export interface SceneVisualMedia {
   gradientPresetId?: string;
   aiStyle?: string;
   aiModel?: string;
+  /** Exact prompt Bahasa Inggris yang dikirim ke provider AI (Pollinations/Cloudflare/HF/Gemini/AI Horde) */
+  aiPrompt?: string;
+  /** Seed yang dipakai saat generate gambar AI */
+  aiSeed?: number;
 }
 
 export interface WorkspaceMediaConfig {
@@ -138,6 +147,10 @@ export interface ScriptScene {
   mediaSequence?: readonly SceneVisualMedia[];
   voiceEmotion?: VoiceEmotion;
   voiceDirection?: string;
+  /** Klasifikasi mood/tema kontekstual scene untuk Context-Aware Mood Director */
+  scene_mood?: SceneMood;
+  /** Tingkat energi narasi scene (low | medium | high) untuk Pacing Engine */
+  energy_level?: EnergyLevel;
   animation?: SceneAnimationOverride;
   layoutType?: SceneLayoutType;
   slidePoints?: readonly string[];
@@ -1468,6 +1481,27 @@ function buildDeterministicDemoResult(
     const cleanedOnScreenText =
       sanitizeOnScreenText(onScreenText, sceneLabel, 5) ||
       compactOnScreenHook(onScreenText, 5);
+    const concreteVisualCue = buildConcreteVisualCue({
+      narration,
+      label: presetStageLabel && !isFirst && !isLast ? presetStageLabel : blueprint.label,
+      topic: topicClean,
+      contentPresetId: preset?.id,
+      sceneIndex: index,
+      totalScenes: blueprints.length,
+    });
+    const moodMeta = classifySceneMood(
+      {
+        sceneNumber: index + 1,
+        label: sceneLabel,
+        narration: cleanedNarration,
+        onScreenText: cleanedOnScreenText,
+        visualCue: concreteVisualCue,
+        voiceEmotion: preset ? presetEmotion : undefined,
+      },
+      index,
+      blueprints.length,
+      { tone: brief.tone },
+    );
 
     return {
       sceneNumber: index + 1,
@@ -1475,14 +1509,9 @@ function buildDeterministicDemoResult(
       durationSeconds: blueprint.durationSeconds,
       narration: cleanedNarration,
       onScreenText: cleanedOnScreenText,
-      visualCue: buildConcreteVisualCue({
-        narration,
-        label: presetStageLabel && !isFirst && !isLast ? presetStageLabel : blueprint.label,
-        topic: topicClean,
-        contentPresetId: preset?.id,
-        sceneIndex: index,
-        totalScenes: blueprints.length,
-      }),
+      visualCue: concreteVisualCue,
+      scene_mood: moodMeta.scene_mood,
+      energy_level: moodMeta.energy_level,
       ...(preset
         ? {
             voiceEmotion: presetEmotion,

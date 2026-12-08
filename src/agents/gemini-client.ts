@@ -17,6 +17,11 @@ import {
   isValidVoiceEmotion,
   normalizeVoiceDirection,
 } from "./voice-emotion.ts";
+import {
+  classifySceneMood,
+  isValidEnergyLevel,
+  isValidSceneMood,
+} from "./mood-director.ts";
 import type {
   ScriptHookOption,
   ScriptScene,
@@ -370,7 +375,7 @@ export function buildScriptPrompt(brief: WorkerBriefInput): string {
       + "   - MAKSIMAL 1 FOKUS UTAMA per scene & KONTINUITAS ANTAR SCENE: jaga kesinambungan suasana, waktu, dan warna dengan 1 scene sebelumnya.\n"
       + "   - ANTI-TEKS & ANTI-BUG: DILARANG menggambar teks, angka, tulisan di layar HP/laptop, grafik berangka, atau papan nama (jika butuh layar tulis: `glowing screen with abstract blurred shapes, no readable text`). Hindari close-up jari/tangan kompleks atau kerumunan orang rapat (pakai `medium shot`, `wide shot`, atau fokus objek/siluet). DILARANG `split screen`, `comic panels`, `storyboard`, `collage`, atau tanda kutip di dalam `visualCue`.\n"
       + "   - SAFE ZONE MASKOT & SUBTITLE: arahkan komposisi off-center dengan subjek utama di sisi kiri atau tengah-atas, sisakan ruang gelap bersih di sisi kanan bawah (tempat maskot ALBET STUDIO) dan area bawah (tempat subtitle).",
-    "5. ARAHAN VOICE OVER & SFX PER SCENE: `narration` WAJIB berupa kalimat lisan murni yang langsung diucapkan (DILARANG diawali label struktur seperti `Hook Pembuka:`, `Empati & Refleksi Diri:`, `Pergeseran Sudut Pandang:`, atau instruksi panggung dalam kurung). Sertakan `voiceEmotion` (`curious` | `enthusiastic` | `empathetic` | `conversational` | `authoritative`), `voiceDirection` singkat 4-10 kata (misal 'Pelan penuh jeda dramatis, naik di pertanyaan'), dan `sfxTrigger` (`sub_drop` | `whoosh` | `soft_pop` | `marker_scribble` | `camera_shutter` | `tape_stop` | `sparkle_chime` | `heartbeat_thud` | `news_sting` | `paper_tear`) yang cocok dengan mood tiap scene.",
+    "5. ARAHAN VOICE OVER, MOOD DIRECTOR & SFX PER SCENE: `narration` WAJIB berupa kalimat lisan murni yang langsung diucapkan (DILARANG diawali label struktur seperti `Hook Pembuka:`, `Empati & Refleksi Diri:`, `Pergeseran Sudut Pandang:`, atau instruksi panggung dalam kurung). Sertakan `scene_mood` (`hook_shock` untuk pembuka/fakta mengejutkan/bahaya/masalah krusial | `insight_data` untuk penjelasan logis/tips/angka/perbandingan/langkah | `story_emotional` untuk cerita/analogi/refleksi/penutup mendalam | `solution_action` untuk solusi/trik jitu/pencapaian/CTA), `energy_level` (`low` | `medium` | `high` — Scene 1 wajib `high`), `voiceEmotion` (`curious` | `enthusiastic` | `empathetic` | `conversational` | `authoritative`), `voiceDirection` singkat 4-10 kata (misal 'Pelan penuh jeda dramatis, naik di pertanyaan'), dan `sfxTrigger` (`sub_drop` | `whoosh` | `soft_pop` | `marker_scribble` | `camera_shutter` | `tape_stop` | `sparkle_chime` | `heartbeat_thud` | `news_sting` | `paper_tear`) yang cocok dengan mood tiap scene.",
     "6. Semua kolom teks penonton (`id`, `angle`, `text`, `label`, `narration`, `onScreenText`) wajib terisi Bahasa Indonesia yang jelas dan tidak kosong, sedangkan `visualCue` wajib Bahasa Inggris konkret.",
     "7. Kembalikan HANYA satu objek JSON valid tanpa markdown fence atau penjelasan tambahan, mengikuti format persis ini:",
     "{",
@@ -378,7 +383,7 @@ export function buildScriptPrompt(brief: WorkerBriefInput): string {
     `    { "id": "hook_1", "angle": "Pertanyaan langsung", "text": "...", "estimatedSeconds": ${isLongForm ? 10 : 4} }`,
     "  ],",
     '  "scenes": [',
-    `    { "sceneNumber": 1, "label": "Hook Pembuka", "durationSeconds": ${isLongForm ? 10 : 4}, "narration": "...", "onScreenText": "...", "visualConcept": "...", "visualCue": "...", "voiceEmotion": "curious", "voiceDirection": "Antusias penuh rasa ingin tahu, tekan kata kunci", "layoutType": "fullscreen", "slidePoints": ["Poin singkat 1", "Poin singkat 2"], "sfxTrigger": "sub_drop" }`,
+    `    { "sceneNumber": 1, "label": "Hook Pembuka", "durationSeconds": ${isLongForm ? 10 : 4}, "narration": "...", "onScreenText": "...", "visualConcept": "...", "visualCue": "...", "scene_mood": "hook_shock", "energy_level": "high", "voiceEmotion": "curious", "voiceDirection": "Antusias penuh rasa ingin tahu, tekan kata kunci", "layoutType": "fullscreen", "slidePoints": ["Poin singkat 1", "Poin singkat 2"], "sfxTrigger": "sub_drop" }`,
     "  ]",
     "}",
   ];
@@ -942,6 +947,25 @@ export function parseStructuredScriptJson(
     const parsedVoiceEmotion = isValidVoiceEmotion(item.voiceEmotion)
       ? item.voiceEmotion
       : undefined;
+    const rawMood = item.scene_mood ?? item.sceneMood ?? item.mood;
+    const rawEnergy = item.energy_level ?? item.energyLevel ?? item.energy;
+    const parsedMood = isValidSceneMood(rawMood) ? rawMood : undefined;
+    const parsedEnergy = isValidEnergyLevel(rawEnergy) ? rawEnergy : undefined;
+    const classifiedMood = classifySceneMood(
+      {
+        sceneNumber,
+        label,
+        narration,
+        onScreenText,
+        visualCue,
+        voiceEmotion: parsedVoiceEmotion,
+        ...(parsedMood ? { scene_mood: parsedMood } : {}),
+        ...(parsedEnergy ? { energy_level: parsedEnergy } : {}),
+      },
+      i,
+      rawScenesList.length,
+      { tone: brief.tone },
+    );
     const parsedVoiceDirection = normalizeVoiceDirection(
       pickFirstString(item, ["voiceDirection", "voiceActing", "delivery"]),
     );
@@ -969,6 +993,8 @@ export function parseStructuredScriptJson(
       narration,
       onScreenText,
       visualCue,
+      scene_mood: classifiedMood.scene_mood,
+      energy_level: classifiedMood.energy_level,
       ...(visualConceptRaw ? { visualConcept: visualConceptRaw } : {}),
       ...(parsedVoiceEmotion ? { voiceEmotion: parsedVoiceEmotion } : {}),
       ...(parsedVoiceDirection ? { voiceDirection: parsedVoiceDirection } : {}),

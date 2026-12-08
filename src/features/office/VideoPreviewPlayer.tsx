@@ -108,13 +108,20 @@ import {
   type VoiceEngineId,
 } from "../../agents/voice-engine-store.ts";
 import {
+  SCENE_MOOD_OPTIONS,
   getCameraMotionLabel,
+  getEnergyLevelLabel,
   getMotionOverlayLabel,
+  getSceneMoodMeta,
   getTextAnimationLabel,
   getTransitionOutLabel,
   resolveSceneAnimation,
   type AnimationPlanArtifact,
+  type EnergyLevel,
+  type MoodMotionGraphicsSpec,
   type MotionOverlayPreset,
+  type SceneAnimationPlan,
+  type SceneMood,
   type TextAnimationPreset,
 } from "../../agents/workers/animator.worker.ts";
 import {
@@ -268,6 +275,11 @@ export interface VideoPreviewPlayerProps {
   onVideoExported: (asset: SessionVideoAsset) => void;
   onOpenAssets: () => void;
   onOpenAutoPublish?: () => void;
+  /** Override manual mood/energy scene langsung dari indikator Preview Player */
+  onSceneMoodOverride?: (
+    sceneIndex: number,
+    patch: { scene_mood?: SceneMood; energy_level?: EnergyLevel },
+  ) => void;
 }
 
 function buildAudioAssetDurationKey(asset: ResolvedSceneAudioAsset): string {
@@ -432,6 +444,219 @@ function PreviewMotionOverlay({
   );
 }
 
+function getMoodBadgeClasses(mood: SceneMood): string {
+  switch (mood) {
+    case "hook_shock":
+      return "border-amber-400/50 bg-gradient-to-r from-amber-500/20 to-rose-500/20 text-amber-200";
+    case "insight_data":
+      return "border-cyan-400/50 bg-gradient-to-r from-cyan-500/20 to-blue-500/20 text-cyan-200";
+    case "story_emotional":
+      return "border-violet-400/45 bg-gradient-to-r from-violet-500/20 to-amber-400/15 text-violet-200";
+    case "solution_action":
+      return "border-teal-400/50 bg-gradient-to-r from-teal-500/20 to-sky-500/20 text-teal-200";
+  }
+}
+
+function PreviewMoodMotionGraphics({
+  spec,
+  sceneIndex,
+  sceneElapsedSec,
+  sceneDurationSec,
+  displayTimeSec,
+  isPortrait,
+  reducedMotion,
+}: {
+  spec?: MoodMotionGraphicsSpec;
+  sceneIndex: number;
+  sceneElapsedSec: number;
+  sceneDurationSec: number;
+  displayTimeSec: number;
+  isPortrait: boolean;
+  reducedMotion: boolean;
+}) {
+  if (!spec) {
+    return null;
+  }
+
+  const remaining = Math.max(0, sceneDurationSec - sceneElapsedSec);
+  const exitAlpha =
+    sceneDurationSec > 1.0 && remaining < 0.28
+      ? Math.max(0, remaining / 0.28)
+      : 1;
+
+  // Story / Emosional: Ambient Motion Layer (partikel cahaya melayang pelan + vignette gelap), hindari pop-up mendadak
+  if (spec.calloutStyle === "ambient_motion_layer") {
+    const fadeIn = reducedMotion ? 1 : Math.min(1, sceneElapsedSec / 0.65);
+    const layerAlpha = fadeIn * exitAlpha;
+    const particles = Array.from({ length: 12 }, (_, i) => {
+      const seed = (i + 1) * 17.13 + sceneIndex * 11.7;
+      const leftPct =
+        ((Math.sin(seed * 1.9) + 1) / 2) * 86 +
+        7 +
+        (reducedMotion ? 0 : Math.sin(displayTimeSec * 0.45 + seed) * 3);
+      const baseTop = ((Math.cos(seed) + 1) / 2) * 85;
+      const topPct = reducedMotion
+        ? baseTop
+        : 92 - ((displayTimeSec * (3.5 + (i % 3) * 1.8) + baseTop) % 96);
+      const sizePx = 5 + (i % 3) * 3;
+      return { i, leftPct, topPct, sizePx };
+    });
+
+    return (
+      <div
+        aria-hidden="true"
+        style={{ opacity: layerAlpha }}
+        className="pointer-events-none absolute inset-0 z-[4] overflow-hidden"
+      >
+        {spec.ambientDarkVignette && (
+          <div
+            className="absolute inset-0"
+            style={{
+              background:
+                "radial-gradient(circle at 50% 45%, rgba(2,6,23,0) 32%, rgba(2,6,23,0.34) 100%)",
+            }}
+          />
+        )}
+        {spec.ambientParticles &&
+          particles.map((p) => (
+            <span
+              key={p.i}
+              style={{
+                left: `${p.leftPct.toFixed(1)}%`,
+                top: `${p.topPct.toFixed(1)}%`,
+                width: `${p.sizePx}px`,
+                height: `${p.sizePx}px`,
+                background:
+                  p.i % 2 === 0
+                    ? "rgba(253, 230, 138, 0.55)"
+                    : "rgba(196, 181, 253, 0.50)",
+                boxShadow:
+                  p.i % 2 === 0
+                    ? "0 0 12px rgba(253, 230, 138, 0.55)"
+                    : "0 0 12px rgba(196, 181, 253, 0.5)",
+              }}
+              className="absolute rounded-full blur-[0.5px]"
+            />
+          ))}
+      </div>
+    );
+  }
+
+  const labelText = (spec.calloutText || "").trim();
+  if (!labelText) {
+    return null;
+  }
+
+  const expOut = (x: number) => (x >= 1 ? 1 : 1 - Math.pow(2, -10 * x));
+  const enterDur = spec.mood === "hook_shock" ? 0.22 : 0.34;
+  const enterP = reducedMotion
+    ? 1
+    : expOut(Math.max(0, Math.min(1, (sceneElapsedSec - 0.06) / enterDur)));
+  const alpha = enterP * exitAlpha;
+  if (alpha <= 0.02) {
+    return null;
+  }
+
+  const underlinePct = reducedMotion
+    ? 100
+    : Math.round(
+        expOut(Math.max(0, Math.min(1, (sceneElapsedSec - 0.18) / 0.42))) * 100,
+      );
+  const highlightPct = reducedMotion
+    ? 100
+    : Math.round(
+        expOut(Math.max(0, Math.min(1, (sceneElapsedSec - 0.16) / 0.38))) * 100,
+      );
+  const translateY = (1 - enterP) * (spec.mood === "hook_shock" ? -8 : 10);
+
+  return (
+    <div
+      aria-hidden="true"
+      style={{
+        opacity: alpha,
+        transform: `translate3d(0, ${translateY.toFixed(1)}px, 0) scale(${(0.94 + enterP * 0.06).toFixed(3)})`,
+      }}
+      className={`pointer-events-none absolute z-[12] ${
+        isPortrait
+          ? "left-[5.5%] top-[16.5%] max-w-[62%]"
+          : "left-[3.8%] top-[5.5%] max-w-[38%]"
+      }`}
+    >
+      <div
+        style={{
+          borderColor: spec.accentPrimary,
+          boxShadow: `0 6px 18px rgba(2,6,23,0.52), 0 0 0 1px ${spec.accentSecondary}44`,
+        }}
+        className="inline-flex items-center gap-1.5 rounded-lg border bg-[#080d18]/85 px-2.5 py-1.5 backdrop-blur-sm"
+      >
+        {spec.accentIcon === "warning_exclamation" && (
+          <span
+            style={{
+              background: `linear-gradient(135deg, ${spec.accentPrimary}, ${spec.accentSecondary})`,
+            }}
+            className="flex size-5 shrink-0 items-center justify-center rounded-md text-[11px] font-black text-[#090c12]"
+          >
+            !
+          </span>
+        )}
+        {spec.accentIcon === "insight_spark" && (
+          <span
+            style={{
+              borderColor: `${spec.accentPrimary}99`,
+              color: spec.accentPrimary,
+            }}
+            className="flex size-5 shrink-0 items-center justify-center rounded-full border bg-cyan-500/15 text-[10px] font-black"
+          >
+            ↗
+          </span>
+        )}
+        {spec.accentIcon === "check_arrow_up" && (
+          <span
+            style={{
+              borderColor: `${spec.accentPrimary}aa`,
+              color: spec.accentPrimary,
+            }}
+            className="flex size-5 shrink-0 items-center justify-center rounded-full border bg-teal-500/20 text-[10px] font-black"
+          >
+            ✓
+          </span>
+        )}
+        <div className="min-w-0">
+          <div className="relative inline-block">
+            {spec.highlighterMark && (
+              <span
+                style={{
+                  width: `${highlightPct}%`,
+                  background: "rgba(20, 184, 166, 0.32)",
+                }}
+                className="absolute inset-y-0 left-0 rounded-sm"
+              />
+            )}
+            <span
+              className={`relative block truncate font-extrabold tracking-wide uppercase ${
+                isPortrait ? "text-[10px]" : "text-[11px]"
+              } ${spec.mood === "hook_shock" ? "text-amber-200" : "text-white"}`}
+            >
+              {labelText}
+            </span>
+          </div>
+          {spec.animatedUnderline && (
+            <div className="mt-0.5 h-[2.5px] w-full overflow-hidden rounded-full bg-white/10">
+              <div
+                style={{
+                  width: `${underlinePct}%`,
+                  background: `linear-gradient(90deg, ${spec.accentPrimary}, ${spec.accentSecondary})`,
+                }}
+                className="h-full rounded-full"
+              />
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function VideoPreviewPlayer({
   projectId,
   topic,
@@ -477,6 +702,7 @@ export function VideoPreviewPlayer({
   onVideoExported,
   onOpenAssets,
   onOpenAutoPublish,
+  onSceneMoodOverride,
 }: VideoPreviewPlayerProps) {
   const [localAudioDurations, setLocalAudioDurations] = useState<
     Record<string, number>
@@ -1908,12 +2134,27 @@ export function VideoPreviewPlayer({
     totalDurationSeconds > 0
       ? Math.min(100, (displayTimeSec / totalDurationSeconds) * 100)
       : 0;
-  const activeAnimation = resolveSceneAnimation(
-    currentScene,
-    safeSceneIndex,
-    scenes.length,
-    { animationPlan, tone },
-  );
+  const resolvedSceneAnimations = useMemo(() => {
+    const list: SceneAnimationPlan[] = [];
+    for (let i = 0; i < scenes.length; i += 1) {
+      const prev = i > 0 ? list[i - 1] : undefined;
+      list.push(
+        resolveSceneAnimation(scenes[i], i, scenes.length, {
+          animationPlan,
+          tone,
+          previousPlan: prev,
+        }),
+      );
+    }
+    return list;
+  }, [scenes, animationPlan, tone]);
+  const activeAnimation =
+    resolvedSceneAnimations[safeSceneIndex] ??
+    resolveSceneAnimation(currentScene, safeSceneIndex, scenes.length, {
+      animationPlan,
+      tone,
+    });
+  const activeMoodMeta = getSceneMoodMeta(activeAnimation.scene_mood);
   const activeCameraProgress =
     activeBeatMediaInfo.beatCount > 1
       ? activeBeatMediaInfo.beatProgress
@@ -1939,12 +2180,14 @@ export function VideoPreviewPlayer({
   );
   const hasImpactShake =
     !reducedMotion &&
-    cinematic.chromaticImpact &&
-    (safeSceneIndex === 0 ||
-      safeSceneIndex === scenes.length - 1 ||
-      activeFoleySfx === "sub_drop" ||
-      activeFoleySfx === "heartbeat_thud" ||
-      activeFoleySfx === "tape_stop");
+    activeAnimation.scene_mood !== "story_emotional" &&
+    (Boolean(activeAnimation.moodGraphics?.cameraShake) ||
+      (cinematic.chromaticImpact &&
+        (safeSceneIndex === 0 ||
+          safeSceneIndex === scenes.length - 1 ||
+          activeFoleySfx === "sub_drop" ||
+          activeFoleySfx === "heartbeat_thud" ||
+          activeFoleySfx === "tape_stop")));
   const impactShake = computeCameraImpactShake(sceneElapsedSec, hasImpactShake);
   const patternInterruptBoost = reducedMotion
     ? 1
@@ -2081,7 +2324,7 @@ export function VideoPreviewPlayer({
     effectiveSceneDurationSec - sceneElapsedSec,
   );
   const transitionWindowSec = Math.min(
-    SCENE_TRANSITION_DURATION_SEC,
+    activeAnimation.transitionDurationSec ?? SCENE_TRANSITION_DURATION_SEC,
     effectiveSceneDurationSec * 0.35,
   );
   const isInTransitionOut =
@@ -2103,8 +2346,50 @@ export function VideoPreviewPlayer({
       transitionProgress *
       transitionProgress *
       (transitionProgress * (transitionProgress * 6 - 15) + 10);
+    const expEase =
+      transitionProgress >= 1 ? 1 : 1 - Math.pow(2, -9 * transitionProgress);
     const midPeak = Math.sin(transitionProgress * Math.PI);
     switch (activeAnimation.transitionOut) {
+      case "zoom_punch":
+        return {
+          transform: `scale(${(1 + expEase * 0.22).toFixed(3)})`,
+          opacity: 1 - eased * 0.45,
+        };
+      case "micro_glitch": {
+        const jitterX = (Math.sin(transitionProgress * 45) * midPeak * 3.5).toFixed(1);
+        return {
+          transform: `translate3d(${jitterX}%, 0, 0) scale(${(1 + midPeak * 0.04).toFixed(3)})`,
+          filter: `contrast(${(1 + midPeak * 0.35).toFixed(2)}) saturate(${(1 + midPeak * 0.4).toFixed(2)})`,
+          opacity: 1 - eased * 0.35,
+        };
+      }
+      case "whip_pan":
+        return {
+          transform: `translate3d(${(-expEase * 34).toFixed(1)}%, 0, 0)`,
+          filter: `blur(${(midPeak * 4.2).toFixed(1)}px)`,
+          opacity: 1 - expEase * 0.55,
+        };
+      case "whip_pan_right":
+        return {
+          transform: `translate3d(${(expEase * 34).toFixed(1)}%, 0, 0)`,
+          filter: `blur(${(midPeak * 4.2).toFixed(1)}px)`,
+          opacity: 1 - expEase * 0.55,
+        };
+      case "diagonal_wipe":
+        return {
+          clipPath: `polygon(${(expEase * 124).toFixed(1)}% 0%, 100% 0%, 100% 100%, ${Math.max(0, expEase * 124 - 24).toFixed(1)}% 100%)`,
+          opacity: 1 - eased * 0.25,
+        };
+      case "slide_up":
+        return {
+          transform: `translate3d(0, ${(-expEase * 24).toFixed(1)}%, 0)`,
+          opacity: 1 - expEase * 0.55,
+        };
+      case "light_flash":
+        return {
+          transform: `scale(${(1 + eased * 0.025).toFixed(3)})`,
+          opacity: 1 - eased * 0.72,
+        };
       case "crossfade":
         return {
           transform: `scale(${(1 + eased * 0.022).toFixed(3)})`,
@@ -2128,8 +2413,15 @@ export function VideoPreviewPlayer({
   })();
 
   const flashCutOpacity =
-    isInTransitionOut && activeAnimation.transitionOut === "flash-cut"
-      ? Math.sin(transitionProgress * Math.PI) * 0.85
+    isInTransitionOut &&
+    (activeAnimation.transitionOut === "flash-cut" ||
+      activeAnimation.transitionOut === "zoom_punch")
+      ? Math.sin(transitionProgress * Math.PI) *
+        (activeAnimation.transitionOut === "zoom_punch" ? 0.36 : 0.85)
+      : 0;
+  const lightFlashOpacity =
+    isInTransitionOut && activeAnimation.transitionOut === "light_flash"
+      ? Math.pow(Math.sin(transitionProgress * Math.PI), 1.35) * 0.52
       : 0;
 
   // Teks layar bersih (tanpa awalan HOOK:/label scene, maks 5 kata) — sama dengan render .webm.
@@ -2693,6 +2985,19 @@ export function VideoPreviewPlayer({
                 />
               )}
 
+              {/* Context-Aware Mood Director Motion Graphics Layer (Safe Zone kiri-atas / Ambient Layer) */}
+              {!isPaperCutoutMode && !isStickmanLowPolyMode && (
+                <PreviewMoodMotionGraphics
+                  spec={activeAnimation.moodGraphics}
+                  sceneIndex={safeSceneIndex}
+                  sceneElapsedSec={sceneElapsedSec}
+                  sceneDurationSec={effectiveSceneDurationSec}
+                  displayTimeSec={displayTimeSec}
+                  isPortrait={stageViewportIsPortrait}
+                  reducedMotion={reducedMotion}
+                />
+              )}
+
               {/* Gradasi bawah halus (Cinematic Bottom Scrim) agar subtitle tanpa kotak sangat tajam terbaca */}
               {editBehavior.bottomScrimStrength > 0.05 && (
                 <div
@@ -2714,12 +3019,27 @@ export function VideoPreviewPlayer({
               )}
             </div>
 
-            {/* Kilatan Flash-Cut Transition */}
+            {/* Kilatan Flash-Cut / Zoom Punch / Light Flash Transition */}
             {flashCutOpacity > 0.01 && (
               <div
                 aria-hidden="true"
                 style={{ opacity: flashCutOpacity }}
-                className="pointer-events-none absolute inset-0 z-20 bg-cyan-50"
+                className={`pointer-events-none absolute inset-0 z-20 ${
+                  activeAnimation.transitionOut === "zoom_punch"
+                    ? "bg-amber-300"
+                    : "bg-cyan-50"
+                }`}
+              />
+            )}
+            {lightFlashOpacity > 0.01 && (
+              <div
+                aria-hidden="true"
+                style={{
+                  opacity: lightFlashOpacity,
+                  background:
+                    "radial-gradient(circle at 50% 45%, rgba(254,243,199,0.95) 0%, rgba(253,230,138,0.45) 55%, rgba(255,255,255,0) 100%)",
+                }}
+                className="pointer-events-none absolute inset-0 z-20"
               />
             )}
 
@@ -3191,20 +3511,51 @@ export function VideoPreviewPlayer({
               </div>
             </div>
 
-            {/* Badge Preset Animator AI Aktif */}
+            {/* Badge Preset Animator AI & Context-Aware Mood Director Aktif */}
             <div className="flex flex-wrap items-center justify-center gap-1.5 rounded-lg border border-cyan-400/20 bg-[#0c1220] px-2.5 py-1.5 text-[10px]">
               <span className="inline-flex items-center gap-1 font-semibold text-fuchsia-200">
                 <Wand2 size={11} aria-hidden="true" className="text-cyan-300" />
-                Animator AI:
+                Mood Director:
               </span>
+              <span
+                title={activeAnimation.rationale ?? activeMoodMeta.description}
+                className={`rounded border px-1.5 py-0.5 font-semibold ${getMoodBadgeClasses(activeAnimation.scene_mood)}`}
+              >
+                {activeMoodMeta.shortLabel} · Energi{" "}
+                {getEnergyLevelLabel(activeAnimation.energy_level)}
+              </span>
+              {onSceneMoodOverride && (
+                <select
+                  aria-label={`Ubah mood Scene ${currentScene.sceneNumber}`}
+                  title="Override manual Mood/Tema untuk scene ini"
+                  value={currentScene.scene_mood ?? ""}
+                  onChange={(event) => {
+                    const nextMood = event.target.value as SceneMood | "";
+                    onSceneMoodOverride(safeSceneIndex, {
+                      scene_mood: nextMood || undefined,
+                    });
+                  }}
+                  className="rounded border border-white/15 bg-[#080d18] px-1.5 py-0.5 text-[10px] text-slate-200 focus:border-cyan-400/60 focus:outline-none"
+                >
+                  <option value="">
+                    Auto ({activeMoodMeta.shortLabel})
+                  </option>
+                  {SCENE_MOOD_OPTIONS.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      {opt.shortLabel}
+                    </option>
+                  ))}
+                </select>
+              )}
               <span className="rounded border border-cyan-400/25 bg-cyan-500/10 px-1.5 py-0.2 text-cyan-200">
                 {getCameraMotionLabel(activeAnimation.cameraMotion)}
               </span>
+              <span className="rounded border border-violet-400/25 bg-violet-500/10 px-1.5 py-0.2 text-violet-200">
+                {getTransitionOutLabel(activeAnimation.transitionOut)} ·{" "}
+                {(activeAnimation.transitionDurationSec ?? SCENE_TRANSITION_DURATION_SEC).toFixed(2)}d
+              </span>
               <span className="rounded border border-fuchsia-400/25 bg-fuchsia-500/10 px-1.5 py-0.2 text-fuchsia-200">
                 {getTextAnimationLabel(activeAnimation.textAnimation)}
-              </span>
-              <span className="rounded border border-violet-400/25 bg-violet-500/10 px-1.5 py-0.2 text-violet-200">
-                {getTransitionOutLabel(activeAnimation.transitionOut)}
               </span>
               <span className="rounded border border-emerald-400/25 bg-emerald-500/10 px-1.5 py-0.2 text-emerald-200">
                 {getMotionOverlayLabel(activeAnimation.motionOverlay)}
@@ -3218,6 +3569,35 @@ export function VideoPreviewPlayer({
                 </span>
               )}
             </div>
+
+            {/* Transparansi Exact Prompt AI yang dikirim ke Pollinations / Provider AI */}
+            {activeDisplayMedia?.source === "ai_generated" &&
+              (activeDisplayMedia.aiPrompt || activeDisplayMedia.query) && (
+                <details className="rounded-lg border border-fuchsia-400/25 bg-[#0a0f1c] px-2.5 py-1.5 text-[10px] text-slate-300">
+                  <summary
+                    title={activeDisplayMedia.aiPrompt || activeDisplayMedia.query}
+                    className="flex cursor-pointer list-none items-center justify-between gap-2 text-[10px] font-medium text-fuchsia-200 hover:text-fuchsia-100"
+                  >
+                    <span className="truncate">
+                      <strong className="text-cyan-300">
+                        Exact Prompt AI (Scene #{currentScene.sceneNumber}
+                        {activeDisplayMedia.aiStyle ? ` · ${activeDisplayMedia.aiStyle}` : ""}
+                        {activeDisplayMedia.aiSeed ? ` · Seed ${activeDisplayMedia.aiSeed}` : ""}):
+                      </strong>{" "}
+                      {(activeDisplayMedia.aiPrompt || activeDisplayMedia.query || "").slice(0, 110)}
+                      {(activeDisplayMedia.aiPrompt || activeDisplayMedia.query || "").length > 110
+                        ? "…"
+                        : ""}
+                    </span>
+                    <span className="shrink-0 rounded border border-fuchsia-400/30 bg-fuchsia-500/10 px-1.5 py-0.5 text-[9px] text-fuchsia-200">
+                      Lihat Full
+                    </span>
+                  </summary>
+                  <p className="mt-1.5 select-all break-words rounded border border-white/10 bg-black/40 p-2 font-mono text-[10px] leading-relaxed text-slate-200">
+                    {activeDisplayMedia.aiPrompt || activeDisplayMedia.query}
+                  </p>
+                </details>
+              )}
 
             {/* Playback Buttons */}
             <div className="flex flex-wrap items-center justify-center gap-2">

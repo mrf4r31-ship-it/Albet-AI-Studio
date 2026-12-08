@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from backend.generate_sfx import ensure_all_audio_assets
+from backend.mood_director import direct_scenes_mood_and_motion
 from backend.scene_prompt_director import (
     GLOBAL_NEGATIVE_PROMPT,
     GLOBAL_STYLE_SUFFIX,
@@ -622,6 +623,7 @@ def _try_gemini_scenes(
         '{"viral_angle": str, "thumbnail_copy": {"top_text": str, "highlight_text": str}, "thumbnail_visual_prompt": str, '
         '"contrast_metrics": [{"label": str, "value": number, "unit": str, "context": str}], '
         '"scenes": [{"scene_id": str, "phase": "hook|retention|data_proof|payoff|cta", "duration_sec": number, '
+        '"scene_mood": "hook_shock|insight_data|story_emotional|solution_action", "energy_level": "low|medium|high", '
         '"narration": str, "on_screen_text": str, "visual_concept": str, "image_prompt": str, "highlight_words": [str]}]}.'
     )
     body = json.dumps(
@@ -778,10 +780,14 @@ def _build_research_and_scenes(
                 )
                 sanitized_prompt = directed["image_prompt"]
                 visual_concept = raw_visual_concept or directed["visual_concept"]
+            raw_mood = str(raw.get("scene_mood") or "").strip().lower()
+            raw_energy = str(raw.get("energy_level") or "").strip().lower()
             scenes.append(
                 {
                     "scene_id": scene_id,
                     "phase": phase,
+                    **({"scene_mood": raw_mood} if raw_mood else {}),
+                    **({"energy_level": raw_energy} if raw_energy else {}),
                     "start_sec": round(cursor, 2),
                     "end_sec": round(cursor + dur, 2),
                     "narration": narration,
@@ -808,6 +814,7 @@ def _build_research_and_scenes(
                 "image_prompt": sanitized_prompt,
             }
             cursor += dur
+        direct_scenes_mood_and_motion(scenes)
         return research_notes, scenes
 
     # Fallback deterministik cerdas berbahasa Indonesia langsung (ZERO klise AI)
@@ -922,6 +929,7 @@ def _build_research_and_scenes(
             "image_prompt": directed["image_prompt"],
         }
         cursor += dur
+    direct_scenes_mood_and_motion(scenes)
     return research_notes, scenes
 
 

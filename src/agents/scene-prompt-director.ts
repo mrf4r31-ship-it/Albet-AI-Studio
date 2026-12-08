@@ -21,42 +21,47 @@ import {
 import { resolveSafeFetch } from "./safe-fetch.ts";
 import type { VideoAspectRatio } from "./workers/scriptwriter.worker.ts";
 
+// Suffix kualitas netral (tanpa paksaan gaya manhwa/dark moody agar tidak menimpa pilihan dropdown user)
 export const GLOBAL_STYLE_SUFFIX =
-  ", modern Korean manhwa webtoon background art style, clean crisp lineart, rich cinematic cel-shading, cohesive moody atmospheric lighting, high detail, 2D anime illustration, no text, no watermark";
+  ", clean composition, high detail, no text, no watermark";
 
 export const GLOBAL_NEGATIVE_PROMPT =
-  "text, letters, numbers, watermark, signature, logo, gibberish text, deformed hands, extra fingers, mutated anatomy, extra limbs, distorted face, blurry, lowres, 3d render, photorealistic, cluttered composition, split screen, collage, bad perspective";
+  "text, letters, numbers, watermark, signature, logo, gibberish text, deformed hands, extra fingers, mutated anatomy, extra limbs, distorted face, blurry, lowres, cluttered composition, split screen, collage, bad perspective";
 
 export const SAFE_ZONE_COMPOSITION_DIRECTIVE =
-  "off-center composition with the single main focal subject placed on the left or upper-center, leaving clean dark unobstructed negative space in the bottom-right corner and bottom area";
+  "off-center composition with the single main focal subject placed on the left or upper-center, leaving clean unobstructed negative space in the bottom-right corner and bottom area";
 
 export const SCENE_DIRECTOR_MIN_PROMPT_CHARS = 55;
 export const SCENE_DIRECTOR_MAX_BODY_CHARS = 580;
 
 export const SCENE_DIRECTOR_SYSTEM_PROMPT = [
-  "You are the Lead Visual Scene Director for ALBET STUDIO (modern Korean manhwa webtoon aesthetic).",
-  "Translate each Indonesian narration segment into ONE concrete, visually evocative physical scene that matches the story mood and flows smoothly from the previous scene.",
+  "You are the Lead Visual Scene Director for ALBET STUDIO.",
+  "Translate each Indonesian narration segment and video topic into ONE concrete, visually evocative physical scene in English that directly reflects the topic and matches the user's selected art style and lighting mood.",
   "",
   "MANDATORY RULES:",
-  "1. VISUAL METAPHOR ONLY (NEVER LITERAL ABSTRACT TRANSLATION):",
+  "1. VISUAL METAPHOR & CONCRETE PHYSICAL SCENE ONLY (ZERO INDONESIAN WORDS):",
+  "   - Never leave any Indonesian words in `image_prompt`. Every single word must be natural English.",
   "   - Never translate abstract Indonesian phrases literally.",
   "   - WRONG: narration 'gaji bocor' -> 'leaking salary money'.",
-  "   - RIGHT: narration 'gaji bocor' -> 'medium wide shot of an empty leather wallet resting on the left side of a wooden desk next to scattered coffee cups and crumpled blank paper receipts, quiet apartment room, dim moody evening lighting'.",
+  "   - RIGHT: narration 'gaji bocor' -> 'medium wide shot of an empty leather wallet resting on the left side of a wooden desk next to scattered coffee cups and crumpled blank paper receipts, quiet apartment room, warm soft lighting'.",
+  "   - RIGHT: topic 'Lengan Kecil?' -> 'medium wide shot of a gym locker room and workout corner with iron dumbbells on a rack and a tall mirror, warm golden sunlight streaming through a window, energetic fitness atmosphere'.",
   "2. MANDATORY 4-PART DESCRIPTIVE ENGLISH STRUCTURE:",
-  "   [Camera Shot & Framing] + [Main Subject & Action] + [Environment/Setting] + [Lighting & Mood]",
-  "3. SINGLE FOCAL SUBJECT LIMIT:",
+  "   [Camera Shot & Framing] + [Main Subject & Action] + [Environment/Setting] + [Lighting & Mood matching the selected style]",
+  "3. RESPECT SELECTED STYLE MOOD:",
+  "   - Match the lighting and color atmosphere to the user's Selected Art Style (e.g., bright warm golden sunlight for Studio Ghibli / Cartoon 2D / Watercolor; dramatic shadows only if a dark/noir style is selected).",
+  "4. SINGLE FOCAL SUBJECT LIMIT:",
   "   - Maximum ONE main focal subject or key object per scene. Never combine multiple characters, cluttered props, or dense crowds into one frame.",
-  "4. SCENE-TO-SCENE CONTINUITY:",
+  "5. SCENE-TO-SCENE CONTINUITY:",
   "   - When previous scene context is provided, keep lighting temperature, time-of-day progression, and color atmosphere smoothly connected.",
-  "5. STRICT ANTI-BUG & ANTI-ARTIFACT RULES:",
+  "6. STRICT ANTI-BUG & ANTI-ARTIFACT RULES:",
   "   - FORBIDDEN: Never draw text, letters, numbers, readable phone/laptop screens, numbered charts, graphs, labels, or nameplates.",
   "   - If a screen is needed, describe it strictly as: glowing screen with abstract blurred shapes, no readable text.",
   "   - If paper or notebooks are needed, describe them as: blank paper sheets with soft shadows, no readable text.",
   "   - AVOID close-up hands, complex fingers, or dense crowds. Use wide shot, medium wide shot, medium shot, over-the-shoulder, or object/silhouette focus.",
   "   - NEVER include quotation marks inside `image_prompt`.",
-  "6. SAFE ZONE FOR MASCOT & SUBTITLES:",
-  "   - Use off-center composition: place the main focal subject on the left or upper-center, leaving clean dark unobstructed negative space on the bottom-right corner (for the ALBET STUDIO mascot) and along the bottom edge (for subtitles).",
-  "7. STRICT JSON OUTPUT ONLY (no markdown fence, no extra explanation):",
+  "7. SAFE ZONE FOR MASCOT & SUBTITLES:",
+  "   - Use off-center composition: place the main focal subject on the left or upper-center, leaving clean unobstructed negative space on the bottom-right corner and along the bottom edge.",
+  "8. STRICT JSON OUTPUT ONLY (no markdown fence, no extra explanation):",
   '   {"scene_id": "...", "visual_concept": "...", "image_prompt": "..."}',
 ].join("\n");
 
@@ -72,6 +77,8 @@ export interface SceneDirectorContextInput {
   topic?: string;
   aspectRatio?: VideoAspectRatio;
   emotion?: string;
+  styleLabel?: string;
+  styleDirective?: string;
   previousScene?: {
     scene_id: string;
     narration?: string;
@@ -132,9 +139,14 @@ const CONCRETE_METAPHOR_RULES: readonly [RegExp, string, string][] = [
     "wide shot of neatly stacked blank kraft shipping parcels beside a laptop showing a glowing screen with abstract blurred shapes, no readable text, arranged on the left side of a cozy workshop desk, warm late-afternoon golden light with deep studio shadows",
   ],
   [
-    /(sehat|olahraga|lari|gym|gula|puasa|diet|nutrisi|kopi|makan|jantung)/i,
+    /(lengan|otot|bisep|bicep|trisep|tricep|dumbbell|dumbel|barbel|gym|fitness|fitnes|workout|push\s*up|pull\s*up|angkat\s*beban|latihan\s*beban|bulking|kekar|berotot|bahu|dada|sixpack)/i,
+    "Sudut ruang gym dan cermin hangat dengan rak dumbbell besi diterangi sinar matahari dari jendela",
+    "medium wide shot of a cozy gym workout corner with iron dumbbells on a wooden rack beside a tall mirror and a training bench, warm natural sunlight streaming through a large window, motivating fitness atmosphere",
+  ],
+  [
+    /(sehat|olahraga|lari|gula|puasa|diet|nutrisi|kopi|makan|jantung)/i,
     "Satu pelari pagi di jalur taman rindang bermandikan sinar fajar hangat",
-    "wide scenic shot of a lone morning runner framed on the left moving along a quiet tree-lined park path, misty dawn urban park, crisp golden sunrise rays with cool shadowed foreground",
+    "wide scenic shot of a lone morning runner framed on the left moving along a quiet tree-lined park path, misty dawn urban park, crisp golden sunrise rays",
   ],
   [
     /(sejarah|kerajaan|nusantara|kolonial|perang|kemerdekaan|biografi|tokoh)/i,
@@ -287,12 +299,12 @@ export function sanitizeImagePrompt(
   rawPrompt: string,
   options: SanitizeImagePromptOptions = {},
 ): string {
-  const appendStyleSuffix = options.appendStyleSuffix !== false;
+  const appendStyleSuffix = options.appendStyleSuffix === true;
   const ensureSafeZone = options.ensureSafeZone !== false;
   const maxBodyChars = options.maxBodyChars ?? SCENE_DIRECTOR_MAX_BODY_CHARS;
   const fallbackSubject =
     options.fallbackSubject ??
-    "medium wide shot of a minimalist wooden desk with a warm glowing lamp in a quiet evening study room, moody atmospheric lighting";
+    "medium wide shot of a tidy wooden desk with a warm glowing lamp beside a sunlit window, clean atmospheric setting";
 
   let text = (rawPrompt || "").trim();
   text = text.replace(EXISTING_STYLE_TAIL_PATTERN, "");
@@ -310,7 +322,7 @@ export function sanitizeImagePrompt(
 
   if (text.length < SCENE_DIRECTOR_MIN_PROMPT_CHARS) {
     text = text
-      ? `medium wide shot of ${text}, quiet atmospheric setting, moody cinematic evening lighting`
+      ? `medium wide shot of ${text}, clean atmospheric setting`
       : fallbackSubject;
   }
 
@@ -329,7 +341,11 @@ export function sanitizeImagePrompt(
     text = trimBodyClean(text, maxBodyChars);
   }
 
-  return appendStyleSuffix ? `${text}${GLOBAL_STYLE_SUFFIX}` : text;
+  if (!appendStyleSuffix) {
+    return text;
+  }
+  const hasNoText = /\bno\s+text\b/i.test(text);
+  return hasNoText ? text : `${text}${GLOBAL_STYLE_SUFFIX}`;
 }
 
 export function buildSceneDirectorUserPrompt(
@@ -351,6 +367,10 @@ export function buildSceneDirectorUserPrompt(
     `Scene ID: ${input.sceneId}`,
     `Video Topic: ${(input.topic ?? "").trim() || "Storytelling"}`,
     `Target Aspect Ratio: ${framing}`,
+    ...(input.styleLabel ? [`Selected Art Style: ${input.styleLabel}`] : []),
+    ...(input.styleDirective
+      ? [`Art Style Lighting & Mood Direction: ${input.styleDirective}`]
+      : []),
     ...(input.emotion ? [`Scene Emotion: ${input.emotion}`] : []),
     `Current Indonesian Narration: ${input.narration.trim()}`,
     "",
@@ -419,7 +439,7 @@ export function buildDeterministicSceneDirection(
     scene_id: input.sceneId,
     visual_concept: visualConcept,
     image_prompt: sanitizeImagePrompt(assembled, {
-      appendStyleSuffix: true,
+      appendStyleSuffix: false,
       ensureSafeZone: true,
     }),
   };
@@ -493,7 +513,7 @@ export async function directScenePromptWithGemini(
         return {
           ...validated,
           image_prompt: sanitizeImagePrompt(validated.image_prompt, {
-            appendStyleSuffix: true,
+            appendStyleSuffix: false,
             ensureSafeZone: true,
           }),
         };
@@ -520,6 +540,8 @@ export async function directAllScenesWithGemini(
   options: {
     topic?: string;
     aspectRatio?: VideoAspectRatio;
+    styleLabel?: string;
+    styleDirective?: string;
     apiKey?: string;
     model?: string;
     fetchImpl?: typeof fetch;
@@ -537,6 +559,8 @@ export async function directAllScenesWithGemini(
       narration: scene.narration,
       topic: options.topic,
       aspectRatio: options.aspectRatio,
+      styleLabel: options.styleLabel,
+      styleDirective: options.styleDirective,
       emotion: scene.voiceEmotion,
       previousScene,
       existingVisualPrompt: scene.visualCue,

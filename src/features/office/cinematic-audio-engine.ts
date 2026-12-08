@@ -2,6 +2,7 @@ import {
   extractInfographicPoints,
   resolveSceneLayoutType,
 } from "../../agents/anti-ai-rules.ts";
+import { classifySceneMood } from "../../agents/mood-director.ts";
 import {
   normalizeCinematicConfig,
   resolveEditingStyleBehavior,
@@ -660,6 +661,8 @@ export interface InteractiveSfxCue {
     | "hook_riser_impact"
     | "climax_riser_impact"
     | "scene_transition_whoosh"
+    | "mood_hook_impact"
+    | "mood_solution_chime"
     | "onscreen_text_pop"
     | "keyword_pop"
     | "infographic_point_pop";
@@ -733,6 +736,8 @@ export function planInteractiveSceneSfxCues(input: {
         layout === "fullscreen"
       );
 
+    const sceneMood = classifySceneMood(scene, i, scenes.length).scene_mood;
+
     // 1. Scene 1 (Hook): riser / impact halus di pembuka
     if (i === 0) {
       rawCues.push({
@@ -757,7 +762,7 @@ export function planInteractiveSceneSfxCues(input: {
         reason: "climax_riser_impact",
       });
     } else {
-      // 3. Pergantian scene normal: whoosh lembut tepat saat cut/transisi
+      // 3. Pergantian scene normal: whoosh lembut (lebih halus saat story_emotional, hentakan singkat saat hook_shock)
       const whooshAt = Math.max(0.04, bound.start - 0.14);
       rawCues.push({
         id: `s${scene.sceneNumber}-transition-whoosh`,
@@ -765,13 +770,34 @@ export function planInteractiveSceneSfxCues(input: {
         sceneNumber: scene.sceneNumber,
         atSec: Number(whooshAt.toFixed(3)),
         type: "whoosh",
-        relativeWeight: 0.84,
+        relativeWeight: sceneMood === "story_emotional" ? 0.42 : 0.84,
         reason: "scene_transition_whoosh",
       });
+      if (sceneMood === "hook_shock") {
+        rawCues.push({
+          id: `s${scene.sceneNumber}-mood-impact`,
+          sceneIndex: i,
+          sceneNumber: scene.sceneNumber,
+          atSec: Number((bound.start + 0.03).toFixed(3)),
+          type: "sub_drop",
+          relativeWeight: 0.78,
+          reason: "mood_hook_impact",
+        });
+      } else if (sceneMood === "solution_action") {
+        rawCues.push({
+          id: `s${scene.sceneNumber}-mood-chime`,
+          sceneIndex: i,
+          sceneNumber: scene.sceneNumber,
+          atSec: Number((bound.start + 0.12).toFixed(3)),
+          type: "sparkle_chime",
+          relativeWeight: 0.56,
+          reason: "mood_solution_chime",
+        });
+      }
     }
 
-    // 4. Pop halus saat teks onScreenText muncul di layar
-    if (showsOnScreenHeadline && bound.duration >= 1.2) {
+    // 4. Pop halus saat teks onScreenText muncul di layar (hindari pop mendadak pada story_emotional)
+    if (showsOnScreenHeadline && bound.duration >= 1.2 && sceneMood !== "story_emotional") {
       const popDelay = i === 0 ? 0.48 : 0.22;
       const popAt = bound.start + popDelay;
       if (popAt < bound.end - 0.25) {

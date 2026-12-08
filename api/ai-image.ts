@@ -56,27 +56,30 @@ const SAFE_MODEL_ID_PATTERN = /^[a-zA-Z0-9._/-]{2,120}$/;
 const SAFE_CF_MODEL_ID_PATTERN = /^@cf\/[a-zA-Z0-9._/-]{3,120}$/;
 const SAFE_CF_ACCOUNT_ID_PATTERN = /^[a-zA-Z0-9_-]{8,64}$/;
 
+// Suffix kualitas netral (jangan paksa gaya manhwa/dark moody agar pilihan dropdown style user selalu dihormati)
 export const GLOBAL_STYLE_SUFFIX =
-  ", modern Korean manhwa webtoon background art style, clean crisp lineart, rich cinematic cel-shading, cohesive moody atmospheric lighting, high detail, 2D anime illustration, no text, no watermark";
+  ", clean composition, high detail, no text, no watermark";
 
 export const GLOBAL_NEGATIVE_PROMPT =
-  "text, letters, numbers, watermark, signature, logo, gibberish text, deformed hands, extra fingers, mutated anatomy, extra limbs, distorted face, blurry, lowres, 3d render, photorealistic, cluttered composition, split screen, collage, bad perspective";
+  "text, letters, numbers, watermark, signature, logo, gibberish text, deformed hands, extra fingers, mutated anatomy, extra limbs, distorted face, blurry, lowres, cluttered composition, split screen, collage, bad perspective";
 
 export const DEFAULT_NEGATIVE_PROMPT = GLOBAL_NEGATIVE_PROMPT;
 
 export function sanitizeUpstreamImagePrompt(rawPrompt: string, maxChars = 1020): string {
-  const existingStyleTail =
+  const existingLegacyManhwaTail =
     /,?\s*modern\s+korean\s+manhwa\s+webtoon\s+background\s+art\s+style[\s\S]*$/i;
   let body = (rawPrompt || "")
-    .replace(existingStyleTail, "")
+    .replace(existingLegacyManhwaTail, "")
     .replace(/["'`“”‘’«»]+/g, "")
     .replace(/\s+/g, " ")
     .replace(/^[\s,;.]+|[\s,;.]+$/g, "");
-  const bodyBudget = Math.max(100, maxChars - GLOBAL_STYLE_SUFFIX.length);
+  const hasNoText = /\bno\s+text\b/i.test(body);
+  const suffix = hasNoText ? "" : GLOBAL_STYLE_SUFFIX;
+  const bodyBudget = Math.max(100, maxChars - suffix.length);
   if (body.length > bodyBudget) {
     body = body.slice(0, bodyBudget).replace(/\s+\S*$/, "").replace(/[\s,;.]+$/g, "");
   }
-  return `${body}${GLOBAL_STYLE_SUFFIX}`;
+  return `${body}${suffix}`;
 }
 
 export function isValidRasterImageBuffer(buf: Buffer): boolean {
