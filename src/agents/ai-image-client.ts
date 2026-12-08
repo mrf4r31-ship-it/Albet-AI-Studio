@@ -4841,20 +4841,6 @@ export async function generateSceneAiImage(
       ? options.negativePromptOverride.trim()
       : buildAiImageNegativePrompt(styleId);
 
-  // Debug transparansi prompt agar user bisa langsung memverifikasi style & topik di DevTools Console
-  if (typeof console !== "undefined" && typeof console.log === "function" && !options.fetchImpl) {
-    console.log(
-      `[Albet AI Image Prompt] Scene #${scene.sceneNumber}${beatIndex > 0 ? `.${beatIndex + 1}` : ""} | Style: ${stylePreset.label} (${styleId}) | Seed: ${seed}`,
-      {
-        topic: options.topic,
-        styleId,
-        styleLabel: stylePreset.label,
-        seed,
-        exactPrompt: prompt,
-        negativePrompt,
-      },
-    );
-  }
   const timeoutMs = options.timeoutMs ?? DEFAULT_IMAGE_TIMEOUT_MS;
   const pollinationsModel =
     options.pollinationsModel?.trim() || DEFAULT_POLLINATIONS_MODEL;

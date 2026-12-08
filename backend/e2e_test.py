@@ -52,6 +52,16 @@ def main() -> None:
     )
     time.sleep(1.5)
     bugs: list[str] = []
+    watched_files = (
+        ROOT / "input" / "reference.mp4",
+        ROOT / "workspace" / "blueprint.json",
+        ROOT / "workspace" / "style_dna.json",
+        ROOT / "workspace" / "publish_queue.json",
+    )
+    backups: dict[Path, bytes | None] = {
+        f: f.read_bytes() if f.exists() else None for f in watched_files
+    }
+    preexisting_vo = set((ROOT / "workspace").glob("vo_*.mp3"))
     try:
         # 1. GET /api/status
         code, st = http_req("/api/status", port=port)
@@ -177,17 +187,15 @@ def main() -> None:
             proc.wait(timeout=5)
         except Exception:
             proc.kill()
-        # Clean test artifacts from input/ and workspace/
-        for f in (
-            ROOT / "input" / "reference.mp4",
-            ROOT / "workspace" / "blueprint.json",
-            ROOT / "workspace" / "style_dna.json",
-            ROOT / "workspace" / "publish_queue.json",
-        ):
-            if f.exists():
+        # Restore pre-existing user files instead of blindly deleting them
+        for f, original_bytes in backups.items():
+            if original_bytes is not None:
+                f.write_bytes(original_bytes)
+            elif f.exists():
                 f.unlink()
         for vo in (ROOT / "workspace").glob("vo_*.mp3"):
-            vo.unlink()
+            if vo not in preexisting_vo:
+                vo.unlink()
 
     if bugs:
         print("\nBUGS DETECTED:")

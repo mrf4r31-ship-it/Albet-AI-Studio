@@ -328,26 +328,29 @@ export function ThumbnailLab({
   const selectedLayer: ThumbnailLayer | null =
     doc.layers.find((layer) => layer.id === selectedLayerId) ?? null;
 
+  const docRef = useRef<ThumbnailDocument>(doc);
+  useEffect(() => {
+    docRef.current = doc;
+  }, [doc]);
+
   const commitDocUpdate = useCallback(
     (updater: (prev: ThumbnailDocument) => ThumbnailDocument, saveUndo = true) => {
-      setDoc((prev) => {
-        if (saveUndo) {
-          setUndoStack((hist) => [...hist.slice(-19), prev]);
-        }
-        return updater(prev);
-      });
+      const currentDoc = docRef.current;
+      const nextDoc = updater(currentDoc);
+      if (saveUndo && nextDoc !== currentDoc) {
+        setUndoStack((hist) => [...hist.slice(-19), currentDoc]);
+      }
+      setDoc(nextDoc);
     },
-    [],
+    [setDoc, setUndoStack],
   );
 
   const handleUndo = () => {
-    setUndoStack((hist) => {
-      if (hist.length === 0) return hist;
-      const previous = hist[hist.length - 1];
-      setDoc(previous);
-      setFeedback("Perubahan terakhir dibatalkan (Undo).");
-      return hist.slice(0, -1);
-    });
+    if (undoStack.length === 0) return;
+    const previous = undoStack[undoStack.length - 1];
+    setUndoStack((hist) => hist.slice(0, -1));
+    setDoc(previous);
+    setFeedback("Perubahan terakhir dibatalkan (Undo).");
   };
 
   // Preload aset cutout RGBA Maskot Korean Manhwa v4.0 + pastikan Google Fonts siap sebelum render kanvas

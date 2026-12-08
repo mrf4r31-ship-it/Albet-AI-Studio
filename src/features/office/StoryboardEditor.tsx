@@ -1761,8 +1761,7 @@ function StoryboardEditorWorkspace({
       });
     }
 
-    const next: WorkspaceMediaConfig = { ...mediaConfigRef.current, ...patch };
-    mediaConfigRef.current = next;
+    const next: WorkspaceMediaConfig = { ...mediaConfig, ...patch };
     setMediaConfig(next);
     try {
       orchestrator.updateProjectMediaConfig(record.projectId, next);

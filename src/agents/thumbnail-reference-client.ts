@@ -106,6 +106,7 @@ interface BrowserRuntimeForThumb {
   Image?: new () => BrowserImageLike;
   URL?: {
     createObjectURL: (blob: Blob) => string;
+    revokeObjectURL?: (url: string) => void;
   };
 }
 
@@ -327,7 +328,10 @@ export async function analyzeReferenceThumbnailImage(
   const img = await new Promise<BrowserImageLike>((resolve, reject) => {
     const el = new ImageCtor();
     el.onload = () => resolve(el);
-    el.onerror = () => reject(new Error("Gagal membaca file gambar referensi thumbnail."));
+    el.onerror = () => {
+      runtime.URL?.revokeObjectURL?.(previewUrl);
+      reject(new Error("Gagal membaca file gambar referensi thumbnail."));
+    };
     el.src = previewUrl;
   });
 
@@ -816,18 +820,6 @@ export async function generateAiThumbnailBackgroundFromReference(params: {
     imageRefAnalysis: params.imageRefAnalysis,
     videoRefDna: params.videoRefDna,
   });
-
-  if (typeof console !== "undefined" && typeof console.log === "function" && !params.fetchImpl) {
-    console.log("[Albet Thumbnail BG Prompt]", {
-      activeHeadline,
-      topic: params.topic,
-      variationKey: params.variationKey ?? "active",
-      regenNonce: params.regenNonce ?? 0,
-      usedLlmDirector: Boolean(llmTranslatedScene),
-      exactPrompt: curiosityCue,
-      negativePrompt: THUMBNAIL_BG_NEGATIVE_PROMPT,
-    });
-  }
 
   const multimodalPrompt = [
     `Create a moody High-CTR YouTube/Shorts thumbnail BACKGROUND (physical objects and environment ONLY, NO PEOPLE, NO FACES, NO CHARACTERS) illustrating: "${activeHeadline || params.topic}".`,

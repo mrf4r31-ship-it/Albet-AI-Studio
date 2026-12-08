@@ -14,6 +14,7 @@ import {
   Keyboard,
   LayoutDashboard,
   Monitor,
+  Rocket,
   Scissors,
   Search,
   Send,
@@ -46,111 +47,96 @@ export function StudioWorkflowBar({
   return (
     <section
       aria-label="Alur kerja produksi 4 langkah"
-      className="rounded-2xl border border-[#252D54] bg-[#13182B] p-3.5 shadow-lg"
+      className="rounded-2xl border border-[#252D54] bg-[#13182B] px-3.5 py-2.5"
     >
-      <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
-          <span className="inline-flex size-6 shrink-0 items-center justify-center rounded-lg border border-cyan-400/40 bg-cyan-500/15 text-cyan-300">
-            <Sparkles size={13} aria-hidden="true" />
-          </span>
-          <div className="min-w-0">
-            <h2 className="text-xs font-bold text-white sm:text-sm">
-              Alur Produksi 4 Langkah
-            </h2>
-            <p className="truncate text-[11px] text-slate-400">
-              {activeProjectTopic
-                ? `Proyek aktif: ${activeProjectTopic}`
-                : "Ikuti 4 langkah mudah dari ide hingga jadwal tayang otomatis"}
-            </p>
-          </div>
+          <Sparkles size={13} aria-hidden="true" className="shrink-0 text-cyan-300" />
+          <p className="truncate text-xs font-semibold text-slate-200">
+            {activeProjectTopic
+              ? `Proyek aktif: ${activeProjectTopic}`
+              : "Alur Produksi: 1. Brief -> 2. Naskah -> 3. Render -> 4. Publish"}
+          </p>
         </div>
         <button
           type="button"
           onClick={onOpenGuide}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#0B0E1A] px-2.5 py-1 text-[11px] font-medium text-slate-300 transition hover:border-cyan-400/40 hover:text-cyan-100"
+          className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-white/10 bg-[#0B0E1A] px-2 py-1 text-[11px] font-medium text-slate-300 transition hover:border-cyan-400/40 hover:text-cyan-100"
         >
-          <HelpCircle size={13} aria-hidden="true" className="text-cyan-300" />
-          Panduan Singkat
+          <HelpCircle size={12} aria-hidden="true" className="text-cyan-300" />
+          Panduan
         </button>
       </div>
 
-      <ol className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+      <ol className="grid grid-cols-2 gap-1.5 lg:grid-cols-4">
         {steps.map((step) => {
           const isDone = step.state === "done";
           const isWaiting = step.state === "waiting_user";
           const isActive = step.state === "active";
 
           const cardClass = isWaiting
-            ? "border-amber-400/60 bg-amber-500/10 hover:bg-amber-500/15"
+            ? "border-amber-400/55 bg-amber-500/10 hover:bg-amber-500/15"
             : isActive
-              ? "border-violet-400/60 bg-gradient-to-br from-violet-600/20 to-indigo-900/35 hover:border-violet-300/80"
+              ? "border-violet-400/60 bg-violet-600/15 hover:border-violet-300/80"
               : isDone
-                ? "border-emerald-400/35 bg-emerald-500/[0.07] hover:border-emerald-400/55"
+                ? "border-emerald-400/35 bg-emerald-500/[0.08] hover:border-emerald-400/55"
                 : "border-[#252D54] bg-[#0B0E1A] hover:border-slate-500/60";
 
           const badgeClass = isWaiting
-            ? "border-amber-400/45 bg-amber-500/20 text-amber-200"
+            ? "bg-amber-500/20 text-amber-200"
             : isActive
-              ? "border-cyan-400/45 bg-cyan-500/15 text-cyan-200"
+              ? "bg-cyan-500/15 text-cyan-200"
               : isDone
-                ? "border-emerald-400/35 bg-emerald-500/15 text-emerald-200"
-                : "border-white/10 bg-white/[0.04] text-slate-400";
+                ? "bg-emerald-500/15 text-emerald-200"
+                : "bg-white/[0.05] text-slate-400";
 
           return (
             <li key={step.id}>
               <button
                 type="button"
                 onClick={() => onSelectStep(step.id)}
-                className={`group flex h-full w-full flex-col justify-between rounded-xl border p-2.5 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/70 ${cardClass}`}
+                title={step.subtitle}
+                className={`group flex w-full items-center justify-between gap-2 rounded-xl border px-2.5 py-2 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/70 ${cardClass}`}
               >
-                <div>
-                  <div className="flex items-center justify-between gap-1.5">
-                    <span className="flex items-center gap-1.5 text-xs font-bold text-white">
-                      {isDone ? (
-                        <CheckCircle2
-                          size={13}
-                          aria-hidden="true"
-                          className="shrink-0 text-emerald-300"
-                        />
-                      ) : isWaiting ? (
-                        <Clock3
-                          size={13}
-                          aria-hidden="true"
-                          className="shrink-0 text-amber-300"
-                        />
-                      ) : (
-                        <span
-                          aria-hidden="true"
-                          className={`flex size-4 shrink-0 items-center justify-center rounded-full font-mono text-[10px] font-bold ${
-                            isActive
-                              ? "bg-violet-500 text-white"
-                              : "bg-white/10 text-slate-300"
-                          }`}
-                        >
-                          {step.stepNumber}
-                        </span>
-                      )}
-                      <span className="truncate">{step.title}</span>
-                    </span>
+                <span className="flex min-w-0 items-center gap-1.5 text-xs font-semibold text-white">
+                  {isDone ? (
+                    <CheckCircle2
+                      size={13}
+                      aria-hidden="true"
+                      className="shrink-0 text-emerald-300"
+                    />
+                  ) : isWaiting ? (
+                    <Clock3
+                      size={13}
+                      aria-hidden="true"
+                      className="shrink-0 text-amber-300"
+                    />
+                  ) : (
                     <span
-                      className={`shrink-0 rounded-full border px-1.5 py-0.5 text-[9.5px] font-semibold ${badgeClass}`}
+                      aria-hidden="true"
+                      className={`flex size-4 shrink-0 items-center justify-center rounded-full font-mono text-[10px] font-bold ${
+                        isActive
+                          ? "bg-violet-500 text-white"
+                          : "bg-white/10 text-slate-300"
+                      }`}
                     >
-                      {step.badgeText}
+                      {step.stepNumber}
                     </span>
-                  </div>
-                  <p className="mt-1.5 line-clamp-2 text-[11px] leading-4 text-slate-300">
-                    {step.subtitle}
-                  </p>
-                </div>
-
-                <div className="mt-2 flex items-center justify-between border-t border-white/[0.06] pt-1.5 text-[10.5px] font-semibold text-cyan-300 group-hover:text-cyan-200">
-                  <span>{step.actionLabel}</span>
+                  )}
+                  <span className="truncate">{step.title}</span>
+                </span>
+                <span className="flex shrink-0 items-center gap-1">
+                  <span
+                    className={`hidden rounded-full px-1.5 py-0.5 text-[9.5px] font-semibold sm:inline ${badgeClass}`}
+                  >
+                    {step.badgeText}
+                  </span>
                   <ArrowRight
                     size={12}
                     aria-hidden="true"
-                    className="transition-transform group-hover:translate-x-0.5"
+                    className="text-slate-400 transition-transform group-hover:translate-x-0.5 group-hover:text-cyan-200"
                   />
-                </div>
+                </span>
               </button>
             </li>
           );
@@ -169,6 +155,8 @@ export interface CommandPaletteAction {
   badge?: string;
   icon:
     | "studio"
+    | "office"
+    | "autopilot24h"
     | "production"
     | "editor"
     | "thumbnail"
@@ -188,6 +176,10 @@ function renderActionIcon(icon: CommandPaletteAction["icon"]) {
   switch (icon) {
     case "studio":
       return <LayoutDashboard size={14} className="text-violet-300" />;
+    case "office":
+      return <UsersRound size={14} className="text-cyan-300" />;
+    case "autopilot24h":
+      return <Rocket size={14} className="text-violet-300" />;
     case "production":
       return <Clapperboard size={14} className="text-sky-300" />;
     case "editor":

@@ -727,7 +727,9 @@ test("SFX Interaktif momen naskah (-12 dB), Subtitle Zona Aman 3-4 kata, dan Ava
     { isPortrait: false, style: "clean_longform" },
   );
   assert(
-    srtOut.includes("1\n00:00:00,000 --> ") && !srtOut.includes("{\\k"),
+    /^1\n00:00:00,\d{3} --> 00:00:0\d,\d{3}\n/.test(srtOut) &&
+      !srtOut.includes("{\\k") &&
+      !srtOut.includes("<"),
     `Ekspor softsub .srt harus valid dan bebas tag ASS/HTML: ${srtOut}`,
   );
 });
