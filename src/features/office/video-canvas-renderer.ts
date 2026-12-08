@@ -194,47 +194,47 @@ export function computeCameraMotionTransform(
   switch (cameraMotion) {
     case "ken-burns-in":
       return {
-        scale: 1.035 + glideP * 0.12,
-        panXRatio: (-0.014 + glideP * 0.028) * dirSign,
-        panYRatio: 0.006 - glideP * 0.014,
+        scale: 1.035 + glideP * 0.085,
+        panXRatio: (-0.01 + glideP * 0.02) * dirSign,
+        panYRatio: 0.004 - glideP * 0.01,
       };
     case "ken-burns-out":
       return {
-        scale: 1.155 - glideP * 0.12,
-        panXRatio: (0.014 - glideP * 0.028) * dirSign,
-        panYRatio: -0.006 + glideP * 0.012,
+        scale: 1.12 - glideP * 0.085,
+        panXRatio: (0.01 - glideP * 0.02) * dirSign,
+        panYRatio: -0.004 + glideP * 0.01,
       };
     case "slow-ken-burns":
       // Drift lambat dan tenang untuk mood story_emotional
       return {
-        scale: 1.016 + glideP * 0.042,
-        panXRatio: (-0.005 + glideP * 0.01) * dirSign,
-        panYRatio: 0.0025 - glideP * 0.005,
+        scale: 1.015 + glideP * 0.04,
+        panXRatio: (-0.004 + glideP * 0.008) * dirSign,
+        panYRatio: 0.002 - glideP * 0.004,
       };
     case "fast-zoom-shake": {
-      // Zoom-in cepat + camera shake halus yang jelas terasa di 0.6s awal untuk mood hook_shock
-      const punchT = Math.min(1, Math.max(0, sceneElapsedSec) / 0.45);
-      const punchEase = 1 - Math.pow(2, -10 * punchT);
-      const shakeDecay = Math.exp(-Math.max(0, sceneElapsedSec) * 5.2);
-      const shakeX = Math.sin(sceneElapsedSec * 46) * 0.014 * shakeDecay;
-      const shakeY = Math.cos(sceneElapsedSec * 38) * 0.009 * shakeDecay;
+      // Zoom-in cepat & mantap + micro-shake sangat halus (tanpa dobel shake yang bikin pusing)
+      const punchT = Math.min(1, Math.max(0, sceneElapsedSec) / 0.42);
+      const punchEase = 1 - Math.pow(2, -8 * punchT);
+      const shakeDecay = Math.exp(-Math.max(0, sceneElapsedSec) * 7.5);
+      const shakeX = Math.sin(sceneElapsedSec * 34) * 0.0045 * shakeDecay;
+      const shakeY = Math.cos(sceneElapsedSec * 28) * 0.003 * shakeDecay;
       return {
-        scale: 1.03 + punchEase * 0.145 + glideP * 0.035,
-        panXRatio: shakeX + (-0.008 + glideP * 0.016) * dirSign,
-        panYRatio: shakeY + (0.005 - glideP * 0.01),
+        scale: 1.03 + punchEase * 0.075 + glideP * 0.03,
+        panXRatio: shakeX + (-0.006 + glideP * 0.012) * dirSign,
+        panYRatio: shakeY + (0.003 - glideP * 0.006),
       };
     }
     case "pan-left":
       return {
-        scale: 1.145 + glideP * 0.02,
-        panXRatio: (0.056 - glideP * 0.112) * dirSign,
-        panYRatio: -gentleArcY * 0.65,
+        scale: 1.11 + glideP * 0.022,
+        panXRatio: (0.036 - glideP * 0.072) * dirSign,
+        panYRatio: -gentleArcY * 0.55,
       };
     case "pan-right":
       return {
-        scale: 1.145 + glideP * 0.02,
-        panXRatio: (-0.056 + glideP * 0.112) * dirSign,
-        panYRatio: gentleArcY * 0.65,
+        scale: 1.11 + glideP * 0.022,
+        panXRatio: (-0.036 + glideP * 0.072) * dirSign,
+        panYRatio: gentleArcY * 0.55,
       };
     case "pulse": {
       // Napas zoom sinematik lembut & kontinu + push-in pelan agar ritmis namun tidak membuat pusing
@@ -1790,13 +1790,13 @@ function drawSceneFrame(
   const sceneSfx = resolveSceneFoleySfx(scene, sceneIndex, totalScenes, aspectRatio);
   const hasImpactShake =
     animation.scene_mood !== "story_emotional" &&
-    (Boolean(animation.moodGraphics?.cameraShake) ||
-      (cinematic.chromaticImpact &&
-        (sceneIndex === 0 ||
-          sceneIndex === totalScenes - 1 ||
-          sceneSfx === "sub_drop" ||
-          sceneSfx === "heartbeat_thud" ||
-          sceneSfx === "tape_stop")));
+    animation.cameraMotion !== "fast-zoom-shake" &&
+    cinematic.chromaticImpact &&
+    (sceneIndex === 0 ||
+      sceneIndex === totalScenes - 1 ||
+      sceneSfx === "sub_drop" ||
+      sceneSfx === "heartbeat_thud" ||
+      sceneSfx === "tape_stop");
   const impactShake = computeCameraImpactShake(sceneElapsedSec, hasImpactShake);
   const patternInterruptBoost = computePatternInterruptScale(
     sceneElapsedSec,
@@ -2514,54 +2514,52 @@ function compositeSceneTransition(
     ctx.globalAlpha = eased;
     ctx.drawImage(toCanvas, (width - inW) / 2, (height - inH) / 2, inW, inH);
   } else if (transition === "zoom_punch") {
-    // Fast 0.2s punch-in zoom cut (hook_shock)
-    const punchOut = 1 - Math.pow(2, -10 * p);
-    if (p < 0.5) {
-      const s = 1 + (p / 0.5) * 0.24;
-      const w = width * s;
-      const h = height * s;
-      ctx.drawImage(fromCanvas, (width - w) / 2, (height - h) / 2, w, h);
-    } else {
-      const inP = (p - 0.5) / 0.5;
-      const s = 0.88 + (1 - Math.pow(2, -8 * inP)) * 0.12;
-      const w = width * s;
-      const h = height * s;
-      ctx.drawImage(toCanvas, (width - w) / 2, (height - h) / 2, w, h);
-    }
-    const flashAlpha = midPeak * 0.36;
+    // Fast 0.2s smooth zoom-punch cut (hook_shock)
+    const outScale = 1 + eased * 0.14;
+    const outW = width * outScale;
+    const outH = height * outScale;
+    ctx.globalAlpha = 1 - eased;
+    ctx.drawImage(fromCanvas, (width - outW) / 2, (height - outH) / 2, outW, outH);
+
+    const inScale = 0.94 + eased * 0.06;
+    const inW = width * inScale;
+    const inH = height * inScale;
+    ctx.globalAlpha = eased;
+    ctx.drawImage(toCanvas, (width - inW) / 2, (height - inH) / 2, inW, inH);
+    const flashAlpha = midPeak * 0.16;
     if (flashAlpha > 0.02) {
-      ctx.fillStyle = `rgba(250, 204, 21, ${(flashAlpha * (0.6 + punchOut * 0.4)).toFixed(2)})`;
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = `rgba(255, 251, 235, ${flashAlpha.toFixed(2)})`;
       ctx.fillRect(0, 0, width, height);
     }
   } else if (transition === "micro_glitch") {
-    // Fast 0.2s RGB micro-glitch cut (hook_shock)
-    const baseCanvas = p < 0.5 ? fromCanvas : toCanvas;
-    ctx.drawImage(baseCanvas, 0, 0, width, height);
-    const sliceCount = 5;
+    // Fast 0.2s crisp subtle micro-glitch cut (hook_shock)
+    ctx.globalAlpha = 1 - eased;
+    ctx.drawImage(fromCanvas, 0, 0, width, height);
+    ctx.globalAlpha = eased;
+    ctx.drawImage(toCanvas, 0, 0, width, height);
+    const sliceCount = 4;
     const sliceH = Math.ceil(height / sliceCount);
-    const jitter = Math.round(midPeak * width * 0.042);
-    for (let s = 0; s < sliceCount; s += 1) {
-      const sy = s * sliceH;
-      const dir = s % 2 === 0 ? 1 : -1;
-      const dx = dir * jitter * (0.6 + ((s * 37) % 10) * 0.06);
-      ctx.save();
-      ctx.globalAlpha = 0.78;
-      ctx.drawImage(
-        p < 0.5 ? toCanvas : fromCanvas,
-        0,
-        sy,
-        width,
-        sliceH,
-        dx,
-        sy,
-        width,
-        sliceH,
-      );
-      ctx.restore();
-    }
-    if (midPeak > 0.2) {
-      ctx.fillStyle = `rgba(239, 68, 68, ${(midPeak * 0.22).toFixed(2)})`;
-      ctx.fillRect(0, 0, width, height);
+    const jitter = Math.round(midPeak * width * 0.018);
+    if (jitter >= 2) {
+      for (let s = 0; s < sliceCount; s += 1) {
+        const sy = s * sliceH;
+        const dx = (s % 2 === 0 ? 1 : -1) * jitter;
+        ctx.save();
+        ctx.globalAlpha = midPeak * 0.42;
+        ctx.drawImage(
+          p < 0.5 ? toCanvas : fromCanvas,
+          0,
+          sy,
+          width,
+          sliceH,
+          dx,
+          sy,
+          width,
+          sliceH,
+        );
+        ctx.restore();
+      }
     }
   } else if (transition === "whip_pan" || transition === "whip_pan_right") {
     // 0.35s directional whip pan with smooth ease-out curve (insight_data)

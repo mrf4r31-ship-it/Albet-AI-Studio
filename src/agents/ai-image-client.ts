@@ -630,7 +630,7 @@ export const AI_IMAGE_STYLE_PRESETS: readonly AiImageStylePreset[] = [
     description:
       "Ilustrasi anime 2D lukisan tangan bergaya Studio Ghibli dengan langit awan lembut, cahaya golden-hour, dan suasana hangat penuh emosi.",
     promptDirective:
-      "Studio Ghibli 2D anime art style, warm golden sunlight, vibrant hand-painted anime cel shading, delicate ink linework, lush gouache clouds, pure 2D Japanese animation art, not a photograph",
+      "Studio Ghibli 2D anime art style, warm golden sunlight, vibrant hand-painted anime cel shading, delicate ink linework, lush gouache clouds, pure 2D Japanese animation art",
   },
   {
     id: "cartoon_2d",
@@ -1191,10 +1191,27 @@ export function buildAiImageNegativePrompt(styleId?: AiImageStyleId): string {
   const parts: string[] = [AI_IMAGE_NEGATIVE_PROMPT];
   const is2DStyle = styleId !== "cinematic" && styleId !== "isometric_3d";
   if (is2DStyle) {
-    parts.push("3d render, photorealistic");
+    parts.push("3d render, photorealistic, photo");
   }
   if (isBrightAiImageStyle(styleId)) {
     parts.push("dark gloomy fog, muddy dark shadows, horror dark moody, gloomy smog");
+  }
+  if (styleId === "anime_ghibli") {
+    parts.push("flat vector, clipart, stock vector, corporate memphis, infographic, minimalist icon");
+  } else if (styleId === "cartoon_2d") {
+    parts.push("realistic photography, stock clipart, flat icon, corporate infographic");
+  } else if (styleId === "watercolor_book") {
+    parts.push("digital flat vector, glossy 3d, neon cyberpunk, stock clipart");
+  } else if (styleId === "paper_cutout_craft") {
+    parts.push("anime, flat digital vector without paper texture, oil painting");
+  } else if (styleId === "editorial_kurzgesagt") {
+    parts.push("anime, watercolor, rough pencil sketch, oil painting");
+  } else if (styleId === "isometric_3d") {
+    parts.push("2d flat sketch, stickman, flat clipart, watercolor");
+  } else if (styleId === "noir_comic") {
+    parts.push("bright pastel, kids cartoon, stock clipart");
+  } else if (styleId === "cyberpunk_neon") {
+    parts.push("vintage sepia, watercolor, stickman, flat clipart");
   }
   const isStickman =
     styleId === "stickman" ||
@@ -1203,10 +1220,10 @@ export function buildAiImageNegativePrompt(styleId?: AiImageStyleId): string {
     styleId === "stickman_spotlight" ||
     styleId === "chalkboard_sketch";
   if (isStickman) {
-    parts.push("messy overlapping lines, extra heads, floating detached limbs");
+    parts.push("anime, realistic human face, glossy 3d, messy overlapping lines, extra heads, floating detached limbs");
   }
   if (styleId === "pixel_art_cozy") {
-    parts.push("blurry anti-aliasing, soft airbrush, bokeh blur, mixels, smudged pixels");
+    parts.push("blurry anti-aliasing, soft airbrush, bokeh blur, mixels, smudged pixels, smooth vector, oil painting");
   }
   return parts.join(", ");
 }
@@ -1784,6 +1801,57 @@ const PHOTO_CONFLICT_PATTERN =
 const DARK_MOOD_CONFLICT_PATTERN =
   /\b(?:dim\s+moody\s+evening\s+lighting|moody\s+deep\s+indigo\s+evening\s+lighting|moody\s+night\s+studio|dark\s+smoky\s+charcoal|somber\s+moody\s+overcast\s+lighting|deep\s+nocturnal\s+shadows|tense\s+moody\s+nocturnal\s+lighting|gloomy|dimly\s+lit|shadowy\s+quiet)\b/gi;
 
+function cleanPromptClause(text: string, maxChars: number): string {
+  let clean = text
+    .replace(/\(\s*#[0-9a-fA-F]{6}(?:\s*\/\s*#[0-9a-fA-F]{6})*\s*\)/g, "")
+    .replace(/#[0-9a-fA-F]{6}\b/g, "")
+    .replace(/\s*—\s*/g, ", ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  if (clean.length > maxChars) {
+    const sliced = clean.slice(0, maxChars);
+    const lastComma = sliced.lastIndexOf(", ");
+    if (lastComma >= Math.floor(maxChars * 0.55)) {
+      clean = sliced.slice(0, lastComma);
+    } else {
+      clean = sliced.replace(/\s+\S*$/, "");
+    }
+  }
+
+  // Hapus tanda kurung tidak berpasangan (di FLUX/SDXL tanda `(` tak tertutup merusak bobot perhatian seluruh prompt!)
+  let balance = 0;
+  let balanced = "";
+  for (const ch of clean) {
+    if (ch === "(") {
+      balance += 1;
+      balanced += ch;
+    } else if (ch === ")") {
+      if (balance > 0) {
+        balance -= 1;
+        balanced += ch;
+      }
+    } else {
+      balanced += ch;
+    }
+  }
+  if (balance > 0) {
+    // Buang fragmen dalam `(` yang terpotong agar kalimat tetap utuh & gramatikal
+    const lastOpen = balanced.lastIndexOf("(");
+    if (lastOpen > 12) {
+      balanced = balanced.slice(0, lastOpen);
+    } else {
+      balanced = balanced.replace(/[()]/g, "");
+    }
+  }
+
+  // Bersihkan kata sambung/preposisi menggantung di ujung clause
+  return balanced
+    .replace(/\b(?:in|on|of|with|and|or|to|for|at|by|from|the|a|an)\s*$/i, "")
+    .replace(/[\s,;:\-–—]+$/g, "")
+    .trim();
+}
+
 function stripConflictingStyleWords(
   text: string,
   styleId: AiImageStyleId,
@@ -1905,27 +1973,33 @@ export function buildAiImagePrompt(input: {
       ? "wide shot"
       : "medium shot";
 
-  // Letakkan gaya pilihan user di BAGIAN PALING AWAL prompt (token 1..30) agar model memprioritaskannya 100%!
-  const leadingStyle = compactPromptSegment(
+  // Letakkan gaya pilihan user di BAGIAN PALING AWAL prompt (token 1..30) tanpa terpotong di tengah kalimat / kurung terbuka!
+  const leadingStyle = cleanPromptClause(
     stripConflictingStyleWords(sanitizeSingleFrameVisualText(style.promptDirective), style.id),
-    150,
+    190,
   );
-  const compactProtagonist = compactPromptSegment(
-    stripConflictingStyleWords(sanitizeSingleFrameVisualText(bible.protagonistAnchor), style.id),
-    88,
+  const compactProtagonist = cleanPromptClause(
+    stripConflictingStyleWords(
+      sanitizeSingleFrameVisualText(bible.protagonistAnchor)
+        .replace(/\(\s*no\s+([^)]+)\)/gi, "with no $1")
+        .replace(/\(([^)]+)\)/g, "depicting $1"),
+      style.id,
+    ),
+    120,
   );
-  const compactPalette = compactPromptSegment(
+  const cleanConcreteAction = cleanPromptClause(concreteAction, 145);
+  const compactPalette = cleanPromptClause(
     stripConflictingStyleWords(sanitizeSingleFrameVisualText(bible.colorPaletteLock), style.id),
-    68,
+    82,
   );
   const closingStyleLock = getClosingStyleReinforcement(style.id);
 
-  // Urutan wajib padat & utuh (~620-780 char, muat penuh tanpa terpotong di Pollinations / FLUX / SDXL):
+  // Urutan wajib utuh, gramatikal, bebas tanda kurung rusak (muat penuh di Pollinations / FLUX / SDXL):
   // [Selected Style] + [Shot + Framing] + [Protagonist + Concrete Scene] + [Palette] + [Safe Zone] + [Closing Style Lock + No Text]
   const rawAssembled = [
     `${leadingStyle},`,
     `${compactShot} in ${framing},`,
-    `${compactProtagonist}, ${concreteAction},`,
+    `${compactProtagonist}, ${cleanConcreteAction},`,
     `${compactPalette},`,
     "off-center composition with clean bottom-right corner,",
     `${closingStyleLock}, clean single full-bleed standalone composition, no multi-panel layout, no comic grid, no split screen, no text, no watermark`,
@@ -1936,12 +2010,12 @@ export function buildAiImagePrompt(input: {
   const sanitized = sanitizeImagePrompt(rawAssembled, {
     appendStyleSuffix: false,
     ensureSafeZone: false,
-    maxBodyChars: 880,
+    maxBodyChars: 900,
   });
 
   const finalPrompt = ensureEnglishImagePrompt(
     sanitized,
-    `${leadingStyle}, ${compactProtagonist}, ${concreteAction}, ${closingStyleLock}, clean single full-bleed standalone composition, no multi-panel layout, no comic grid, no split screen, no text, no watermark`,
+    `${leadingStyle}, ${compactProtagonist}, ${cleanConcreteAction}, ${closingStyleLock}, clean single full-bleed standalone composition, no multi-panel layout, no comic grid, no split screen, no text, no watermark`,
   );
   return /\bno\s+text\b/i.test(finalPrompt)
     ? finalPrompt

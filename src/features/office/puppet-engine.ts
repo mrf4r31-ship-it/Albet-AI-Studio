@@ -1030,7 +1030,6 @@ function drawManhwaMasterSpriteRig(
     elapsedSec,
     popScale,
     popOffsetY,
-    transAlpha = 1,
     mouthLevel,
     blinkAmt,
     isCurious,
@@ -1045,40 +1044,25 @@ function drawManhwaMasterSpriteRig(
   const baseH = heightPx * 1.12;
   const baseW = baseH * aspect;
 
-  // Animasi halus karakter Manhwa: subtle breathing + floating motion + scale/bounce lembut saat berbicara
+  // Live2D-style subtle breathing + calm weight sway + micro speech head-nod emphasis (maskot sebelumnya yang tenang & tajam)
   const mlClamped = isStaticThumbnail ? 0 : Math.max(0, Math.min(1, mouthLevel));
-  const breathWave = Math.sin(elapsedSec * 2.15);
-  const breathScaleY = isStaticThumbnail ? 1 : 1 + breathWave * 0.012;
-  const breathScaleX = isStaticThumbnail ? 1 : 1 - breathWave * 0.004;
-  const floatY = isStaticThumbnail ? 0 : Math.sin(elapsedSec * 1.9) * Math.max(1.5, baseH * 0.008);
-  const speakScale = isStaticThumbnail ? 1 : 1 + mlClamped * 0.022;
-  const swayX = isStaticThumbnail ? 0 : Math.sin(elapsedSec * 1.65 - 0.5) * Math.max(1.2, baseW * 0.006);
-  const speechTiltDeg = mlClamped * Math.sin(elapsedSec * 4.4) * 0.52;
+  const breathScale = isStaticThumbnail ? 1 : 1 + Math.sin(elapsedSec * 2.1) * 0.01;
+  const swayX = isStaticThumbnail ? 0 : Math.sin(elapsedSec * 1.65 - 0.5) * Math.max(1.2, baseW * 0.0055);
+  const speechTiltDeg = mlClamped * Math.sin(elapsedSec * 4.4) * 0.42;
   const tiltRad = isStaticThumbnail
     ? 0
-    : ((Math.sin(elapsedSec * 1.55 + 0.3) * 0.52 + speechTiltDeg) * Math.PI) / 180;
-  const speechBob = isStaticThumbnail ? 0 : -mlClamped * Math.max(1.8, baseH * 0.01);
+    : ((Math.sin(elapsedSec * 1.55 + 0.3) * 0.48 + speechTiltDeg) * Math.PI) / 180;
+  const speechBob = isStaticThumbnail ? 0 : -mlClamped * Math.max(0.8, baseH * 0.0032);
 
   ctx.save();
-  ctx.globalAlpha = Math.max(0, Math.min(1, transAlpha));
-  ctx.translate(anchorX + swayX, anchorY + popOffsetY + floatY + speechBob);
-  ctx.scale(popScale * speakScale, popScale * speakScale);
+  ctx.translate(anchorX + swayX, anchorY + popOffsetY + speechBob);
+  ctx.scale(popScale, popScale);
   ctx.rotate(tiltRad);
-  ctx.scale(breathScaleX, breathScaleY);
+  ctx.scale(1, breathScale);
 
   const drawX = -baseW / 2;
   const drawY = -baseH;
-  // Drop-shadow lembut pada siluet transparan PNG agar karakter tegas di atas latar gelap maupun terang
-  if (!isStaticThumbnail) {
-    ctx.save();
-    ctx.shadowColor = "rgba(2, 6, 23, 0.42)";
-    ctx.shadowBlur = 14;
-    ctx.shadowOffsetY = 4;
-    ctx.drawImage(sprite, drawX, drawY, baseW, baseH);
-    ctx.restore();
-  } else {
-    ctx.drawImage(sprite, drawX, drawY, baseW, baseH);
-  }
+  ctx.drawImage(sprite, drawX, drawY, baseW, baseH);
 
   const spriteKey: ManhwaSpriteKey =
     gesture === "point"
@@ -1579,7 +1563,6 @@ export function drawChibiComicMascot(
     isPortrait,
     elapsedSec,
     sceneElapsedSec = 1,
-    sceneDurationSec,
     sceneIndex = 0,
     mouthLevel,
     emotion,
@@ -1592,35 +1575,33 @@ export function drawChibiComicMascot(
   const level = Math.max(0, Math.min(1, mouthLevel));
   const blinkAmt = overrideAnchor ? 0 : computeNaturalBlinkAmount(elapsedSec);
 
-  // Transisi masuk/keluar mulus di awal (0.36s) & akhir scene (0.24s)
-  const enterT = overrideAnchor ? 1 : Math.max(0, Math.min(1, sceneElapsedSec / 0.36));
-  const exitT =
-    overrideAnchor || sceneDurationSec === undefined || sceneDurationSec <= 0.8
-      ? 1
-      : Math.max(0, Math.min(1, (sceneDurationSec - sceneElapsedSec) / 0.24));
-  const transAlpha = overrideAnchor
-    ? 1
-    : smoothstep(0, 0.78, enterT) * smoothstep(0, 1, exitT);
+  // Spring pop-in halus di 0.35 detik pertama saat masuk scene baru (selalu terlihat penuh, tanpa transAlpha=0 saat pause!)
+  const effectiveElapsed = sceneElapsedSec <= 0.01 ? 1 : sceneElapsedSec;
+  const enterT = overrideAnchor ? 1 : Math.max(0, Math.min(1, effectiveElapsed / 0.35));
+  const transAlpha = 1;
   const popScale =
-    (enterT < 1 ? 0.88 + Math.sin(enterT * Math.PI * 0.62) * 0.13 : 1) *
-    (0.94 + 0.06 * exitT);
-  const popOffsetY =
-    (1 - smoothstep(0, 1, enterT)) * 22 + (1 - exitT) * 10;
+    enterT < 1
+      ? 0.82 + Math.sin(enterT * Math.PI * 0.65) * 0.21
+      : 1;
+  const popOffsetY = (1 - enterT) * 20;
 
-  // Posisi rapi di pojok kanan bawah tanpa menutupi subtitle (menghadap ke kiri/konten tengah)
-  const facingDir = overrideAnchor?.facingDir ?? -1;
+  const onLeftSide = sceneIndex % 3 === 1;
+  const facingDir = overrideAnchor?.facingDir ?? (onLeftSide ? 1 : -1);
   const d = facingDir;
 
   const baseH = overrideAnchor
     ? overrideAnchor.heightPx
     : isPortrait
-      ? Math.min(height * 0.27, width * 0.44, 240)
-      : Math.min(height * 0.49, width * 0.25, 310);
+      ? Math.min(height * 0.34, width * 0.48, 280)
+      : Math.min(height * 0.54, width * 0.27, 320);
   const unit = baseH / 198;
   const anchorX =
-    overrideAnchor?.anchorX ?? width * (isPortrait ? 0.8 : 0.865);
+    overrideAnchor?.anchorX ??
+    (onLeftSide
+      ? width * (isPortrait ? 0.22 : 0.15)
+      : width * (isPortrait ? 0.78 : 0.85));
   const anchorY =
-    overrideAnchor?.anchorY ?? height * (isPortrait ? 0.99 : 1.0);
+    overrideAnchor?.anchorY ?? height * (isPortrait ? 0.96 : 0.995);
 
   // Animasi halus 24/30/60fps: subtle shoulder breathing, hair/ahoge sway, smooth pointing ease
   const breathY = overrideAnchor ? 0 : Math.sin(elapsedSec * 2.1) * 1.25 * unit;

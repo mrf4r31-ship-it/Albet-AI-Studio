@@ -2184,13 +2184,13 @@ export function VideoPreviewPlayer({
   const hasImpactShake =
     !reducedMotion &&
     activeAnimation.scene_mood !== "story_emotional" &&
-    (Boolean(activeAnimation.moodGraphics?.cameraShake) ||
-      (cinematic.chromaticImpact &&
-        (safeSceneIndex === 0 ||
-          safeSceneIndex === scenes.length - 1 ||
-          activeFoleySfx === "sub_drop" ||
-          activeFoleySfx === "heartbeat_thud" ||
-          activeFoleySfx === "tape_stop")));
+    activeAnimation.cameraMotion !== "fast-zoom-shake" &&
+    cinematic.chromaticImpact &&
+    (safeSceneIndex === 0 ||
+      safeSceneIndex === scenes.length - 1 ||
+      activeFoleySfx === "sub_drop" ||
+      activeFoleySfx === "heartbeat_thud" ||
+      activeFoleySfx === "tape_stop");
   const impactShake = computeCameraImpactShake(sceneElapsedSec, hasImpactShake);
   const patternInterruptBoost = reducedMotion
     ? 1
@@ -2367,28 +2367,25 @@ export function VideoPreviewPlayer({
     switch (activeAnimation.transitionOut) {
       case "zoom_punch":
         return {
-          transform: `scale(${(1 + expEase * 0.28).toFixed(3)})`,
-          opacity: 1 - eased * 0.92,
+          transform: `scale(${(1 + eased * 0.14).toFixed(3)})`,
+          opacity: 1 - eased,
         };
       case "micro_glitch": {
-        const jitterX = (Math.sin(transitionProgress * 55) * midPeak * 5.2).toFixed(1);
+        const jitterX = (Math.sin(transitionProgress * 36) * midPeak * 1.8).toFixed(1);
         return {
-          transform: `translate3d(${jitterX}%, 0, 0) scale(${(1 + midPeak * 0.05).toFixed(3)})`,
-          filter: `contrast(${(1 + midPeak * 0.55).toFixed(2)}) saturate(${(1 + midPeak * 0.6).toFixed(2)})`,
-          opacity: transitionProgress < 0.55 ? 1 : 1 - ((transitionProgress - 0.55) / 0.45),
+          transform: `translate3d(${jitterX}%, 0, 0)`,
+          opacity: 1 - eased,
         };
       }
       case "whip_pan":
         return {
           transform: `translate3d(${(-expEase * 100).toFixed(1)}%, 0, 0)`,
-          filter: `blur(${(midPeak * 5.5).toFixed(1)}px)`,
-          opacity: 1 - expEase * 0.25,
+          opacity: 1 - eased * 0.2,
         };
       case "whip_pan_right":
         return {
           transform: `translate3d(${(expEase * 100).toFixed(1)}%, 0, 0)`,
-          filter: `blur(${(midPeak * 5.5).toFixed(1)}px)`,
-          opacity: 1 - expEase * 0.25,
+          opacity: 1 - eased * 0.2,
         };
       case "diagonal_wipe":
         return {
@@ -2397,11 +2394,11 @@ export function VideoPreviewPlayer({
       case "slide_up":
         return {
           transform: `translate3d(0, ${(-expEase * 100).toFixed(1)}%, 0)`,
-          opacity: 1 - expEase * 0.2,
+          opacity: 1 - eased * 0.18,
         };
       case "light_flash":
         return {
-          transform: `scale(${(1 + eased * 0.035).toFixed(3)})`,
+          transform: `scale(${(1 + eased * 0.028).toFixed(3)})`,
           opacity: 1 - eased,
         };
       case "crossfade":
@@ -2412,12 +2409,10 @@ export function VideoPreviewPlayer({
       case "slide-left":
         return {
           transform: `translate3d(${(-eased * 100).toFixed(1)}%, 0, 0)`,
-          filter: `blur(${(midPeak * 3.5).toFixed(1)}px)`,
         };
       case "zoom-blur":
         return {
-          transform: `scale(${(1 + eased * 0.16).toFixed(3)})`,
-          filter: `blur(${(midPeak * 4.5).toFixed(1)}px)`,
+          transform: `scale(${(1 + eased * 0.12).toFixed(3)})`,
           opacity: 1 - eased,
         };
       case "flash-cut":
@@ -2432,7 +2427,7 @@ export function VideoPreviewPlayer({
     (activeAnimation.transitionOut === "flash-cut" ||
       activeAnimation.transitionOut === "zoom_punch")
       ? Math.sin(transitionProgress * Math.PI) *
-        (activeAnimation.transitionOut === "zoom_punch" ? 0.36 : 0.85)
+        (activeAnimation.transitionOut === "zoom_punch" ? 0.16 : 0.65)
       : 0;
   const lightFlashOpacity =
     isInTransitionOut && activeAnimation.transitionOut === "light_flash"
@@ -3059,15 +3054,20 @@ export function VideoPreviewPlayer({
                 />
               )}
 
-              {/* Kanvas Ilustrasi Animasi Kontekstual & 2D Puppet Lip-Sync (identik dengan .webm) */}
-              {showPreviewArtCanvas && (
-                <canvas
-                  ref={previewArtCanvasRef}
-                  aria-hidden="true"
-                  className="pointer-events-none absolute inset-0 z-[3] size-full"
-                />
-              )}
             </div>
+
+            {/* Kanvas Maskot & Ilustrasi Vektor (TERPISAH di luar layer transisi latar agar maskot tetap stabil, tajam, & tidak ikut terpotong/melayang saat transisi!) */}
+            {showPreviewArtCanvas && (
+              <canvas
+                ref={previewArtCanvasRef}
+                aria-hidden="true"
+                className={
+                  isViralLetterbox
+                    ? "pointer-events-none absolute inset-x-0 top-[34.18%] z-[15] h-[31.64%] w-full"
+                    : "pointer-events-none absolute inset-0 z-[15] size-full"
+                }
+              />
+            )}
 
             {/* Kilatan Flash-Cut / Zoom Punch / Light Flash Transition */}
             {flashCutOpacity > 0.01 && (
@@ -3076,7 +3076,7 @@ export function VideoPreviewPlayer({
                 style={{ opacity: flashCutOpacity }}
                 className={`pointer-events-none absolute inset-0 z-20 ${
                   activeAnimation.transitionOut === "zoom_punch"
-                    ? "bg-amber-300"
+                    ? "bg-amber-50"
                     : "bg-cyan-50"
                 }`}
               />
