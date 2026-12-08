@@ -1,7 +1,9 @@
 import {
   Autopilot24hStore,
+  DEFAULT_AUTOPILOT_24H_CONFIG,
   extractCoreSubjectFromCommand,
   generateNextAutopilotTopic,
+  resolveLabParityProfile,
 } from "./autopilot-24h-engine.ts";
 import {
   buildSeoThumbnailFilename,
@@ -129,6 +131,21 @@ runCase("buildSeoThumbnailPackage & evaluateThumbnailSeoScore menghasilkan 3 var
   assert(
     audit.score >= 80 && (audit.grade === "S" || audit.grade === "A"),
     `Thumbnail SEO terstruktur dengan latar relevan harus mendapat skor >= 80, aktual: ${audit.score} (${audit.grade})`,
+  );
+});
+
+runCase("resolveLabParityProfile menyamakan visual, suara, bahasa, color grade, maskot, & progress bar OFF antara Lab dan 24 Jam", () => {
+  const lab = resolveLabParityProfile();
+  assert(
+    DEFAULT_AUTOPILOT_24H_CONFIG.syncWithLabSettings === true &&
+      lab.colorGrade === "kodak_warm" &&
+      lab.subtitleAccentColor === "#FFD600" &&
+      lab.mascotChannelName === "ALBET STUDIO" &&
+      lab.showProgressBar === false &&
+      Boolean(lab.aiImageStyleLabel) &&
+      Boolean(lab.voiceSummaryLabel) &&
+      Boolean(lab.slangStyleLabel),
+    `Profil parity Studio Lab tidak lengkap: ${JSON.stringify(lab)}`,
   );
 });
 

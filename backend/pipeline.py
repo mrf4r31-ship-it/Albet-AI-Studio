@@ -20,6 +20,12 @@ from pathlib import Path
 from typing import Any
 
 from backend.generate_sfx import ensure_all_audio_assets
+from backend.scene_prompt_director import (
+    GLOBAL_NEGATIVE_PROMPT,
+    GLOBAL_STYLE_SUFFIX,
+    build_deterministic_scene_direction,
+    sanitize_image_prompt,
+)
 from backend.headless_renderer import (
     build_curiosity_thumbnail_prompt,
     build_curiosity_thumbnail_variants,
@@ -133,6 +139,16 @@ CLICHE_PATTERNS: list[tuple[re.Pattern[str], str]] = [
 ]
 
 LANGUAGE_STYLE_PROFILES: dict[str, dict[str, str]] = {
+    "tongkrongan_cerdas": {
+        "label": "Gaul · Tongkrongan Cerdas (Ciri Khas Lab)",
+        "tts_rate": "+3%",
+        "tts_pitch": "+1Hz",
+        "prompt": (
+            "GAYA BAHASA GAUL ANTI-AI 'TONGKRONGAN CERDAS': Pakai bahasa lisan gaul Indonesia yang akrab, cerdas, seperti obrolan teman pintar di warkop (pakai 'aku/kamu' atau 'kita'). "
+            "Pakai bentuk lisan alami (nggak, udah, banget, gimana, bikin, doang), frasa khas ('Jujur aja...', 'Biang keroknya...', 'Plot twist-nya...'), "
+            "dan maksimal 1-2 slang hidup per 2 kalimat (relate, bocor halus, auto, zonk, red flag, fomo, gas). Campur kalimat pendek (3-6 kata) dan sedang, tutup dengan CTA poling 2 kubu."
+        ),
+    },
     "sehari_hari": {
         "label": "Sehari-hari (Ngobrol Natural)",
         "tts_rate": "+0%",
@@ -144,13 +160,39 @@ LANGUAGE_STYLE_PROFILES: dict[str, dict[str, str]] = {
         ),
     },
     "santai_hangat": {
-        "label": "Santai & Hangat (Storytelling Ghibli)",
+        "label": "Santai & Hangat (Storytelling)",
         "tts_rate": "-4%",
         "tts_pitch": "-1Hz",
         "prompt": (
-            "GAYA BAHASA SANTAI HANGAT ANTI-AI: Tulis narasi tenang, jujur, hangat, tidak menggurui seperti cerita sore hari di film Studio Ghibli. "
+            "GAYA BAHASA SANTAI HANGAT ANTI-AI: Tulis narasi tenang, jujur, hangat, tidak menggurui seperti cerita sore hari yang menenangkan. "
             "Pakai transisi organik ('Masalahnya...', 'Kalau dipikir-pikir...', 'Pelan-pelan...') bukan urutan kaku 'Pertama... Kedua...'. "
             "Gambarkan momen kecil sehari-hari dengan jeda napas alami (...)."
+        ),
+    },
+    "sarkas_halus": {
+        "label": "Gaul · Sarkas Halus (Tampar Lembut)",
+        "tts_rate": "+4%",
+        "tts_pitch": "+2Hz",
+        "prompt": (
+            "GAYA BAHASA GAUL ANTI-AI 'SARKAS HALUS': Pakai bahasa lisan gaul Indonesia yang jenaka, tajam, menyentil realita kebiasaan harian tanpa menghina "
+            "('Ngaku deh...', 'Klasik banget, kan?', 'Capek dapet, hasil zonk'). Berani ambil sikap jelas, bebas klise AI."
+        ),
+    },
+    "storyteller_malam": {
+        "label": "Santai · Storyteller Penasaran",
+        "tts_rate": "-3%",
+        "tts_pitch": "-1Hz",
+        "prompt": (
+            "GAYA BAHASA STORYTELLER MALAM ANTI-AI: Hangat, mengalir, penuh rasa penasaran seperti nongkrong malam ('Bayangin deh...', 'Usut punya usut...'). "
+            "Bangun ketegangan pelan menuju plot twist nyata di akhir."
+        ),
+    },
+    "bestie_analogi": {
+        "label": "Akrab · Analogi Simpel",
+        "tts_rate": "+1%",
+        "tts_pitch": "+1Hz",
+        "prompt": (
+            "GAYA BAHASA AKRAB ANALOGI SIMPEL ANTI-AI: Jelaskan konsep rumit pakai analogi keseharian Indonesia yang langsung kebayang dalam 1 kalimat."
         ),
     },
     "gaul": {
@@ -170,6 +212,15 @@ LANGUAGE_STYLE_PROFILES: dict[str, dict[str, str]] = {
         "prompt": (
             "GAYA BAHASA FORMAL ANTI-AI: Gunakan Bahasa Indonesia baku yang aktif, hemat kata, lugas, dan berbasis data/angka spesifik. "
             "Hindari kalimat pasif berbelit, hiperbola kosong ('sangat signifikan'), dan kata terjemahan kaku AI ('menavigasi tantangan', 'mengakselerasi transformasi')."
+        ),
+    },
+    "formal_netral": {
+        "label": "Formal Netral (Profesional Lab)",
+        "tts_rate": "-2%",
+        "tts_pitch": "-2Hz",
+        "prompt": (
+            "GAYA BAHASA FORMAL ANTI-AI: Gunakan Bahasa Indonesia baku yang aktif, hemat kata, lugas, dan berbasis data/angka spesifik. "
+            "Hindari kalimat pasif berbelit, hiperbola kosong, dan kata terjemahan kaku AI."
         ),
     },
 }
@@ -550,7 +601,16 @@ def _try_gemini_scenes(
         f"1. {style_profile['prompt']}\n"
         "2. DILARANG KERAS memakai klise AI ('bukan hanya... tapi...', 'bukan sekadar... melainkan...', 'di era digital saat ini', 'tidak dapat dipungkiri', 'menavigasi tantangan', 'membuka potensi penuh', 'game-changer', 'halo guys', daftar 3 kata sifat paralel).\n"
         "3. Mulai langsung dari tengah kejadian nyata di 3 detik pertama (tanpa basa-basi pembuka), variasikan panjang kalimat (pendek 3-6 kata dicampur sedang 10-14 kata), dan tulis ejaan rapi agar enak dibaca subtitle sekaligus mengalir alami saat dibacakan Voice Over Indonesia.\n"
-        "4. Setiap scene WAJIB memiliki `visual_prompt` dalam Bahasa Inggris konkret (12-22 kata) yang secara harfiah menggambarkan adegan narasi tersebut (1 adegan tunggal, subjek + aksi + objek nyata + pencahayaan, tanpa teks/split-screen).\n"
+        "4. ATURAN WAJIB SCENE VISUAL DIRECTOR (METAFORA VISUAL KONKRET — ANTI-ABSTRAK & ANTI-BUG):\n"
+        "   - JANGAN terjemahkan narasi abstrak secara mentah! Wajib ubah setiap potongan narasi menjadi 1 adegan fisik konkret yang mudah dipahami secara visual.\n"
+        "     Contoh SALAH: narasi 'gaji bocor' -> 'leaking salary money'.\n"
+        "     Contoh BENAR: narasi 'gaji bocor' -> 'medium wide shot of an empty leather wallet resting on the left side of a wooden desk next to scattered coffee cups and crumpled blank paper receipts, quiet apartment room, dim moody evening lighting'.\n"
+        "   - Setiap scene WAJIB memiliki `visual_concept` (ringkasan metafora visual 1 kalimat) dan `image_prompt` dalam Bahasa Inggris deskriptif dengan struktur wajib:\n"
+        "     [Camera Shot & Framing] + [Main Subject & Action] + [Environment/Setting] + [Lighting & Mood]\n"
+        "   - Batasi MAKSIMAL 1 fokus utama per scene (jangan gabungkan banyak objek atau kerumunan orang rapat).\n"
+        "   - KONTINUITAS ANTAR SCENE: pastikan suasana, waktu, dan palet warna dari scene sebelumnya menyambung mulus ke scene berikutnya.\n"
+        "   - ANTI-TEKS & ANTI-ARTEFAK: DILARANG menyuruh menggambar teks, angka, tulisan di layar HP/laptop, grafik berangka, atau papan nama. Jika butuh layar, tulis persis: glowing screen with abstract blurred shapes, no readable text. Hindari close-up jari/tangan kompleks (pakai medium shot, wide shot, atau objek/siluet). DILARANG pakai tanda kutip di dalam `image_prompt`.\n"
+        "   - SAFE ZONE MASKOT & SUBTITLE: arahkan off-center composition dengan subjek utama di sisi kiri atau tengah-atas, sisakan ruang gelap bersih di sisi kanan bawah (tempat maskot ALBET STUDIO) dan area bawah (tempat subtitle).\n"
         "5. Sertakan `thumbnail_copy` berisi HANYA 2 bagian: `top_text` dan `highlight_text`. "
         + THUMBNAIL_HEADLINE_RULES
         + " "
@@ -558,8 +618,8 @@ def _try_gemini_scenes(
         "Kembalikan HANYA JSON valid dengan struktur:\n"
         '{"viral_angle": str, "thumbnail_copy": {"top_text": str, "highlight_text": str}, "thumbnail_visual_prompt": str, '
         '"contrast_metrics": [{"label": str, "value": number, "unit": str, "context": str}], '
-        '"scenes": [{"phase": "hook|retention|data_proof|payoff|cta", "duration_sec": number, '
-        '"narration": str, "on_screen_text": str, "visual_prompt": str, "highlight_words": [str]}]}.'
+        '"scenes": [{"scene_id": str, "phase": "hook|retention|data_proof|payoff|cta", "duration_sec": number, '
+        '"narration": str, "on_screen_text": str, "visual_concept": str, "image_prompt": str, "highlight_words": [str]}]}.'
     )
     body = json.dumps(
         {
@@ -683,24 +743,50 @@ def _build_research_and_scenes(
         }
         scenes: list[dict[str, Any]] = []
         cursor = 0.0
+        aspect_ratio = "9:16" if fmt == "reels" else "16:9"
+        previous_scene_ctx: dict[str, Any] | None = None
         for idx, raw in enumerate(gemini_data["scenes"][:8]):
             dur = max(3.5, min(16.0, float(raw.get("duration_sec") or 7.5)))
             narration = sanitize_direct_copy(str(raw.get("narration") or clean_theme))
             on_screen = clamp_on_screen_words(str(raw.get("on_screen_text") or narration), 6 if fmt == "reels" else 7)
-            visual_prompt = str(raw.get("visual_prompt") or "").strip()[:240]
+            scene_id = str(raw.get("scene_id") or f"scene-{idx + 1:02d}").strip() or f"scene-{idx + 1:02d}"
+            raw_visual_prompt = str(raw.get("image_prompt") or raw.get("visual_prompt") or "").strip()
+            raw_visual_concept = str(raw.get("visual_concept") or "").strip()
             highlights = [str(w) for w in (raw.get("highlight_words") or narration.split()[:3])[:4]]
             phase = str(raw.get("phase") or ("hook" if idx == 0 else "payoff"))
             if phase not in ("hook", "retention", "data_proof", "payoff", "cta"):
                 phase = "retention"
+            if len(raw_visual_prompt) >= 20:
+                sanitized_prompt = sanitize_image_prompt(
+                    raw_visual_prompt,
+                    append_style_suffix=True,
+                    ensure_safe_zone=True,
+                )
+                visual_concept = raw_visual_concept or f"Visual konkret {phase}"
+            else:
+                directed = build_deterministic_scene_direction(
+                    scene_id=scene_id,
+                    narration=narration,
+                    theme=clean_theme,
+                    aspect_ratio=aspect_ratio,
+                    phase=phase,
+                    previous_scene=previous_scene_ctx,
+                    existing_visual_prompt=raw_visual_prompt,
+                )
+                sanitized_prompt = directed["image_prompt"]
+                visual_concept = raw_visual_concept or directed["visual_concept"]
             scenes.append(
                 {
-                    "scene_id": f"scene-{idx + 1:02d}",
+                    "scene_id": scene_id,
                     "phase": phase,
                     "start_sec": round(cursor, 2),
                     "end_sec": round(cursor + dur, 2),
                     "narration": narration,
                     "on_screen_text": on_screen,
-                    "visual_prompt": visual_prompt,
+                    "visual_concept": visual_concept,
+                    "image_prompt": sanitized_prompt,
+                    "visual_prompt": sanitized_prompt,
+                    "negative_prompt": GLOBAL_NEGATIVE_PROMPT,
                     "highlight_words": highlights,
                     "visual_component": components_cycle[idx % len(components_cycle)],
                     "visual_payload": {
@@ -712,6 +798,12 @@ def _build_research_and_scenes(
                     "sfx_cue": sfx_cycle[idx % len(sfx_cycle)],
                 }
             )
+            previous_scene_ctx = {
+                "scene_id": scene_id,
+                "narration": narration,
+                "visual_concept": visual_concept,
+                "image_prompt": sanitized_prompt,
+            }
             cursor += dur
         return research_notes, scenes
 
@@ -788,16 +880,31 @@ def _build_research_and_scenes(
     ]
     scenes = []
     cursor = 0.0
+    aspect_ratio = "9:16" if fmt == "reels" else "16:9"
+    previous_scene_ctx: dict[str, Any] | None = None
     for idx, (phase, dur, narration, on_screen, highlights, comp, payload) in enumerate(raw_scenes):
         clean_narration = sanitize_direct_copy(narration)
+        scene_id = f"scene-{idx + 1:02d}"
+        directed = build_deterministic_scene_direction(
+            scene_id=scene_id,
+            narration=clean_narration,
+            theme=clean_theme,
+            aspect_ratio=aspect_ratio,
+            phase=phase,
+            previous_scene=previous_scene_ctx,
+        )
         scenes.append(
             {
-                "scene_id": f"scene-{idx + 1:02d}",
+                "scene_id": scene_id,
                 "phase": phase,
                 "start_sec": round(cursor, 2),
                 "end_sec": round(cursor + dur, 2),
                 "narration": clean_narration,
                 "on_screen_text": on_screen,
+                "visual_concept": directed["visual_concept"],
+                "image_prompt": directed["image_prompt"],
+                "visual_prompt": directed["image_prompt"],
+                "negative_prompt": GLOBAL_NEGATIVE_PROMPT,
                 "highlight_words": highlights,
                 "visual_component": comp,
                 "visual_payload": payload,
@@ -805,6 +912,12 @@ def _build_research_and_scenes(
                 "sfx_cue": sfx_cycle[idx % len(sfx_cycle)],
             }
         )
+        previous_scene_ctx = {
+            "scene_id": scene_id,
+            "narration": clean_narration,
+            "visual_concept": directed["visual_concept"],
+            "image_prompt": directed["image_prompt"],
+        }
         cursor += dur
     return research_notes, scenes
 
@@ -1070,13 +1183,23 @@ def run_audio_engineer(blueprint: dict[str, Any]) -> dict[str, Any]:
         except Exception:
             pass
 
-    # Mastering FFmpeg (-18 dB BGM ducking + -14 LUFS loudnorm) bila ffmpeg & VO tersedia
+    # Mastering FFmpeg setara Studio Lab: Studio Voice EQ + Foley SFX per transisi scene + BGM ducking -18 dB + -14 LUFS loudnorm
     bgm_rel = blueprint["audio"].get("bgm_path") or "assets/bgm/ambient_pulse.wav"
     bgm_full = ROOT_DIR / bgm_rel
     master_audio_full = proj_dir / f"audio_master_{version_slug}.wav"
     master_audio_rel = master_audio_full.relative_to(ROOT_DIR).as_posix()
     ffmpeg_bin = resolve_ffmpeg_bin()
+    cfg = blueprint.get("config", {})
+    enable_voice_eq = cfg.get("enable_voice_eq", True) is not False
+    enable_sfx = cfg.get("enable_sfx", True) is not False
     if synthesized and ffmpeg_bin and bgm_full.exists():
+        vo_filter = (
+            "[0:a]highpass=f=85,equalizer=f=3200:t=q:w=1.4:g=2.5,"
+            "acompressor=threshold=-18dB:ratio=2.4:attack=12:release=140[vo]"
+            if enable_voice_eq
+            else "[0:a]anull[vo]"
+        )
+        bgm_filter = "[1:a]afade=t=in:st=0:d=0.8,volume=-18dB[bgm]"
         cmd = [
             ffmpeg_bin,
             "-y",
@@ -1086,13 +1209,52 @@ def run_audio_engineer(blueprint: dict[str, Any]) -> dict[str, Any]:
             "-1",
             "-i",
             str(bgm_full),
-            "-filter_complex",
-            "[1:a]volume=-18dB[bgm];[0:a][bgm]amix=inputs=2:duration=first:dropout_transition=2,loudnorm=I=-14:TP=-1.5:LRA=11[out]",
-            "-map",
-            "[out]",
-            str(master_audio_full),
         ]
-        subprocess.run(cmd, capture_output=True, timeout=60, check=False)
+        filter_parts = [vo_filter, bgm_filter]
+        mix_labels = ["[vo]", "[bgm]"]
+
+        # Sisipkan Foley SFX transisi scene pada timestamp awal tiap scene (setara Lab!)
+        if enable_sfx:
+            sfx_idx = 2
+            for s_i, sc in enumerate(blueprint.get("scenes", [])[:8]):
+                sfx_rel = str(sc.get("sfx_cue") or "").strip()
+                sfx_full = (ROOT_DIR / sfx_rel) if sfx_rel else None
+                if not (sfx_full and sfx_full.exists()):
+                    continue
+                delay_ms = max(0, int(round(float(sc.get("start_sec", 0.0)) * 1000)))
+                if s_i == 0:
+                    delay_ms = 60
+                cmd.extend(["-i", str(sfx_full)])
+                lbl = f"[sfx{sfx_idx}]"
+                filter_parts.append(f"[{sfx_idx}:a]volume=-11dB,adelay={delay_ms}|{delay_ms}{lbl}")
+                mix_labels.append(lbl)
+                sfx_idx += 1
+
+        mix_chain = (
+            f"{''.join(mix_labels)}amix=inputs={len(mix_labels)}:duration=first:dropout_transition=2:normalize=0,"
+            "loudnorm=I=-14:TP=-1.5:LRA=11[out]"
+        )
+        filter_parts.append(mix_chain)
+        cmd.extend(["-filter_complex", ";".join(filter_parts), "-map", "[out]", str(master_audio_full)])
+        proc = subprocess.run(cmd, capture_output=True, timeout=75, check=False)
+        # Fallback aman bila ada input SFX yang gagal diproses FFmpeg
+        if proc.returncode != 0 or not master_audio_full.exists():
+            fallback_cmd = [
+                ffmpeg_bin,
+                "-y",
+                "-i",
+                str(vo_full),
+                "-stream_loop",
+                "-1",
+                "-i",
+                str(bgm_full),
+                "-filter_complex",
+                f"{vo_filter};{bgm_filter};[vo][bgm]amix=inputs=2:duration=first:dropout_transition=2,loudnorm=I=-14:TP=-1.5:LRA=11[out]",
+                "-map",
+                "[out]",
+                str(master_audio_full),
+            ]
+            subprocess.run(fallback_cmd, capture_output=True, timeout=60, check=False)
 
     blueprint["audio"] = {
         "voice_id": voice_id,
@@ -1470,6 +1632,7 @@ class StudioPipeline:
         auto_pilot: bool = False,
         raw_asset_source: str = "broll",
         language_style: str = "santai_hangat",
+        editing_profile: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         clean_theme = (theme or "").strip()
         if len(clean_theme) < 3:
@@ -1480,6 +1643,13 @@ class StudioPipeline:
         mode = production_mode if production_mode in ("hybrid_personal", "full_ai") else "full_ai"
         asset_source = raw_asset_source if raw_asset_source in ("broll", "ai_illustration", "personal") else "broll"
         lang_style = language_style if language_style in LANGUAGE_STYLE_PROFILES else "santai_hangat"
+        ed = editing_profile if isinstance(editing_profile, dict) else {}
+        sub_style_raw = str(ed.get("subtitle_style") or "auto").strip().lower()
+        resolved_sub_style = (
+            ("dynamic_shorts" if fmt == "reels" else "clean_longform")
+            if sub_style_raw in ("", "auto")
+            else sub_style_raw
+        )
 
         ref_path = "input/reference.mp4" if (INPUT_DIR / "reference.mp4").exists() else None
         personal_path = "input/personal_footage.mp4" if (INPUT_DIR / "personal_footage.mp4").exists() else None
@@ -1520,6 +1690,15 @@ class StudioPipeline:
                 "auto_pilot": bool(auto_pilot),
                 "reference_video_path": ref_path,
                 "personal_video_path": personal_path,
+                "color_grade": str(ed.get("color_grade") or "kodak_warm"),
+                "subtitle_style": resolved_sub_style,
+                "subtitle_accent_hex": str(ed.get("subtitle_accent_hex") or "#FFD600"),
+                "enable_mascot": bool(ed.get("enable_mascot", True)),
+                "mascot_channel_name": str(ed.get("mascot_channel_name") or "ALBET STUDIO"),
+                "enable_voice_eq": bool(ed.get("enable_voice_eq", True)),
+                "enable_sfx": bool(ed.get("enable_sfx", True)),
+                "enable_crossfade": bool(ed.get("enable_crossfade", True)),
+                "show_progress_bar": bool(ed.get("show_progress_bar", False)),
             },
             "style_dna": style_dna,
             "scenes": scenes,

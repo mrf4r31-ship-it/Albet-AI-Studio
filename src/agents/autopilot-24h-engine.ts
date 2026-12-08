@@ -1,12 +1,30 @@
 import {
+  DEFAULT_AI_IMAGE_DENSITY,
+  directAllScenesWithGemini,
   generateBatchSceneAiImages,
+  getAiImageStylePreset,
   getPreferredAiImageStyle,
+  type AiImageDensityMode,
   type AiImageStyleId,
 } from "./ai-image-client.ts";
+import {
+  DEFAULT_BRAND_MASCOT_CONFIG,
+  DEFAULT_CINEMATIC_CONFIG,
+  type BgmPresetId,
+  type ColorGradePreset,
+  type SubtitleAccentColor,
+} from "./cinematic-types.ts";
+import {
+  generateSceneAudioWithElevenLabs,
+  hasElevenLabsApiKey,
+} from "./elevenlabs-client.ts";
+import { hasGeminiApiKey } from "./gemini-client.ts";
+import { generateBatchSceneAudioWithGeminiFallback } from "./gemini-tts-client.ts";
 import { getMultiLlmStatusSnapshot } from "./multi-llm-client.ts";
 import {
-  DEFAULT_NEURAL_VOICE_ID,
+  clampNeuralTtsRate,
   generateBatchSceneNeuralAudio,
+  getNeuralVoiceLabel,
 } from "./neural-tts-client.ts";
 import {
   buildDeterministicSocialCopyPack,
@@ -21,7 +39,29 @@ import {
   type BriefTone,
 } from "./task-orchestrator.ts";
 import { TaskStore, taskStore } from "./task-store.ts";
-import { buildSeoThumbnailPackage } from "../features/office/thumbnail-seo.ts";
+import {
+  buildDefaultWorkspaceMediaConfig,
+  getVoiceEngineLabel,
+  resolveDefaultVoicePreferences,
+  type ResolvedDefaultVoicePreferences,
+} from "./voice-engine-store.ts";
+import {
+  getPreferredBgmPreset,
+  getPreferredSlangStyle,
+  getSlangStylePreset,
+  type SlangStyleId,
+} from "./voice-style-presets.ts";
+import {
+  createThumbnailDocumentFromSpec,
+  renderThumbnailDocument,
+  resolveThumbnailCanvasSize,
+  type ThumbnailSpec,
+} from "../features/office/thumbnail-engine.ts";
+import {
+  buildSeoThumbnailPackage,
+  evaluateThumbnailSeoScore,
+} from "../features/office/thumbnail-seo.ts";
+import { preloadManhwaMascotSprites } from "../features/office/puppet-engine.ts";
 import { generateThumbnailHeadlineSet } from "./thumbnail-headline-llm.ts";
 
 export type Autopilot24hIntervalHours = 1 | 2 | 4 | 6 | 12 | 24;
@@ -34,6 +74,8 @@ export interface Autopilot24hPlatforms {
 
 export interface Autopilot24hConfig {
   enabled: boolean;
+  /** Jika true (default), 24 Jam otomatis mengikuti gaya visual, mesin suara, gaya bahasa, BGM, & editing Studio Lab */
+  syncWithLabSettings: boolean;
   /** Perintah utama CEO sebagai kompas produksi 24 jam nonstop */
   masterCommand: string;
   /** Antrean topik prioritas opsional (satu per baris); jika habis, sistem membuat sudut topik baru otomatis tanpa duplikat */
@@ -45,6 +87,10 @@ export interface Autopilot24hConfig {
   durationSeconds: BriefDurationSeconds;
   tone: BriefTone;
   aiImageStyle: AiImageStyleId;
+  aiImageDensity: AiImageDensityMode;
+  slangStyleId: SlangStyleId;
+  colorGrade: ColorGradePreset;
+  subtitleAccentColor: SubtitleAccentColor;
   autoGenerateVisuals: boolean;
   autoGenerateVoice: boolean;
   autoGenerateSeoThumbnail: boolean;
@@ -52,6 +98,20 @@ export interface Autopilot24hConfig {
   platforms: Autopilot24hPlatforms;
   /** URL Webhook HTTPS (Make.com / n8n / Zapier / YouTube API Worker) untuk auto-publish otomatis */
   publishWebhookUrl: string;
+}
+
+export interface StudioLabParityProfile {
+  aiImageStyle: AiImageStyleId;
+  aiImageStyleLabel: string;
+  slangStyleId: SlangStyleId;
+  slangStyleLabel: string;
+  bgmPreset: BgmPresetId;
+  voice: ResolvedDefaultVoicePreferences;
+  voiceSummaryLabel: string;
+  colorGrade: ColorGradePreset;
+  subtitleAccentColor: SubtitleAccentColor;
+  mascotChannelName: string;
+  showProgressBar: boolean;
 }
 
 export interface Autopilot24hRunRecord {
@@ -64,9 +124,17 @@ export interface Autopilot24hRunRecord {
   sceneCount: number;
   visualPanelsReady: number;
   voiceScenesReady: number;
+  voiceEngineLabel?: string;
+  visualStyleLabel?: string;
+  slangStyleLabel?: string;
+  colorGrade?: ColorGradePreset;
   seoThumbnailFilename?: string;
   seoCompanionTitle?: string;
   seoPrimaryKeyword?: string;
+  seoScore?: number;
+  seoGrade?: "S" | "A" | "B" | "C";
+  /** Preview hasil render Thumbnail Lab nyata (JPEG ringan) */
+  thumbnailPreviewDataUrl?: string;
   publishStatus:
     | "published_webhook"
     | "queued_ready"
@@ -90,6 +158,7 @@ const STORAGE_KEY = "albet_ai_studio_autopilot_24h_v1";
 
 export const DEFAULT_AUTOPILOT_24H_CONFIG: Autopilot24hConfig = {
   enabled: false,
+  syncWithLabSettings: true,
   masterCommand:
     "Buat konten edukasi produktivitas, fokus belajar, dan manajemen waktu untuk audiens Indonesia dengan contoh nyata dan solusi praktis",
   customTopicQueue: [],
@@ -99,6 +168,10 @@ export const DEFAULT_AUTOPILOT_24H_CONFIG: Autopilot24hConfig = {
   durationSeconds: 180,
   tone: "edukatif",
   aiImageStyle: "anime_ghibli",
+  aiImageDensity: DEFAULT_AI_IMAGE_DENSITY,
+  slangStyleId: "tongkrongan_cerdas",
+  colorGrade: DEFAULT_CINEMATIC_CONFIG.colorGrade,
+  subtitleAccentColor: DEFAULT_CINEMATIC_CONFIG.subtitleAccentColor ?? "#FFD600",
   autoGenerateVisuals: true,
   autoGenerateVoice: true,
   autoGenerateSeoThumbnail: true,
@@ -110,6 +183,150 @@ export const DEFAULT_AUTOPILOT_24H_CONFIG: Autopilot24hConfig = {
   },
   publishWebhookUrl: "",
 };
+
+/**
+ * Membaca profil aktif Studio Lab (gaya visual AI, mesin & karakter suara, gaya bahasa, BGM,
+ * color grade, subtitle, maskot ALBET STUDIO, & progress bar OFF) agar produksi 24 Jam identik 100% dengan Lab.
+ */
+export function resolveLabParityProfile(): StudioLabParityProfile {
+  const aiImageStyle = getPreferredAiImageStyle();
+  const stylePreset = getAiImageStylePreset(aiImageStyle);
+  const slangStyleId = getPreferredSlangStyle();
+  const slangPreset = getSlangStylePreset(slangStyleId);
+  const bgmPreset = getPreferredBgmPreset();
+  const voice = resolveDefaultVoicePreferences();
+
+  const voiceCharacter =
+    voice.voiceEngine === "gemini_tts"
+      ? voice.geminiVoice
+      : voice.voiceEngine === "elevenlabs"
+        ? "ElevenLabs Studio"
+        : getNeuralVoiceLabel(voice.edgeVoice);
+
+  return {
+    aiImageStyle,
+    aiImageStyleLabel: stylePreset.shortLabel || stylePreset.label,
+    slangStyleId,
+    slangStyleLabel: slangPreset.shortLabel,
+    bgmPreset,
+    voice,
+    voiceSummaryLabel: `${getVoiceEngineLabel(voice.voiceEngine)} · ${voiceCharacter}`,
+    colorGrade: DEFAULT_CINEMATIC_CONFIG.colorGrade,
+    subtitleAccentColor: DEFAULT_CINEMATIC_CONFIG.subtitleAccentColor ?? "#FFD600",
+    mascotChannelName: DEFAULT_BRAND_MASCOT_CONFIG.channelName,
+    showProgressBar: false,
+  };
+}
+
+/**
+ * Menyelaraskan profil Studio Lab & konfigurasi 24 Jam ke backend Python daemon (`/api/autopilot/config`)
+ * secara non-blocking agar video MP4 yang dirender backend 24/7 identik kualitasnya dengan Lab.
+ */
+export async function syncLabProfileToBackendAutopilot(
+  config: Autopilot24hConfig,
+  fetchImpl?: typeof fetch,
+): Promise<boolean> {
+  const fetchFn =
+    fetchImpl ?? (typeof fetch === "function" ? fetch.bind(globalThis) : undefined);
+  if (!fetchFn) return false;
+  const lab = resolveLabParityProfile();
+  const effectiveSlang = config.syncWithLabSettings ? lab.slangStyleId : config.slangStyleId;
+  const effectiveGrade = config.syncWithLabSettings ? lab.colorGrade : config.colorGrade;
+  const effectiveAccent = config.syncWithLabSettings
+    ? lab.subtitleAccentColor
+    : config.subtitleAccentColor;
+  try {
+    const res = await fetchFn("/api/autopilot/config", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        format: config.aspectRatio === "9:16" ? "reels" : "youtube",
+        voice_id: lab.voice.edgeVoice,
+        language_style: effectiveSlang,
+        color_grade: effectiveGrade,
+        subtitle_style: config.aspectRatio === "9:16" ? "dynamic_shorts" : "clean_longform",
+        subtitle_accent_hex: effectiveAccent,
+        enable_mascot: true,
+        mascot_channel_name: lab.mascotChannelName,
+        enable_voice_eq: true,
+        enable_sfx: true,
+        enable_crossfade: true,
+        show_progress_bar: false,
+        default_video_style: "cinematic_storytelling",
+        rotate_styles: false,
+      }),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+async function loadImageForThumbnailCanvas(
+  url: string,
+): Promise<HTMLImageElement | null> {
+  if (typeof Image === "undefined") return null;
+  return new Promise((resolve) => {
+    const img = new Image();
+    if (/^https?:\/\//i.test(url)) {
+      img.crossOrigin = "anonymous";
+    }
+    img.onload = () => resolve(img);
+    img.onerror = () => resolve(null);
+    img.src = url;
+  });
+}
+
+/**
+ * Merender Thumbnail PNG nyata menggunakan mesin Thumbnail Lab (`createThumbnailDocumentFromSpec` +
+ * `renderThumbnailDocument`) lengkap dengan Maskot Manhwa ALBET STUDIO & soft drop-shadow 3-layer.
+ * Aman di lingkungan Node/test (mengembalikan `undefined` bila DOM canvas tidak tersedia).
+ */
+async function renderLabThumbnailPreviewDataUrl(
+  spec: ThumbnailSpec,
+  backgroundImageUrl?: string,
+): Promise<string | undefined> {
+  if (typeof document === "undefined") {
+    return undefined;
+  }
+  try {
+    await preloadManhwaMascotSprites().catch(() => undefined);
+    const doc = createThumbnailDocumentFromSpec(spec, {
+      ...(backgroundImageUrl ? { backgroundImageUrl } : {}),
+    });
+    const fullSize = resolveThumbnailCanvasSize(spec.aspect);
+    const fullCanvas = document.createElement("canvas");
+    fullCanvas.width = fullSize.width;
+    fullCanvas.height = fullSize.height;
+    const ctx = fullCanvas.getContext("2d");
+    if (!ctx) return undefined;
+
+    const loadedImages = new Map<string, HTMLImageElement>();
+    if (backgroundImageUrl) {
+      const bgImg = await loadImageForThumbnailCanvas(backgroundImageUrl);
+      if (bgImg) {
+        loadedImages.set(backgroundImageUrl, bgImg);
+      }
+    }
+    renderThumbnailDocument(ctx, doc, loadedImages, {
+      selectedLayerId: null,
+      includeSafeZone: false,
+    });
+
+    // Perkecil ke preview JPEG ringan (lebar 480px) agar aman disimpan di riwayat tanpa memenuhi localStorage
+    const targetW = spec.aspect === "9:16" ? 270 : 480;
+    const targetH = Math.round((targetW * fullSize.height) / fullSize.width);
+    const thumbCanvas = document.createElement("canvas");
+    thumbCanvas.width = targetW;
+    thumbCanvas.height = targetH;
+    const tCtx = thumbCanvas.getContext("2d");
+    if (!tCtx) return undefined;
+    tCtx.drawImage(fullCanvas, 0, 0, targetW, targetH);
+    return thumbCanvas.toDataURL("image/jpeg", 0.78);
+  } catch {
+    return undefined;
+  }
+}
 
 const TOPIC_ANGLE_TEMPLATES: readonly ((core: string, idx: number) => string)[] = [
   (core) => `5 Kesalahan Terbesar Saat Menerapkan ${core} yang Jarang Disadari`,
@@ -214,9 +431,13 @@ export class Autopilot24hStore {
   }
 
   private loadInitialSnapshot(): Autopilot24hSnapshot {
+    const lab = resolveLabParityProfile();
     const fallbackConfig: Autopilot24hConfig = {
       ...DEFAULT_AUTOPILOT_24H_CONFIG,
-      aiImageStyle: getPreferredAiImageStyle() ?? "anime_ghibli",
+      aiImageStyle: lab.aiImageStyle ?? "anime_ghibli",
+      slangStyleId: lab.slangStyleId,
+      colorGrade: lab.colorGrade,
+      subtitleAccentColor: lab.subtitleAccentColor,
     };
     const storage = getBrowserStorage();
     if (!storage) {
@@ -301,7 +522,9 @@ export class Autopilot24hStore {
           config: this.snapshot.config,
           nextRunAtMs: this.snapshot.nextRunAtMs,
           usedTopics: this.snapshot.usedTopics.slice(-120),
-          runs: this.snapshot.runs.slice(0, 40),
+          runs: this.snapshot.runs.slice(0, 40).map((run, idx) =>
+            idx < 8 ? run : { ...run, thumbnailPreviewDataUrl: undefined },
+          ),
         }),
       );
     } catch {
@@ -455,13 +678,40 @@ export async function executeAutopilot24hCycle(options: {
 
   const snap = apStore.getSnapshot();
   const cfg = snap.config;
+  const labProfile = resolveLabParityProfile();
+  const useLabParity = cfg.syncWithLabSettings !== false;
+  const effectiveStyle: AiImageStyleId = useLabParity
+    ? labProfile.aiImageStyle
+    : cfg.aiImageStyle;
+  const effectiveStyleLabel = getAiImageStylePreset(effectiveStyle).shortLabel;
+  const effectiveSlangStyleId: SlangStyleId = useLabParity
+    ? labProfile.slangStyleId
+    : cfg.slangStyleId;
+  const effectiveSlangPreset = getSlangStylePreset(effectiveSlangStyleId);
+  const effectiveBgmPreset: BgmPresetId = useLabParity
+    ? labProfile.bgmPreset
+    : effectiveSlangPreset.recommendedBgm;
+  const effectiveColorGrade: ColorGradePreset = useLabParity
+    ? labProfile.colorGrade
+    : cfg.colorGrade;
+  const effectiveSubtitleAccent: SubtitleAccentColor = useLabParity
+    ? labProfile.subtitleAccentColor
+    : cfg.subtitleAccentColor;
+  const effectiveSubtitleStyle =
+    cfg.aspectRatio === "9:16" ? "dynamic_shorts" : "clean_longform";
+  const effectiveDensity: AiImageDensityMode =
+    cfg.aiImageDensity ?? DEFAULT_AI_IMAGE_DENSITY;
+  const effectiveVoice = labProfile.voice;
   const startedAtIso = new Date().toISOString();
   const runId = `ap24_${Date.now().toString(36)}`;
 
   const picked = generateNextAutopilotTopic(cfg, snap.usedTopics);
   const topic = picked.topic;
 
-  apStore.setCycleState(true, `1/5 Menyiapkan naskah & QC untuk "${topic}"...`);
+  apStore.setCycleState(
+    true,
+    `1/5 Menyiapkan naskah Lab (${effectiveSlangPreset.shortLabel}) & QC untuk "${topic}"...`,
+  );
 
   try {
     const llmStatus = getMultiLlmStatusSnapshot();
@@ -471,7 +721,9 @@ export async function executeAutopilot24hCycle(options: {
       tone: cfg.tone,
       format: "voice",
       aspectRatio: cfg.aspectRatio,
-      aiImageStyle: cfg.aiImageStyle,
+      aiImageStyle: effectiveStyle,
+      slangStyleId: effectiveSlangStyleId,
+      bgmPreset: effectiveBgmPreset,
       autoPilot: true,
       llmProvider: llmStatus.activeProvider,
     });
@@ -482,6 +734,34 @@ export async function executeAutopilot24hCycle(options: {
     const plan = orch.startProduction(validation.normalized, {
       stepDelayMs: 120,
     });
+    // Terapkan seluruh konfigurasi Editing, Suara, Maskot, Color Grade, BGM, & Subtitle identik Studio Lab
+    const labMediaConfig = buildDefaultWorkspaceMediaConfig(cfg.durationSeconds, {
+      aspectRatio: cfg.aspectRatio,
+      ttsRate: effectiveVoice.ttsRate,
+      ttsEnabled: true,
+      showSubtitles: true,
+      voiceEngine: effectiveVoice.voiceEngine,
+      geminiVoiceName: effectiveVoice.geminiVoice,
+      neuralVoiceId: effectiveVoice.edgeVoice,
+      elevenLabsVoiceId: effectiveVoice.elevenLabsVoice,
+      elevenLabsModelId: effectiveVoice.elevenLabsModel,
+      cinematic: {
+        ...DEFAULT_CINEMATIC_CONFIG,
+        visualStyle: "ai_illustration",
+        editingStyle: "comic_mascot",
+        colorGrade: effectiveColorGrade,
+        subtitleStyle: effectiveSubtitleStyle,
+        subtitleAccentColor: effectiveSubtitleAccent,
+        puppetPreset: "chibi_comic",
+        bgmPreset: effectiveBgmPreset,
+        studioVoiceEq: true,
+        foleySfxEnabled: true,
+        bgmAutoDucking: true,
+        showProgressBar: false,
+        brandMascot: { ...DEFAULT_BRAND_MASCOT_CONFIG },
+      },
+    });
+    orch.updateProjectMediaConfig(plan.projectId, labMediaConfig);
     options.onProjectCreated?.(plan.projectId);
 
     const scriptReady = await waitForProjectScriptReady(
@@ -497,19 +777,35 @@ export async function executeAutopilot24hCycle(options: {
     let workingScenes = [...script.scenes];
     let visualPanelsReady = 0;
 
-    // 2/5 Generate Visual AI otomatis jika diaktifkan
+    // 2/5 LLM Scene Director (kontinuitas antar-scene + metafora konkret) + Visual AI identik Lab
     if (cfg.autoGenerateVisuals) {
       apStore.setCycleState(
         true,
-        `2/5 Membuat gambar AI (${cfg.aiImageStyle}) untuk ${workingScenes.length} scene...`,
+        `2/5 Mengarahkan visual & membuat ilustrasi AI (${effectiveStyleLabel}) untuk ${workingScenes.length} scene...`,
       );
       try {
+        if (hasGeminiApiKey()) {
+          const directed = await directAllScenesWithGemini(workingScenes, {
+            topic,
+            aspectRatio: cfg.aspectRatio,
+            ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+          }).catch(() => null);
+          if (directed && directed.length === workingScenes.length) {
+            workingScenes = workingScenes.map((scene, idx) => ({
+              ...scene,
+              visualConcept: directed[idx].visual_concept,
+              imagePrompt: directed[idx].image_prompt,
+              visualCue: directed[idx].image_prompt,
+            }));
+          }
+        }
+
         const batchVisuals = await generateBatchSceneAiImages(workingScenes, {
           projectId: plan.projectId,
           topic,
           aspectRatio: cfg.aspectRatio,
-          styleId: cfg.aiImageStyle,
-          density: "standard",
+          styleId: effectiveStyle,
+          density: effectiveDensity,
           allowLocalFallback: true,
           ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
         });
@@ -531,37 +827,101 @@ export async function executeAutopilot24hCycle(options: {
       }
     }
 
-    // 3/5 Generate Suara Ardi Edge TTS otomatis jika diaktifkan
+    // 3/5 Generate Suara memakai Mesin & Karakter Suara aktif Studio Lab (Gemini / ElevenLabs / Edge Neural + Prosodi)
     let voiceScenesReady = 0;
+    const syncedRate = clampNeuralTtsRate(
+      effectiveVoice.ttsRate *
+        (1 + (effectiveSlangPreset.ttsProsody.rateDeltaPercent || 0) / 100),
+    );
     if (cfg.autoGenerateVoice) {
       apStore.setCycleState(
         true,
-        `3/5 Mengisi suara Ardi Edge TTS untuk ${workingScenes.length} scene...`,
+        `3/5 Mengisi suara (${labProfile.voiceSummaryLabel}) untuk ${workingScenes.length} scene...`,
       );
       try {
-        const voiceBatch = await generateBatchSceneNeuralAudio(
-          workingScenes.map((s) => ({
-            sceneNumber: s.sceneNumber,
-            narration: s.narration,
-            voiceEmotion: s.voiceEmotion,
-          })),
-          {
-            projectId: plan.projectId,
-            voice: DEFAULT_NEURAL_VOICE_ID,
-            rate: 1.0,
-            ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
-          },
-        );
-        voiceScenesReady = voiceBatch.generatedCount + voiceBatch.cachedCount;
+        if (effectiveVoice.voiceEngine === "gemini_tts" && hasGeminiApiKey()) {
+          const gemBatch = await generateBatchSceneAudioWithGeminiFallback(
+            workingScenes.map((s) => ({
+              sceneNumber: s.sceneNumber,
+              narration: s.narration,
+              voiceEmotion: s.voiceEmotion,
+              voiceDirection: s.voiceDirection,
+            })),
+            {
+              projectId: plan.projectId,
+              voiceName: effectiveVoice.geminiVoice,
+              tone: cfg.tone,
+              edgeVoice: effectiveVoice.edgeVoice,
+              edgeRate: syncedRate,
+              ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+            },
+          );
+          voiceScenesReady =
+            gemBatch.geminiGeneratedCount +
+            gemBatch.geminiCachedCount +
+            gemBatch.edgeFallbackCount;
+        } else if (
+          effectiveVoice.voiceEngine === "elevenlabs" &&
+          hasElevenLabsApiKey()
+        ) {
+          for (const scene of workingScenes) {
+            try {
+              await generateSceneAudioWithElevenLabs(scene.narration, {
+                projectId: plan.projectId,
+                sceneNumber: scene.sceneNumber,
+                voiceId: effectiveVoice.elevenLabsVoice,
+                modelId: effectiveVoice.elevenLabsModel,
+                emotion: scene.voiceEmotion,
+                voiceDirection: scene.voiceDirection,
+                ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+              });
+              voiceScenesReady += 1;
+            } catch {
+              // Fallback per scene ke Edge Neural di bawah bila diperlukan
+            }
+          }
+          if (voiceScenesReady === 0) {
+            const fallbackBatch = await generateBatchSceneNeuralAudio(
+              workingScenes.map((s) => ({
+                sceneNumber: s.sceneNumber,
+                narration: s.narration,
+                voiceEmotion: s.voiceEmotion,
+              })),
+              {
+                projectId: plan.projectId,
+                voice: effectiveVoice.edgeVoice,
+                rate: syncedRate,
+                ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+              },
+            );
+            voiceScenesReady =
+              fallbackBatch.generatedCount + fallbackBatch.cachedCount;
+          }
+        } else {
+          const voiceBatch = await generateBatchSceneNeuralAudio(
+            workingScenes.map((s) => ({
+              sceneNumber: s.sceneNumber,
+              narration: s.narration,
+              voiceEmotion: s.voiceEmotion,
+            })),
+            {
+              projectId: plan.projectId,
+              voice: effectiveVoice.edgeVoice,
+              rate: syncedRate,
+              ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+            },
+          );
+          voiceScenesReady = voiceBatch.generatedCount + voiceBatch.cachedCount;
+        }
       } catch {
         // Tetap lanjutkan siklus
       }
     }
 
-    // 4/5 Paket Thumbnail SEO Relevan & Caption SEO Sosmed
+    // 4/5 Paket Thumbnail Lab + Audit SEO + Render PNG Nyata (identik Thumbnail Lab!)
     apStore.setCycleState(
       true,
-      "4/5 Menyusun Thumbnail SEO relevan & metadata caption/hashtag...",
+      "4/5 Merender Thumbnail Lab (3 variasi A/B/C + Maskot Manhwa) & metadata SEO...",
     );
     const fullNarration = workingScenes
       .map((s) => `${s.onScreenText} ${s.narration}`)
@@ -582,6 +942,20 @@ export async function executeAutopilot24hCycle(options: {
       backgroundImageUrl: firstSceneImg,
       headlines: headlineSet,
     });
+    const thumbDocA = createThumbnailDocumentFromSpec(seoThumb.variations[0].spec, {
+      ...(firstSceneImg ? { backgroundImageUrl: firstSceneImg } : {}),
+    });
+    const thumbAudit = evaluateThumbnailSeoScore(
+      thumbDocA,
+      topic,
+      seoThumb.variations[0].companionTitle,
+    );
+    const thumbnailPreviewDataUrl = cfg.autoGenerateSeoThumbnail
+      ? await renderLabThumbnailPreviewDataUrl(
+          seoThumb.variations[0].spec,
+          firstSceneImg,
+        )
+      : undefined;
 
     const socialCopyInput = {
       topic,
@@ -677,9 +1051,16 @@ export async function executeAutopilot24hCycle(options: {
       sceneCount: workingScenes.length,
       visualPanelsReady,
       voiceScenesReady,
+      voiceEngineLabel: labProfile.voiceSummaryLabel,
+      visualStyleLabel: effectiveStyleLabel,
+      slangStyleLabel: effectiveSlangPreset.shortLabel,
+      colorGrade: effectiveColorGrade,
       seoThumbnailFilename: seoThumb.seoFilename,
       seoCompanionTitle: seoThumb.companionTitle,
       seoPrimaryKeyword: seoThumb.primaryKeyword,
+      seoScore: thumbAudit.score,
+      seoGrade: thumbAudit.grade,
+      ...(thumbnailPreviewDataUrl ? { thumbnailPreviewDataUrl } : {}),
       publishStatus,
       publishDetail,
     };
@@ -687,11 +1068,14 @@ export async function executeAutopilot24hCycle(options: {
     evLog.appendEvent({
       taskId: `autopilot24h_${plan.projectId}`,
       type: "output",
-      message: `Auto-Pilot 24 Jam selesai: "${topic}" (${workingScenes.length} scene, ${visualPanelsReady} visual, ${voiceScenesReady} suara Ardi, Thumbnail SEO siap, ${publishStatus}).`,
+      message: `Auto-Pilot 24 Jam (Kualitas Studio Lab) selesai: "${topic}" (${workingScenes.length} scene, ${visualPanelsReady} visual ${effectiveStyleLabel}, ${voiceScenesReady} suara ${labProfile.voiceSummaryLabel}, Thumbnail Lab SEO ${thumbAudit.score}/100, ${publishStatus}).`,
       metadata: {
         projectId: plan.projectId,
         publishStatus,
         seoKeyword: seoThumb.primaryKeyword,
+        seoScore: thumbAudit.score,
+        visualStyle: effectiveStyle,
+        colorGrade: effectiveColorGrade,
       },
     });
 

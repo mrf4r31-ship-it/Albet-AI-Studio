@@ -219,6 +219,18 @@ export function ThumbnailLab({
         .slice(0, 1400),
     [activeRecord],
   );
+  const activeFallbackCandidates = useMemo(() => {
+    const script = activeRecord?.context?.artifacts.script;
+    if (!script) return [] as string[];
+    const list: string[] = [];
+    for (const h of script.hooks ?? []) {
+      if (h?.text?.trim()) list.push(h.text.trim());
+    }
+    for (const s of script.scenes ?? []) {
+      if (s?.onScreenText?.trim()) list.push(s.onScreenText.trim());
+    }
+    return list.slice(0, 8);
+  }, [activeRecord]);
 
   const [selectedSeoVarId, setSelectedSeoVarId] = useState<"A" | "B" | "C">("A");
   const [aiHeadlineState, setAiHeadlineState] = useState<{
@@ -238,6 +250,7 @@ export function ThumbnailLab({
       narration: activeNarrationSummary,
       aspect: initialAspect,
       backgroundImageUrl: sceneCandidateImages[0]?.url,
+      fallbackCandidates: activeFallbackCandidates,
     });
     return createThumbnailDocumentFromSpec(initialSeo.variations[0].spec, {
       backgroundImageUrl: sceneCandidateImages[0]?.url,
@@ -252,8 +265,17 @@ export function ThumbnailLab({
         aspect: doc.aspect,
         backgroundImageUrl: doc.background.imageUrl ?? sceneCandidateImages[0]?.url,
         headlines: aiHeadlines,
+        fallbackCandidates: activeFallbackCandidates,
       }),
-    [activeTopic, activeNarrationSummary, doc.aspect, doc.background.imageUrl, sceneCandidateImages, aiHeadlines],
+    [
+      activeTopic,
+      activeNarrationSummary,
+      doc.aspect,
+      doc.background.imageUrl,
+      sceneCandidateImages,
+      aiHeadlines,
+      activeFallbackCandidates,
+    ],
   );
   const activeSeoVariation =
     seoPackage.variations.find((v) => v.id === selectedSeoVarId) ??
@@ -370,15 +392,11 @@ export function ThumbnailLab({
     void generateThumbnailHeadlineSet({
       topic: trimmedTopic,
       narration: activeNarrationSummary,
-      fallbackCandidates: [
-        activeRecord?.context?.artifacts.script?.hooks[0]?.text,
-      ],
+      fallbackCandidates: activeFallbackCandidates,
     })
       .then((items) => {
         if (cancelled) return;
-        const hasLlmHit = items.some((item) => item.source === "llm");
         setAiHeadlineState({ topic: trimmedTopic, items });
-        if (!hasLlmHit) return;
 
         setDoc((prev) => {
           const pkg = buildSeoThumbnailPackage({
@@ -387,6 +405,7 @@ export function ThumbnailLab({
             aspect: prev.aspect,
             backgroundImageUrl: prev.background.imageUrl ?? sceneCandidateImages[0]?.url,
             headlines: items,
+            fallbackCandidates: activeFallbackCandidates,
           });
           const target =
             pkg.variations.find((v) => v.id === selectedSeoVarId) ?? pkg.variations[0];
@@ -403,13 +422,19 @@ export function ThumbnailLab({
         setSelectedLayerId(null);
       })
       .catch(() => {
-        // Fallback judul utuh sudah aktif di kanvas
+        // Fallback klausa pendek utuh sudah aktif di kanvas
       });
 
     return () => {
       cancelled = true;
     };
-  }, [activeTopic, activeNarrationSummary, activeRecord, sceneCandidateImages, selectedSeoVarId]);
+  }, [
+    activeTopic,
+    activeNarrationSummary,
+    activeFallbackCandidates,
+    sceneCandidateImages,
+    selectedSeoVarId,
+  ]);
 
   // Preload seluruh URL gambar (latar + setiap image layer) secara aman & non-blocking
   const requiredImageUrls = useMemo(() => {
@@ -769,9 +794,9 @@ export function ThumbnailLab({
         background: {
           ...prev.background,
           imageUrl: res.imageUrl,
-          scale: 1,
+          scale: 1.09,
           offsetX: 0,
-          offsetY: 0,
+          offsetY: 0.035,
           blur: 0,
         },
       }));
@@ -798,9 +823,7 @@ export function ThumbnailLab({
       const items = await generateThumbnailHeadlineSet({
         topic: activeTopic,
         narration: activeNarrationSummary,
-        fallbackCandidates: [
-          activeRecord?.context?.artifacts.script?.hooks[0]?.text,
-        ],
+        fallbackCandidates: activeFallbackCandidates,
       });
       setAiHeadlineState({ topic: activeTopic, items });
       const pkg = buildSeoThumbnailPackage({
@@ -809,6 +832,7 @@ export function ThumbnailLab({
         aspect: doc.aspect,
         backgroundImageUrl: doc.background.imageUrl ?? sceneCandidateImages[0]?.url,
         headlines: items,
+        fallbackCandidates: activeFallbackCandidates,
       });
       const target =
         pkg.variations.find((v) => v.id === selectedSeoVarId) ?? pkg.variations[0];
@@ -877,11 +901,19 @@ export function ThumbnailLab({
       .map((s) => `${s.onScreenText} ${s.narration}`)
       .join(" ")
       .slice(0, 1400);
+    const projectCandidates = [
+      ...(found.context?.artifacts.script?.hooks ?? []).map((h) => h.text),
+      ...(found.context?.artifacts.script?.scenes ?? []).map((s) => s.onScreenText),
+    ]
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .slice(0, 8);
     const pkg = buildSeoThumbnailPackage({
       topic: found.topic,
       narration: narrSummary,
       aspect: doc.aspect,
       backgroundImageUrl: firstImg ?? doc.background.imageUrl,
+      fallbackCandidates: projectCandidates,
     });
     setSelectedSeoVarId("A");
     const nextDoc = createThumbnailDocumentFromSpec(pkg.variations[0].spec, {
@@ -1167,14 +1199,26 @@ export function ThumbnailLab({
                         <span className="text-[11px] font-bold text-white">
                           {v.angleLabel}
                         </span>
+                        {isActiveVar && (
+                          <span className="shrink-0 rounded-full bg-amber-400/20 px-2 py-0.5 text-[9.5px] font-bold text-amber-200">
+                            Aktif
+                          </span>
+                        )}
+                      </div>
+                      <div className="mt-1.5 flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 rounded-lg border border-white/[0.07] bg-black/35 px-2.5 py-1.5">
+                        {v.spec.headlineTop && (
+                          <span className="text-[10.5px] font-bold tracking-tight text-slate-200">
+                            {v.spec.headlineTop}
+                          </span>
+                        )}
                         <span
-                          className="rounded px-1.5 py-0.5 font-mono text-[9.5px] font-bold text-slate-950"
-                          style={{ backgroundColor: v.spec.accentColor }}
+                          className="text-[11.5px] font-black tracking-tight"
+                          style={{ color: v.spec.accentColor }}
                         >
-                          {v.spec.headlineTop} · {v.spec.headlineAccent}
+                          {v.spec.headlineAccent}
                         </span>
                       </div>
-                      <p className="mt-1 text-[10px] text-slate-400">
+                      <p className="mt-1.5 text-[10px] leading-snug text-slate-400">
                         {v.ctrTrigger}
                       </p>
                     </button>

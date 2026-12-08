@@ -3,6 +3,7 @@ import {
   type GenerateSocialCopyOptions,
 } from "./social-caption-client.ts";
 import {
+  buildDistinctFallbackHeadlineSet,
   buildIntactFallbackHeadline,
   buildThumbnailHeadlinePrompt,
   parseThumbnailHeadlineJson,
@@ -100,7 +101,7 @@ const ANGLE_HINTS: readonly string[] = [
   "Angka kuat: soroti angka/hasil paling mencolok yang benar-benar ada di topik atau skrip.",
 ];
 
-/** Membuat 3 headline (A/B/C) paralel dengan sudut pandang berbeda; masing-masing divalidasi & punya fallback utuh. */
+/** Membuat 3 headline (A/B/C) paralel dengan sudut pandang berbeda; masing-masing divalidasi & punya fallback utuh yang unik. */
 export async function generateThumbnailHeadlineSet(
   input: Omit<GenerateThumbnailHeadlineInput, "angleHint">,
   options: GenerateSocialCopyOptions = {},
@@ -108,5 +109,28 @@ export async function generateThumbnailHeadlineSet(
   const results = await Promise.all(
     ANGLE_HINTS.map((angleHint) => generateThumbnailHeadline({ ...input, angleHint }, options)),
   );
-  return [results[0], results[1], results[2]];
+  // Pastikan variasi fallback (saat LLM tidak aktif/gagal) tidak menampilkan 3 teks yang sama persis!
+  const distinctFallbacks = buildDistinctFallbackHeadlineSet([
+    input.topic,
+    ...(input.fallbackCandidates ?? []),
+  ]);
+  const usedKeys = new Set<string>();
+  const finalResults = results.map((item, idx) => {
+    if (item.source === "llm") {
+      usedKeys.add(`${item.top_text} ${item.highlight_text}`.trim().toUpperCase());
+      return item;
+    }
+    const candidate =
+      distinctFallbacks.find(
+        (fb) => !usedKeys.has(`${fb.top_text} ${fb.highlight_text}`.trim().toUpperCase()),
+      ) ?? distinctFallbacks[idx];
+    const nextKey = `${candidate.top_text} ${candidate.highlight_text}`.trim().toUpperCase();
+    if (nextKey) usedKeys.add(nextKey);
+    return {
+      ...item,
+      top_text: candidate.top_text,
+      highlight_text: candidate.highlight_text,
+    };
+  });
+  return [finalResults[0], finalResults[1], finalResults[2]];
 }

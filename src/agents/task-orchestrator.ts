@@ -49,6 +49,7 @@ import {
   type StudioProductionMode,
   type VideoStyleCategoryId,
 } from "./reference-style-dna.ts";
+import type { ReferenceScriptCloneContext } from "./script-cloner-client.ts";
 import {
   isValidVoiceEmotion,
   normalizeVoiceDirection,
@@ -121,6 +122,7 @@ export interface ProductionBrief {
   productionMode?: StudioProductionMode;
   aspectRatio?: VideoAspectRatio;
   referenceStyleDna?: ReferenceStyleDna;
+  referenceScriptContext?: ReferenceScriptCloneContext;
   slangStyleId?: SlangStyleId;
   bgmPreset?: BgmPresetId;
   autoPilot?: boolean;
@@ -139,6 +141,7 @@ export interface NormalizedProductionBrief {
   productionMode?: StudioProductionMode;
   aspectRatio?: VideoAspectRatio;
   referenceStyleDna?: ReferenceStyleDna;
+  referenceScriptContext?: ReferenceScriptCloneContext;
   slangStyleId?: SlangStyleId;
   bgmPreset?: BgmPresetId;
   autoPilot?: boolean;
@@ -312,6 +315,9 @@ export function validateProductionBrief(
         : {}),
       ...(brief.referenceStyleDna
         ? { referenceStyleDna: brief.referenceStyleDna }
+        : {}),
+      ...(brief.referenceScriptContext
+        ? { referenceScriptContext: brief.referenceScriptContext }
         : {}),
       ...(isValidSlangStyleId(brief.slangStyleId)
         ? { slangStyleId: brief.slangStyleId }

@@ -7,6 +7,7 @@ import {
   Clock3,
   Cpu,
   Film,
+  Link2,
   Loader2,
   MessageSquareQuote,
   Monitor,
@@ -94,7 +95,9 @@ import {
 } from "../../agents/task-orchestrator.ts";
 import { TaskStore, taskStore } from "../../agents/task-store.ts";
 import { getExpectedSceneCount } from "../../agents/workers/scriptwriter.worker.ts";
+import type { ReferenceScriptCloneContext } from "../../agents/script-cloner-client.ts";
 import { ReferenceStyleClonerModal } from "./ReferenceStyleClonerModal.tsx";
+import { ScriptClonerModal } from "./ScriptClonerModal.tsx";
 
 export interface CeoCommandCenterProps {
   store?: TaskStore;
@@ -353,6 +356,7 @@ export function CeoCommandCenter({
   const [showStyleGallery, setShowStyleGallery] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [clonerOpen, setClonerOpen] = useState(false);
+  const [scriptClonerOpen, setScriptClonerOpen] = useState(false);
   const [durationSeconds, setDurationSeconds] = useState<BriefDurationSeconds>(
     () => (refState.aspectRatio === "16:9" ? 180 : savedDefaults.durationSeconds),
   );
@@ -456,6 +460,7 @@ export function CeoCommandCenter({
     overrideDuration?: BriefDurationSeconds,
     overrideAiStyleId?: AiImageStyleId,
     overrideAspectRatio?: "16:9" | "9:16",
+    overrideReferenceScript?: ReferenceScriptCloneContext,
   ) => {
     const chosenTopic = (overrideTopic ?? topic).trim();
     const chosenDuration = overrideDuration ?? durationSeconds;
@@ -481,6 +486,9 @@ export function CeoCommandCenter({
       productionMode: "full_ai",
       aspectRatio: chosenAspect,
       referenceStyleDna: studioReferenceStore.getSnapshot().activeReferenceDna,
+      ...(overrideReferenceScript
+        ? { referenceScriptContext: overrideReferenceScript }
+        : {}),
       slangStyleId: preferredSlangStyleId,
       bgmPreset: preferredBgmPreset,
       autoPilot: autoPilotEnabled,
@@ -579,16 +587,26 @@ export function CeoCommandCenter({
       <form onSubmit={handleSubmit} noValidate className="space-y-4 p-4 sm:p-5">
         {/* LANGKAH 1: TOPIK VIDEO */}
         <div className="space-y-2">
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <label
               htmlFor="ceo-brief-topic"
               className="text-xs font-bold text-white"
             >
               1. Topik atau Judul Video
             </label>
-            <span className="font-mono text-[10px] text-slate-400">
-              {expectedScenes} scene · 1 panel/scene
-            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setScriptClonerOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-400/40 bg-cyan-500/15 px-2.5 py-1 text-[11px] font-semibold text-cyan-100 transition hover:bg-cyan-500/25"
+              >
+                <Link2 size={12} aria-hidden="true" />
+                <span>Clone dari Link</span>
+              </button>
+              <span className="font-mono text-[10px] text-slate-400">
+                {expectedScenes} scene · 1 panel/scene
+              </span>
+            </div>
           </div>
 
           <div className="flex flex-col items-stretch gap-2 sm:flex-row sm:items-center">
@@ -1393,6 +1411,23 @@ export function CeoCommandCenter({
         onStyleSaved={(saved) => {
           handleSelectAiStyle(saved.id);
           setSelectedStyleGroup("custom_reference");
+        }}
+      />
+      <ScriptClonerModal
+        open={scriptClonerOpen}
+        defaultAspectRatio={refState.aspectRatio}
+        defaultDurationSeconds={durationSeconds}
+        onClose={() => setScriptClonerOpen(false)}
+        onStartProduction={(payload) => {
+          setTopic(payload.topic);
+          setDurationSeconds(payload.durationSeconds);
+          launchProduction(
+            payload.topic,
+            payload.durationSeconds,
+            preferredStyleId,
+            payload.aspectRatio,
+            payload.referenceScriptContext,
+          );
         }}
       />
     </section>

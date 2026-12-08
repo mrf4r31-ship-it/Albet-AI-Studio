@@ -17,19 +17,35 @@ import {
   Zap,
 } from "lucide-react";
 import {
+  AI_IMAGE_DENSITY_OPTIONS,
   AI_IMAGE_STYLE_PRESETS,
+  subscribePreferredAiImageStyle,
+  type AiImageDensityMode,
   type AiImageStyleId,
 } from "../../agents/ai-image-client.ts";
+import {
+  COLOR_GRADE_OPTIONS,
+  type ColorGradePreset,
+} from "../../agents/cinematic-types.ts";
 import {
   autopilot24hStore,
   executeAutopilot24hCycle,
   generateNextAutopilotTopic,
+  resolveLabParityProfile,
+  syncLabProfileToBackendAutopilot,
   type Autopilot24hIntervalHours,
 } from "../../agents/autopilot-24h-engine.ts";
 import type { BriefDurationSeconds } from "../../agents/task-orchestrator.ts";
 import { taskEventLog, type TaskEventLog } from "../../agents/task-event-log.ts";
 import { taskOrchestrator, type TaskOrchestrator } from "../../agents/task-orchestrator.ts";
 import { taskStore, type TaskStore } from "../../agents/task-store.ts";
+import { subscribeLastUsedVoicePreferences } from "../../agents/voice-engine-store.ts";
+import {
+  SLANG_STYLE_PRESETS,
+  subscribePreferredBgmPreset,
+  subscribePreferredSlangStyle,
+  type SlangStyleId,
+} from "../../agents/voice-style-presets.ts";
 
 export interface Autopilot24hPanelProps {
   store?: TaskStore;
@@ -89,6 +105,44 @@ export default function Autopilot24hPanel({
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [notice, setNotice] = useState<string | null>(null);
   const [testingWebhook, setTestingWebhook] = useState(false);
+  const [labSyncTick, setLabSyncTick] = useState(0);
+
+  // Pantau perubahan gaya visual, suara, gaya bahasa, & BGM dari Studio Lab secara real-time
+  useEffect(() => {
+    const bump = () => setLabSyncTick((n) => n + 1);
+    const u1 = subscribePreferredAiImageStyle(bump);
+    const u2 = subscribeLastUsedVoicePreferences(bump);
+    const u3 = subscribePreferredSlangStyle(bump);
+    const u4 = subscribePreferredBgmPreset(bump);
+    return () => {
+      u1();
+      u2();
+      u3();
+      u4();
+    };
+  }, []);
+
+  const labProfile = useMemo(() => {
+    void labSyncTick;
+    return resolveLabParityProfile();
+  }, [labSyncTick]);
+
+  const handleSyncFromLabNow = async () => {
+    const freshLab = resolveLabParityProfile();
+    const updated = autopilot24hStore.updateConfig({
+      syncWithLabSettings: true,
+      aiImageStyle: freshLab.aiImageStyle,
+      slangStyleId: freshLab.slangStyleId,
+      colorGrade: freshLab.colorGrade,
+      subtitleAccentColor: freshLab.subtitleAccentColor,
+    });
+    const syncedBackend = await syncLabProfileToBackendAutopilot(updated);
+    setNotice(
+      syncedBackend
+        ? `Profil Studio Lab disinkronkan ke Auto-Pilot 24 Jam & Server Daemon (${freshLab.aiImageStyleLabel} · ${freshLab.voiceSummaryLabel} · ${freshLab.slangStyleLabel}).`
+        : `Profil Studio Lab aktif di Auto-Pilot 24 Jam (${freshLab.aiImageStyleLabel} · ${freshLab.voiceSummaryLabel} · ${freshLab.slangStyleLabel}).`,
+    );
+  };
 
   // Ticker hitung mundur real-time 1 detik ketika Auto-Pilot 24 Jam AKTIF
   useEffect(() => {
@@ -393,6 +447,48 @@ export default function Autopilot24hPanel({
             </div>
           </div>
 
+          {/* Banner Kesetaraan Kualitas Studio Lab */}
+          <div className="rounded-xl border border-cyan-400/35 bg-cyan-500/[0.07] p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="flex items-center gap-1.5 text-[11px] font-bold text-cyan-100">
+                  <Sparkles size={12} className="text-cyan-300" />
+                  Kualitas Identik Studio Lab (Visual, Suara, Thumbnail &amp; Editing)
+                </p>
+                <p className="mt-0.5 text-[10px] text-slate-300">
+                  Visual: <strong className="text-white">{labProfile.aiImageStyleLabel}</strong> · Suara:{" "}
+                  <strong className="text-white">{labProfile.voiceSummaryLabel}</strong> · Bahasa:{" "}
+                  <strong className="text-white">{labProfile.slangStyleLabel}</strong> · Editing:{" "}
+                  <strong className="text-white">Manhwa Maskot + EQ + SFX + {labProfile.colorGrade}</strong>
+                </p>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() =>
+                    autopilot24hStore.updateConfig({
+                      syncWithLabSettings: !cfg.syncWithLabSettings,
+                    })
+                  }
+                  className={`rounded-lg border px-2.5 py-1 text-[10px] font-bold transition ${
+                    cfg.syncWithLabSettings
+                      ? "border-emerald-400/50 bg-emerald-500/20 text-emerald-100"
+                      : "border-white/10 bg-[#070b14] text-slate-400"
+                  }`}
+                >
+                  {cfg.syncWithLabSettings ? "Sinkron Lab: ON" : "Mode Kustom"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleSyncFromLabNow()}
+                  className="rounded-lg border border-cyan-400/45 bg-cyan-500/20 px-2.5 py-1 text-[10px] font-bold text-cyan-100 hover:bg-cyan-500/30"
+                >
+                  Ambil Setting Lab
+                </button>
+              </div>
+            </div>
+          </div>
+
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
               <label className="text-[11px] font-semibold text-slate-300">
@@ -417,20 +513,88 @@ export default function Autopilot24hPanel({
 
             <div>
               <label className="text-[11px] font-semibold text-slate-300">
-                Gaya Visual AI (5-Layer Tanpa Batas)
+                Gaya Visual AI {cfg.syncWithLabSettings ? "(Mengikuti Lab)" : "(Kustom 24 Jam)"}
               </label>
               <select
-                value={cfg.aiImageStyle}
+                value={cfg.syncWithLabSettings ? labProfile.aiImageStyle : cfg.aiImageStyle}
+                disabled={cfg.syncWithLabSettings}
                 onChange={(e) =>
                   autopilot24hStore.updateConfig({
                     aiImageStyle: e.target.value as AiImageStyleId,
                   })
                 }
-                className="mt-1 w-full rounded-lg border border-white/10 bg-[#070b14] px-2.5 py-2 text-xs text-white"
+                className="mt-1 w-full rounded-lg border border-white/10 bg-[#070b14] px-2.5 py-2 text-xs text-white disabled:opacity-70"
               >
                 {AI_IMAGE_STYLE_PRESETS.map((st) => (
                   <option key={st.id} value={st.id}>
                     {st.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-3">
+            <div>
+              <label className="text-[11px] font-semibold text-slate-300">
+                Gaya Bahasa Naskah
+              </label>
+              <select
+                value={cfg.syncWithLabSettings ? labProfile.slangStyleId : cfg.slangStyleId}
+                disabled={cfg.syncWithLabSettings}
+                onChange={(e) =>
+                  autopilot24hStore.updateConfig({
+                    slangStyleId: e.target.value as SlangStyleId,
+                  })
+                }
+                className="mt-1 w-full rounded-lg border border-white/10 bg-[#070b14] px-2.5 py-2 text-xs text-white disabled:opacity-70"
+              >
+                {SLANG_STYLE_PRESETS.map((sl) => (
+                  <option key={sl.id} value={sl.id}>
+                    {sl.shortLabel}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="text-[11px] font-semibold text-slate-300">
+                Color Grading Video
+              </label>
+              <select
+                value={cfg.syncWithLabSettings ? labProfile.colorGrade : cfg.colorGrade}
+                disabled={cfg.syncWithLabSettings}
+                onChange={(e) =>
+                  autopilot24hStore.updateConfig({
+                    colorGrade: e.target.value as ColorGradePreset,
+                  })
+                }
+                className="mt-1 w-full rounded-lg border border-white/10 bg-[#070b14] px-2.5 py-2 text-xs text-white disabled:opacity-70"
+              >
+                {COLOR_GRADE_OPTIONS.map((cg) => (
+                  <option key={cg.id} value={cg.id}>
+                    {cg.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="text-[11px] font-semibold text-slate-300">
+                Densitas Ilustrasi
+              </label>
+              <select
+                value={cfg.aiImageDensity}
+                onChange={(e) =>
+                  autopilot24hStore.updateConfig({
+                    aiImageDensity: e.target.value as AiImageDensityMode,
+                  })
+                }
+                className="mt-1 w-full rounded-lg border border-white/10 bg-[#070b14] px-2.5 py-2 text-xs text-white"
+              >
+                {AI_IMAGE_DENSITY_OPTIONS.map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    {opt.shortLabel}
                   </option>
                 ))}
               </select>
@@ -672,31 +836,52 @@ export default function Autopilot24hPanel({
                 key={run.id}
                 className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/[0.08] bg-[#070b14] p-3"
               >
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <CheckCircle2
-                      size={13}
-                      className={
-                        run.status === "completed"
-                          ? "text-emerald-400"
-                          : "text-rose-400"
-                      }
+                <div className="flex min-w-0 flex-1 items-center gap-3">
+                  {run.thumbnailPreviewDataUrl && (
+                    <img
+                      src={run.thumbnailPreviewDataUrl}
+                      alt={run.topic}
+                      className="h-14 w-24 shrink-0 rounded-lg border border-white/15 object-cover"
                     />
-                    <p className="truncate text-xs font-bold text-white">
-                      {run.topic}
-                    </p>
-                    <span className="rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-[9.5px] text-slate-300">
-                      {run.sceneCount} scene · {run.visualPanelsReady} visual · {run.voiceScenesReady} suara
-                    </span>
-                  </div>
-                  {run.seoThumbnailFilename && (
-                    <p className="mt-1 truncate font-mono text-[10px] text-amber-200/90">
-                      Thumbnail SEO: {run.seoThumbnailFilename}
-                    </p>
                   )}
-                  <p className="mt-0.5 text-[10.5px] text-slate-400">
-                    {run.publishDetail}
-                  </p>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <CheckCircle2
+                        size={13}
+                        className={
+                          run.status === "completed"
+                            ? "text-emerald-400"
+                            : "text-rose-400"
+                        }
+                      />
+                      <p className="truncate text-xs font-bold text-white">
+                        {run.topic}
+                      </p>
+                      <span className="rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-[9.5px] text-slate-300">
+                        {run.sceneCount} scene · {run.visualPanelsReady} visual · {run.voiceScenesReady} suara
+                      </span>
+                      {typeof run.seoScore === "number" && (
+                        <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 font-mono text-[9.5px] font-bold text-emerald-200">
+                          SEO {run.seoScore} ({run.seoGrade ?? "A"})
+                        </span>
+                      )}
+                    </div>
+                    {(run.visualStyleLabel || run.voiceEngineLabel) && (
+                      <p className="mt-0.5 truncate text-[10px] text-cyan-200/80">
+                        {[run.visualStyleLabel, run.voiceEngineLabel, run.slangStyleLabel]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </p>
+                    )}
+                    {run.seoThumbnailFilename && (
+                      <p className="mt-0.5 truncate font-mono text-[10px] text-amber-200/90">
+                        Thumbnail Lab: {run.seoThumbnailFilename}
+                      </p>
+                    )}
+                    <p className="mt-0.5 text-[10.5px] text-slate-400">
+                      {run.publishDetail}
+                    </p>
+                  </div>
                 </div>
 
                 {run.projectId && (

@@ -1,9 +1,12 @@
 import {
   DEFAULT_CLOUDFLARE_IMAGE_MODELS,
   DEFAULT_NEGATIVE_PROMPT,
+  GLOBAL_NEGATIVE_PROMPT,
+  GLOBAL_STYLE_SUFFIX,
   isValidRasterImageBuffer,
   parseCloudflareCredentialPool,
   resolveAiHordeDimensions,
+  sanitizeUpstreamImagePrompt,
   splitKeyPool,
 } from "./ai-image.ts";
 
@@ -101,10 +104,17 @@ runCase("isValidRasterImageBuffer memvalidasi magic bytes PNG/JPEG/WebP dan meno
   assert(isValidRasterImageBuffer(htmlErrBuf) === false, "Halaman error HTML harus ditolak");
   assert(isValidRasterImageBuffer(jsonErrBuf) === false, "Respons error JSON harus ditolak");
   assert(
-    DEFAULT_NEGATIVE_PROMPT.includes("deformed hands") &&
+    DEFAULT_NEGATIVE_PROMPT === GLOBAL_NEGATIVE_PROMPT &&
+      DEFAULT_NEGATIVE_PROMPT.includes("deformed hands") &&
       DEFAULT_NEGATIVE_PROMPT.includes("extra fingers") &&
-      DEFAULT_NEGATIVE_PROMPT.includes("multi-panel"),
-    "DEFAULT_NEGATIVE_PROMPT wajib memblokir bug anatomi & multi-panel",
+      DEFAULT_NEGATIVE_PROMPT.includes("split screen") &&
+      DEFAULT_NEGATIVE_PROMPT.includes("gibberish text"),
+    "DEFAULT_NEGATIVE_PROMPT wajib sesuai GLOBAL_NEGATIVE_PROMPT (anti-bug anatomi, anti-teks, anti-split-screen)",
+  );
+  const cleanedPrompt = sanitizeUpstreamImagePrompt('Wide shot of "GAJI BOCOR" wallet on wooden desk');
+  assert(
+    !cleanedPrompt.includes('"') && cleanedPrompt.endsWith(GLOBAL_STYLE_SUFFIX),
+    `sanitizeUpstreamImagePrompt wajib menghapus tanda kutip & menempel GLOBAL_STYLE_SUFFIX: ${cleanedPrompt}`,
   );
   assert(
     !DEFAULT_CLOUDFLARE_IMAGE_MODELS.some((m) =>

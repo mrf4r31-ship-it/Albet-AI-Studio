@@ -23,6 +23,7 @@ import type {
   StudioProductionMode,
   VideoStyleCategoryId,
 } from "../reference-style-dna.ts";
+import type { ReferenceScriptCloneContext } from "../script-cloner-client.ts";
 import type { SceneAnimationOverride } from "./animator.worker.ts";
 import {
   sanitizeNarration,
@@ -63,6 +64,7 @@ export interface WorkerBriefInput {
   productionMode?: StudioProductionMode;
   aspectRatio?: VideoAspectRatio;
   referenceStyleDna?: ReferenceStyleDna;
+  referenceScriptContext?: ReferenceScriptCloneContext;
   slangStyleId?: SlangStyleId;
   bgmPreset?: BgmPresetId;
   autoPilot?: boolean;
@@ -127,6 +129,10 @@ export interface ScriptScene {
   narration: string;
   onScreenText: string;
   visualCue: string;
+  /** Ringkasan metafora visual konkret hasil LLM Scene Director */
+  visualConcept?: string;
+  /** Prompt ilustrasi tervalidasi & tersanitasi (opsional, melengkapi visualCue) */
+  imagePrompt?: string;
   media?: SceneVisualMedia;
   /** Urutan panel visual (multi-shot gambar AI / ilustrasi Pixabay) yang berganti otomatis mengikuti progres narasi scene */
   mediaSequence?: readonly SceneVisualMedia[];

@@ -10,6 +10,7 @@ import {
 } from "./cinematic-types.ts";
 import { getContentPresetById } from "./content-presets.ts";
 import { getVideoStyleCategoryById } from "./reference-style-dna.ts";
+import { buildReferenceScriptCloneDirective } from "./script-cloner-client.ts";
 import { getSlangStylePreset } from "./voice-style-presets.ts";
 import { resolveSafeFetch } from "./safe-fetch.ts";
 import {
@@ -353,6 +354,9 @@ export function buildScriptPrompt(brief: WorkerBriefInput): string {
           `- Emosi Suara Dominan: ${preset.voiceEmotions.join(", ")} (hindari klise AI kaku seperti 'di era digital saat ini')`,
         ]
       : []),
+    ...(brief.referenceScriptContext
+      ? ["", buildReferenceScriptCloneDirective(brief.referenceScriptContext)]
+      : []),
     "",
     "Aturan wajib Standar Produksi Konten Viral:",
     "1. HUKUM 3 DETIK PERTAMA (TRIPLE HOOK): Hasilkan TEPAT 3 alternatif hook pada array `hooks` (open loop penasaran, kontras masalah tajam, janji hasil spesifik). DILARANG basa-basi seperti 'Halo guys', 'Di era digital saat ini', 'Pada kesempatan kali ini', 'Tanpa berlama-lama lagi', atau 'Pernahkah Anda merasa'.",
@@ -360,7 +364,12 @@ export function buildScriptPrompt(brief: WorkerBriefInput): string {
     isLongForm
       ? "3. STRUKTUR YOUTUBE BERDURASI PANJANG (16:9): Scene 1 = Hook Pembuka + Open Loop, Scene 2 = Intro & Peta Pembahasan, scene tengah dibagi menjadi bab bernomor terstruktur (misal `Bab 1: ...`, `Bab 2: ...`, termasuk contoh/studi kasus), dan scene terakhir = Ringkasan, Payoff jelas & CTA diskusi alami (DILARANG 'jangan lupa like dan subscribe')."
       : "3. OPEN LOOP, PAYOFF & SEAMLESS LOOP (9:16): Tanam ketegangan/pertanyaan di Scene 1 (Open Loop) yang dijawab tuntas (Payoff) di scene akhir, lalu tutup dengan CTA pertanyaan diskusi alami atau kalimat yang menyambung mulus ke Scene 1 (Seamless Loop). DILARANG CTA generik 'jangan lupa like dan subscribe'.",
-    "4. SAFE ZONE TEXT HOOK, VARIASI LAYOUT & VISUAL CUE: `onScreenText` WAJIB singkat, padat, & kontras maksimal **3-5 kata** (DILARANG awalan `HOOK:`, `TOP POIN:`, atau menyalin topik mentah dengan tanda kurung). Variasikan `layoutType` antar scene (pilih dari `fullscreen`, `infographic_slide`, `chapter_bumper`, `notes_callout` — isi `slidePoints` 2-4 poin singkat bila memakai `infographic_slide`). `visualCue` WAJIB berupa **frasa 1 adegan visual tunggal konkret dalam Bahasa Inggris (6-14 kata)** yang SECARA LITERAL menggambarkan isi `narration` scene tersebut SEKALIGUS menyertakan konteks/objek nyata dari TOPIK UTAMA video dengan latar dunia yang KONSISTEN antar scene (contoh: `tired Indonesian teacher holding thin paycheck envelope at wooden classroom desk`, `young investor watching glowing stock chart on laptop at sunny wooden desk`, `official in dark suit pointing at budget folder in wood-paneled hall`). DILARANG keras menyebut `split screen`, `comic panels`, `storyboard`, `collage`, `grid`, `before and after`, atau kata abstrak seperti `foundation`, `success`, `strategy`, `concept`, `system`, atau `workflow`.",
+    "4. SAFE ZONE TEXT HOOK, VARIASI LAYOUT & LLM SCENE VISUAL DIRECTOR: `onScreenText` WAJIB singkat, padat, & kontras maksimal **3-5 kata** (DILARANG awalan `HOOK:`, `TOP POIN:`, atau menyalin topik mentah dengan tanda kurung). Variasikan `layoutType` antar scene (pilih dari `fullscreen`, `infographic_slide`, `chapter_bumper`, `notes_callout` — isi `slidePoints` 2-4 poin singkat bila memakai `infographic_slide`). Untuk setiap scene, terapkan aturan LLM Scene Director berikut untuk mengisi `visualConcept` (ringkasan metafora visual) dan `visualCue` (prompt gambar Bahasa Inggris deskriptif):\n"
+      + "   - WAJIB METAFORA VISUAL KONKRET (JANGAN terjemahkan kalimat abstrak mentah! Contoh SALAH: 'gaji bocor' -> 'leaking salary money'; Contoh BENAR: 'gaji bocor' -> 'medium wide shot of an empty leather wallet resting on the left side of a wooden desk next to scattered coffee cups and crumpled blank paper receipts, quiet apartment room, dim moody evening lighting').\n"
+      + "   - STRUKTUR WAJIB `visualCue`: `[Camera Shot & Framing] + [Main Subject & Action] + [Environment/Setting] + [Lighting & Mood]`.\n"
+      + "   - MAKSIMAL 1 FOKUS UTAMA per scene & KONTINUITAS ANTAR SCENE: jaga kesinambungan suasana, waktu, dan warna dengan 1 scene sebelumnya.\n"
+      + "   - ANTI-TEKS & ANTI-BUG: DILARANG menggambar teks, angka, tulisan di layar HP/laptop, grafik berangka, atau papan nama (jika butuh layar tulis: `glowing screen with abstract blurred shapes, no readable text`). Hindari close-up jari/tangan kompleks atau kerumunan orang rapat (pakai `medium shot`, `wide shot`, atau fokus objek/siluet). DILARANG `split screen`, `comic panels`, `storyboard`, `collage`, atau tanda kutip di dalam `visualCue`.\n"
+      + "   - SAFE ZONE MASKOT & SUBTITLE: arahkan komposisi off-center dengan subjek utama di sisi kiri atau tengah-atas, sisakan ruang gelap bersih di sisi kanan bawah (tempat maskot ALBET STUDIO) dan area bawah (tempat subtitle).",
     "5. ARAHAN VOICE OVER & SFX PER SCENE: `narration` WAJIB berupa kalimat lisan murni yang langsung diucapkan (DILARANG diawali label struktur seperti `Hook Pembuka:`, `Empati & Refleksi Diri:`, `Pergeseran Sudut Pandang:`, atau instruksi panggung dalam kurung). Sertakan `voiceEmotion` (`curious` | `enthusiastic` | `empathetic` | `conversational` | `authoritative`), `voiceDirection` singkat 4-10 kata (misal 'Pelan penuh jeda dramatis, naik di pertanyaan'), dan `sfxTrigger` (`sub_drop` | `whoosh` | `soft_pop` | `marker_scribble` | `camera_shutter` | `tape_stop` | `sparkle_chime` | `heartbeat_thud` | `news_sting` | `paper_tear`) yang cocok dengan mood tiap scene.",
     "6. Semua kolom teks penonton (`id`, `angle`, `text`, `label`, `narration`, `onScreenText`) wajib terisi Bahasa Indonesia yang jelas dan tidak kosong, sedangkan `visualCue` wajib Bahasa Inggris konkret.",
     "7. Kembalikan HANYA satu objek JSON valid tanpa markdown fence atau penjelasan tambahan, mengikuti format persis ini:",
@@ -369,7 +378,7 @@ export function buildScriptPrompt(brief: WorkerBriefInput): string {
     `    { "id": "hook_1", "angle": "Pertanyaan langsung", "text": "...", "estimatedSeconds": ${isLongForm ? 10 : 4} }`,
     "  ],",
     '  "scenes": [',
-    `    { "sceneNumber": 1, "label": "Hook Pembuka", "durationSeconds": ${isLongForm ? 10 : 4}, "narration": "...", "onScreenText": "...", "visualCue": "...", "voiceEmotion": "curious", "voiceDirection": "Antusias penuh rasa ingin tahu, tekan kata kunci", "layoutType": "fullscreen", "slidePoints": ["Poin singkat 1", "Poin singkat 2"], "sfxTrigger": "sub_drop" }`,
+    `    { "sceneNumber": 1, "label": "Hook Pembuka", "durationSeconds": ${isLongForm ? 10 : 4}, "narration": "...", "onScreenText": "...", "visualConcept": "...", "visualCue": "...", "voiceEmotion": "curious", "voiceDirection": "Antusias penuh rasa ingin tahu, tekan kata kunci", "layoutType": "fullscreen", "slidePoints": ["Poin singkat 1", "Poin singkat 2"], "sfxTrigger": "sub_drop" }`,
     "  ]",
     "}",
   ];
@@ -881,14 +890,21 @@ export function parseStructuredScriptJson(
       "headline",
     ]);
     const visualCueRaw = pickFirstString(item, [
+      "image_prompt",
+      "imagePrompt",
       "visualCue",
       "visualDirection",
       "visual",
       "visualPrompt",
+      "visual_prompt",
       "visuals",
       "shot",
       "broll",
       "description",
+    ]);
+    const visualConceptRaw = pickFirstString(item, [
+      "visual_concept",
+      "visualConcept",
     ]);
     const label =
       pickFirstString(item, ["label", "title", "name", "section", "stage"]) ||
@@ -953,6 +969,7 @@ export function parseStructuredScriptJson(
       narration,
       onScreenText,
       visualCue,
+      ...(visualConceptRaw ? { visualConcept: visualConceptRaw } : {}),
       ...(parsedVoiceEmotion ? { voiceEmotion: parsedVoiceEmotion } : {}),
       ...(parsedVoiceDirection ? { voiceDirection: parsedVoiceDirection } : {}),
       ...(parsedLayoutType ? { layoutType: parsedLayoutType } : {}),

@@ -26,14 +26,19 @@ import zlib
 from pathlib import Path
 from typing import Any
 
+from backend.scene_prompt_director import (
+    GLOBAL_NEGATIVE_PROMPT,
+    GLOBAL_STYLE_SUFFIX,
+    SCENE_DIRECTOR_SYSTEM_PROMPT,
+    build_deterministic_scene_direction,
+    direct_scene_visual_prompt_with_llm,
+    parse_and_validate_scene_director_json,
+    sanitize_image_prompt,
+)
+
 ROOT_DIR = Path(__file__).resolve().parent.parent
 
-NEGATIVE_PROMPT_DEFAULT = (
-    "multi-panel, comic strip, comic grid, split screen, diptych, collage, borders, frame, "
-    "text, words, letters, numbers, gibberish, watermark, logo, signature, speech bubbles, "
-    "deformed hands, extra fingers, mutated limbs, extra limbs, distorted face, cropped head, "
-    "blurry, muddy details, lowres, jpeg artifacts, worst quality"
-)
+NEGATIVE_PROMPT_DEFAULT = GLOBAL_NEGATIVE_PROMPT
 
 STYLE_PROMPT_MAP: dict[str, str] = {
     "motion_graph": (
@@ -65,56 +70,60 @@ STYLE_PROMPT_MAP: dict[str, str] = {
 
 TOPIC_VISUAL_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (
+        re.compile(r"(gaji\s+bocor|bocor\s+halus|boros|habis\s+di\s+tengah\s+bulan|belanja\s+impulsif|ludes)", re.I),
+        "medium wide shot of an empty leather wallet resting on the left of a wooden desk next to scattered coffee cups and crumpled blank paper sheets with soft shadows, no readable text, dim moody evening lighting",
+    ),
+    (
         re.compile(r"(investasi|saham|reksadana|dividen|crypto|kripto|trading|emas|aset)", re.I),
-        "modern investing workspace with glowing financial chart monitor, ledger notebook, and golden coins on wooden desk",
+        "medium wide shot of a sleek glowing screen with abstract blurred shapes, no readable text, beside stacked brass coins on the upper-left of a dark wooden desk, quiet moody evening study room",
     ),
     (
         re.compile(r"(gaji|uang|keuangan|finansial|rupiah|tabung|menabung|hemat|frugal|utang|boros|budget)", re.I),
-        "young Indonesian professional organizing rupiah bills beside a clear glass savings jar and budget planner under warm desk lamp",
+        "medium shot of a clear glass savings jar filled with glowing coins on the left of a wooden desk beside a closed minimalist leather notebook, warm amber desk lamp glow in a dim evening room",
     ),
     (
         re.compile(r"(youtube|konten|kreator|thumbnail|viral|algoritma|monetisasi|subscriber|views)", re.I),
-        "focused content creator at a glowing studio desk with video editing timeline monitor and condenser microphone",
+        "medium wide shot of a studio condenser microphone beside a laptop with a glowing screen with abstract blurred shapes, no readable text, positioned on the left of a dark desk, moody night studio lighting",
     ),
     (
-        re.compile(r"(ai|robot|teknologi|coding|koding|otomasi|aplikasi|laptop|komputer)", re.I),
-        "focused young creator working on a glowing laptop surrounded by futuristic clean digital workspace lighting",
+        re.compile(r"\b(ai|robot|teknologi|coding|koding|otomasi|aplikasi|laptop|komputer)\b", re.I),
+        "medium wide shot of an open laptop casting a glowing screen with abstract blurred shapes, no readable text, on the left side of a minimalist dark desk, quiet nocturnal workspace with soft blue ambient light",
     ),
     (
         re.compile(r"(produktivitas|waktu|fokus|belajar|menunda|prokrastinasi|burnout|kebiasaan|habit|rutinitas|pagi)", re.I),
-        "tidy sunlit wooden study desk with classic analog clock, open daily planner, coffee cup, and golden morning window light",
+        "medium wide shot of a brass hourglass and steaming ceramic coffee mug on the upper-left of a tidy wooden desk beside a closed book, calm sunlit room with warm morning light rays",
     ),
     (
         re.compile(r"(bisnis|umkm|jualan|omzet|cuan|toko|warung|marketing|ecommerce|shopee|tokopedia)", re.I),
-        "lively modern Indonesian small-business studio stacked with neat shipping parcels and glowing sales dashboard",
+        "wide shot of neatly stacked blank kraft parcels beside a laptop showing a glowing screen with abstract blurred shapes, no readable text, on the left of a workshop desk, warm afternoon moody lighting",
     ),
     (
         re.compile(r"(psikologi|otak|pikiran|stres|overthinking|cemas|manipulasi|karisma|stoik|mental|tidur)", re.I),
-        "expressive character sitting thoughtfully by a glowing window in dramatic chiaroscuro light symbolizing mental breakthrough",
+        "wide atmospheric shot of a lone figure silhouette sitting thoughtfully on the left by a rain-streaked glass window overlooking blurred city lights, moody deep indigo evening lighting",
     ),
     (
         re.compile(r"(sehat|olahraga|lari|gym|gula|puasa|diet|nutrisi|kopi|makan|jantung)", re.I),
-        "energetic morning jogger in sunlit tropical park or vibrant kitchen table with wholesome fresh food and warm sunlight",
+        "wide scenic shot of a lone morning jogger framed on the left along a quiet tree-lined park path, misty dawn golden sunrise rays with cool shadowed foreground",
     ),
     (
         re.compile(r"(sejarah|kerajaan|nusantara|kolonial|perang|kemerdekaan|biografi|tokoh)", re.I),
-        "atmospheric historical Indonesian archipelago heritage scene with traditional wooden ships and golden sunset clouds",
+        "wide cinematic shot of a lone traditional Nusantara wooden sailing ship positioned on the upper-left gliding across calm misty twilight waters, golden-amber sunset clouds",
     ),
     (
         re.compile(r"(horor|misteri|seram|hantu|malam|lorong|konspirasi|aneh|rahasia)", re.I),
-        "eerie dimly lit mysterious corridor illuminated by a single warm flashlight beam and dramatic long shadows",
+        "wide atmospheric shot of an empty dimly lit vintage corridor with a single warm flashlight beam across the upper-left doorway, deep nocturnal shadows filling the bottom-right",
     ),
     (
         re.compile(r"(hp|ponsel|smartphone|scroll|sosmed|tiktok|instagram|begadang)", re.I),
-        "person illuminated by a glowing smartphone screen in a dim cozy bedroom at night",
+        "medium wide shot of a lone silhouette resting on the upper-left of a dim bedroom illuminated by a small glowing screen with abstract blurred shapes, no readable text, moody midnight blue shadows",
     ),
     (
         re.compile(r"(guru|sekolah|kuliah|kampus|skripsi|sarjana|ijazah|ujian|pendidikan)", re.I),
-        "focused Indonesian student or teacher in warm sunlit classroom surrounded by open textbooks and chalkboard",
+        "wide shot of a quiet classroom wooden desk on the left holding a neat stack of closed textbooks beside a clean blank chalkboard, warm late-afternoon sunlight beams and soft shadows",
     ),
     (
         re.compile(r"(rumah|properti|kpr|kos|apartemen|mobil|motor|listrik)", re.I),
-        "warm modern Indonesian home facade with house keys and glowing golden-hour lighting",
+        "medium shot of a single metallic house key resting on the left of a dark wooden sill overlooking glowing twilight city roofs, moody blue-and-amber dusk lighting",
     ),
 )
 
@@ -168,16 +177,15 @@ def is_valid_raster_image_bytes(data: bytes) -> bool:
 
 
 def extract_topic_visual_english(text: str) -> str:
+    """Mengembalikan TEPAT 1 adegan metafora visual konkret Bahasa Inggris (maks 1 fokus utama)."""
     lower = (text or "").lower()
-    matched: list[str] = []
     for pattern, desc in TOPIC_VISUAL_PATTERNS:
         if pattern.search(lower):
-            matched.append(desc)
-            if len(matched) >= 2:
-                break
-    if matched:
-        return ", combined with ".join(matched)
-    return "expressive young Indonesian creator in a warm modern studio surrounded by glowing topic-relevant props"
+            return desc
+    return (
+        "medium wide shot of a lone thoughtful figure seated on the left of a minimalist dark desk "
+        "beside a warm glowing desk lamp, quiet moody evening studio room"
+    )
 
 
 def resolve_ai_target_dimensions(aspect_ratio: str) -> tuple[int, int]:
@@ -190,36 +198,29 @@ def build_scene_illustration_prompt(
     scene: dict[str, Any],
     video_style: str,
     aspect_ratio: str,
+    previous_scene: dict[str, Any] | None = None,
 ) -> str:
-    style_desc = STYLE_PROMPT_MAP.get(video_style, STYLE_PROMPT_MAP["cinematic_storytelling"])
-    framing = "9:16 vertical portrait" if aspect_ratio == "9:16" else "16:9 widescreen"
-    custom_en = str(scene.get("visual_prompt") or "").strip()
-    scene_text = f"{theme} {scene.get('narration', '')} {scene.get('on_screen_text', '')}"
-    visual_world = custom_en if len(custom_en) >= 12 else extract_topic_visual_english(scene_text)
-    scene_type = str(scene.get("phase") or scene.get("scene_type") or "retention")
-    mood = {
-        "hook": "dramatic curiosity spotlight lighting, wide-eyed expressive realization, rich vibrant contrast",
-        "data_proof": "clear dramatic editorial lighting highlighting key visual contrast, sharp storytelling composition",
-        "retention": "clear focused storytelling medium shot, balanced warm golden key light and cool slate shadows",
-        "payoff": "uplifting golden breakthrough lighting, triumphant confident posture, bright resolution",
-        "cta": "warm inviting eye-level framing looking optimistically toward a bright sunlit horizon",
-    }.get(scene_type, "balanced cinematic editorial lighting")
+    """
+    Menyusun prompt ilustrasi scene dengan struktur wajib 4 bagian:
+      [Camera Shot & Framing] + [Main Subject & Action] + [Environment/Setting] + [Lighting & Mood]
+    Disertai Safe Zone off-center (ruang gelap bersih kanan-bawah untuk maskot ALBET STUDIO & bawah untuk subtitle),
+    kontinuitas dari 1 scene sebelumnya, sanitasi anti-kutip/anti-teks, dan GLOBAL_STYLE_SUFFIX otomatis.
+    """
+    scene_id = str(scene.get("scene_id") or "scene-01")
+    narration = str(scene.get("narration") or scene.get("on_screen_text") or theme)
+    phase = str(scene.get("phase") or scene.get("scene_type") or "retention")
+    existing_en = str(scene.get("image_prompt") or scene.get("visual_prompt") or "").strip()
 
-    is_stickman = video_style == "whiteboard_doodle"
-    clarity = (
-        "clean uniform ink line thickness, well-proportioned circular stickman head and neat limbs, crisp edges"
-        if is_stickman
-        else "sharp well-defined subject silhouette, clean accurate human anatomy with five-finger hands, coherent single-perspective background, crisp vivid details"
+    directed = build_deterministic_scene_direction(
+        scene_id=scene_id,
+        narration=narration,
+        theme=theme,
+        aspect_ratio=aspect_ratio,
+        phase=phase,
+        previous_scene=previous_scene,
+        existing_visual_prompt=existing_en,
     )
-    return (
-        f"Single full-bleed standalone {framing} illustration, one unified continuous scene filling the frame edge-to-edge. "
-        f"Art style: {style_desc}. "
-        f"Concrete scene: {visual_world}. "
-        f"Mood & lighting: {mood}. "
-        f"Visual definition: {clarity}. "
-        "Composition: clear focal subject in upper-middle frame with comfortable headroom and clean unobstructed lower third. "
-        "Strict rules: strictly one single scene only, no multi-panel layout, no comic grid, no split screen, no borders, no text, no words, no letters, no watermark."
-    )
+    return directed["image_prompt"]
 
 
 def build_curiosity_thumbnail_prompt(
@@ -261,22 +262,32 @@ def build_curiosity_thumbnail_prompt(
             "face and subject completely unobstructed on the right side"
         )
     lighting_note = (
-        "Warm golden-hour Studio Ghibli sunlight, soft glowing amber rim light, rich cozy hand-painted anime color palette readable at tiny phone size"
-        if video_style == "cinematic_storytelling"
-        else "Ultra-crisp focus, vibrant golden-amber and electric-cyan studio rim lighting, high color saturation and micro-contrast readable at tiny phone size"
+        "Rich dramatic golden-amber and electric-cyan studio rim lighting, high micro-contrast readable at tiny phone size"
     )
-    return (
+    raw_thumb_prompt = (
         f"Single full-bleed {'9:16 vertical' if is_portrait else '16:9 widescreen'} YouTube thumbnail artwork. "
-        f"{comp}. Art style: {thumb_style}. "
+        f"{comp}. "
         f"{lighting_note}, "
-        "clean accurate anatomy and hands, zero blur, zero dark muddy shadows, strictly zero text, zero letters, zero words, zero numbers, zero logos, zero watermarks."
+        "strictly zero text, zero letters, zero words, zero numbers, zero logos, zero watermarks."
+    )
+    return sanitize_image_prompt(
+        raw_thumb_prompt,
+        append_style_suffix=True,
+        ensure_safe_zone=False,
+        max_body_chars=920,
     )
 
 
 _CF_QUOTA_EXHAUSTED = False
 
 
-def _fetch_cloudflare_ai_image(prompt: str, width: int, height: int, seed: int) -> bytes | None:
+def _fetch_cloudflare_ai_image(
+    prompt: str,
+    width: int,
+    height: int,
+    seed: int,
+    negative_prompt: str = GLOBAL_NEGATIVE_PROMPT,
+) -> bytes | None:
     global _CF_QUOTA_EXHAUSTED
     if _CF_QUOTA_EXHAUSTED or os.environ.get("ALBET_OFFLINE_RENDER", "").strip() == "1":
         return None
@@ -286,6 +297,8 @@ def _fetch_cloudflare_ai_image(prompt: str, width: int, height: int, seed: int) 
         return None
     w = max(256, min(1024, (width // 8) * 8))
     h = max(256, min(1024, (height // 8) * 8))
+    safe_prompt = sanitize_image_prompt(prompt, append_style_suffix=True, ensure_safe_zone=False, max_body_chars=650)
+    safe_neg = (negative_prompt or GLOBAL_NEGATIVE_PROMPT).strip()
     # Prioritaskan FLUX.2 Klein 4B & Leonardo Lucid Origin (native 16:9 1024x576, ultra tajam!) lalu FLUX.1-schnell
     models = (
         "@cf/black-forest-labs/flux-2-klein-4b",
@@ -297,7 +310,7 @@ def _fetch_cloudflare_ai_image(prompt: str, width: int, height: int, seed: int) 
         if "flux-2" in model_id:
             boundary = "albet_cf_flux2_boundary"
             fields = [
-                ("prompt", prompt[:980]),
+                ("prompt", safe_prompt),
                 ("width", str(w)),
                 ("height", str(h)),
                 ("steps", "4"),
@@ -320,7 +333,8 @@ def _fetch_cloudflare_ai_image(prompt: str, width: int, height: int, seed: int) 
             )
         elif "leonardo/" in model_id:
             payload = {
-                "prompt": prompt[:980],
+                "prompt": safe_prompt,
+                "negative_prompt": safe_neg,
                 "width": w,
                 "height": h,
                 "num_steps": 20,
@@ -337,7 +351,7 @@ def _fetch_cloudflare_ai_image(prompt: str, width: int, height: int, seed: int) 
                 method="POST",
             )
         else:
-            payload = {"prompt": prompt[:980], "steps": 4, "seed": seed}
+            payload = {"prompt": safe_prompt, "steps": 4, "seed": seed}
             req = urllib.request.Request(
                 url,
                 data=json.dumps(payload).encode("utf-8"),
@@ -391,27 +405,36 @@ def _trim_pollinations_border_and_watermark(raw: bytes) -> bytes:
 
 
 def _compact_pollinations_prompt(prompt: str) -> str:
-    clean = re.sub(
+    """Memendekkan isi prompt untuk URL Pollinations tanpa pernah memotong GLOBAL_STYLE_SUFFIX."""
+    cleaned = re.sub(
         r"^Single full-bleed standalone\s+(?:16:9 widescreen|9:16 vertical)\s+(?:illustration|YouTube thumbnail artwork)[^.]*\.\s*",
         "",
         (prompt or "").strip(),
         flags=re.I,
     )
-    clean = re.sub(r"\s+", " ", clean).strip()
-    if len(clean) > 420:
-        clean = clean[:420].rsplit(" ", 1)[0]
-    if "no text" not in clean.lower():
-        clean = f"{clean}, no text, no watermark"
-    return clean
+    max_body = max(120, 455 - len(GLOBAL_STYLE_SUFFIX))
+    return sanitize_image_prompt(
+        cleaned,
+        append_style_suffix=True,
+        ensure_safe_zone=False,
+        max_body_chars=max_body,
+    )
 
 
-def _fetch_pollinations_image(prompt: str, width: int, height: int, seed: int) -> bytes | None:
+def _fetch_pollinations_image(
+    prompt: str,
+    width: int,
+    height: int,
+    seed: int,
+    negative_prompt: str = GLOBAL_NEGATIVE_PROMPT,
+) -> bytes | None:
     if os.environ.get("ALBET_OFFLINE_RENDER", "").strip() == "1":
         return None
     w = min(1024, max(512, width))
     h = min(1024, max(512, height))
     compact = _compact_pollinations_prompt(prompt)
     encoded = urllib.parse.quote(compact, safe="")
+    safe_neg = (negative_prompt or GLOBAL_NEGATIVE_PROMPT).strip()
     api_key = os.environ.get("POLLINATIONS_API_KEY", "").strip()
     bases = (
         [("https://gen.pollinations.ai/image", True), ("https://image.pollinations.ai/prompt", False)]
@@ -430,6 +453,7 @@ def _fetch_pollinations_image(prompt: str, width: int, height: int, seed: int) -
                         "model": model,
                         "nologo": "true",
                         "enhance": "false",
+                        "negative_prompt": safe_neg,
                     }
                 )
                 headers = {"Accept": "image/*,*/*;q=0.8", "User-Agent": "AlbetAIStudio/1.3"}
@@ -448,10 +472,17 @@ def _fetch_pollinations_image(prompt: str, width: int, height: int, seed: int) -
     return None
 
 
-def _fetch_gemini_image(prompt: str, aspect_ratio: str) -> bytes | None:
+def _fetch_gemini_image(
+    prompt: str,
+    aspect_ratio: str,
+    negative_prompt: str = GLOBAL_NEGATIVE_PROMPT,
+) -> bytes | None:
     api_key = os.environ.get("GEMINI_API_KEY", "").strip()
     if not api_key or os.environ.get("ALBET_OFFLINE_RENDER", "").strip() == "1":
         return None
+    safe_prompt = sanitize_image_prompt(prompt, append_style_suffix=True, ensure_safe_zone=False, max_body_chars=650)
+    safe_neg = (negative_prompt or GLOBAL_NEGATIVE_PROMPT).strip()
+    full_gemini_prompt = f"{safe_prompt}. Strictly avoid: {safe_neg}."
     for model in ("gemini-3.1-flash-image", "gemini-3.1-flash-lite-image", "gemini-2.5-flash-image"):
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
         gen_cfg: dict[str, Any] = (
@@ -461,7 +492,7 @@ def _fetch_gemini_image(prompt: str, aspect_ratio: str) -> bytes | None:
         )
         req = urllib.request.Request(
             url,
-            data=json.dumps({"contents": [{"parts": [{"text": prompt}]}], "generationConfig": gen_cfg}).encode("utf-8"),
+            data=json.dumps({"contents": [{"parts": [{"text": full_gemini_prompt}]}], "generationConfig": gen_cfg}).encode("utf-8"),
             headers={"Content-Type": "application/json", "x-goog-api-key": api_key},
             method="POST",
         )
@@ -480,20 +511,27 @@ def _fetch_gemini_image(prompt: str, aspect_ratio: str) -> bytes | None:
     return None
 
 
-def _fetch_huggingface_image(prompt: str, width: int, height: int) -> bytes | None:
+def _fetch_huggingface_image(
+    prompt: str,
+    width: int,
+    height: int,
+    negative_prompt: str = GLOBAL_NEGATIVE_PROMPT,
+) -> bytes | None:
     token = (os.environ.get("HF_TOKEN") or os.environ.get("HUGGINGFACE_TOKEN") or "").strip()
     if not token or os.environ.get("ALBET_OFFLINE_RENDER", "").strip() == "1":
         return None
     w = max(512, min(1024, (width // 8) * 8))
     h = max(512, min(1024, (height // 8) * 8))
+    safe_prompt = sanitize_image_prompt(prompt, append_style_suffix=True, ensure_safe_zone=False, max_body_chars=650)
+    safe_neg = (negative_prompt or GLOBAL_NEGATIVE_PROMPT).strip()
     for model_id in ("black-forest-labs/FLUX.1-schnell", "stabilityai/stable-diffusion-xl-base-1.0"):
         url = f"https://router.huggingface.co/hf-inference/models/{model_id}"
         params: dict[str, Any] = {"width": w, "height": h}
-        if "stable-diffusion" in model_id:
-            params["negative_prompt"] = NEGATIVE_PROMPT_DEFAULT
+        if "stable-diffusion" in model_id.lower():
+            params["negative_prompt"] = safe_neg
         req = urllib.request.Request(
             url,
-            data=json.dumps({"inputs": prompt[:950], "parameters": params}).encode("utf-8"),
+            data=json.dumps({"inputs": safe_prompt, "parameters": params}).encode("utf-8"),
             headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json", "Accept": "image/jpeg,image/png,*/*"},
             method="POST",
         )
@@ -507,7 +545,12 @@ def _fetch_huggingface_image(prompt: str, width: int, height: int) -> bytes | No
     return None
 
 
-def _fetch_aihorde_image(prompt: str, aspect_ratio: str, seed: int) -> bytes | None:
+def _fetch_aihorde_image(
+    prompt: str,
+    aspect_ratio: str,
+    seed: int,
+    negative_prompt: str = GLOBAL_NEGATIVE_PROMPT,
+) -> bytes | None:
     """
     AI Horde (https://aihorde.net/api/v2) — persis provider gratis unlimited di Vercel (`api/ai-image.ts`).
     Menggunakan anonymous key resmi `0000000000` (atau AI_HORDE_API_KEY) tanpa kuota harian & tanpa watermark.
@@ -521,6 +564,8 @@ def _fetch_aihorde_image(prompt: str, aspect_ratio: str, seed: int) -> bytes | N
     else:
         w, h = (576, 384) if is_anon else (1024, 576)
     steps = 16 if is_anon else 20
+    safe_prompt = sanitize_image_prompt(prompt, append_style_suffix=True, ensure_safe_zone=False, max_body_chars=540)
+    safe_neg = (negative_prompt or GLOBAL_NEGATIVE_PROMPT).strip()
 
     headers = {
         "Content-Type": "application/json",
@@ -530,7 +575,7 @@ def _fetch_aihorde_image(prompt: str, aspect_ratio: str, seed: int) -> bytes | N
         "User-Agent": "AlbetAIStudio/5.0",
     }
     payload = {
-        "prompt": f"{prompt[:820]} ### {NEGATIVE_PROMPT_DEFAULT[:420]}",
+        "prompt": f"{safe_prompt} ### {safe_neg[:420]}",
         "params": {
             "width": w,
             "height": h,
@@ -619,14 +664,28 @@ def _fetch_aihorde_image(prompt: str, aspect_ratio: str, seed: int) -> bytes | N
     return None
 
 
-def fetch_best_ai_image_bytes(prompt: str, width: int, height: int, aspect_ratio: str, seed: int) -> bytes | None:
+def fetch_best_ai_image_bytes(
+    prompt: str,
+    width: int,
+    height: int,
+    aspect_ratio: str,
+    seed: int,
+    negative_prompt: str = GLOBAL_NEGATIVE_PROMPT,
+) -> bytes | None:
     """Mencoba Cloudflare Workers AI -> HuggingFace -> AI Horde (Gratis Unlimited Vercel) -> Pollinations -> Gemini Image."""
+    sanitized_prompt = sanitize_image_prompt(
+        prompt,
+        append_style_suffix=True,
+        ensure_safe_zone=False,
+        max_body_chars=650,
+    )
+    safe_neg = (negative_prompt or GLOBAL_NEGATIVE_PROMPT).strip()
     for fn in (
-        lambda: _fetch_cloudflare_ai_image(prompt, width, height, seed),
-        lambda: _fetch_huggingface_image(prompt, width, height),
-        lambda: _fetch_aihorde_image(prompt, aspect_ratio, seed),
-        lambda: _fetch_pollinations_image(prompt, width, height, seed),
-        lambda: _fetch_gemini_image(prompt, aspect_ratio),
+        lambda: _fetch_cloudflare_ai_image(sanitized_prompt, width, height, seed, negative_prompt=safe_neg),
+        lambda: _fetch_huggingface_image(sanitized_prompt, width, height, negative_prompt=safe_neg),
+        lambda: _fetch_aihorde_image(sanitized_prompt, aspect_ratio, seed, negative_prompt=safe_neg),
+        lambda: _fetch_pollinations_image(sanitized_prompt, width, height, seed, negative_prompt=safe_neg),
+        lambda: _fetch_gemini_image(sanitized_prompt, aspect_ratio, negative_prompt=safe_neg),
     ):
         img = fn()
         if img and is_valid_raster_image_bytes(img):
@@ -1556,12 +1615,51 @@ def generate_project_scene_images(
     img_w, img_h = resolve_ai_target_dimensions(aspect_ratio)
 
     saved_paths: list[Path] = []
+    previous_scene_ctx: dict[str, Any] | None = None
     for idx, scene in enumerate(blueprint.get("scenes", []), start=1):
         out_path = scenes_dir / f"scene_{idx:02d}.png"
         seed_src = f"{blueprint.get('project_id')}:{idx}:{theme}:{video_style}".encode("utf-8")
         seed = (int(hashlib.sha256(seed_src).hexdigest()[:8], 16) % 2_000_000_000) + 1
-        prompt = build_scene_illustration_prompt(theme, scene, video_style, aspect_ratio)
-        img_bytes = fetch_best_ai_image_bytes(prompt, img_w, img_h, aspect_ratio, seed)
+        scene_id = str(scene.get("scene_id") or f"scene-{idx:02d}")
+        narration = str(scene.get("narration") or scene.get("on_screen_text") or theme)
+        phase = str(scene.get("phase") or scene.get("scene_type") or "retention")
+        existing_prompt = str(scene.get("image_prompt") or scene.get("visual_prompt") or "").strip()
+
+        # Jika scene belum punya image_prompt terarah dengan GLOBAL_STYLE_SUFFIX, jalankan LLM Scene Director
+        # sambil meneruskan konteks 1 scene sebelumnya agar warna, waktu, dan mood tetap nyambung.
+        if GLOBAL_STYLE_SUFFIX.lower() in existing_prompt.lower() and scene.get("visual_concept"):
+            prompt = sanitize_image_prompt(existing_prompt, append_style_suffix=True, ensure_safe_zone=True)
+            visual_concept = str(scene.get("visual_concept") or "")
+        else:
+            directed = direct_scene_visual_prompt_with_llm(
+                scene_id=scene_id,
+                narration=narration,
+                theme=theme,
+                aspect_ratio=aspect_ratio,
+                phase=phase,
+                previous_scene=previous_scene_ctx,
+                existing_visual_prompt=existing_prompt,
+            )
+            prompt = directed["image_prompt"]
+            visual_concept = directed["visual_concept"]
+            scene["visual_concept"] = visual_concept
+            scene["image_prompt"] = prompt
+            scene["visual_prompt"] = prompt
+
+        img_bytes = fetch_best_ai_image_bytes(
+            prompt,
+            img_w,
+            img_h,
+            aspect_ratio,
+            seed,
+            negative_prompt=GLOBAL_NEGATIVE_PROMPT,
+        )
+        previous_scene_ctx = {
+            "scene_id": scene_id,
+            "narration": narration,
+            "visual_concept": visual_concept,
+            "image_prompt": prompt,
+        }
         if img_bytes:
             ext = ".jpg" if img_bytes[:3] == b"\xff\xd8\xff" else ".png"
             out_path = scenes_dir / f"scene_{idx:02d}{ext}"
@@ -1952,10 +2050,40 @@ def render_headless_mp4_from_scenes(
     }
     mascot_w = int(w * (0.36 if is_portrait else 0.25))
     mascot_h = int(mascot_w * 1.24)
-    mascot_channel = os.environ.get("ALBET_MASCOT_CHANNEL_NAME", "ALBET STUDIO").strip() or "ALBET STUDIO"
-    show_mascot = os.environ.get("ALBET_ENABLE_MASCOT", "1").strip() != "0"
+    cfg = blueprint.get("config", {})
+    mascot_channel = (
+        str(cfg.get("mascot_channel_name") or "").strip()
+        or os.environ.get("ALBET_MASCOT_CHANNEL_NAME", "ALBET STUDIO").strip()
+        or "ALBET STUDIO"
+    )
+    cfg_mascot = cfg.get("enable_mascot")
+    show_mascot = (
+        bool(cfg_mascot)
+        if cfg_mascot is not None
+        else os.environ.get("ALBET_ENABLE_MASCOT", "1").strip() != "0"
+    )
+    cfg_progress_bar = cfg.get("show_progress_bar")
+    show_progress_bar = (
+        bool(cfg_progress_bar)
+        if cfg_progress_bar is not None
+        else os.environ.get("ALBET_ENABLE_PROGRESS_BAR", "0").strip() == "1"
+    )
+    color_grade = str(cfg.get("color_grade") or "kodak_warm").strip().lower()
+    enable_crossfade = cfg.get("enable_crossfade", True) is not False
+
+    # Filter Color Grading Sinematik setara Studio Lab (kodak_warm / teal_orange / moody_noir / clean_studio)
+    grade_vf_map = {
+        "kodak_warm": "eq=contrast=1.06:saturation=1.10:brightness=0.01,colorbalance=rs=0.03:gs=0.01:bs=-0.02:rh=0.04:bh=-0.02,vignette=PI/6",
+        "teal_orange": "eq=contrast=1.09:saturation=1.12,colorbalance=rs=-0.03:bs=0.05:rh=0.05:gh=0.01:bh=-0.03,vignette=PI/5.5",
+        "moody_noir": "eq=contrast=1.14:saturation=0.82:brightness=-0.02,vignette=PI/4.5",
+        "clean_studio": "eq=contrast=1.04:saturation=1.05,vignette=PI/7",
+        "none": "",
+    }
+    grade_vf = grade_vf_map.get(color_grade, grade_vf_map["kodak_warm"])
+    grade_chain = f",{grade_vf}" if grade_vf else ""
 
     clip_paths: list[Path] = []
+    clip_durs: list[float] = []
     elapsed_so_far = 0.0
     for idx, (scene, img_path, dur) in enumerate(zip(scenes, scene_image_paths, synced_durs), start=1):
         frames = max(30, int(round(dur * fps)))
@@ -2043,13 +2171,18 @@ def render_headless_mp4_from_scenes(
             else None
         )
 
-        # 3) Variasi gerak Ken Burns halus antar scene
-        if idx % 2 == 1:
-            zp = f"zoompan=z='min(zoom+0.0005,1.08)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s={w}x{h}:fps={fps}"
+        # 3) Variasi 4 pola gerak kamera Ken Burns & pan halus ala Studio Lab (tidak monoton)
+        cam_mode = (idx - 1) % 4
+        if cam_mode == 0:
+            zp = f"zoompan=z='min(zoom+0.00055,1.09)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s={w}x{h}:fps={fps}"
+        elif cam_mode == 1:
+            zp = f"zoompan=z='if(eq(on,1),1.09,max(zoom-0.00055,1.0))':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s={w}x{h}:fps={fps}"
+        elif cam_mode == 2:
+            zp = f"zoompan=z='1.06':x='(iw-iw/zoom)*on/{max(1, frames)}':y='ih/2-(ih/zoom/2)':d={frames}:s={w}x{h}:fps={fps}"
         else:
-            zp = f"zoompan=z='if(eq(on,1),1.08,max(zoom-0.0005,1.0))':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s={w}x{h}:fps={fps}"
+            zp = f"zoompan=z='1.06':x='(iw-iw/zoom)*(1-on/{max(1, frames)})':y='ih/2-(ih/zoom/2)':d={frames}:s={w}x{h}:fps={fps}"
 
-        # Progress bar tipis cyan di tepi bawah (animasi mulus via color+overlay, persis Vercel!)
+        # Progress bar tipis cyan di tepi bawah (default OFF; aktifkan via config.show_progress_bar=True / ALBET_ENABLE_PROGRESS_BAR=1)
         prog_start = int(w * (elapsed_so_far / total_video_dur))
         prog_end = int(w * ((elapsed_so_far + dur) / total_video_dur))
         prog_delta = max(1, prog_end - prog_start)
@@ -2057,30 +2190,39 @@ def render_headless_mp4_from_scenes(
 
         base_chain = (
             f"[0:v]scale={int(w * 1.12)}:{int(h * 1.12)}:force_original_aspect_ratio=increase,"
-            f"crop={int(w * 1.12)}:{int(h * 1.12)},{zp},"
+            f"crop={int(w * 1.12)}:{int(h * 1.12)},{zp}{grade_chain},"
             f"subtitles=filename='{ass_escaped}'[bgsub]"
         )
-        pbar_src = f"color=c=0x38BDF8@0.95:s={w}x6:r={fps}[pbar]"
-        pbar_overlay = f"overlay=x='-{w}+{prog_start}+{prog_delta}*min(1,t/{dur:.2f})':y={h - 6}:shortest=1[vout]"
 
         cmd = [ffmpeg_bin, "-y", "-loop", "1", "-i", str(img_path)]
-        if mascot_apng and mascot_apng.exists():
+        has_mascot = bool(mascot_apng and mascot_apng.exists())
+        if has_mascot and mascot_apng is not None:
             cmd.extend(["-ignore_loop", "0", "-i", str(mascot_apng)])
             mx = int(w * (0.015 if on_left else 0.745)) if not is_portrait else int(w * (0.02 if on_left else 0.64))
             my = int(h - mascot_h)
-            filter_complex = (
-                f"{base_chain};{pbar_src};"
-                f"[bgsub][1:v]overlay={mx}:{my}:shortest=1,"
-                f"drawbox=x=0:y={h - 6}:w={w}:h=6:color=0xFFFFFF@0.12:t=fill[withbar];"
-                f"[withbar][pbar]{pbar_overlay}"
-            )
+            if show_progress_bar:
+                pbar_src = f"color=c=0x38BDF8@0.95:s={w}x6:r={fps}[pbar]"
+                pbar_overlay = f"overlay=x='-{w}+{prog_start}+{prog_delta}*min(1,t/{dur:.2f})':y={h - 6}:shortest=1[vout]"
+                filter_complex = (
+                    f"{base_chain};{pbar_src};"
+                    f"[bgsub][1:v]overlay={mx}:{my}:shortest=1,"
+                    f"drawbox=x=0:y={h - 6}:w={w}:h=6:color=0xFFFFFF@0.12:t=fill[withbar];"
+                    f"[withbar][pbar]{pbar_overlay}"
+                )
+            else:
+                filter_complex = f"{base_chain};[bgsub][1:v]overlay={mx}:{my}:shortest=1[vout]"
             cmd.extend(["-filter_complex", filter_complex, "-map", "[vout]"])
         else:
-            filter_complex = (
-                f"{base_chain};{pbar_src};"
-                f"[bgsub]drawbox=x=0:y={h - 6}:w={w}:h=6:color=0xFFFFFF@0.12:t=fill[withbar];"
-                f"[withbar][pbar]{pbar_overlay}"
-            )
+            if show_progress_bar:
+                pbar_src = f"color=c=0x38BDF8@0.95:s={w}x6:r={fps}[pbar]"
+                pbar_overlay = f"overlay=x='-{w}+{prog_start}+{prog_delta}*min(1,t/{dur:.2f})':y={h - 6}:shortest=1[vout]"
+                filter_complex = (
+                    f"{base_chain};{pbar_src};"
+                    f"[bgsub]drawbox=x=0:y={h - 6}:w={w}:h=6:color=0xFFFFFF@0.12:t=fill[withbar];"
+                    f"[withbar][pbar]{pbar_overlay}"
+                )
+            else:
+                filter_complex = f"{base_chain};[bgsub]null[vout]"
             cmd.extend(["-filter_complex", filter_complex, "-map", "[vout]"])
 
         cmd.extend(
@@ -2100,20 +2242,69 @@ def render_headless_mp4_from_scenes(
         proc = subprocess.run(cmd, capture_output=True, timeout=150, check=False)
         if proc.returncode == 0 and clip_path.exists() and clip_path.stat().st_size > 1000:
             clip_paths.append(clip_path)
+            clip_durs.append(dur)
 
     if not clip_paths:
         return False
 
+    audio_rel = blueprint.get("audio", {}).get("vo_path") or blueprint.get("audio", {}).get("bgm_path")
+    audio_full = (ROOT_DIR / audio_rel) if audio_rel else None
+    has_vo = bool(blueprint.get("audio", {}).get("vo_path"))
+
+    # Transisi crossfade mulus antar-scene ala Studio Lab (xfade 0.30s) bila >= 2 clip & durasi cukup
+    if enable_crossfade and len(clip_paths) >= 2 and all(d >= 1.5 for d in clip_durs):
+        xfade_dur = 0.30
+        xfade_cmd = [ffmpeg_bin, "-y"]
+        for cp in clip_paths:
+            xfade_cmd.extend(["-i", str(cp)])
+        audio_input_idx: int | None = None
+        if audio_full and audio_full.exists():
+            audio_input_idx = len(clip_paths)
+            if not has_vo:
+                xfade_cmd.extend(["-stream_loop", "-1"])
+            xfade_cmd.extend(["-i", str(audio_full)])
+
+        xfade_filters: list[str] = []
+        prev_label = "[0:v]"
+        running_dur = clip_durs[0]
+        for i in range(1, len(clip_paths)):
+            offset = max(0.2, round(running_dur - xfade_dur, 3))
+            out_label = "[vfinal]" if i == len(clip_paths) - 1 else f"[vx{i}]"
+            xfade_filters.append(
+                f"{prev_label}[{i}:v]xfade=transition=fade:duration={xfade_dur:.2f}:offset={offset:.3f}{out_label}"
+            )
+            prev_label = out_label
+            running_dur = offset + clip_durs[i]
+
+        xfade_cmd.extend(["-filter_complex", ";".join(xfade_filters), "-map", "[vfinal]"])
+        if audio_input_idx is not None:
+            xfade_cmd.extend(["-map", f"{audio_input_idx}:a", "-c:a", "aac", "-b:a", "192k", "-shortest"])
+        else:
+            xfade_cmd.extend(["-an"])
+        xfade_cmd.extend(
+            [
+                "-c:v",
+                "libx264",
+                "-preset",
+                "veryfast",
+                "-pix_fmt",
+                "yuv420p",
+                "-movflags",
+                "+faststart",
+                str(master_full),
+            ]
+        )
+        xproc = subprocess.run(xfade_cmd, capture_output=True, timeout=220, check=False)
+        if xproc.returncode == 0 and master_full.exists() and master_full.stat().st_size > 2000:
+            return True
+
+    # Fallback aman: concat copy berkecepatan tinggi bila xfade tidak dipakai/gagal
     concat_list = temp_dir / "concat.txt"
     concat_list.write_text(
         "\n".join(f"file '{p.resolve().as_posix()}'" for p in clip_paths),
         encoding="utf-8",
     )
 
-    audio_rel = blueprint.get("audio", {}).get("vo_path") or blueprint.get("audio", {}).get("bgm_path")
-    audio_full = (ROOT_DIR / audio_rel) if audio_rel else None
-
-    has_vo = bool(blueprint.get("audio", {}).get("vo_path"))
     mux_cmd = [
         ffmpeg_bin,
         "-y",

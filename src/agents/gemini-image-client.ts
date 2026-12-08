@@ -5,6 +5,11 @@ import {
   type GeminiStorageLike,
 } from "./gemini-client.ts";
 import { resolveSafeFetch } from "./safe-fetch.ts";
+import {
+  GLOBAL_NEGATIVE_PROMPT,
+  SAFE_ZONE_COMPOSITION_DIRECTIVE,
+  sanitizeImagePrompt,
+} from "./scene-prompt-director.ts";
 import type {
   SceneVisualMedia,
   ScriptScene,
@@ -328,27 +333,36 @@ export function buildStickmanIllustrationPrompt(input: {
   topic?: string;
   styleId?: AiIllustrationStyleId;
   aspectRatio?: VideoAspectRatio;
+  previousVisualCue?: string;
 }): string {
   const style = getAiIllustrationStylePreset(input.styleId);
   const ratio = input.aspectRatio === "16:9" ? "16:9 widescreen" : "9:16 vertical";
   const topicText = input.topic?.trim() ? `Video topic: ${input.topic.trim()}.` : "";
   const emotionHint = input.scene.voiceEmotion
-    ? `Character facial & body emotion: ${input.scene.voiceEmotion}.`
+    ? `Mood & lighting emotion: ${input.scene.voiceEmotion}.`
+    : "";
+  const prevHint = input.previousVisualCue?.trim()
+    ? `Scene continuity: smooth atmosphere and color transition after ${input.previousVisualCue.trim()}.`
     : "";
 
-  return [
-    `Create ONE single full-bleed standalone ${ratio} illustration (one unified continuous scene filling the entire frame edge-to-edge, never a multi-panel grid or comic strip).`,
+  const assembled = [
+    `Single full-bleed standalone ${ratio} medium wide shot illustration (one unified continuous scene, never a multi-panel grid or comic strip).`,
     `Art Style: ${style.promptDirective}.`,
     topicText,
-    `Scene #${input.scene.sceneNumber} (${input.scene.label}): ${input.scene.visualCue.trim()}.`,
-    `Story context (depict visually without drawing any text): ${input.scene.narration.trim()}.`,
+    `Main subject & action (strictly 1 main focal subject): ${input.scene.visualCue.trim()}.`,
+    prevHint,
     emotionHint,
-    "Visual definition & anatomy rules: crisp uniform line thickness, well-proportioned circular stickman head and clean limbs with no extra arms or detached joints, sharp foreground-background separation, single coherent perspective.",
-    "Composition rules: Keep the main stickman character and key topic-relevant prop clearly centered in the upper-middle safe area with comfortable headroom, leaving clean negative space at the bottom 25% for video subtitles.",
-    "STRICT NEGATIVE RULES: Strictly ONE continuous single scene only — NO multi-panel layout, NO comic strip, NO comic grid, NO split screen, NO storyboard frames, NO collage, NO borders, NO deformed hands or extra limbs, NO blurry smudges. Do NOT draw any words, letters, captions, speech bubble text, numbers, logos, or watermarks inside the image. Pure visual storytelling only.",
+    `Composition safe zone: ${SAFE_ZONE_COMPOSITION_DIRECTIVE}.`,
+    "Strict anti-artifact rules: avoid close-up hands or dense crowds; if any screen appears use glowing screen with abstract blurred shapes, no readable text; Do NOT draw any words, letters, numbers, or watermark.",
   ]
     .filter(Boolean)
     .join(" ");
+
+  return sanitizeImagePrompt(assembled, {
+    appendStyleSuffix: true,
+    ensureSafeZone: true,
+    maxBodyChars: 1180,
+  });
 }
 
 export interface GeneratedAiImageAsset {
@@ -556,7 +570,11 @@ async function requestGeminiImageFromModel(input: {
       body: JSON.stringify({
         contents: [
           {
-            parts: [{ text: input.prompt }],
+            parts: [
+              {
+                text: `${input.prompt}. Strictly avoid: ${GLOBAL_NEGATIVE_PROMPT}.`,
+              },
+            ],
           },
         ],
         generationConfig,

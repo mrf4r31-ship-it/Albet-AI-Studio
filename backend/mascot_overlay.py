@@ -48,8 +48,43 @@ MANHWA_MASCOT_CHROMA_KEY_HEX = "#00B140"
 
 _ASSET_DIR = Path(__file__).resolve().parent / "assets"
 _MANHWA_SPRITE_CACHE: dict[str, Any] = {}
+_MANHWA_RIG_CACHE: dict[str, dict[str, Any]] = {}
 
 MANHWA_GESTURE_NAMES = ("point", "crossed", "thinking", "idea", "thumbsup", "shocked")
+
+# Kalibrasi terukur pixel-akurat untuk ke-7 sprite 540x724 (strictly di bawah alis & poni!)
+# eyes: ((L_x0, L_y0, L_x1, L_y1), (R_x0, R_y0, R_x1, R_y1))
+# mouth: (cx, cy, half_w, half_h, smile_bias)
+_MANHWA_RIG_TABLE: dict[str, dict[str, Any]] = {
+    "crossed": {
+        "eyes": ((0.391, 0.273, 0.464, 0.289), (0.525, 0.272, 0.597, 0.289)),
+        "mouth": (0.496, 0.3665, 0.045, 0.009, -0.06),
+    },
+    "idea": {
+        "eyes": ((0.390, 0.274, 0.464, 0.293), (0.529, 0.274, 0.597, 0.293)),
+        "mouth": (0.500, 0.3645, 0.058, 0.013, 0.28),
+    },
+    "point_left": {
+        "eyes": ((0.401, 0.270, 0.473, 0.289), (0.536, 0.271, 0.608, 0.290)),
+        "mouth": (0.500, 0.3635, 0.053, 0.010, 0.18),
+    },
+    "point_right": {
+        "eyes": ((0.390, 0.271, 0.462, 0.290), (0.525, 0.270, 0.597, 0.289)),
+        "mouth": (0.498, 0.3635, 0.053, 0.010, 0.18),
+    },
+    "shocked": {
+        "eyes": ((0.385, 0.270, 0.460, 0.292), (0.529, 0.269, 0.604, 0.290)),
+        "mouth": (0.498, 0.3680, 0.044, 0.013, -0.18),
+    },
+    "thinking": {
+        "eyes": ((0.390, 0.271, 0.462, 0.290), (0.524, 0.271, 0.597, 0.289)),
+        "mouth": (0.501, 0.3635, 0.053, 0.011, 0.10),
+    },
+    "thumbsup": {
+        "eyes": ((0.390, 0.273, 0.462, 0.289), (0.527, 0.272, 0.597, 0.289)),
+        "mouth": (0.499, 0.3655, 0.062, 0.014, 0.32),
+    },
+}
 
 
 def _smoothstep(edge0: float, edge1: float, x: float) -> float:
@@ -113,14 +148,14 @@ def compute_organic_speech_mouth_level(time_sec: float, duration_sec: float | No
         phrase_env = edge_in * edge_out
 
     syllable = (
-        0.52 * (0.5 + 0.5 * math.sin(t * 21.5))
-        + 0.30 * (0.5 + 0.5 * math.sin(t * 13.8 + 1.1))
-        + 0.18 * (0.5 + 0.5 * math.sin(t * 7.4 + 2.3))
+        0.50 * (0.5 + 0.5 * math.sin(t * 17.8))
+        + 0.32 * (0.5 + 0.5 * math.sin(t * 11.2 + 1.05))
+        + 0.18 * (0.5 + 0.5 * math.sin(t * 6.1 + 2.2))
     )
-    # Kurva soft-knee agar pembukaan bervariasi antara tertutup, sedang, dan lebar
-    shaped = max(0.0, (syllable - 0.24) / 0.76)
-    shaped = shaped ** 1.15
-    return max(0.0, min(0.92, shaped * phrase_env))
+    # Modulasi tekanan kata natural (~2.8 suku kata/dtk) + jeda konsonan halus
+    word_env = 0.66 + 0.34 * (0.5 + 0.5 * math.sin(t * 4.6 + 0.35))
+    shaped = max(0.0, (syllable - 0.25) / 0.75) ** 1.18
+    return max(0.0, min(0.90, shaped * word_env * phrase_env))
 
 
 def smooth_mouth_envelope(raw_levels: list[float], attack: float = 0.58, release: float = 0.24) -> list[float]:
@@ -265,6 +300,337 @@ def _load_manhwa_master_sprite(facing_dir: int, gesture: str = "point") -> tuple
         return None, is_flipped
 
 
+def _is_warm_skin_px(r: int, g: int, b: int, a: int) -> bool:
+    return a > 180 and r > 152 and g > 120 and (r - b) >= 11
+
+
+def _is_lit_skin_px(r: int, g: int, b: int, a: int) -> bool:
+    return a > 180 and r > 200 and g > 170 and (r - b) >= 14
+
+
+def _draw_tapered_curve(
+    draw: Any,
+    pts: list[tuple[float, float]],
+    color: tuple[int, int, int, int],
+    max_w: float,
+    min_w: float = 1.0,
+) -> None:
+    n = len(pts)
+    for i in range(n - 1):
+        u = (i + 0.5) / max(1, n - 1)
+        taper = math.sin(u * math.pi) ** 0.55
+        w = max(min_w, min_w + (max_w - min_w) * taper)
+        rad = w * 0.5
+        p0, p1 = pts[i], pts[i + 1]
+        steps = max(1, int(math.hypot(p1[0] - p0[0], p1[1] - p0[1]) * 1.5))
+        for s in range(steps + 1):
+            f = s / steps
+            cx = p0[0] + (p1[0] - p0[0]) * f
+            cy = p0[1] + (p1[1] - p0[1]) * f
+            draw.ellipse([cx - rad, cy - rad, cx + rad, cy + rad], fill=color)
+
+
+def _get_or_build_manhwa_rig(base_sprite: Any, sprite_key: str) -> dict[str, Any]:
+    """
+    Membangun & men-cache rig pixel-akurat (sekali per sprite) untuk kelopak mata anti-poni
+    dan tambalan kulit mulut tanpa sambungan warna.
+    """
+    cache_id = f"{sprite_key}:{base_sprite.size[0]}x{base_sprite.size[1]}"
+    if cache_id in _MANHWA_RIG_CACHE:
+        return _MANHWA_RIG_CACHE[cache_id]
+
+    from collections import deque
+    from PIL import Image, ImageFilter  # type: ignore
+
+    sw, sh = base_sprite.size
+    px = base_sprite.load()
+    cfg = _MANHWA_RIG_TABLE.get(sprite_key, _MANHWA_RIG_TABLE["point_right"])
+    eyes_data: list[dict[str, Any]] = []
+
+    for idx_e, (ex0_r, ey0_r, ex1_r, ey1_r) in enumerate(cfg["eyes"]):
+        bx0 = max(0, int(ex0_r * sw) - 4)
+        bx1 = min(sw - 1, int(ex1_r * sw) + 4)
+
+        # 1. Deteksi connected-component bola mata (iris biru -> sklera -> pupil dalam)
+        seeds: list[tuple[int, int]] = []
+        for y in range(max(0, int(ey0_r * sh) - 1), min(sh, int(ey1_r * sh) + 2)):
+            for x in range(max(0, int(ex0_r * sw) - 1), min(sw, int(ex1_r * sw) + 2)):
+                r, g, b, a = px[x, y]
+                if a > 180 and b > r + 15 and b > 82:
+                    seeds.append((x, y))
+        iy0 = min(y for _, y in seeds) if seeds else int(ey0_r * sh)
+        iy1 = max(y for _, y in seeds) if seeds else int(ey1_r * sh)
+
+        eye_open = set(seeds)
+        q = deque(seeds)
+        while q:
+            cx, cy = q.popleft()
+            for dx, dy in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+                nx, ny = cx + dx, cy + dy
+                if (nx, ny) in eye_open:
+                    continue
+                if not (bx0 <= nx <= bx1 and max(0, iy0 - 4) <= ny <= min(sh - 1, iy1 + 4)):
+                    continue
+                r, g, b, a = px[nx, ny]
+                if a < 180:
+                    continue
+                is_blue = b > r + 9 and b > 60
+                is_sclera = r > 128 and g > 130 and b > 138 and (r - b) < 17
+                is_pupil = (iy0 + 1 <= ny <= iy1 - 1) and r < 95 and g < 100 and b < 125
+                if is_blue or is_sclera or is_pupil:
+                    eye_open.add((nx, ny))
+                    q.append((nx, ny))
+
+        if not eye_open:
+            for y in range(int(ey0_r * sh), int(ey1_r * sh) + 1):
+                for x in range(int(ex0_r * sw), int(ex1_r * sw) + 1):
+                    eye_open.add((x, y))
+
+        col_bounds: dict[int, tuple[int, int]] = {}
+        for x, y in eye_open:
+            if x not in col_bounds:
+                col_bounds[x] = (y, y)
+            else:
+                lo, hi = col_bounds[x]
+                col_bounds[x] = (min(lo, y), max(hi, y))
+
+        # Sampel warna kulit pipi hangat tepat di bawah mata
+        cheek_samples: list[tuple[int, int, int]] = []
+        for x in range(int(ex0_r * sw), int(ex1_r * sw) + 1):
+            for dy in range(4, 10):
+                sy = min(sh - 1, int(ey1_r * sh) + dy)
+                r, g, b, a = px[x, sy]
+                if _is_lit_skin_px(r, g, b, a):
+                    cheek_samples.append((r, g, b))
+        avg_skin = (
+            (
+                sum(c[0] for c in cheek_samples) // len(cheek_samples),
+                sum(c[1] for c in cheek_samples) // len(cheek_samples),
+                sum(c[2] for c in cheek_samples) // len(cheek_samples),
+            )
+            if cheek_samples
+            else (242, 212, 194)
+        )
+
+        mask_set = set(eye_open)
+        col_skin: dict[int, tuple[int, int, int]] = {}
+        all_xs = sorted(col_bounds.keys())
+        ext_bounds = dict(col_bounds)
+        if all_xs:
+            for d in range(1, 4):
+                lx = all_xs[0] - d
+                rx = all_xs[-1] + d
+                if lx >= 0:
+                    ext_bounds[lx] = col_bounds[all_xs[0]]
+                if rx < sw:
+                    ext_bounds[rx] = col_bounds[all_xs[-1]]
+
+        for x, (ty, by) in ext_bounds.items():
+            cs: list[tuple[int, int, int]] = []
+            for dy in range(3, 8):
+                sy = min(sh - 1, by + dy)
+                r, g, b, a = px[x, sy]
+                if _is_warm_skin_px(r, g, b, a):
+                    cs.append((r, g, b))
+            col_skin[x] = (
+                (
+                    sum(c[0] for c in cs) // len(cs),
+                    sum(c[1] for c in cs) // len(cs),
+                    sum(c[2] for c in cs) // len(cs),
+                )
+                if cs
+                else avg_skin
+            )
+
+            # Sertakan bulu mata atas asli HANYA bila ada kulit bersih di atasnya (poni rambut tetap 100% di depan!)
+            start_y = ty if x in col_bounds else min(sh - 1, ty + 2)
+            found_skin_y: int | None = None
+            for step in range(1, 8):
+                uy = start_y - step
+                if uy < 0:
+                    break
+                if _is_warm_skin_px(*px[x, uy]):
+                    found_skin_y = uy
+                    break
+            if found_skin_y is not None:
+                for uy in range(found_skin_y + 1, start_y + (0 if x in col_bounds else 1)):
+                    if not _is_warm_skin_px(*px[x, uy]):
+                        mask_set.add((x, uy))
+                if found_skin_y >= 3:
+                    if (not _is_warm_skin_px(*px[x, found_skin_y - 1])) and _is_warm_skin_px(*px[x, found_skin_y - 2]):
+                        mask_set.add((x, found_skin_y))
+                        mask_set.add((x, found_skin_y - 1))
+
+            if x in col_bounds and by + 2 < sh:
+                if _is_warm_skin_px(*px[x, by + 2]) and not _is_warm_skin_px(*px[x, by + 1]):
+                    mask_set.add((x, by + 1))
+
+        mx0 = min(x for x, _ in mask_set)
+        mx1 = max(x for x, _ in mask_set)
+        my0 = min(y for _, y in mask_set)
+        my1 = max(y for _, y in mask_set)
+        ox0 = min(x for x, _ in eye_open)
+        ox1 = max(x for x, _ in eye_open)
+        oy0 = min(y for _, y in eye_open)
+        oy1 = max(y for _, y in eye_open)
+
+        pad = 2
+        rx0, ry0 = max(0, mx0 - pad), max(0, my0 - pad)
+        rx1, ry1 = min(sw - 1, mx1 + pad), min(sh - 1, my1 + pad)
+        rw, rh = rx1 - rx0 + 1, ry1 - ry0 + 1
+        lid_img = Image.new("RGBA", (rw, rh), (0, 0, 0, 0))
+        lpx = lid_img.load()
+        mask_alpha = Image.new("L", (rw, rh), 0)
+        mpx = mask_alpha.load()
+
+        for x, y in mask_set:
+            lx, ly = x - rx0, y - ry0
+            if 0 <= lx < rw and 0 <= ly < rh:
+                sr, sg, sb = col_skin.get(x, avg_skin)
+                fy = max(0.0, min(1.0, (y - oy0) / max(1.0, oy1 - oy0)))
+                shade = 1.0 - 0.055 * (fy ** 1.3)
+                lpx[lx, ly] = (int(sr * shade), int(sg * shade * 0.985), int(sb * shade * 0.975), 255)
+                mpx[lx, ly] = 255
+
+        soft_mask = mask_alpha.filter(ImageFilter.GaussianBlur(radius=0.75))
+        spx = soft_mask.load()
+        for y in range(rh):
+            for x in range(rw):
+                if mpx[x, y] == 255:
+                    spx[x, y] = 255
+                elif spx[x, y] > 0:
+                    sr, sg, sb = col_skin.get(rx0 + x, avg_skin)
+                    lpx[x, y] = (sr, sg, sb, spx[x, y])
+
+        eyes_data.append(
+            {
+                "idx": idx_e,
+                "roi": (rx0, ry0, rw, rh),
+                "open_box": (ox0, oy0, ox1, oy1),
+                "lid_img": lid_img,
+                "mask_alpha": soft_mask,
+                "avg_skin": avg_skin,
+            }
+        )
+
+    # 2. Tambalan kulit mulut seamless — interpolasi per-kolom dari tepi atas/bawah lokal (bebas oval pucat & bayangan hidung!)
+    mcx_r, mcy_r, mhw_r, mhh_r, smile_bias = cfg["mouth"]
+    mcx, mcy = mcx_r * sw, mcy_r * sh
+    pw = int(math.ceil(mhw_r * sw)) + 8
+    ph = int(math.ceil(mhh_r * sh)) + 5
+    mrx0 = max(0, int(mcx) - pw)
+    mry0 = max(0, int(mcy) - ph)
+    mrx1 = min(sw - 1, int(mcx) + pw)
+    mry1 = min(sh - 1, int(mcy) + ph)
+    mrw, mrh = mrx1 - mrx0 + 1, mry1 - mry0 + 1
+
+    # Hitung median luminance kulit sekitar mulut agar bayangan hidung gelap tersaring otomatis
+    border_lums: list[float] = []
+    border_rgbs: list[tuple[int, int, int]] = []
+    for lx in range(mrw):
+        gx = mrx0 + lx
+        for sy in (max(0, mry0 - 2), min(sh - 1, mry1 + 2), min(sh - 1, mry1 + 3)):
+            r, g, b, a = px[gx, sy]
+            if _is_warm_skin_px(r, g, b, a):
+                border_lums.append(0.299 * r + 0.587 * g + 0.114 * b)
+                border_rgbs.append((r, g, b))
+    if border_lums:
+        sorted_lums = sorted(border_lums)
+        med_lum = sorted_lums[len(sorted_lums) // 2]
+        fb_skin = (
+            sum(c[0] for c in border_rgbs) // len(border_rgbs),
+            sum(c[1] for c in border_rgbs) // len(border_rgbs),
+            sum(c[2] for c in border_rgbs) // len(border_rgbs),
+        )
+    else:
+        med_lum = 215.0
+        fb_skin = (242, 212, 194)
+
+    def _is_clean_mouth_skin(r: int, g: int, b: int, a: int) -> bool:
+        if not _is_warm_skin_px(r, g, b, a):
+            return False
+        lum = 0.299 * r + 0.587 * g + 0.114 * b
+        return (med_lum - 13.0) <= lum <= (med_lum + 18.0)
+
+    def _fill_and_smooth_row(raw_cols: list[tuple[int, int, int] | None]) -> list[tuple[float, float, float]]:
+        filled: list[tuple[float, float, float]] = []
+        valid_idx = [i for i, v in enumerate(raw_cols) if v is not None]
+        if not valid_idx:
+            return [(float(fb_skin[0]), float(fb_skin[1]), float(fb_skin[2])) for _ in raw_cols]
+        for i, v in enumerate(raw_cols):
+            if v is not None:
+                filled.append((float(v[0]), float(v[1]), float(v[2])))
+            else:
+                # Interpolasi linear dari kolom bersih kiri & kanan terdekat
+                left_i = max((k for k in valid_idx if k < i), default=valid_idx[0])
+                right_i = min((k for k in valid_idx if k > i), default=valid_idx[-1])
+                lv = raw_cols[left_i] or fb_skin
+                rv = raw_cols[right_i] or fb_skin
+                if right_i == left_i:
+                    filled.append((float(lv[0]), float(lv[1]), float(lv[2])))
+                else:
+                    t_i = (i - left_i) / float(right_i - left_i)
+                    filled.append((lv[0] * (1 - t_i) + rv[0] * t_i, lv[1] * (1 - t_i) + rv[1] * t_i, lv[2] * (1 - t_i) + rv[2] * t_i))
+        # 5-tap horizontal smoothing agar gradasi kulit 100% mulus tanpa garis vertikal
+        smoothed: list[tuple[float, float, float]] = []
+        n = len(filled)
+        for i in range(n):
+            sr = sg = sb = 0.0
+            cnt = 0
+            for d in range(-2, 3):
+                j = max(0, min(n - 1, i + d))
+                sr += filled[j][0]
+                sg += filled[j][1]
+                sb += filled[j][2]
+                cnt += 1
+            smoothed.append((sr / cnt, sg / cnt, sb / cnt))
+        return smoothed
+
+    raw_top: list[tuple[int, int, int] | None] = []
+    raw_bot: list[tuple[int, int, int] | None] = []
+    for lx in range(mrw):
+        gx = mrx0 + lx
+        ts = [px[gx, max(0, mry0 - d)][:3] for d in (1, 2, 3) if _is_clean_mouth_skin(*px[gx, max(0, mry0 - d)])]
+        bs = [px[gx, min(sh - 1, mry1 + d)][:3] for d in (1, 2, 3, 4) if _is_clean_mouth_skin(*px[gx, min(sh - 1, mry1 + d)])]
+        raw_top.append((sum(c[0] for c in ts) // len(ts), sum(c[1] for c in ts) // len(ts), sum(c[2] for c in ts) // len(ts)) if ts else None)
+        raw_bot.append((sum(c[0] for c in bs) // len(bs), sum(c[1] for c in bs) // len(bs), sum(c[2] for c in bs) // len(bs)) if bs else None)
+
+    top_row = _fill_and_smooth_row(raw_top)
+    bot_row = _fill_and_smooth_row(raw_bot)
+    c_rgb = (int(round(bot_row[mrw // 2][0])), int(round(bot_row[mrw // 2][1])), int(round(bot_row[mrw // 2][2])))
+
+    mouth_cover = Image.new("RGBA", (mrw, mrh), (0, 0, 0, 0))
+    mcpx = mouth_cover.load()
+    for ly in range(mrh):
+        fy = ly / max(1, mrh - 1)
+        ny = (ly - mrh * 0.5) / max(1.0, mrh * 0.48)
+        for lx in range(mrw):
+            nx = (lx - mrw * 0.5) / max(1.0, mrw * 0.48)
+            dist = math.hypot(nx, ny)
+            if dist <= 1.04:
+                alpha_f = 1.0 - _smoothstep(0.76, 1.04, dist)
+                tr, tg, tb = top_row[lx]
+                br, bg, bb = bot_row[lx]
+                r = int(round(tr * (1.0 - fy) + br * fy))
+                g = int(round(tg * (1.0 - fy) + bg * fy))
+                b = int(round(tb * (1.0 - fy) + bb * fy))
+                mcpx[lx, ly] = (r, g, b, int(255 * alpha_f))
+
+    rig_data = {
+        "eyes": eyes_data,
+        "mouth": {
+            "cx": mcx,
+            "cy": mcy,
+            "roi": (mrx0, mry0, mrw, mrh),
+            "cover": mouth_cover,
+            "smile_bias": smile_bias,
+            "skin": c_rgb,
+        },
+    }
+    _MANHWA_RIG_CACHE[cache_id] = rig_data
+    return rig_data
+
+
 def _render_manhwa_master_rig_frame(
     base_sprite: Any,
     size_w: int,
@@ -278,206 +644,205 @@ def _render_manhwa_master_rig_frame(
     chroma_bg_hex: str | None,
     is_flipped: bool = False,
     gesture: str = "point",
+    animated_mouth: bool = False,
 ) -> Any:
     """
     Live2D-style 24fps Rig di atas cutout masterpiece Korean Manhwa v4.0 (6 gesture dinamis):
-    - Subtle breathing (skala vertikal mikro 1.0..1.012 jangkar bawah, teks ALBET STUDIO tetap tajam!)
-    - Smooth natural eye-blink (kelopak mata turun mulus tepat di koordinat mata safir)
-    - Real-time lip-sync mouth (default mempertahankan ekspresi asli, saat bicara terbuka proporsional)
+    - Subtle breathing (skala vertikal mikro 1.0..1.010 jangkar bawah, teks ALBET STUDIO tetap tajam!)
+    - Pixel-exact anti-bang eye-blink (alis & poni rambut 100% utuh, warna kelopak selaras kulit pipi)
+    - Real-time lip-sync mouth 2x supersampled (hapus mulut asli tanpa sambungan + viseme Korean Manhwa rapi)
     - Micro sway & aksen emosi minimalis (curious '?', idea spark, charismatic wink)
     """
-    from PIL import Image, ImageDraw, ImageFilter, ImageFont  # type: ignore
+    from PIL import Image, ImageDraw, ImageFont  # type: ignore
 
     sw, sh = base_sprite.size
     work = base_sprite.copy()
-    draw = ImageDraw.Draw(work)
 
     emo = (emotion or "conversational").lower()
     is_curious = emo == "curious"
     is_idea = emo == "idea"
     is_wink = emo == "wink"
 
-    # Koordinat terkalibrasi dari referensi 764x1024 (hanya mirror bila sprite benar-benar di-flip horizontal!)
-    if not is_flipped:
-        eye_boxes = [
-            (0.382, 0.259, 0.474, 0.291),  # Mata kiri (viewer left)
-            (0.525, 0.258, 0.615, 0.290),  # Mata kanan (viewer right)
-        ]
-        mouth_cx = 0.502
-    else:
-        eye_boxes = [
-            (1.0 - 0.615, 0.258, 1.0 - 0.525, 0.290),
-            (1.0 - 0.474, 0.259, 1.0 - 0.382, 0.291),
-        ]
-        mouth_cx = 1.0 - 0.502
-    # Pose shocked memiliki mulut terbuka sedikit lebih rendah ~0.367
-    mouth_cy = 0.366 if gesture == "shocked" else 0.360
+    sprite_key = ("point_left" if is_flipped else "point_right") if gesture == "point" else gesture
+    rig = _get_or_build_manhwa_rig(base_sprite, sprite_key)
+    ink_eye = (18, 20, 34, 255)
 
-    # 1. Seamless Anti-Aliased Live2D Eye Blink / Charismatic Wink
-    # (HANYA menutup bola mata/iris secara smooth anti-aliased; poni rambut gelap TETAP di depan; kurva bulu mata lerp mulus tanpa snap!)
-    wpx = work.load()
-    ink_eye = (15, 19, 32, 255)
-
-    for idx_e, (ex0_r, ey0_r, ex1_r, ey1_r) in enumerate(eye_boxes):
+    # 1. Pixel-Exact Hair-Preserving Live2D Eye Blink / Charismatic Wink
+    for e in rig["eyes"]:
+        idx_e = e["idx"]
         is_wink_eye = is_wink and ((facing_dir < 0 and idx_e == 0) or (facing_dir >= 0 and idx_e == 1))
         e_blink = 1.0 if is_wink_eye else blink_amt
         if e_blink > 0.015:
-            x0, y0 = int(ex0_r * sw), int(ey0_r * sh)
-            x1, y1 = int(ex1_r * sw), int(ey1_r * sh)
-            ey_h = max(2, y1 - y0)
-            # Kelopak atas turun halus (~90%), kelopak bawah naik lembut (~12%) saat hampir menutup penuh seperti mata manusia asli
+            rx0, ry0, rw, rh = e["roi"]
+            ox0, oy0, ox1, oy1 = e["open_box"]
+            ey_w = max(2.0, ox1 - ox0)
+            ey_h = max(2.0, oy1 - oy0)
+            cx_e = (ox0 + ox1) * 0.5
+            is_left_eye = idx_e == 0
+
             close_prog = min(1.0, e_blink * 1.03)
-            lower_lift = ey_h * 0.12 * (close_prog ** 1.6)
-            drop_y = y0 + (ey_h - lower_lift) * close_prog
+            lower_lift = ey_h * 0.14 * (close_prog ** 1.5)
+            drop_y = oy0 + (ey_h - lower_lift) * close_prog
+            curve_bend = -1.8 + _smoothstep(0.20, 0.92, e_blink) * 3.6
+            outer_lift = -0.7
+            inner_dip = 0.5
+            y_left = drop_y + (outer_lift if is_left_eye else inner_dip)
+            y_right = drop_y + (inner_dip if is_left_eye else outer_lift)
 
-            # Sampel warna kulit pipi tepat di bawah mata agar warna kelopak 100% menyatu natural
-            sample_y = min(sh - 1, y1 + int(sh * 0.014))
-            sample_x = max(0, min(sw - 1, (x0 + x1) // 2))
-            sr, sg, sb, _ = wpx[sample_x, sample_y]
-            lid_top = (min(255, int(sr * 0.99)), min(255, int(sg * 0.98)), min(255, int(sb * 0.97)))
-            lid_shadow = (max(0, int(sr * 0.87)), max(0, int(sg * 0.82)), max(0, int(sb * 0.80)))
+            lid_src = e["lid_img"].copy()
+            lpx = lid_src.load()
+            for ly in range(rh):
+                gy = ry0 + ly
+                for lx in range(rw):
+                    r, g, b, a = lpx[lx, ly]
+                    if a == 0:
+                        continue
+                    gx = rx0 + lx
+                    u = max(-1.0, min(1.0, (gx - cx_e) / max(1.0, ey_w * 0.54)))
+                    t_lr = (u + 1.0) * 0.5
+                    base_y = y_left * (1.0 - t_lr) + y_right * t_lr
+                    local_drop = base_y + curve_bend * (1.0 - u * u)
+                    dist = local_drop - gy
+                    if dist <= -1.2:
+                        lpx[lx, ly] = (0, 0, 0, 0)
+                    elif dist < 1.0:
+                        ea = max(0.0, min(1.0, (dist + 1.2) / 2.2))
+                        lpx[lx, ly] = (r, g, b, int(a * ea))
+                    elif dist < 4.5:
+                        sh_f = (1.0 - dist / 4.5) * 0.14 * close_prog
+                        lpx[lx, ly] = (int(r * (1.0 - sh_f)), int(g * (1.0 - sh_f * 1.15)), int(b * (1.0 - sh_f * 1.15)), a)
 
-            # Ganti piksel sklera/iris dengan anti-aliased vertical edge & shadow lipatan kelopak (poni rambut tetap utuh!)
-            cx_e = (x0 + x1) * 0.5
-            rx_e = max(1.0, (x1 - x0) * 0.53)
-            cy_e = (y0 + y1) * 0.52
-            ry_e = max(1.0, ey_h * 0.58)
-            curve_bend = -1.6 + _smoothstep(0.22, 0.90, e_blink) * 4.2
-            py_max = min(sh, int(math.ceil(drop_y + abs(curve_bend) + 4)))
+            work.alpha_composite(lid_src, (rx0, ry0))
 
-            for py_i in range(max(0, y0 - 1), py_max):
-                for px_i in range(max(0, x0 - 2), min(sw, x1 + 3)):
-                    nx = (px_i - cx_e) / rx_e
-                    ny = (py_i - cy_e) / ry_e
-                    ell = nx * nx + ny * ny
-                    if ell <= 1.22:
-                        # Kurva batas kelopak melengkung mengikuti kontur almond mata
-                        local_u = max(-1.0, min(1.0, nx))
-                        local_drop = drop_y + curve_bend * (1.0 - local_u * local_u)
-                        dist_edge = local_drop - py_i
-                        if dist_edge > -1.2:
-                            r, g, b, a = wpx[px_i, py_i]
-                            is_eye_interior = (r > 102 or g > 102 or b > 118) or (py_i > y0 + ey_h * 0.28 and py_i < local_drop - 1.5)
-                            if a > 120 and is_eye_interior:
-                                # Anti-alias halus 2.2px di tepi bawah kelopak + tepi almond
-                                edge_alpha = max(0.0, min(1.0, (dist_edge + 1.2) / 2.2))
-                                ell_alpha = max(0.0, min(1.0, (1.22 - ell) / 0.22))
-                                blend_a = edge_alpha * ell_alpha
-                                # Sedikit bayangan lembut di tepi atas bulu mata
-                                sh_mix = _smoothstep(0.0, 5.0, max(0.0, 5.0 - dist_edge)) * 0.45
-                                tr = int(lid_top[0] * (1.0 - sh_mix) + lid_shadow[0] * sh_mix)
-                                tg = int(lid_top[1] * (1.0 - sh_mix) + lid_shadow[1] * sh_mix)
-                                tb = int(lid_top[2] * (1.0 - sh_mix) + lid_shadow[2] * sh_mix)
-                                nr = int(r * (1.0 - blend_a) + tr * blend_a)
-                                ng = int(g * (1.0 - blend_a) + tg * blend_a)
-                                nb = int(b * (1.0 - blend_a) + tb * blend_a)
-                                wpx[px_i, py_i] = (nr, ng, nb, a)
+            # Lipatan kelopak halus + bulu mata Korean Manhwa meruncing (poni rambut tetap di depan!)
+            lash_roi = Image.new("RGBA", (rw, rh), (0, 0, 0, 0))
+            ld = ImageDraw.Draw(lash_roi)
 
-            # Lipatan kelopak atas (subtle crease line) saat mata menutup > 35%
-            if e_blink > 0.35:
-                crease_a = int(115 * _smoothstep(0.35, 0.85, e_blink))
-                crease_layer = Image.new("RGBA", (sw, sh), (0, 0, 0, 0))
-                cd = ImageDraw.Draw(crease_layer)
+            if e_blink > 0.42:
+                cr_a = int(85 * _smoothstep(0.42, 0.90, e_blink))
+                sr, sg, sb = e["avg_skin"]
+                cr_col = (max(0, int(sr * 0.72)), max(0, int(sg * 0.65)), max(0, int(sb * 0.63)), cr_a)
+                cr_y = (drop_y - ey_h * 0.42) - ry0
                 c_pts = _quad_pts(
-                    (x0 + (x1 - x0) * 0.16, drop_y - ey_h * 0.36),
-                    (cx_e, drop_y - ey_h * 0.48),
-                    (x1 - (x1 - x0) * 0.16, drop_y - ey_h * 0.34),
+                    (ox0 - rx0 + ey_w * 0.15, cr_y + 0.5),
+                    (cx_e - rx0, cr_y - 1.2),
+                    (ox1 - rx0 - ey_w * 0.15, cr_y + 0.5),
                     10,
                 )
-                _draw_thick_curve(cd, c_pts, (lid_shadow[0], lid_shadow[1], lid_shadow[2], crease_a), max(1, int(round(sw * 0.0028))))
-                work = Image.alpha_composite(work, crease_layer)
-                draw = ImageDraw.Draw(work)
+                _draw_tapered_curve(ld, c_pts, cr_col, max_w=1.3, min_w=0.6)
 
-            # Garis bulu mata melengkung smooth-interpolated (ZERO snap!)
-            lash_layer = Image.new("RGBA", (sw, sh), (0, 0, 0, 0))
-            ld = ImageDraw.Draw(lash_layer)
-            lash_alpha = int(255 * _smoothstep(0.015, 0.18, e_blink))
-            lash_pts = _quad_pts(
-                (x0 + 1.5, drop_y - 0.6),
-                (cx_e, drop_y + curve_bend),
-                (x1 - 1.5, drop_y - 0.6),
-                14,
+            lash_a = int(255 * _smoothstep(0.02, 0.20, e_blink))
+            l_pts = _quad_pts(
+                (ox0 - rx0 - 0.5, y_left - ry0),
+                (cx_e - rx0, drop_y + curve_bend - ry0),
+                (ox1 - rx0 + 0.5, y_right - ry0),
+                16,
             )
-            _draw_thick_curve(
-                ld,
-                lash_pts,
-                (ink_eye[0], ink_eye[1], ink_eye[2], lash_alpha),
-                max(2, int(round(sw * (0.0058 + 0.0018 * e_blink)))),
-            )
-            work = Image.alpha_composite(work, lash_layer)
-            draw = ImageDraw.Draw(work)
-            wpx = work.load()
+            _draw_tapered_curve(ld, l_pts, (ink_eye[0], ink_eye[1], ink_eye[2], lash_a), max_w=2.4 + 0.9 * e_blink, min_w=1.0)
 
-    # 2. Smooth Real-Time Lip-Sync Mouth (transisi fade-in/out mulus tanpa pop + kurva Bezier + variasi viseme!)
+            lr_px = lash_roi.load()
+            ma_px = e["mask_alpha"].load()
+            for ly in range(rh):
+                for lx in range(rw):
+                    r, g, b, a = lr_px[lx, ly]
+                    if a == 0:
+                        continue
+                    m_val = ma_px[lx, ly]
+                    if m_val < 200:
+                        nbr = max(ma_px[lx, max(0, ly - 1)], ma_px[lx, min(rh - 1, ly + 1)])
+                        m_val = max(m_val, nbr)
+                    lr_px[lx, ly] = (r, g, b, int(a * (m_val / 255.0)))
+
+            work.alpha_composite(lash_roi, (rx0, ry0))
+
+    # 2. Continuous Live2D Lip-Sync Mouth (100% bebas efek tertimpa/double-mouth dari ml=0.00 sampai ml=1.00!)
     ml = max(0.0, min(1.0, float(mouth_level)))
-    if ml >= 0.02:
-        mcx, mcy = mouth_cx * sw, mouth_cy * sh
-        sx_m = max(0, min(sw - 1, int(mcx)))
-        sy_m = max(0, min(sh - 1, int(mcy - sh * 0.019)))
-        mr, mg, mb, _ = wpx[sx_m, sy_m]
+    if animated_mouth or ml >= 0.01:
+        m = rig["mouth"]
+        mcx, mcy = m["cx"], m["cy"]
+        mrx0, mry0, mrw, mrh = m["roi"]
+        smile_bias = m["smile_bias"]
 
-        # Fade-in halus patch kulit dari 0.02..0.16 sehingga bibir tertutup -> terbuka 100% seamless tanpa pop!
-        patch_alpha = _smoothstep(0.02, 0.16, ml)
-        patch = Image.new("RGBA", (sw, sh), (mr, mg, mb, 0))
-        pd = ImageDraw.Draw(patch)
-        pw = sw * 0.058
-        ph = sh * 0.012
-        pd.ellipse([mcx - pw, mcy - ph, mcx + pw, mcy + ph], fill=(mr, mg, mb, int(255 * patch_alpha)))
-        patch = patch.filter(ImageFilter.GaussianBlur(radius=2.4))
-        work = Image.alpha_composite(work, patch)
+        # Tutup mulut statis asli 100% penuh (ZERO half-transparent ghosting / tertimpa saat transisi suku kata!)
+        work.alpha_composite(m["cover"], (mrx0, mry0))
 
-        # Variasi viseme lembut (A/E lebih lebar, O/U lebih bulat) agar bicara tidak monoton seperti engsel
         viseme = math.sin(phase_t * math.pi * 6.0) * 0.55 + math.sin(phase_t * math.pi * 10.0 + 1.1) * 0.45
-        width_mod = 1.0 + viseme * 0.14 * ml
-        height_mod = 1.0 - viseme * 0.10 * ml
-
+        width_mod = 1.0 + viseme * 0.16 * ml
+        height_mod = 1.0 - viseme * 0.11 * ml
         open_eased = ml ** 0.88
-        mw = sw * (0.021 + open_eased * 0.016) * width_mod
-        mh = sh * (0.0018 + open_eased * 0.0145) * height_mod
-        jaw_shift = mh * 0.16
+        # Lebar menyambung mulus dari garis bibir tertutup natural (0.030*sw) -> vokal terbuka (0.039*sw)
+        mw = sw * (0.030 + open_eased * 0.009) * width_mod
+        mh = sh * (open_eased * 0.0145) * height_mod
+        corner_lift = -smile_bias * (2.0 + ml * 0.9)
+        jaw_shift = mh * 0.14
 
-        # Kurva Bezier mulut Korean Manhwa lembut (bukan poligon heksagon kaku!)
-        upper_curve = _quad_pts((mcx - mw, mcy), (mcx, mcy - mh * 0.68), (mcx + mw, mcy), 14)
-        lower_curve = _quad_pts((mcx + mw, mcy), (mcx, mcy + mh * 1.15 + jaw_shift), (mcx - mw, mcy), 14)
-        mouth_poly = upper_curve + lower_curve[1:]
+        # Saat ml kecil, bibir atas & bawah berhimpit jadi 1 garis bibir Korean Manhwa yang tajam & bersih
+        open_mix = _smoothstep(0.015, 0.09, ml)
+        closed_dip = smile_bias * 1.1
+        upper_mid_y = mcy + closed_dip * (1.0 - open_mix) - mh * 0.50
+        lower_mid_y = mcy + closed_dip * (1.0 - open_mix) + mh * 1.14 + jaw_shift
 
-        mouth_layer = Image.new("RGBA", (sw, sh), (0, 0, 0, 0))
-        md = ImageDraw.Draw(mouth_layer)
-        cavity_alpha = int(255 * _smoothstep(0.02, 0.14, ml))
-        # Rongga mulut bagian dalam lembut
-        md.polygon(mouth_poly, fill=(96, 30, 44, cavity_alpha))
-
-        # Gigi atas fade-in bertahap & pas di bawah bibir atas (bebas kedap-kedip biner!)
-        teeth_alpha = _smoothstep(0.20, 0.44, ml)
-        if teeth_alpha > 0.01 and mh > 2.0:
-            t_top = _quad_pts((mcx - mw * 0.70, mcy - mh * 0.16), (mcx, mcy - mh * 0.56), (mcx + mw * 0.70, mcy - mh * 0.16), 10)
-            t_bot = _quad_pts((mcx + mw * 0.62, mcy - mh * 0.02), (mcx, mcy + mh * 0.06), (mcx - mw * 0.62, mcy - mh * 0.02), 10)
-            md.polygon(t_top + t_bot, fill=(250, 250, 255, int(245 * teeth_alpha)))
-
-        # Lidah lembut fade-in bertahap di dasar rongga
-        tongue_alpha = _smoothstep(0.42, 0.72, ml)
-        if tongue_alpha > 0.01 and mh > 3.5:
-            tg_top = _quad_pts((mcx - mw * 0.48, mcy + mh * 0.45), (mcx, mcy + mh * 0.22), (mcx + mw * 0.48, mcy + mh * 0.45), 10)
-            tg_bot = _quad_pts((mcx + mw * 0.42, mcy + mh * 0.85), (mcx, mcy + mh * 1.02), (mcx - mw * 0.42, mcy + mh * 0.85), 10)
-            md.polygon(tg_top + tg_bot, fill=(184, 74, 88, int(235 * tongue_alpha)))
-
-        # Garis bibir atas & bawah rapi (tipis alami, mengikuti garis tinta manhwa)
-        lip_lw = max(2, int(round(sw * 0.0040)))
-        _draw_thick_curve(md, upper_curve, (24, 20, 32, cavity_alpha), lip_lw)
-        _draw_thick_curve(md, lower_curve, (38, 28, 42, int(cavity_alpha * 0.88)), max(1, int(round(lip_lw * 0.82))))
-
-        # Bayangan tipis bawah bibir yang ikut turun bersama rahang
-        lip_sh_a = int(95 * patch_alpha)
-        sh_pts = _quad_pts(
-            (mcx - mw * 0.46, mcy + mh * 1.38 + jaw_shift),
-            (mcx, mcy + mh * 1.56 + jaw_shift),
-            (mcx + mw * 0.46, mcy + mh * 1.38 + jaw_shift),
-            8,
+        upper_curve = _quad_pts((mcx - mw, mcy + corner_lift), (mcx, upper_mid_y), (mcx + mw, mcy + corner_lift), 16)
+        lower_curve = _quad_pts(
+            (mcx + mw * 0.95, mcy + corner_lift + 0.35 * open_mix),
+            (mcx, lower_mid_y),
+            (mcx - mw * 0.95, mcy + corner_lift + 0.35 * open_mix),
+            16,
         )
-        _draw_thick_curve(md, sh_pts, (max(0, int(mr * 0.78)), max(0, int(mg * 0.70)), max(0, int(mb * 0.68)), lip_sh_a), max(1, int(round(sw * 0.0026))))
 
-        work = Image.alpha_composite(work, mouth_layer)
-        draw = ImageDraw.Draw(work)
+        pad = 26
+        ox, oy = int(mcx - mw - pad), int(mcy - max(4.0, mh) - pad)
+        lw_s, lh_s = max(16, int((mw + pad) * 2)), max(16, int((max(4.0, mh) + pad) * 2.4))
+        ss = 2
+        mlayer = Image.new("RGBA", (lw_s * ss, lh_s * ss), (0, 0, 0, 0))
+        md = ImageDraw.Draw(mlayer)
+
+        def _s_pt(pt: tuple[float, float]) -> tuple[float, float]:
+            return ((pt[0] - ox) * ss, (pt[1] - oy) * ss)
+
+        if open_mix > 0.02 and mh > 0.55:
+            cavity_alpha = int(255 * open_mix)
+            mouth_poly = upper_curve + lower_curve
+            poly_s = [_s_pt(p) for p in mouth_poly]
+            cav_mask = Image.new("L", (lw_s * ss, lh_s * ss), 0)
+            ImageDraw.Draw(cav_mask).polygon(poly_s, fill=255)
+
+            cav_img = Image.new("RGBA", (lw_s * ss, lh_s * ss), (0, 0, 0, 0))
+            cd = ImageDraw.Draw(cav_img)
+            cd.polygon(poly_s, fill=(78, 24, 38, cavity_alpha))
+
+            teeth_alpha = _smoothstep(0.16, 0.40, ml)
+            if teeth_alpha > 0.01 and mh > 1.8:
+                t_top = [_s_pt(p) for p in _quad_pts((mcx - mw * 0.80, mcy + corner_lift - mh * 0.15), (mcx, upper_mid_y - mh * 0.05), (mcx + mw * 0.80, mcy + corner_lift - mh * 0.15), 10)]
+                t_bot = [_s_pt(p) for p in _quad_pts((mcx + mw * 0.74, mcy + corner_lift + mh * 0.04), (mcx, mcy + mh * 0.14), (mcx - mw * 0.74, mcy + corner_lift + mh * 0.04), 10)]
+                cd.polygon(t_top + t_bot, fill=(248, 249, 253, int(248 * teeth_alpha)))
+
+            tongue_alpha = _smoothstep(0.42, 0.74, ml)
+            if tongue_alpha > 0.01 and mh > 3.2:
+                tg_top = [_s_pt(p) for p in _quad_pts((mcx - mw * 0.50, mcy + mh * 0.56), (mcx, mcy + mh * 0.30), (mcx + mw * 0.50, mcy + mh * 0.56), 10)]
+                tg_bot = [_s_pt(p) for p in _quad_pts((mcx + mw * 0.52, mcy + mh * 1.18 + jaw_shift), (mcx, mcy + mh * 1.25 + jaw_shift), (mcx - mw * 0.52, mcy + mh * 1.18 + jaw_shift), 10)]
+                cd.polygon(tg_top + tg_bot, fill=(168, 70, 86, int(228 * tongue_alpha)))
+
+            cav_img.putalpha(Image.composite(cav_img.split()[3], Image.new("L", cav_img.size, 0), cav_mask))
+            mlayer.alpha_composite(cav_img)
+
+        upper_s = [_s_pt(p) for p in upper_curve]
+        _draw_tapered_curve(md, upper_s, (22, 18, 30, 255), max_w=2.9 + 0.7 * open_mix, min_w=1.2)
+        if open_mix > 0.04:
+            lower_s = [_s_pt(p) for p in lower_curve]
+            _draw_tapered_curve(md, lower_s, (46, 34, 48, int(195 * open_mix)), max_w=2.1, min_w=0.8)
+
+        mr, mg, mb = m["skin"]
+        sh_pts = [_s_pt(p) for p in _quad_pts(
+            (mcx - mw * 0.32, lower_mid_y + 2.6),
+            (mcx, lower_mid_y + 3.1),
+            (mcx + mw * 0.32, lower_mid_y + 2.6),
+            8,
+        )]
+        _draw_tapered_curve(md, sh_pts, (max(0, int(mr * 0.74)), max(0, int(mg * 0.66)), max(0, int(mb * 0.64)), 105), max_w=2.1, min_w=0.8)
+
+        mlayer_down = mlayer.resize((lw_s, lh_s), Image.Resampling.LANCZOS)
+        work.alpha_composite(mlayer_down, (ox, oy))
 
     # 3. Subtle Breathing + Micro Head-Nod/Emphasis Sinkron Bicara (24fps fluid, teks hoodie tetap tajam!)
     breath_scale = 1.0 + math.sin(phase_t * math.pi * 2.0) * 0.010
@@ -748,6 +1113,7 @@ def render_chibi_mascot_frame(
     chroma_bg_hex: str | None = None,
     gesture: str | None = None,
     scene_index: int = 0,
+    animated_mouth: bool = False,
 ) -> Any:
     """
     Merender 1 frame PIL.Image RGBA transparan (atau chroma key bila chroma_bg_hex diisi)
@@ -778,6 +1144,7 @@ def render_chibi_mascot_frame(
                 chroma_bg_hex=chroma_bg_hex,
                 is_flipped=is_flipped,
                 gesture=resolved_gesture,
+                animated_mouth=animated_mouth,
             )
 
     ss = 2
@@ -1351,6 +1718,7 @@ def build_chibi_mascot_animation_apng(
                 chroma_bg_hex=chroma_bg_hex,
                 gesture=active_gesture,
                 scene_index=scene_index,
+                animated_mouth=True,
             )
         )
 

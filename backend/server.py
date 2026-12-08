@@ -28,6 +28,7 @@ from backend.pipeline import (
 )
 from backend.autopilot_daemon import UnlimitedAutopilotEngine
 from backend.scheduler import SocialPublishScheduler
+from backend.script_cloner import extract_video_script_from_url
 
 pipeline = StudioPipeline()
 scheduler = SocialPublishScheduler(pipeline)
@@ -288,6 +289,12 @@ try:
         result = autopilot.run_one_production_cycle(force=True)
         return {"result": result, "autopilot": autopilot.get_status()}
 
+    @app.post("/api/script/extract-url")
+    def api_script_extract_url(payload: dict[str, Any]) -> dict[str, Any]:
+        url = str(payload.get("url") or "").strip()
+        manual_transcript = str(payload.get("manual_transcript") or "").strip()
+        return extract_video_script_from_url(url, manual_transcript=manual_transcript)
+
 except ImportError:
     app = None
 
@@ -435,6 +442,12 @@ class _FallbackStudioHandler(BaseHTTPRequestHandler):
             if path == "/api/autopilot/run-once":
                 result = autopilot.run_one_production_cycle(force=True)
                 self._send_json(200, {"result": result, "autopilot": autopilot.get_status()})
+                return
+            if path == "/api/script/extract-url":
+                url = str(body.get("url") or "").strip()
+                manual_transcript = str(body.get("manual_transcript") or "").strip()
+                res_data = extract_video_script_from_url(url, manual_transcript=manual_transcript)
+                self._send_json(200 if res_data.get("ok") else 400, res_data)
                 return
             self._send_json(404, {"error": f"Endpoint tidak ditemukan: {path}"})
         except ValueError as err:

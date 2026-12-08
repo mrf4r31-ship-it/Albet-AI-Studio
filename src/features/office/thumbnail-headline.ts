@@ -273,11 +273,27 @@ function prepareWords(raw: string): string[] {
   return words;
 }
 
+const UNBREAKABLE_BIGRAMS: ReadonlySet<string> = new Set([
+  "high value",
+  "anak muda",
+  "orang lain",
+  "anti gagal",
+  "anti burnout",
+  "side hustle",
+  "self improvement",
+  "mental baja",
+  "zona nyaman",
+  "uang dingin",
+  "gaji umr",
+]);
+
 function isValidSplit(words: readonly string[], topCount: number): boolean {
   if (topCount <= 0 || topCount >= words.length) return false;
   if (isConnector(words[topCount - 1]) || isConnector(words[topCount])) return false;
-  // Jangan memisahkan angka dari satuannya ("5" | "JUTA").
+  // Jangan memisahkan angka dari satuannya ("5" | "JUTA") atau frasa utuh ("HIGH" | "VALUE").
   if (/\d/.test(words[topCount - 1]) && NUMBER_UNITS.has(bareWord(words[topCount]))) return false;
+  const pair = `${bareWord(words[topCount - 1])} ${bareWord(words[topCount])}`;
+  if (UNBREAKABLE_BIGRAMS.has(pair)) return false;
   return true;
 }
 
@@ -287,11 +303,13 @@ function splitWordsIntoCopy(words: readonly string[]): ThumbnailHeadlineCopy {
   if (n === 1) return { top_text: "", highlight_text: words[0] };
   if (n === 2) return { top_text: words[0], highlight_text: words[1] };
 
-  const idealHighlight = n >= 7 ? 3 : n >= 4 ? 2 : 1;
+  // Bila 5 kata dimulai angka ("15 MINDSET HIGH VALUE JOMBLO!"), lebih alami 2 kata atas + 3 kata highlight.
+  const startsWithNum = /\d/.test(words[0]);
+  const idealHighlight = n >= 7 || (n === 5 && startsWithNum) ? 3 : n >= 4 ? 2 : 1;
   const candidates: number[] = [];
   for (let k = 1; k < n; k += 1) candidates.push(k);
   candidates.sort(
-    (a, b) => Math.abs(n - a - idealHighlight) - Math.abs(n - b - idealHighlight) || b - a,
+    (a, b) => Math.abs(n - a - idealHighlight) - Math.abs(n - b - idealHighlight) || a - b,
   );
   const chosen = candidates.find((k) => isValidSplit(words, k)) ?? n - idealHighlight;
   return {
@@ -301,37 +319,79 @@ function splitWordsIntoCopy(words: readonly string[]): ThumbnailHeadlineCopy {
 }
 
 function extractClauses(raw: string): string[] {
-  const parts = raw
-    .split(/\s[-–—]\s|[:|;(),]/)
+  const parts: string[] = [];
+  // Pisah pada batas kalimat/klausa utuh (? ! . : ; | , - —) agar judul panjang 2 kalimat tidak jadi 16 kata!
+  const splitParts = raw
+    .split(/(?<=[?!.])\s+|\s[-–—]\s|[:|;(),]/)
     .map((c) => c.trim())
     .filter(Boolean);
 
-  // Jika judul panjang (> 5 kata) diawali frasa pembuka generik utuh, ekstrak klausa intinya secara utuh
-  // (tanpa menghapus kata di tengah kalimat atau memotong sembarangan!)
-  const strippedLead = raw
-    .replace(
-      /^(?:begini\s+|ini\s+)?(?:cara|tips|trik|panduan|strategi|langkah)\s+(?:mudah|cepat|ampuh|tepat|efektif|praktis)?\s*(?:mengatur\s+waktu|mengatur|mengelola|membuat|membangun|meningkatkan|mengatasi|menghindari)\s+/i,
-      "",
-    )
-    .replace(
-      /^(?:\d+\s+)?hal\s+(?:penting\s+)?yang\s+(?:harus|wajib|perlu)\s+(?:kamu|anda|kita)\s+(?:tahu|ketahui|pahami|siapkan|lakukan|hindari)\s+/i,
-      "WAJIB TAHU ",
-    )
-    .trim();
+  for (const part of splitParts) {
+    // Strip kata pengantar kalimat generik utuh ("Ini 15 Mindset..." -> "15 Mindset...")
+    const cleanedPart = part
+      .replace(/^(?:ini\s+dia|inilah|ini|begini|ternyata|kenapa|mengapa)\s+/i, "")
+      .replace(
+        /^(?:begini\s+|ini\s+)?(?:cara|tips|trik|panduan|strategi|langkah)\s+(?:mudah|cepat|ampuh|tepat|efektif|praktis)?\s*(?:mengatur\s+waktu|mengatur|mengelola|membuat|membangun|meningkatkan|mengatasi|menghindari)\s+/i,
+        "",
+      )
+      .replace(
+        /^(?:\d+\s+)?hal\s+(?:penting\s+)?yang\s+(?:harus|wajib|perlu)\s+(?:kamu|anda|kita)\s+(?:tahu|ketahui|pahami|siapkan|lakukan|hindari)\s+/i,
+        "WAJIB TAHU ",
+      )
+      .trim();
 
-  if (strippedLead && strippedLead.toLowerCase() !== raw.trim().toLowerCase()) {
-    parts.unshift(strippedLead);
+    if (cleanedPart && cleanedPart.toLowerCase() !== part.toLowerCase()) {
+      parts.push(cleanedPart);
+    }
+    parts.push(part);
   }
+
   return parts;
 }
 
 /**
+ * Bila seluruh kalimat tetap > 6 kata tanpa tanda baca, ambil frasa utuh inti yang paling tajam
+ * (mis. klausa angka + kata benda atau frasa setelah kata sambung utama) agar thumbnail TIDAK PERNAH
+ * menumpahkan 12-16 kata yang meluap keluar kanvas.
+ */
+function condenseOverlongWords(words: readonly string[]): string[] {
+  if (words.length <= 6) return [...words];
+
+  // Prioritas 1: mulai dari angka penting jika ada ("15 MINDSET HIGH VALUE JOMBLO!")
+  const numIdx = words.findIndex((w) => /\d/.test(w));
+  if (numIdx >= 0 && words.length - numIdx >= 3 && words.length - numIdx <= 6) {
+    const slice = words.slice(numIdx);
+    while (slice.length > 0 && isConnector(slice[0])) slice.shift();
+    while (slice.length > 0 && isConnector(slice[slice.length - 1])) slice.pop();
+    if (slice.length >= 3) return slice;
+  }
+
+  // Prioritas 2: klausa utuh setelah kata sambung pemisah (sebelum/karena/tanpa/anti/bukan)
+  for (let i = words.length - 3; i >= 1; i -= 1) {
+    const bw = bareWord(words[i]);
+    if (["bukan", "tanpa", "anti", "sebelum", "karena", "bikin", "jadi"].includes(bw)) {
+      const tail = words.slice(i);
+      if (tail.length >= 3 && tail.length <= 6 && !isConnector(tail[tail.length - 1])) {
+        return tail;
+      }
+    }
+  }
+
+  // Prioritas 3: 5 kata terakhir yang bersih dari kata sambung di tepi
+  const tail = words.slice(-5);
+  while (tail.length > 3 && isConnector(tail[0])) tail.shift();
+  while (tail.length > 3 && isConnector(tail[tail.length - 1])) tail.pop();
+  return tail;
+}
+
+/**
  * Fallback bila LLM tidak tersedia/gagal: memakai judul pendek yang UTUH (atau satu klausa
- * utuh darinya). Judul tidak pernah dipotong di tengah kalimat.
- * Prioritas: 3-5 kata → 6-8 kata → apa pun yang tersedia (tetap utuh, hanya dipecah dua baris).
+ * utuh darinya). Judul tidak pernah dipotong acak dan tidak pernah menumpahkan 12+ kata ke kanvas.
+ * Prioritas: 3-5 kata → 6 kata → klausa inti utuh 3-6 kata.
  */
 export function buildIntactFallbackHeadline(
   candidates: readonly (string | undefined | null)[],
+  excludeCombined?: ReadonlySet<string>,
 ): ThumbnailHeadlineCopy & { source: ThumbnailHeadlineSource } {
   const sources = candidates
     .map((c) => (c ?? "").trim())
@@ -339,31 +399,84 @@ export function buildIntactFallbackHeadline(
 
   const phraseSets = sources.map((raw) => ({
     whole: prepareWords(raw),
-    clauses: extractClauses(raw).map(prepareWords),
+    clauses: extractClauses(raw).map(prepareWords).filter((c) => c.length > 0),
   }));
+
+  const isExcluded = (copy: ThumbnailHeadlineCopy): boolean => {
+    if (!excludeCombined || excludeCombined.size === 0) return false;
+    return excludeCombined.has(`${copy.top_text} ${copy.highlight_text}`.trim().toUpperCase());
+  };
 
   const inRange = (w: readonly string[], lo: number, hi: number) => w.length >= lo && w.length <= hi;
   const ranges: ReadonlyArray<[number, number]> = [
     [THUMBNAIL_HEADLINE_MIN_WORDS, THUMBNAIL_HEADLINE_MAX_WORDS],
-    [THUMBNAIL_HEADLINE_MAX_WORDS + 1, FALLBACK_MAX_WORDS],
+    [THUMBNAIL_HEADLINE_MAX_WORDS + 1, Math.min(6, FALLBACK_MAX_WORDS)],
+    [7, FALLBACK_MAX_WORDS],
   ];
 
   for (const [lo, hi] of ranges) {
     for (const set of phraseSets) {
-      const clause = set.clauses.find((c) => inRange(c, lo, hi));
-      if (clause && (set.whole.length > THUMBNAIL_HEADLINE_MAX_WORDS || clause.length < set.whole.length)) {
-        return { ...splitWordsIntoCopy(clause), source: "fallback_title" };
+      for (const clause of set.clauses) {
+        if (
+          inRange(clause, lo, hi) &&
+          (set.whole.length > THUMBNAIL_HEADLINE_MAX_WORDS || clause.length < set.whole.length)
+        ) {
+          const copy = splitWordsIntoCopy(clause);
+          if (!isExcluded(copy)) {
+            return { ...copy, source: "fallback_title" };
+          }
+        }
       }
       if (inRange(set.whole, lo, hi)) {
-        return { ...splitWordsIntoCopy(set.whole), source: "fallback_title" };
+        const copy = splitWordsIntoCopy(set.whole);
+        if (!isExcluded(copy)) {
+          return { ...copy, source: "fallback_title" };
+        }
       }
     }
   }
 
-  // Judul sangat pendek (1-2 kata) atau sangat panjang tanpa klausa pendek: tetap utuh.
+  // Bila kandidat hanya berupa kalimat sangat panjang (>8 kata), ringkas ke klausa inti utuh (maks 6 kata)
+  for (const set of phraseSets) {
+    const pool = [...set.clauses, set.whole].filter((w) => w.length > 0);
+    for (const w of pool) {
+      const condensed = condenseOverlongWords(w);
+      const copy = splitWordsIntoCopy(condensed);
+      if (copy.highlight_text && !isExcluded(copy)) {
+        return { ...copy, source: "fallback_title" };
+      }
+    }
+  }
+
   const first = phraseSets.find((s) => s.whole.length > 0);
   if (first) {
-    return { ...splitWordsIntoCopy(first.whole), source: "fallback_title" };
+    return { ...splitWordsIntoCopy(condenseOverlongWords(first.whole)), source: "fallback_title" };
   }
   return { top_text: "", highlight_text: "", source: "fallback_title" };
+}
+
+/**
+ * Menghasilkan 3 variasi headline fallback (A/B/C) yang BERBEDA dari kumpulan judul, hook,
+ * dan teks scene proyek agar kartu A/B/C tidak menampilkan teks yang identik.
+ */
+export function buildDistinctFallbackHeadlineSet(
+  candidates: readonly (string | undefined | null)[],
+): [
+  ThumbnailHeadlineCopy & { source: ThumbnailHeadlineSource },
+  ThumbnailHeadlineCopy & { source: ThumbnailHeadlineSource },
+  ThumbnailHeadlineCopy & { source: ThumbnailHeadlineSource },
+] {
+  const used = new Set<string>();
+  const picked: Array<ThumbnailHeadlineCopy & { source: ThumbnailHeadlineSource }> = [];
+
+  for (let i = 0; i < 3; i += 1) {
+    const next = buildIntactFallbackHeadline(candidates, used);
+    const key = `${next.top_text} ${next.highlight_text}`.trim().toUpperCase();
+    if (key) {
+      used.add(key);
+    }
+    picked.push(next);
+  }
+
+  return [picked[0], picked[1], picked[2]];
 }

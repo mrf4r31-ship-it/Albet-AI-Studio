@@ -61,8 +61,17 @@ DEFAULT_AUTOPILOT_CONFIG: dict[str, Any] = {
     "youtube_visibility": "public",  # "public" | "private" | "unlisted"
     "publish_mode": "scheduled",  # "scheduled" (slot prime-time WIB) | "immediate"
     "rotate_styles": False,
-    "default_video_style": "cinematic_storytelling",  # Kunci ke Anime Studio Ghibli 2D Hangat + Maskot Chibi!
-    "language_style": "santai_hangat",  # "sehari_hari" | "santai_hangat" | "gaul" | "formal"
+    "default_video_style": "cinematic_storytelling",  # Kunci ke estetika Manhwa/Anime 2D seragam dengan Maskot ALBET STUDIO
+    "language_style": "tongkrongan_cerdas",  # Sama persis dengan default gaya bahasa Studio Lab
+    "color_grade": "kodak_warm",  # Color grading sinematik identik dengan DEFAULT_CINEMATIC_CONFIG di Lab
+    "subtitle_style": "auto",  # auto -> clean_longform (16:9) / dynamic_shorts (9:16)
+    "subtitle_accent_hex": "#FFD600",  # Warna highlight kata aktif identik dengan Lab
+    "enable_mascot": True,
+    "mascot_channel_name": "ALBET STUDIO",
+    "enable_voice_eq": True,
+    "enable_sfx": True,
+    "enable_crossfade": True,
+    "show_progress_bar": False,  # Default OFF sesuai preferensi terbaru
 }
 
 CURIOSITY_TOPIC_TEMPLATES: tuple[str, ...] = (
@@ -334,7 +343,18 @@ class UnlimitedAutopilotEngine:
                 voice_id=str(cfg.get("voice_id") or "id-ID-ArdiNeural"),
                 auto_pilot=True,
                 raw_asset_source="ai_illustration",
-                language_style=str(cfg.get("language_style") or "santai_hangat"),
+                language_style=str(cfg.get("language_style") or "tongkrongan_cerdas"),
+                editing_profile={
+                    "color_grade": cfg.get("color_grade", "kodak_warm"),
+                    "subtitle_style": cfg.get("subtitle_style", "auto"),
+                    "subtitle_accent_hex": cfg.get("subtitle_accent_hex", "#FFD600"),
+                    "enable_mascot": cfg.get("enable_mascot", True),
+                    "mascot_channel_name": cfg.get("mascot_channel_name", "ALBET STUDIO"),
+                    "enable_voice_eq": cfg.get("enable_voice_eq", True),
+                    "enable_sfx": cfg.get("enable_sfx", True),
+                    "enable_crossfade": cfg.get("enable_crossfade", True),
+                    "show_progress_bar": cfg.get("show_progress_bar", False),
+                },
             )
 
             # Konfigurasi jadwal & visibilitas YouTube otomatis

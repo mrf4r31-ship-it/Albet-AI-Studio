@@ -1162,7 +1162,7 @@ export function createThumbnailDocumentFromSpec(
     layers.push(
       createAutoHostLayer({
         name: "Subjek Fokus",
-        x: isPortrait ? 0.5 : 0.77,
+        x: isPortrait ? 0.5 : 0.785,
         y: isPortrait ? 0.74 : 0.62,
         width: isPortrait ? 0.6 : 0.42,
         height: isPortrait ? 0.42 : 0.84,
@@ -1176,7 +1176,7 @@ export function createThumbnailDocumentFromSpec(
     layers.push(
       createNewShapeLayer("circle_focus", {
         name: "Lingkaran Sorot Fokus",
-        x: isPortrait ? 0.34 : 0.635,
+        x: isPortrait ? 0.34 : 0.65,
         y: isPortrait ? 0.6 : 0.328,
         width: isPortrait ? 0.24 : 0.115,
         height: isPortrait ? 0.14 : 0.2,
@@ -1190,16 +1190,16 @@ export function createThumbnailDocumentFromSpec(
       createNewTextLayer({
         name: "Top Text (Pengantar)",
         text: topCopy,
-        x: isPortrait ? 0.5 : 0.28,
-        y: isPortrait ? 0.18 : 0.35,
+        x: isPortrait ? 0.5 : 0.31,
+        y: isPortrait ? 0.18 : 0.34,
         fontSize: isPortrait ? 70 : 78,
         fontStyle: "montserrat",
         color: spec.headlineColor || "#ffffff",
         strokeColor: "rgba(5, 8, 16, 0.52)",
         strokeWidth: 2,
         shadow: true,
-        lineHeight: 0.98,
-        maxWidthRatio: isPortrait ? 0.86 : 0.5,
+        lineHeight: 1.0,
+        maxWidthRatio: isPortrait ? 0.84 : 0.48,
       }),
     );
 
@@ -1207,8 +1207,8 @@ export function createThumbnailDocumentFromSpec(
       createNewTextLayer({
         name: "Highlight Text (Raksasa)",
         text: highlightCopy,
-        x: isPortrait ? 0.5 : 0.28,
-        y: isPortrait ? 0.28 : 0.51,
+        x: isPortrait ? 0.5 : 0.31,
+        y: isPortrait ? 0.3 : 0.54,
         fontSize: isPortrait ? 96 : 108,
         fontStyle: "montserrat",
         color: accent,
@@ -1216,19 +1216,19 @@ export function createThumbnailDocumentFromSpec(
         strokeWidth: 2,
         shadow: true,
         lineHeight: 0.98,
-        maxWidthRatio: isPortrait ? 0.86 : 0.5,
+        maxWidthRatio: isPortrait ? 0.84 : 0.48,
       }),
     );
 
     layers.push(
       createNewShapeLayer("arrow", {
         name: "Panah Menuju Fokus",
-        x: isPortrait ? 0.44 : 0.48,
-        y: isPortrait ? 0.49 : 0.72,
-        width: 0.16,
-        height: 0.13,
+        x: isPortrait ? 0.44 : 0.47,
+        y: isPortrait ? 0.49 : 0.77,
+        width: 0.14,
+        height: 0.1,
         color: accent,
-        rotation: isPortrait ? 48 : -24,
+        rotation: isPortrait ? 48 : -18,
       }),
     );
   } else {
@@ -1236,7 +1236,7 @@ export function createThumbnailDocumentFromSpec(
     layers.push(
       createAutoHostLayer({
         name: "Subjek / Karakter",
-        x: isPortrait ? 0.5 : 0.77,
+        x: isPortrait ? 0.5 : 0.785,
         y: isPortrait ? 0.74 : 0.62,
         width: isPortrait ? 0.6 : 0.42,
         height: isPortrait ? 0.42 : 0.84,
@@ -1251,16 +1251,16 @@ export function createThumbnailDocumentFromSpec(
       createNewTextLayer({
         name: "Top Text (Pengantar)",
         text: topCopy,
-        x: isPortrait ? 0.5 : 0.28,
-        y: isPortrait ? 0.18 : 0.35,
+        x: isPortrait ? 0.5 : 0.31,
+        y: isPortrait ? 0.18 : 0.34,
         fontSize: isPortrait ? 70 : 78,
         fontStyle: "montserrat",
         color: spec.headlineColor || "#ffffff",
         strokeColor: "rgba(5, 8, 16, 0.52)",
         strokeWidth: 2,
         shadow: true,
-        lineHeight: 0.98,
-        maxWidthRatio: isPortrait ? 0.86 : 0.5,
+        lineHeight: 1.0,
+        maxWidthRatio: isPortrait ? 0.84 : 0.48,
       }),
     );
 
@@ -1268,8 +1268,8 @@ export function createThumbnailDocumentFromSpec(
       createNewTextLayer({
         name: "Highlight Text (Raksasa)",
         text: highlightCopy,
-        x: isPortrait ? 0.5 : 0.28,
-        y: isPortrait ? 0.28 : 0.51,
+        x: isPortrait ? 0.5 : 0.31,
+        y: isPortrait ? 0.3 : 0.54,
         fontSize: isPortrait ? 96 : 108,
         fontStyle: "montserrat",
         color: accent,
@@ -1277,32 +1277,34 @@ export function createThumbnailDocumentFromSpec(
         strokeWidth: 2,
         shadow: true,
         lineHeight: 0.98,
-        maxWidthRatio: isPortrait ? 0.86 : 0.5,
+        maxWidthRatio: isPortrait ? 0.84 : 0.48,
       }),
     );
 
     layers.push(
       createNewShapeLayer("arrow", {
         name: "Panah Penunjuk",
-        x: isPortrait ? 0.5 : 0.49,
-        y: isPortrait ? 0.49 : 0.76,
-        width: 0.16,
-        height: 0.11,
+        x: isPortrait ? 0.5 : 0.47,
+        y: isPortrait ? 0.49 : 0.77,
+        width: 0.14,
+        height: 0.095,
         color: accent,
-        rotation: isPortrait ? 42 : -18,
+        rotation: isPortrait ? 42 : -14,
       }),
     );
   }
 
+  const resolvedBgUrl = options.backgroundImageUrl ?? spec.backgroundImageUrl;
   return {
     aspect: spec.aspect,
     background: {
-      imageUrl: options.backgroundImageUrl ?? spec.backgroundImageUrl,
+      imageUrl: resolvedBgUrl,
       primaryColor: spec.customBgPrimary || "#0b1120",
       secondaryColor: spec.customBgSecondary || "#1e293b",
-      scale: 1,
+      // Sedikit zoom & geser atas (9%) saat latar gambar terpasang agar watermark sudut kanan-bawah (mis. pollinations.ai) otomatis terpotong bersih
+      scale: resolvedBgUrl ? 1.09 : 1,
       offsetX: 0,
-      offsetY: 0,
+      offsetY: resolvedBgUrl ? 0.035 : 0,
       brightness: 0.96,
       contrast: 1.15,
       blur: 0,
@@ -1325,6 +1327,155 @@ export function createThumbnailDocumentFromSpec(
   };
 }
 
+/**
+ * Membungkus teks secara seimbang (balanced word-wrap) ke 1-3 baris agar teks panjang
+ * TIDAK PERNAH meluap keluar sisi kiri/kanan kanvas atau menabrak wajah maskot.
+ */
+function wrapBalancedThumbnailLines(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxAllowedW: number,
+  maxLines = 3,
+): string[] {
+  const manualLines = (text || " ").split("\n");
+  const out: string[] = [];
+
+  for (const rawLine of manualLines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) {
+      out.push(" ");
+      continue;
+    }
+    if (ctx.measureText(trimmed).width <= maxAllowedW) {
+      out.push(trimmed);
+      continue;
+    }
+    const words = trimmed.split(/\s+/).filter(Boolean);
+    if (words.length <= 1) {
+      out.push(trimmed);
+      continue;
+    }
+
+    // Coba pecah seimbang menjadi 2 baris dulu (paling enak dibaca untuk thumbnail!)
+    if (maxLines >= 2) {
+      let bestSplit = -1;
+      let bestMaxW = Number.POSITIVE_INFINITY;
+      for (let k = 1; k < words.length; k += 1) {
+        const l1 = words.slice(0, k).join(" ");
+        const l2 = words.slice(k).join(" ");
+        const maxW = Math.max(ctx.measureText(l1).width, ctx.measureText(l2).width);
+        if (maxW < bestMaxW) {
+          bestMaxW = maxW;
+          bestSplit = k;
+        }
+      }
+      if (bestSplit > 0 && bestMaxW <= maxAllowedW) {
+        out.push(words.slice(0, bestSplit).join(" "), words.slice(bestSplit).join(" "));
+        continue;
+      }
+    }
+
+    // Greedy wrap untuk kalimat sangat panjang (maks `maxLines` baris)
+    const wrapped: string[] = [];
+    let current = words[0];
+    for (let i = 1; i < words.length; i += 1) {
+      const candidate = `${current} ${words[i]}`;
+      if (ctx.measureText(candidate).width <= maxAllowedW || wrapped.length >= maxLines - 1) {
+        current = candidate;
+      } else {
+        wrapped.push(current);
+        current = words[i];
+      }
+    }
+    wrapped.push(current);
+    out.push(...wrapped);
+  }
+
+  return out.length > 0 ? out : [" "];
+}
+
+interface ComputedTextLayerLayout {
+  fontPx: number;
+  lines: string[];
+  maxLineW: number;
+  lineH: number;
+  boxW: number;
+  boxH: number;
+  maxAllowedW: number;
+}
+
+function computeTextLayerLayout(
+  ctx: CanvasRenderingContext2D,
+  layer: ThumbnailTextLayer,
+  canvasW: number,
+  overrideFontPx?: number,
+): ComputedTextLayerLayout {
+  const scaleFactor = canvasW / 1280;
+  const targetFontPx = overrideFontPx ?? Math.max(16, Math.round(layer.fontSize * scaleFactor));
+  const displayText = layer.uppercase ? layer.text.toUpperCase() : layer.text;
+  const fontStack = resolveThumbnailFontStack(layer.fontStyle);
+  const fontWeight = resolveThumbnailFontWeight(layer.fontStyle);
+  const padX = layer.bgColor ? layer.bgPaddingX * scaleFactor : 0;
+  const padY = layer.bgColor ? layer.bgPaddingY * scaleFactor : 0;
+  const maxAllowedW =
+    layer.maxWidthRatio && layer.maxWidthRatio > 0.15
+      ? Math.max(120, canvasW * layer.maxWidthRatio - padX * 2)
+      : canvasW * 0.9 - padX * 2;
+
+  let fontPx = targetFontPx;
+  const minFontPx = Math.max(18, Math.round(22 * scaleFactor));
+  const singleLineMinPx = Math.max(minFontPx, Math.round(targetFontPx * 0.72));
+  const rawLines = (displayText || " ").split("\n");
+  let lines = rawLines;
+
+  // 1. Jika muat 1 baris dengan sedikit penyesuaian (sampai 72% ukuran target), pertahankan 1 baris tegas
+  if (!displayText.includes("\n")) {
+    let probePx = targetFontPx;
+    let fitSingle = false;
+    while (probePx >= singleLineMinPx) {
+      ctx.font = `${fontWeight} ${probePx}px ${fontStack}`;
+      if (ctx.measureText(displayText || " ").width <= maxAllowedW) {
+        fontPx = probePx;
+        lines = [displayText || " "];
+        fitSingle = true;
+        break;
+      }
+      probePx -= Math.max(2, Math.round(3 * scaleFactor));
+    }
+
+    // 2. Bila tetap panjang (4+ kata), wrap seimbang ke 2-3 baris lalu auto-fit sampai 100% masuk maxAllowedW!
+    if (!fitSingle) {
+      fontPx = Math.max(minFontPx, Math.round(targetFontPx * 0.88));
+      while (fontPx >= minFontPx) {
+        ctx.font = `${fontWeight} ${fontPx}px ${fontStack}`;
+        lines = wrapBalancedThumbnailLines(ctx, displayText, maxAllowedW, 3);
+        const widest = Math.max(...lines.map((l) => ctx.measureText(l || " ").width));
+        if (widest <= maxAllowedW) break;
+        fontPx -= Math.max(2, Math.round(3 * scaleFactor));
+      }
+    }
+  } else {
+    while (fontPx >= minFontPx) {
+      ctx.font = `${fontWeight} ${fontPx}px ${fontStack}`;
+      lines = wrapBalancedThumbnailLines(ctx, displayText, maxAllowedW, 3);
+      const widest = Math.max(...lines.map((l) => ctx.measureText(l || " ").width));
+      if (widest <= maxAllowedW) break;
+      fontPx -= Math.max(2, Math.round(3 * scaleFactor));
+    }
+  }
+
+  ctx.font = `${fontWeight} ${fontPx}px ${fontStack}`;
+  const maxLineW = Math.min(
+    maxAllowedW,
+    Math.max(40, ...lines.map((line) => ctx.measureText(line || " ").width)),
+  );
+  const lineH = fontPx * (layer.lineHeight ?? 1.0);
+  const boxW = maxLineW + padX * 2;
+  const boxH = lines.length * lineH + padY * 2;
+
+  return { fontPx, lines, maxLineW, lineH, boxW, boxH, maxAllowedW };
+}
+
 export function measureThumbnailLayerBounds(
   layer: ThumbnailLayer,
   canvasW: number,
@@ -1336,25 +1487,28 @@ export function measureThumbnailLayerBounds(
 
   if (layer.kind === "text") {
     const scaleFactor = canvasW / 1280;
+    if (ctx) {
+      ctx.save();
+      const layout = computeTextLayerLayout(ctx, layer, canvasW);
+      ctx.restore();
+      const padX = layer.bgColor ? 0 : 10 * scaleFactor;
+      const padY = layer.bgColor ? 0 : 8 * scaleFactor;
+      const totalW = layout.boxW + padX * 2;
+      const totalH = layout.boxH + padY * 2;
+      return {
+        x: cx - totalW / 2,
+        y: cy - totalH / 2,
+        w: totalW,
+        h: totalH,
+      };
+    }
     const fontPx = Math.max(16, Math.round(layer.fontSize * scaleFactor));
     const displayText = layer.uppercase ? layer.text.toUpperCase() : layer.text;
     const lines = (displayText || " ").split("\n");
     const padX = layer.bgColor ? layer.bgPaddingX * scaleFactor : 10 * scaleFactor;
     const padY = layer.bgColor ? layer.bgPaddingY * scaleFactor : 8 * scaleFactor;
-    let maxLineW = fontPx * 2.5;
-    const fontWeight = resolveThumbnailFontWeight(layer.fontStyle);
-    if (ctx) {
-      ctx.save();
-      ctx.font = `${fontWeight} ${fontPx}px ${resolveThumbnailFontStack(layer.fontStyle)}`;
-      maxLineW = Math.max(
-        40,
-        ...lines.map((line) => ctx.measureText(line || " ").width),
-      );
-      ctx.restore();
-    } else {
-      const longest = Math.max(1, ...lines.map((l) => l.length));
-      maxLineW = longest * fontPx * 0.58;
-    }
+    const longest = Math.max(1, ...lines.map((l) => l.length));
+    const maxLineW = longest * fontPx * 0.58;
     const lineH = fontPx * (layer.lineHeight ?? 1.0);
     const totalW = maxLineW + padX * 2;
     const totalH = lines.length * lineH + padY * 2;
@@ -1547,43 +1701,40 @@ export function renderThumbnailDocument(
     ctx.restore();
   }
 
-  // 3.5 Pre-compute auto-fit font sizes agar hirarki highlight_text (+35%–40% lebih besar daripada top_text)
-  // tetap terjaga secara matematis walau teks highlight sedikit lebih panjang dari top_text!
-  const computedFontPxByLayerId = new Map<string, number>();
-  const measureFittedFontPx = (layer: ThumbnailTextLayer): number => {
-    let fontPx = Math.max(16, Math.round(layer.fontSize * scaleFactor));
-    const displayText = layer.uppercase ? layer.text.toUpperCase() : layer.text;
-    const lines = (displayText || " ").split("\n");
-    const fontStack = resolveThumbnailFontStack(layer.fontStyle);
-    const fontWeight = resolveThumbnailFontWeight(layer.fontStyle);
-    if (layer.maxWidthRatio && layer.maxWidthRatio > 0.15) {
-      const maxAllowedW =
-        width * layer.maxWidthRatio -
-        (layer.bgColor ? layer.bgPaddingX * 2 * scaleFactor : 0);
-      while (fontPx > Math.round(28 * scaleFactor)) {
-        ctx.font = `${fontWeight} ${fontPx}px ${fontStack}`;
-        const widest = Math.max(...lines.map((l) => ctx.measureText(l || " ").width));
-        if (widest <= maxAllowedW) break;
-        fontPx -= Math.max(2, Math.round(4 * scaleFactor));
-      }
-    }
-    return fontPx;
-  };
+  // 3.5 Pre-compute auto-wrap + auto-fit layout & anti-tabrak vertikal antara top_text dan highlight_text
+  const computedTextLayoutById = new Map<string, ComputedTextLayerLayout>();
+  const computedYOffsetById = new Map<string, number>();
 
   const headlineLayers = doc.layers.filter(
     (l): l is ThumbnailTextLayer =>
       l.visible && l.kind === "text" && l.text.trim().toUpperCase() !== "VS",
   );
   for (const tl of headlineLayers) {
-    computedFontPxByLayerId.set(tl.id, measureFittedFontPx(tl));
+    computedTextLayoutById.set(tl.id, computeTextLayerLayout(ctx, tl, width));
   }
   if (headlineLayers.length === 2) {
     const [topL, hlL] = headlineLayers;
-    const topPx = computedFontPxByLayerId.get(topL.id) ?? Math.round(topL.fontSize * scaleFactor);
-    const hlPx = computedFontPxByLayerId.get(hlL.id) ?? Math.round(hlL.fontSize * scaleFactor);
-    const maxTopForHierarchy = Math.max(Math.round(28 * scaleFactor), Math.round(hlPx / 1.37));
-    if (topPx > maxTopForHierarchy) {
-      computedFontPxByLayerId.set(topL.id, maxTopForHierarchy);
+    const topLayout = computedTextLayoutById.get(topL.id);
+    const hlLayout = computedTextLayoutById.get(hlL.id);
+    if (topLayout && hlLayout) {
+      // Pastikan hirarki ukuran highlight_text >= 1.35x top_text tetap terjaga secara visual
+      const maxTopForHierarchy = Math.max(Math.round(24 * scaleFactor), Math.round(hlLayout.fontPx / 1.37));
+      let nextTopLayout = topLayout;
+      if (topLayout.fontPx > maxTopForHierarchy) {
+        nextTopLayout = computeTextLayerLayout(ctx, topL, width, maxTopForHierarchy);
+        computedTextLayoutById.set(topL.id, nextTopLayout);
+      }
+      // Cegah tabrakan vertikal bila top_text atau highlight_text membungkus jadi 2 baris
+      if (Math.abs(topL.x - hlL.x) < 0.15) {
+        const topBottom = topL.y * height + nextTopLayout.boxH / 2;
+        const hlTop = hlL.y * height - hlLayout.boxH / 2;
+        const minGap = 14 * scaleFactor;
+        if (hlTop < topBottom + minGap) {
+          const overlap = topBottom + minGap - hlTop;
+          computedYOffsetById.set(topL.id, -overlap * 0.48);
+          computedYOffsetById.set(hlL.id, overlap * 0.52);
+        }
+      }
     }
   }
 
@@ -1591,8 +1742,21 @@ export function renderThumbnailDocument(
   for (const layer of doc.layers) {
     if (!layer.visible) continue;
 
-    const cx = layer.x * width;
-    const cy = layer.y * height;
+    let cx = layer.x * width;
+    let cy = layer.y * height + (computedYOffsetById.get(layer.id) ?? 0);
+
+    // Pastikan layer teks tidak pernah terpotong keluar batas tepi kiri/kanan kanvas!
+    if (layer.kind === "text" && layer.rotation === 0) {
+      const layout =
+        computedTextLayoutById.get(layer.id) ?? computeTextLayerLayout(ctx, layer, width);
+      const safeMarginX = 28 * scaleFactor;
+      const halfW = layout.boxW / 2;
+      if (cx - halfW < safeMarginX) {
+        cx = safeMarginX + halfW;
+      } else if (cx + halfW > width - safeMarginX) {
+        cx = width - safeMarginX - halfW;
+      }
+    }
 
     ctx.save();
     ctx.translate(cx, cy);
@@ -1775,39 +1939,15 @@ export function renderThumbnailDocument(
         );
       }
     } else if (layer.kind === "text") {
-      let fontPx =
-        computedFontPxByLayerId.get(layer.id) ??
-        Math.max(16, Math.round(layer.fontSize * scaleFactor));
-      const displayText = layer.uppercase ? layer.text.toUpperCase() : layer.text;
-      const lines = (displayText || " ").split("\n");
+      const layout =
+        computedTextLayoutById.get(layer.id) ?? computeTextLayerLayout(ctx, layer, width);
+      const { fontPx, lines, maxLineW, lineH, boxW, boxH, maxAllowedW } = layout;
       const fontStack = resolveThumbnailFontStack(layer.fontStyle);
       const fontWeight = resolveThumbnailFontWeight(layer.fontStyle);
-
-      // Auto-fit proporsional bila layer belum terhitung di pre-pass
-      if (!computedFontPxByLayerId.has(layer.id) && layer.maxWidthRatio && layer.maxWidthRatio > 0.15) {
-        const maxAllowedW = width * layer.maxWidthRatio - (layer.bgColor ? layer.bgPaddingX * 2 * scaleFactor : 0);
-        while (fontPx > Math.round(28 * scaleFactor)) {
-          ctx.font = `${fontWeight} ${fontPx}px ${fontStack}`;
-          const widest = Math.max(...lines.map((l) => ctx.measureText(l || " ").width));
-          if (widest <= maxAllowedW) break;
-          fontPx -= Math.max(2, Math.round(4 * scaleFactor));
-        }
-      }
-
-      const lineH = fontPx * (layer.lineHeight ?? 1.0);
 
       ctx.font = `${fontWeight} ${fontPx}px ${fontStack}`;
       ctx.textAlign = layer.align;
       ctx.textBaseline = "middle";
-
-      const maxLineW = Math.max(
-        40,
-        ...lines.map((line) => ctx.measureText(line || " ").width),
-      );
-      const padX = layer.bgColor ? layer.bgPaddingX * scaleFactor : 0;
-      const padY = layer.bgColor ? layer.bgPaddingY * scaleFactor : 0;
-      const boxW = maxLineW + padX * 2;
-      const boxH = lines.length * lineH + padY * 2;
 
       if (layer.bgColor) {
         ctx.save();
@@ -1849,6 +1989,7 @@ export function renderThumbnailDocument(
         const yPos = startY + idx * lineH;
 
         drawModernSoftShadowText(ctx, line, textX, yPos, scaleFactor, layer.color, {
+          maxWidth: maxAllowedW,
           strokeWidth: layer.strokeWidth,
           strokeColor: layer.strokeColor,
           enableShadow: Boolean(layer.shadow && !layer.bgColor),

@@ -56,8 +56,28 @@ const SAFE_MODEL_ID_PATTERN = /^[a-zA-Z0-9._/-]{2,120}$/;
 const SAFE_CF_MODEL_ID_PATTERN = /^@cf\/[a-zA-Z0-9._/-]{3,120}$/;
 const SAFE_CF_ACCOUNT_ID_PATTERN = /^[a-zA-Z0-9_-]{8,64}$/;
 
-export const DEFAULT_NEGATIVE_PROMPT =
-  "multi-panel, comic strip, comic panels, comic grid, split screen, diptych, triptych, collage, storyboard, frames, borders, letterbox bars, text, words, letters, numbers, gibberish, typography, captions, speech bubbles, watermark, logo, signature, deformed hands, extra fingers, mutated fingers, fused fingers, missing limbs, extra limbs, mutated anatomy, distorted face, asymmetric eyes, cropped head, cut off head, blurry, out of focus, muddy details, lowres, jpeg artifacts, worst quality, bad anatomy";
+export const GLOBAL_STYLE_SUFFIX =
+  ", modern Korean manhwa webtoon background art style, clean crisp lineart, rich cinematic cel-shading, cohesive moody atmospheric lighting, high detail, 2D anime illustration, no text, no watermark";
+
+export const GLOBAL_NEGATIVE_PROMPT =
+  "text, letters, numbers, watermark, signature, logo, gibberish text, deformed hands, extra fingers, mutated anatomy, extra limbs, distorted face, blurry, lowres, 3d render, photorealistic, cluttered composition, split screen, collage, bad perspective";
+
+export const DEFAULT_NEGATIVE_PROMPT = GLOBAL_NEGATIVE_PROMPT;
+
+export function sanitizeUpstreamImagePrompt(rawPrompt: string, maxChars = 1020): string {
+  const existingStyleTail =
+    /,?\s*modern\s+korean\s+manhwa\s+webtoon\s+background\s+art\s+style[\s\S]*$/i;
+  let body = (rawPrompt || "")
+    .replace(existingStyleTail, "")
+    .replace(/["'`“”‘’«»]+/g, "")
+    .replace(/\s+/g, " ")
+    .replace(/^[\s,;.]+|[\s,;.]+$/g, "");
+  const bodyBudget = Math.max(100, maxChars - GLOBAL_STYLE_SUFFIX.length);
+  if (body.length > bodyBudget) {
+    body = body.slice(0, bodyBudget).replace(/\s+\S*$/, "").replace(/[\s,;.]+$/g, "");
+  }
+  return `${body}${GLOBAL_STYLE_SUFFIX}`;
+}
 
 export function isValidRasterImageBuffer(buf: Buffer): boolean {
   if (!buf || buf.byteLength < 8) {
@@ -264,11 +284,7 @@ function fitUpstreamDimensions(
 }
 
 function compactPollinationsPrompt(prompt: string, maxChars = 1050): string {
-  const clean = prompt.replace(/\s+/g, " ").trim();
-  if (clean.length <= maxChars) {
-    return clean;
-  }
-  return clean.slice(0, maxChars).replace(/\s+\S*$/, "").trim();
+  return sanitizeUpstreamImagePrompt(prompt, maxChars);
 }
 
 async function readJsonBody(
@@ -422,6 +438,7 @@ async function proxyPollinationsImage(params: {
       model: attempt.model,
       nologo: "true",
       enhance: "false",
+      negative_prompt: (params.negativePrompt || GLOBAL_NEGATIVE_PROMPT).trim(),
     });
     const url = `${attempt.baseUrl}/${attemptPrompt}?${query.toString()}`;
     const headers: Record<string, string> = {
@@ -688,6 +705,8 @@ async function proxyCloudflareWorkersAiImage(params: {
           : isLeonardo
             ? {
                 prompt: params.prompt,
+                negative_prompt:
+                  params.negativePrompt || GLOBAL_NEGATIVE_PROMPT,
                 width: params.width,
                 height: params.height,
                 num_steps: 20,
@@ -696,7 +715,7 @@ async function proxyCloudflareWorkersAiImage(params: {
             : {
                 prompt: params.prompt,
                 negative_prompt:
-                  params.negativePrompt || DEFAULT_NEGATIVE_PROMPT,
+                  params.negativePrompt || GLOBAL_NEGATIVE_PROMPT,
                 width: params.width,
                 height: params.height,
                 num_steps: 20,
@@ -858,7 +877,7 @@ async function proxyAiHordeImage(params: {
   const activeKey = keys[0] || AI_HORDE_ANONYMOUS_KEY;
   const isAnonymous = activeKey === AI_HORDE_ANONYMOUS_KEY;
   const primaryDim = resolveAiHordeDimensions(params.width, params.height, isAnonymous);
-  const safePrompt = params.prompt.trim().slice(0, 820);
+  const safePrompt = sanitizeUpstreamImagePrompt(params.prompt, 820);
 
   const dimensionAttempts: Array<{ width: number; height: number; steps: number }> = [
     { ...primaryDim, steps: isAnonymous ? 16 : 20 },
@@ -1078,6 +1097,7 @@ async function proxyAiHordeImage(params: {
 async function proxyCustomOpenAiCompatibleImage(params: {
   endpointUrl: string;
   prompt: string;
+  negativePrompt?: string;
   width: number;
   height: number;
   seed: number;
@@ -1118,6 +1138,7 @@ async function proxyCustomOpenAiCompatibleImage(params: {
         body: JSON.stringify({
           model: modelName,
           prompt: params.prompt,
+          negative_prompt: params.negativePrompt || GLOBAL_NEGATIVE_PROMPT,
           width: params.width,
           height: params.height,
           size: `${params.width}x${params.height}`,
@@ -1314,18 +1335,19 @@ export async function handleAiImageNodeRequest(
     return;
   }
 
-  const prompt = typeof body.prompt === "string" ? body.prompt.trim() : "";
-  if (prompt.length < 3 || prompt.length > 2400) {
+  const rawPrompt = typeof body.prompt === "string" ? body.prompt.trim() : "";
+  if (rawPrompt.length < 3 || rawPrompt.length > 2400) {
     sendJson(res, 400, {
       code: "INVALID_PROMPT",
       error: "Prompt gambar harus 3–2400 karakter.",
     });
     return;
   }
+  const prompt = sanitizeUpstreamImagePrompt(rawPrompt, 1020);
   const negativePrompt =
     typeof body.negativePrompt === "string" && body.negativePrompt.trim().length > 0
       ? body.negativePrompt.trim().slice(0, 800)
-      : DEFAULT_NEGATIVE_PROMPT;
+      : GLOBAL_NEGATIVE_PROMPT;
 
   const { width, height } = fitUpstreamDimensions(body.width, body.height);
   const seed =
@@ -1416,6 +1438,7 @@ export async function handleAiImageNodeRequest(
       const result = await proxyCustomOpenAiCompatibleImage({
         endpointUrl,
         prompt,
+        negativePrompt,
         width,
         height,
         seed,

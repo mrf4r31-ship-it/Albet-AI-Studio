@@ -108,11 +108,12 @@ export function computeOrganicSpeechMouthLevel(
   }
 
   const syllable =
-    0.52 * (0.5 + 0.5 * Math.sin(t * 21.5)) +
-    0.3 * (0.5 + 0.5 * Math.sin(t * 13.8 + 1.1)) +
-    0.18 * (0.5 + 0.5 * Math.sin(t * 7.4 + 2.3));
-  const shaped = Math.pow(Math.max(0, (syllable - 0.24) / 0.76), 1.15);
-  return Math.max(0, Math.min(0.92, shaped * phraseEnv));
+    0.5 * (0.5 + 0.5 * Math.sin(t * 17.8)) +
+    0.32 * (0.5 + 0.5 * Math.sin(t * 11.2 + 1.05)) +
+    0.18 * (0.5 + 0.5 * Math.sin(t * 6.1 + 2.2));
+  const wordEnv = 0.66 + 0.34 * (0.5 + 0.5 * Math.sin(t * 4.6 + 0.35));
+  const shaped = Math.pow(Math.max(0, (syllable - 0.25) / 0.75), 1.18);
+  return Math.max(0, Math.min(0.9, shaped * wordEnv * phraseEnv));
 }
 
 /**
@@ -216,6 +217,623 @@ const MANHWA_MASTER_ASSETS = {
 } as const;
 
 type ManhwaSpriteKey = keyof typeof MANHWA_MASTER_ASSETS;
+
+interface ManhwaRigSpec {
+  eyes: readonly [
+    readonly [number, number, number, number],
+    readonly [number, number, number, number],
+  ];
+  mouth: readonly [number, number, number, number, number];
+}
+
+// Kalibrasi terukur pixel-akurat untuk ke-7 sprite 540x724 (100% sinkron dengan backend/mascot_overlay.py!)
+const MANHWA_RIG_TABLE: Record<ManhwaSpriteKey, ManhwaRigSpec> = {
+  crossed: {
+    eyes: [
+      [0.391, 0.273, 0.464, 0.289],
+      [0.525, 0.272, 0.597, 0.289],
+    ],
+    mouth: [0.496, 0.3665, 0.045, 0.009, -0.06],
+  },
+  idea: {
+    eyes: [
+      [0.39, 0.274, 0.464, 0.293],
+      [0.529, 0.274, 0.597, 0.293],
+    ],
+    mouth: [0.5, 0.3645, 0.058, 0.013, 0.28],
+  },
+  point_left: {
+    eyes: [
+      [0.401, 0.27, 0.473, 0.289],
+      [0.536, 0.271, 0.608, 0.29],
+    ],
+    mouth: [0.5, 0.3635, 0.053, 0.01, 0.18],
+  },
+  point_right: {
+    eyes: [
+      [0.39, 0.271, 0.462, 0.29],
+      [0.525, 0.27, 0.597, 0.289],
+    ],
+    mouth: [0.498, 0.3635, 0.053, 0.01, 0.18],
+  },
+  shocked: {
+    eyes: [
+      [0.385, 0.27, 0.46, 0.292],
+      [0.529, 0.269, 0.604, 0.29],
+    ],
+    mouth: [0.498, 0.368, 0.044, 0.013, -0.18],
+  },
+  thinking: {
+    eyes: [
+      [0.39, 0.271, 0.462, 0.29],
+      [0.524, 0.271, 0.597, 0.289],
+    ],
+    mouth: [0.501, 0.3635, 0.053, 0.011, 0.1],
+  },
+  thumbsup: {
+    eyes: [
+      [0.39, 0.273, 0.462, 0.289],
+      [0.527, 0.272, 0.597, 0.289],
+    ],
+    mouth: [0.499, 0.3655, 0.062, 0.014, 0.32],
+  },
+};
+
+interface ManhwaEyeCanvasRig {
+  idx: number;
+  rx0: number;
+  ry0: number;
+  rw: number;
+  rh: number;
+  ox0: number;
+  oy0: number;
+  ox1: number;
+  oy1: number;
+  lidCanvas: HTMLCanvasElement;
+  maskCanvas: HTMLCanvasElement;
+  avgSkin: readonly [number, number, number];
+}
+
+interface ManhwaMouthCanvasRig {
+  cx: number;
+  cy: number;
+  rx0: number;
+  ry0: number;
+  rw: number;
+  rh: number;
+  coverCanvas: HTMLCanvasElement;
+  smileBias: number;
+  skin: readonly [number, number, number];
+}
+
+interface ManhwaCanvasRig {
+  sw: number;
+  sh: number;
+  eyes: readonly ManhwaEyeCanvasRig[];
+  mouth: ManhwaMouthCanvasRig;
+}
+
+const manhwaRigCache: Partial<Record<ManhwaSpriteKey, ManhwaCanvasRig | null>> = {};
+let sharedEyeScratchCanvas: HTMLCanvasElement | null = null;
+
+function isWarmSkinRgba(r: number, g: number, b: number, a: number): boolean {
+  return a > 180 && r > 152 && g > 120 && r - b >= 11;
+}
+
+function isLitSkinRgba(r: number, g: number, b: number, a: number): boolean {
+  return a > 180 && r > 200 && g > 170 && r - b >= 14;
+}
+
+function buildManhwaCanvasRig(
+  sprite: HTMLImageElement,
+  spriteKey: ManhwaSpriteKey,
+): ManhwaCanvasRig | null {
+  if (typeof document === "undefined") return null;
+  const sw = sprite.naturalWidth;
+  const sh = sprite.naturalHeight;
+  if (sw < 64 || sh < 64) return null;
+
+  try {
+    // Ekstrak area wajah saja (ringan <1ms!) untuk analisis warna kulit & poni anti-overlap
+    const cropX = Math.max(0, Math.floor(sw * 0.32));
+    const cropY = Math.max(0, Math.floor(sh * 0.23));
+    const cropW = Math.min(sw - cropX, Math.ceil(sw * 0.36));
+    const cropH = Math.min(sh - cropY, Math.ceil(sh * 0.19));
+
+    const srcCanvas = document.createElement("canvas");
+    srcCanvas.width = cropW;
+    srcCanvas.height = cropH;
+    const sctx = srcCanvas.getContext("2d", { willReadFrequently: true });
+    if (!sctx) return null;
+    sctx.drawImage(sprite, cropX, cropY, cropW, cropH, 0, 0, cropW, cropH);
+    const imgData = sctx.getImageData(0, 0, cropW, cropH).data;
+
+    const getPx = (gx: number, gy: number): [number, number, number, number] => {
+      const lx = Math.max(0, Math.min(cropW - 1, gx - cropX));
+      const ly = Math.max(0, Math.min(cropH - 1, gy - cropY));
+      const off = (ly * cropW + lx) * 4;
+      return [imgData[off], imgData[off + 1], imgData[off + 2], imgData[off + 3]];
+    };
+
+    const cfg = MANHWA_RIG_TABLE[spriteKey] ?? MANHWA_RIG_TABLE.point_right;
+    const eyes: ManhwaEyeCanvasRig[] = [];
+
+    for (let idxE = 0; idxE < cfg.eyes.length; idxE += 1) {
+      const [ex0R, ey0R, ex1R, ey1R] = cfg.eyes[idxE];
+      const bx0 = Math.max(cropX, Math.floor(ex0R * sw) - 4);
+      const bx1 = Math.min(cropX + cropW - 1, Math.floor(ex1R * sw) + 4);
+
+      // 1. Connected-component bola mata (iris biru -> sklera -> pupil dalam)
+      const seeds: [number, number][] = [];
+      let iy0 = Math.floor(ey0R * sh);
+      let iy1 = Math.floor(ey1R * sh);
+      for (
+        let y = Math.max(cropY, Math.floor(ey0R * sh) - 1);
+        y <= Math.min(cropY + cropH - 1, Math.floor(ey1R * sh) + 1);
+        y += 1
+      ) {
+        for (
+          let x = Math.max(cropX, Math.floor(ex0R * sw) - 1);
+          x <= Math.min(cropX + cropW - 1, Math.floor(ex1R * sw) + 1);
+          x += 1
+        ) {
+          const [r, , b, a] = getPx(x, y);
+          if (a > 180 && b > r + 15 && b > 82) {
+            seeds.push([x, y]);
+          }
+        }
+      }
+      if (seeds.length > 0) {
+        iy0 = seeds.reduce((acc, p) => Math.min(acc, p[1]), seeds[0][1]);
+        iy1 = seeds.reduce((acc, p) => Math.max(acc, p[1]), seeds[0][1]);
+      }
+
+      const eyeOpen = new Set<number>();
+      const encode = (x: number, y: number) => y * sw + x;
+      const queue: [number, number][] = [];
+      for (const s of seeds) {
+        const k = encode(s[0], s[1]);
+        if (!eyeOpen.has(k)) {
+          eyeOpen.add(k);
+          queue.push(s);
+        }
+      }
+
+      let head = 0;
+      const minY = Math.max(cropY, iy0 - 4);
+      const maxY = Math.min(cropY + cropH - 1, iy1 + 4);
+      while (head < queue.length) {
+        const [cx, cy] = queue[head];
+        head += 1;
+        const dirs = [
+          [-1, 0],
+          [1, 0],
+          [0, -1],
+          [0, 1],
+        ];
+        for (const [dx, dy] of dirs) {
+          const nx = cx + dx;
+          const ny = cy + dy;
+          if (nx < bx0 || nx > bx1 || ny < minY || ny > maxY) continue;
+          const nk = encode(nx, ny);
+          if (eyeOpen.has(nk)) continue;
+          const [r, g, b, a] = getPx(nx, ny);
+          if (a < 180) continue;
+          const isBlue = b > r + 9 && b > 60;
+          const isSclera = r > 128 && g > 130 && b > 138 && r - b < 17;
+          const isPupil = ny >= iy0 + 1 && ny <= iy1 - 1 && r < 95 && g < 100 && b < 125;
+          if (isBlue || isSclera || isPupil) {
+            eyeOpen.add(nk);
+            queue.push([nx, ny]);
+          }
+        }
+      }
+
+      if (eyeOpen.size === 0) {
+        for (let y = Math.floor(ey0R * sh); y <= Math.floor(ey1R * sh); y += 1) {
+          for (let x = Math.floor(ex0R * sw); x <= Math.floor(ex1R * sw); x += 1) {
+            eyeOpen.add(encode(x, y));
+          }
+        }
+      }
+
+      const colBounds = new Map<number, [number, number]>();
+      let ox0 = sw;
+      let ox1 = 0;
+      let oy0 = sh;
+      let oy1 = 0;
+      eyeOpen.forEach((k) => {
+        const x = k % sw;
+        const y = Math.floor(k / sw);
+        if (x < ox0) ox0 = x;
+        if (x > ox1) ox1 = x;
+        if (y < oy0) oy0 = y;
+        if (y > oy1) oy1 = y;
+        const cur = colBounds.get(x);
+        if (!cur) {
+          colBounds.set(x, [y, y]);
+        } else {
+          colBounds.set(x, [Math.min(cur[0], y), Math.max(cur[1], y)]);
+        }
+      });
+
+      // Sampel warna kulit pipi hangat di bawah mata
+      let cR = 0;
+      let cG = 0;
+      let cB = 0;
+      let cN = 0;
+      for (let x = Math.floor(ex0R * sw); x <= Math.floor(ex1R * sw); x += 1) {
+        for (let dy = 4; dy < 10; dy += 1) {
+          const sy = Math.min(cropY + cropH - 1, Math.floor(ey1R * sh) + dy);
+          const [r, g, b, a] = getPx(x, sy);
+          if (isLitSkinRgba(r, g, b, a)) {
+            cR += r;
+            cG += g;
+            cB += b;
+            cN += 1;
+          }
+        }
+      }
+      const avgSkin: [number, number, number] =
+        cN > 0
+          ? [Math.round(cR / cN), Math.round(cG / cN), Math.round(cB / cN)]
+          : [242, 212, 194];
+
+      const maskSet = new Set<number>(eyeOpen);
+      const colSkin = new Map<number, [number, number, number]>();
+      const allXs = Array.from(colBounds.keys()).sort((a, b) => a - b);
+      const extBounds = new Map<number, [number, number]>(colBounds);
+      if (allXs.length > 0) {
+        const firstBound = colBounds.get(allXs[0])!;
+        const lastBound = colBounds.get(allXs[allXs.length - 1])!;
+        for (let d = 1; d <= 3; d += 1) {
+          const lx = allXs[0] - d;
+          const rx = allXs[allXs.length - 1] + d;
+          if (lx >= cropX) extBounds.set(lx, firstBound);
+          if (rx < cropX + cropW) extBounds.set(rx, lastBound);
+        }
+      }
+
+      extBounds.forEach(([ty, by], x) => {
+        let sR = 0;
+        let sG = 0;
+        let sB = 0;
+        let sN = 0;
+        for (let dy = 3; dy < 8; dy += 1) {
+          const sy = Math.min(cropY + cropH - 1, by + dy);
+          const [r, g, b, a] = getPx(x, sy);
+          if (isWarmSkinRgba(r, g, b, a)) {
+            sR += r;
+            sG += g;
+            sB += b;
+            sN += 1;
+          }
+        }
+        colSkin.set(
+          x,
+          sN > 0 ? [Math.round(sR / sN), Math.round(sG / sN), Math.round(sB / sN)] : avgSkin,
+        );
+
+        const inCore = colBounds.has(x);
+        const startY = inCore ? ty : Math.min(cropY + cropH - 1, ty + 2);
+        let foundSkinY: number | null = null;
+        for (let step = 1; step < 8; step += 1) {
+          const uy = startY - step;
+          if (uy < cropY) break;
+          const [r, g, b, a] = getPx(x, uy);
+          if (isWarmSkinRgba(r, g, b, a)) {
+            foundSkinY = uy;
+            break;
+          }
+        }
+        if (foundSkinY !== null) {
+          const endY = inCore ? startY : startY + 1;
+          for (let uy = foundSkinY + 1; uy < endY; uy += 1) {
+            const [r, g, b, a] = getPx(x, uy);
+            if (!isWarmSkinRgba(r, g, b, a)) {
+              maskSet.add(encode(x, uy));
+            }
+          }
+          if (foundSkinY >= cropY + 2) {
+            const pA = getPx(x, foundSkinY - 1);
+            const pB = getPx(x, foundSkinY - 2);
+            if (!isWarmSkinRgba(pA[0], pA[1], pA[2], pA[3]) && isWarmSkinRgba(pB[0], pB[1], pB[2], pB[3])) {
+              maskSet.add(encode(x, foundSkinY));
+              maskSet.add(encode(x, foundSkinY - 1));
+            }
+          }
+        }
+
+        if (inCore && by + 2 < cropY + cropH) {
+          const p2 = getPx(x, by + 2);
+          const p1 = getPx(x, by + 1);
+          if (isWarmSkinRgba(p2[0], p2[1], p2[2], p2[3]) && !isWarmSkinRgba(p1[0], p1[1], p1[2], p1[3])) {
+            maskSet.add(encode(x, by + 1));
+          }
+        }
+      });
+
+      let mx0 = sw;
+      let mx1 = 0;
+      let my0 = sh;
+      let my1 = 0;
+      maskSet.forEach((k) => {
+        const x = k % sw;
+        const y = Math.floor(k / sw);
+        if (x < mx0) mx0 = x;
+        if (x > mx1) mx1 = x;
+        if (y < my0) my0 = y;
+        if (y > my1) my1 = y;
+      });
+
+      const pad = 2;
+      const rx0 = Math.max(0, mx0 - pad);
+      const ry0 = Math.max(0, my0 - pad);
+      const rx1 = Math.min(sw - 1, mx1 + pad);
+      const ry1 = Math.min(sh - 1, my1 + pad);
+      const rw = rx1 - rx0 + 1;
+      const rh = ry1 - ry0 + 1;
+
+      const lidCanvas = document.createElement("canvas");
+      lidCanvas.width = rw;
+      lidCanvas.height = rh;
+      const lctx = lidCanvas.getContext("2d")!;
+      const lidData = lctx.createImageData(rw, rh);
+
+      const maskCanvas = document.createElement("canvas");
+      maskCanvas.width = rw;
+      maskCanvas.height = rh;
+      const mctx = maskCanvas.getContext("2d")!;
+      const maskData = mctx.createImageData(rw, rh);
+
+      // Core mask grid untuk feathering 1px yang mulus
+      const coreGrid = new Uint8Array(rw * rh);
+      maskSet.forEach((k) => {
+        const x = k % sw;
+        const y = Math.floor(k / sw);
+        const lx = x - rx0;
+        const ly = y - ry0;
+        if (lx >= 0 && lx < rw && ly >= 0 && ly < rh) {
+          coreGrid[ly * rw + lx] = 1;
+        }
+      });
+
+      for (let ly = 0; ly < rh; ly += 1) {
+        const gy = ry0 + ly;
+        const fy = Math.max(0, Math.min(1, (gy - oy0) / Math.max(1, oy1 - oy0)));
+        const shade = 1 - 0.055 * Math.pow(fy, 1.3);
+        for (let lx = 0; lx < rw; lx += 1) {
+          const idx = ly * rw + lx;
+          let alpha = 0;
+          if (coreGrid[idx] === 1) {
+            alpha = 255;
+          } else {
+            // Feather 1px di tepi batas mask
+            let nbr = 0;
+            for (let dy = -1; dy <= 1; dy += 1) {
+              for (let dx = -1; dx <= 1; dx += 1) {
+                const nx = lx + dx;
+                const ny = ly + dy;
+                if (nx >= 0 && nx < rw && ny >= 0 && ny < rh && coreGrid[ny * rw + nx] === 1) {
+                  nbr += 1;
+                }
+              }
+            }
+            if (nbr > 0) {
+              alpha = Math.min(220, Math.round((nbr / 5) * 190));
+            }
+          }
+          if (alpha > 0) {
+            const [sr, sg, sb] = colSkin.get(rx0 + lx) ?? avgSkin;
+            const off = idx * 4;
+            lidData.data[off] = Math.round(sr * shade);
+            lidData.data[off + 1] = Math.round(sg * shade * 0.985);
+            lidData.data[off + 2] = Math.round(sb * shade * 0.975);
+            lidData.data[off + 3] = alpha;
+            maskData.data[off] = 255;
+            maskData.data[off + 1] = 255;
+            maskData.data[off + 2] = 255;
+            maskData.data[off + 3] = alpha;
+          }
+        }
+      }
+      lctx.putImageData(lidData, 0, 0);
+      mctx.putImageData(maskData, 0, 0);
+
+      eyes.push({
+        idx: idxE,
+        rx0,
+        ry0,
+        rw,
+        rh,
+        ox0,
+        oy0,
+        ox1,
+        oy1,
+        lidCanvas,
+        maskCanvas,
+        avgSkin,
+      });
+    }
+
+    // 2. Tambalan kulit mulut seamless — interpolasi per-kolom dari tepi atas/bawah lokal (bebas oval pucat & bayangan hidung!)
+    const [mcxR, mcyR, mhwR, mhhR, smileBias] = cfg.mouth;
+    const mcx = mcxR * sw;
+    const mcy = mcyR * sh;
+    const pw = Math.ceil(mhwR * sw) + 8;
+    const ph = Math.ceil(mhhR * sh) + 5;
+    const mrx0 = Math.max(cropX, Math.floor(mcx) - pw);
+    const mry0 = Math.max(cropY, Math.floor(mcy) - ph);
+    const mrx1 = Math.min(cropX + cropW - 1, Math.floor(mcx) + pw);
+    const mry1 = Math.min(cropY + cropH - 1, Math.floor(mcy) + ph);
+    const mrw = mrx1 - mrx0 + 1;
+    const mrh = mry1 - mry0 + 1;
+
+    const borderLums: number[] = [];
+    let bR = 0, bG = 0, bB = 0, bN = 0;
+    for (let lx = 0; lx < mrw; lx += 1) {
+      const gx = mrx0 + lx;
+      const ys = [
+        Math.max(cropY, mry0 - 2),
+        Math.min(cropY + cropH - 1, mry1 + 2),
+        Math.min(cropY + cropH - 1, mry1 + 3),
+      ];
+      for (const sy of ys) {
+        const [r, g, b, a] = getPx(gx, sy);
+        if (isWarmSkinRgba(r, g, b, a)) {
+          borderLums.push(0.299 * r + 0.587 * g + 0.114 * b);
+          bR += r; bG += g; bB += b; bN += 1;
+        }
+      }
+    }
+    borderLums.sort((a, b) => a - b);
+    const medLum = borderLums.length > 0 ? borderLums[Math.floor(borderLums.length / 2)] : 215;
+    const fbSkin: [number, number, number] =
+      bN > 0 ? [Math.round(bR / bN), Math.round(bG / bN), Math.round(bB / bN)] : [242, 212, 194];
+
+    const isCleanMouthSkin = (r: number, g: number, b: number, a: number): boolean => {
+      if (!isWarmSkinRgba(r, g, b, a)) return false;
+      const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+      return lum >= medLum - 13 && lum <= medLum + 18;
+    };
+
+    const fillAndSmoothRow = (
+      rawCols: ([number, number, number] | null)[],
+    ): [number, number, number][] => {
+      const validIdx: number[] = [];
+      for (let i = 0; i < rawCols.length; i += 1) {
+        if (rawCols[i] !== null) validIdx.push(i);
+      }
+      if (validIdx.length === 0) {
+        return rawCols.map(() => [fbSkin[0], fbSkin[1], fbSkin[2]]);
+      }
+      const filled: [number, number, number][] = [];
+      for (let i = 0; i < rawCols.length; i += 1) {
+        const v = rawCols[i];
+        if (v !== null) {
+          filled.push([v[0], v[1], v[2]]);
+        } else {
+          let leftI = validIdx[0];
+          let rightI = validIdx[validIdx.length - 1];
+          for (const k of validIdx) {
+            if (k < i) leftI = k;
+            if (k > i) {
+              rightI = k;
+              break;
+            }
+          }
+          const lv = rawCols[leftI] ?? fbSkin;
+          const rv = rawCols[rightI] ?? fbSkin;
+          if (rightI === leftI) {
+            filled.push([lv[0], lv[1], lv[2]]);
+          } else {
+            const t = (i - leftI) / (rightI - leftI);
+            filled.push([
+              lv[0] * (1 - t) + rv[0] * t,
+              lv[1] * (1 - t) + rv[1] * t,
+              lv[2] * (1 - t) + rv[2] * t,
+            ]);
+          }
+        }
+      }
+      const smoothed: [number, number, number][] = [];
+      for (let i = 0; i < filled.length; i += 1) {
+        let sr = 0, sg = 0, sb = 0, cnt = 0;
+        for (let d = -2; d <= 2; d += 1) {
+          const j = Math.max(0, Math.min(filled.length - 1, i + d));
+          sr += filled[j][0]; sg += filled[j][1]; sb += filled[j][2]; cnt += 1;
+        }
+        smoothed.push([sr / cnt, sg / cnt, sb / cnt]);
+      }
+      return smoothed;
+    };
+
+    const rawTop: ([number, number, number] | null)[] = [];
+    const rawBot: ([number, number, number] | null)[] = [];
+    for (let lx = 0; lx < mrw; lx += 1) {
+      const gx = mrx0 + lx;
+      let tr = 0, tg = 0, tb = 0, tn = 0;
+      for (const d of [1, 2, 3]) {
+        const p = getPx(gx, Math.max(cropY, mry0 - d));
+        if (isCleanMouthSkin(p[0], p[1], p[2], p[3])) {
+          tr += p[0]; tg += p[1]; tb += p[2]; tn += 1;
+        }
+      }
+      rawTop.push(tn > 0 ? [Math.round(tr / tn), Math.round(tg / tn), Math.round(tb / tn)] : null);
+
+      let br = 0, bg = 0, bb = 0, bn = 0;
+      for (const d of [1, 2, 3, 4]) {
+        const p = getPx(gx, Math.min(cropY + cropH - 1, mry1 + d));
+        if (isCleanMouthSkin(p[0], p[1], p[2], p[3])) {
+          br += p[0]; bg += p[1]; bb += p[2]; bn += 1;
+        }
+      }
+      rawBot.push(bn > 0 ? [Math.round(br / bn), Math.round(bg / bn), Math.round(bb / bn)] : null);
+    }
+
+    const topRow = fillAndSmoothRow(rawTop);
+    const botRow = fillAndSmoothRow(rawBot);
+    const midBot = botRow[Math.floor(mrw / 2)] ?? fbSkin;
+    const cRgb: [number, number, number] = [Math.round(midBot[0]), Math.round(midBot[1]), Math.round(midBot[2])];
+
+    const coverCanvas = document.createElement("canvas");
+    coverCanvas.width = mrw;
+    coverCanvas.height = mrh;
+    const cctx = coverCanvas.getContext("2d")!;
+    const covData = cctx.createImageData(mrw, mrh);
+
+    for (let ly = 0; ly < mrh; ly += 1) {
+      const fy = ly / Math.max(1, mrh - 1);
+      const ny = (ly - mrh * 0.5) / Math.max(1, mrh * 0.48);
+      for (let lx = 0; lx < mrw; lx += 1) {
+        const nx = (lx - mrw * 0.5) / Math.max(1, mrw * 0.48);
+        const dist = Math.hypot(nx, ny);
+        if (dist <= 1.04) {
+          const alphaF = 1 - smoothstep(0.76, 1.04, dist);
+          const [tr, tg, tb] = topRow[lx];
+          const [br, bg, bb] = botRow[lx];
+          const off = (ly * mrw + lx) * 4;
+          covData.data[off] = Math.round(tr * (1 - fy) + br * fy);
+          covData.data[off + 1] = Math.round(tg * (1 - fy) + bg * fy);
+          covData.data[off + 2] = Math.round(tb * (1 - fy) + bb * fy);
+          covData.data[off + 3] = Math.round(255 * alphaF);
+        }
+      }
+    }
+    cctx.putImageData(covData, 0, 0);
+
+    return {
+      sw,
+      sh,
+      eyes,
+      mouth: {
+        cx: mcx,
+        cy: mcy,
+        rx0: mrx0,
+        ry0: mry0,
+        rw: mrw,
+        rh: mrh,
+        coverCanvas,
+        smileBias,
+        skin: cRgb,
+      },
+    };
+  } catch {
+    return null;
+  }
+}
+
+function getOrBuildManhwaCanvasRig(
+  sprite: HTMLImageElement,
+  spriteKey: ManhwaSpriteKey,
+): ManhwaCanvasRig | null {
+  if (spriteKey in manhwaRigCache) {
+    return manhwaRigCache[spriteKey] ?? null;
+  }
+  const rig = buildManhwaCanvasRig(sprite, spriteKey);
+  manhwaRigCache[spriteKey] = rig;
+  return rig;
+}
 
 const manhwaMasterCache: Record<ManhwaSpriteKey, HTMLImageElement | null> & {
   started: boolean;
@@ -408,27 +1026,122 @@ function drawManhwaMasterSpriteRig(
   const drawY = -baseH;
   ctx.drawImage(sprite, drawX, drawY, baseW, baseH);
 
-  // Koordinat terkalibrasi persis dari referensi 764x1024 (hanya mirror bila sprite benar-benar di-flip!)
-  const eyeBoxes: readonly [number, number, number, number][] =
-    !isFlipped
-      ? [
-          [0.382, 0.259, 0.474, 0.291],
-          [0.525, 0.258, 0.615, 0.29],
-        ]
-      : [
-          [1 - 0.615, 0.258, 1 - 0.525, 0.29],
-          [1 - 0.474, 0.259, 1 - 0.382, 0.291],
-        ];
-  const mouthCxRatio = !isFlipped ? 0.502 : 1 - 0.502;
-  const mouthCyRatio = gesture === "shocked" ? 0.366 : 0.36;
+  const spriteKey: ManhwaSpriteKey =
+    gesture === "point"
+      ? isFlipped
+        ? "point_left"
+        : "point_right"
+      : gesture;
+  const rig = getOrBuildManhwaCanvasRig(sprite, spriteKey);
+  const spec = MANHWA_RIG_TABLE[spriteKey] ?? MANHWA_RIG_TABLE.point_right;
 
-  // 1. Smooth Natural Eye Blink / Charismatic Wink
-  // (kelopak dengan gradasi bayangan kulit + lower-lid lift + kurva bulu mata lerp mulus tanpa snap!)
-  for (let i = 0; i < eyeBoxes.length; i += 1) {
-    const [ex0R, ey0R, ex1R, ey1R] = eyeBoxes[i];
-    const isWinkEye = isWink && ((facingDir < 0 && i === 0) || (facingDir >= 0 && i === 1));
-    const eBlink = isWinkEye ? 1 : blinkAmt;
-    if (eBlink > 0.015) {
+  // 1. Pixel-Exact Hair-Preserving Live2D Eye Blink / Charismatic Wink
+  if (rig && typeof document !== "undefined") {
+    const scaleX = baseW / rig.sw;
+    const scaleY = baseH / rig.sh;
+
+    for (let i = 0; i < rig.eyes.length; i += 1) {
+      const e = rig.eyes[i];
+      const isWinkEye = isWink && ((facingDir < 0 && i === 0) || (facingDir >= 0 && i === 1));
+      const eBlink = isWinkEye ? 1 : blinkAmt;
+      if (eBlink <= 0.015) continue;
+
+      if (!sharedEyeScratchCanvas) {
+        sharedEyeScratchCanvas = document.createElement("canvas");
+      }
+      if (sharedEyeScratchCanvas.width < e.rw || sharedEyeScratchCanvas.height < e.rh) {
+        sharedEyeScratchCanvas.width = Math.max(sharedEyeScratchCanvas.width, e.rw);
+        sharedEyeScratchCanvas.height = Math.max(sharedEyeScratchCanvas.height, e.rh);
+      }
+      const ectx = sharedEyeScratchCanvas.getContext("2d");
+      if (!ectx) continue;
+
+      ectx.save();
+      ectx.clearRect(0, 0, e.rw, e.rh);
+
+      const eyW = Math.max(2, e.ox1 - e.ox0);
+      const eyH = Math.max(2, e.oy1 - e.oy0);
+      const cxLocal = (e.ox0 + e.ox1) * 0.5 - e.rx0;
+      const isLeftEye = e.idx === 0;
+      const closeProg = Math.min(1, eBlink * 1.03);
+      const lowerLift = eyH * 0.14 * Math.pow(closeProg, 1.5);
+      const dropLocalY = e.oy0 - e.ry0 + (eyH - lowerLift) * closeProg;
+      const curveBend = -1.8 + smoothstep(0.2, 0.92, eBlink) * 3.6;
+      const yLeft = dropLocalY + (isLeftEye ? -0.7 : 0.5);
+      const yRight = dropLocalY + (isLeftEye ? 0.5 : -0.7);
+      const ox0L = e.ox0 - e.rx0;
+      const ox1L = e.ox1 - e.rx0;
+
+      // Gambar kelopak mata kulit yang sudah dipotong presisi mengikuti batas melengkung `dropLocalY`
+      ectx.save();
+      ectx.beginPath();
+      ectx.moveTo(-2, -2);
+      ectx.lineTo(e.rw + 2, -2);
+      ectx.lineTo(e.rw + 2, yRight);
+      ectx.lineTo(ox1L + 1, yRight);
+      ectx.quadraticCurveTo(cxLocal, dropLocalY + curveBend, ox0L - 1, yLeft);
+      ectx.lineTo(-2, yLeft);
+      ectx.closePath();
+      ectx.clip();
+      ectx.drawImage(e.lidCanvas, 0, 0);
+
+      // Sedikit bayangan lembut tepat di atas bulu mata atas
+      const lidShadowGrad = ectx.createLinearGradient(cxLocal, dropLocalY - 5, cxLocal, dropLocalY + 2);
+      lidShadowGrad.addColorStop(0, "rgba(120, 82, 68, 0)");
+      lidShadowGrad.addColorStop(1, `rgba(120, 82, 68, ${(0.18 * closeProg).toFixed(3)})`);
+      ectx.fillStyle = lidShadowGrad;
+      ectx.fillRect(0, 0, e.rw, e.rh);
+      ectx.restore();
+
+      // Lipatan kelopak tipis saat mata menutup > 42%
+      if (eBlink > 0.42) {
+        const crAlpha = 0.34 * smoothstep(0.42, 0.9, eBlink);
+        const [sr, sg, sb] = e.avgSkin;
+        ectx.strokeStyle = `rgba(${Math.round(sr * 0.72)}, ${Math.round(sg * 0.65)}, ${Math.round(sb * 0.63)}, ${crAlpha.toFixed(3)})`;
+        ectx.lineWidth = 1.1;
+        ectx.lineCap = "round";
+        const crY = dropLocalY - eyH * 0.42;
+        ectx.beginPath();
+        ectx.moveTo(ox0L + eyW * 0.15, crY + 0.5);
+        ectx.quadraticCurveTo(cxLocal, crY - 1.2, ox1L - eyW * 0.15, crY + 0.5);
+        ectx.stroke();
+      }
+
+      // Garis bulu mata Korean Manhwa tajam & halus
+      const lashAlpha = smoothstep(0.02, 0.2, eBlink);
+      ectx.strokeStyle = `rgba(18, 20, 34, ${lashAlpha.toFixed(3)})`;
+      ectx.lineWidth = 2.0 + 0.85 * eBlink;
+      ectx.lineCap = "round";
+      ectx.beginPath();
+      ectx.moveTo(ox0L - 0.5, yLeft);
+      ectx.quadraticCurveTo(cxLocal, dropLocalY + curveBend, ox1L + 0.5, yRight);
+      ectx.stroke();
+
+      // Masking ulang dengan `maskCanvas` agar poni rambut gelap & alis 100% TETAP DI DEPAN!
+      ectx.globalCompositeOperation = "destination-in";
+      ectx.drawImage(e.maskCanvas, 0, 0);
+      ectx.restore();
+
+      ctx.drawImage(
+        sharedEyeScratchCanvas,
+        0,
+        0,
+        e.rw,
+        e.rh,
+        drawX + e.rx0 * scaleX,
+        drawY + e.ry0 * scaleY,
+        e.rw * scaleX,
+        e.rh * scaleY,
+      );
+    }
+  } else {
+    // Fallback aman bila offscreen getImageData tidak tersedia (tetap pakai koordinat terkalibrasi tepat di bawah alis!)
+    for (let i = 0; i < spec.eyes.length; i += 1) {
+      const [ex0R, ey0R, ex1R, ey1R] = spec.eyes[i];
+      const isWinkEye = isWink && ((facingDir < 0 && i === 0) || (facingDir >= 0 && i === 1));
+      const eBlink = isWinkEye ? 1 : blinkAmt;
+      if (eBlink <= 0.015) continue;
+
       const x0 = drawX + ex0R * baseW;
       const y0 = drawY + ey0R * baseH;
       const x1 = drawX + ex1R * baseW;
@@ -437,153 +1150,149 @@ function drawManhwaMasterSpriteRig(
       const eyW = x1 - x0;
       const eyH = y1 - y0;
       const closeProg = Math.min(1, eBlink * 1.03);
-      const lowerLift = eyH * 0.12 * Math.pow(closeProg, 1.6);
+      const lowerLift = eyH * 0.14 * Math.pow(closeProg, 1.5);
       const dropY = y0 + (eyH - lowerLift) * closeProg;
-      const curveBend = -1.6 + smoothstep(0.22, 0.9, eBlink) * 4.2;
+      const curveBend = -1.6 + smoothstep(0.2, 0.92, eBlink) * 3.4;
 
       ctx.save();
       ctx.beginPath();
-      ctx.ellipse(cxE, (y0 + y1) * 0.52, eyW * 0.51, eyH * 0.54, 0, 0, Math.PI * 2);
+      ctx.ellipse(cxE, (y0 + y1) * 0.5, eyW * 0.5, eyH * 0.52, 0, 0, Math.PI * 2);
       ctx.clip();
-
-      // Gradasi kulit kelopak mata alami (bukan kotak flat!)
-      const lidGrad = ctx.createLinearGradient(cxE, y0 - 2, cxE, dropY + 4);
-      lidGrad.addColorStop(0, "#F6D9C5");
-      lidGrad.addColorStop(0.72, "#F2CFB8");
-      lidGrad.addColorStop(1, "#DFB59C");
-
-      ctx.beginPath();
-      ctx.moveTo(x0 - 3, y0 - 3);
-      ctx.lineTo(x1 + 3, y0 - 3);
-      ctx.lineTo(x1 + 3, dropY);
-      ctx.quadraticCurveTo(cxE, dropY + curveBend, x0 - 3, dropY);
-      ctx.closePath();
-      ctx.fillStyle = lidGrad;
-      ctx.fill();
-
-      // Subtle eyelid crease saat kelopak turun > 35%
-      if (eBlink > 0.35) {
-        ctx.strokeStyle = `rgba(176, 132, 110, ${(0.45 * smoothstep(0.35, 0.85, eBlink)).toFixed(2)})`;
-        ctx.lineWidth = Math.max(0.9, baseW * 0.0028);
-        ctx.lineCap = "round";
-        ctx.beginPath();
-        ctx.moveTo(x0 + eyW * 0.16, dropY - eyH * 0.36);
-        ctx.quadraticCurveTo(cxE, dropY - eyH * 0.48, x1 - eyW * 0.16, dropY - eyH * 0.34);
-        ctx.stroke();
-      }
+      ctx.fillStyle = "#F0D3C1";
+      ctx.fillRect(x0 - 2, y0 - 2, eyW + 4, dropY - y0 + Math.abs(curveBend) + 3);
       ctx.restore();
 
-      // Garis bulu mata atas smooth-interpolated (ZERO snap!)
-      const lashAlpha = smoothstep(0.015, 0.18, eBlink);
-      ctx.strokeStyle = `rgba(15, 19, 32, ${lashAlpha.toFixed(2)})`;
-      ctx.lineWidth = Math.max(1.5, baseW * (0.0058 + 0.0018 * eBlink));
+      ctx.strokeStyle = `rgba(18, 20, 34, ${smoothstep(0.02, 0.2, eBlink).toFixed(2)})`;
+      ctx.lineWidth = Math.max(1.4, baseW * (0.0046 + 0.0014 * eBlink));
       ctx.lineCap = "round";
       ctx.beginPath();
-      ctx.moveTo(x0 + 1.5, dropY - 0.4);
-      ctx.quadraticCurveTo(cxE, dropY + curveBend, x1 - 1.5, dropY - 0.4);
+      ctx.moveTo(x0, dropY);
+      ctx.quadraticCurveTo(cxE, dropY + curveBend, x1, dropY);
       ctx.stroke();
     }
   }
 
-  // 2. Smooth Real-Time Lip-Sync Mouth (fade-in/out mulus + kurva Bezier lembut + variasi viseme A/E/O/U!)
+  // 2. Continuous Live2D Lip-Sync Mouth (100% bebas efek tertimpa/double-mouth dari ml=0.00 sampai ml=1.00!)
   const ml = Math.max(0, Math.min(1, mouthLevel));
-  if (ml >= 0.02 && !isStaticThumbnail) {
-    const mcx = drawX + mouthCxRatio * baseW;
-    const mcy = drawY + mouthCyRatio * baseH;
-    const pw = baseW * 0.058;
-    const ph = baseH * 0.013;
-    const patchAlpha = smoothstep(0.02, 0.16, ml);
+  if (!isStaticThumbnail) {
+    const [mcxR, mcyR, mhwR, mhhR, smileBias] = spec.mouth;
+    const mcx = drawX + mcxR * baseW;
+    const mcy = drawY + mcyR * baseH;
 
-    // Tambalan warna kulit radial-feathered yang memudar masuk mulus (nol pop!)
-    const skinGrad = ctx.createRadialGradient(mcx, mcy, pw * 0.25, mcx, mcy, pw);
-    skinGrad.addColorStop(0, `rgba(247, 217, 198, ${patchAlpha.toFixed(3)})`);
-    skinGrad.addColorStop(0.75, `rgba(247, 217, 198, ${(patchAlpha * 0.96).toFixed(3)})`);
-    skinGrad.addColorStop(1, "rgba(247, 217, 198, 0)");
-    ctx.save();
-    ctx.translate(mcx, mcy);
-    ctx.scale(1, ph / Math.max(1, pw));
-    ctx.beginPath();
-    ctx.arc(0, 0, pw, 0, Math.PI * 2);
-    ctx.fillStyle = skinGrad;
-    ctx.fill();
-    ctx.restore();
+    // Tutup mulut statis asli 100% penuh selama video berjalan (ZERO half-transparent ghosting / tertimpa!)
+    if (rig) {
+      const scaleX = baseW / rig.sw;
+      const scaleY = baseH / rig.sh;
+      ctx.drawImage(
+        rig.mouth.coverCanvas,
+        drawX + rig.mouth.rx0 * scaleX,
+        drawY + rig.mouth.ry0 * scaleY,
+        rig.mouth.rw * scaleX,
+        rig.mouth.rh * scaleY,
+      );
+    } else {
+      const pw = baseW * (mhwR + 0.015);
+      const ph = baseH * (mhhR + 0.007);
+      const skinGrad = ctx.createRadialGradient(mcx, mcy, pw * 0.35, mcx, mcy, pw);
+      skinGrad.addColorStop(0, "rgba(242, 212, 194, 1)");
+      skinGrad.addColorStop(0.76, "rgba(242, 212, 194, 0.98)");
+      skinGrad.addColorStop(1, "rgba(242, 212, 194, 0)");
+      ctx.save();
+      ctx.translate(mcx, mcy);
+      ctx.scale(1, ph / Math.max(1, pw));
+      ctx.beginPath();
+      ctx.arc(0, 0, pw, 0, Math.PI * 2);
+      ctx.fillStyle = skinGrad;
+      ctx.fill();
+      ctx.restore();
+    }
 
-    // Variasi viseme organik (vokal lebar A/E vs membulat O/U) agar mulut tidak seperti engsel robot
     const viseme =
       Math.sin(elapsedSec * 5.6) * 0.55 + Math.sin(elapsedSec * 9.3 + 1.1) * 0.45;
-    const widthMod = 1 + viseme * 0.14 * ml;
-    const heightMod = 1 - viseme * 0.1 * ml;
+    const widthMod = 1 + viseme * 0.16 * ml;
+    const heightMod = 1 - viseme * 0.11 * ml;
 
     const openEased = Math.pow(ml, 0.88);
-    const mw = baseW * (0.021 + openEased * 0.016) * widthMod;
-    const mh = baseH * (0.0018 + openEased * 0.0145) * heightMod;
-    const jawShift = mh * 0.16;
-    const cavityAlpha = smoothstep(0.02, 0.14, ml);
+    const mw = baseW * (0.03 + openEased * 0.009) * widthMod;
+    const mh = baseH * (openEased * 0.0145) * heightMod;
+    const cornerLift = -smileBias * baseH * (0.0028 + ml * 0.0012);
+    const jawShift = mh * 0.14;
+    const openMix = smoothstep(0.015, 0.09, ml);
+    const closedDip = smileBias * baseH * 0.0015;
+    const upperMidY = mcy + closedDip * (1 - openMix) - mh * 0.5;
+    const lowerMidY = mcy + closedDip * (1 - openMix) + mh * 1.14 + jawShift;
 
     ctx.save();
-    ctx.globalAlpha = cavityAlpha;
 
-    // Kurva Bezier mulut lembut (bukan poligon bersudut tajam!)
     const buildMouthPath = () => {
       ctx.beginPath();
-      ctx.moveTo(mcx - mw, mcy);
-      ctx.quadraticCurveTo(mcx, mcy - mh * 0.68, mcx + mw, mcy);
-      ctx.quadraticCurveTo(mcx, mcy + mh * 1.15 + jawShift, mcx - mw, mcy);
+      ctx.moveTo(mcx - mw, mcy + cornerLift);
+      ctx.quadraticCurveTo(mcx, upperMidY, mcx + mw, mcy + cornerLift);
+      ctx.quadraticCurveTo(mcx, lowerMidY, mcx - mw, mcy + cornerLift);
       ctx.closePath();
     };
 
-    buildMouthPath();
-    ctx.fillStyle = "#601E2C";
-    ctx.fill();
-
-    // Clip gigi & lidah di dalam rongga mulut dengan alpha fade-in bertahap (ZERO flicker biner!)
-    ctx.save();
-    buildMouthPath();
-    ctx.clip();
-
-    const teethAlpha = smoothstep(0.2, 0.44, ml);
-    if (teethAlpha > 0.01 && mh > 1.2) {
-      ctx.fillStyle = `rgba(250, 250, 255, ${(0.96 * teethAlpha).toFixed(3)})`;
-      ctx.beginPath();
-      ctx.moveTo(mcx - mw * 0.74, mcy - mh * 0.55);
-      ctx.lineTo(mcx + mw * 0.74, mcy - mh * 0.55);
-      ctx.quadraticCurveTo(mcx, mcy + mh * 0.06, mcx - mw * 0.74, mcy - mh * 0.05);
-      ctx.closePath();
+    if (openMix > 0.02 && mh > 0.45) {
+      ctx.save();
+      ctx.globalAlpha = openMix;
+      buildMouthPath();
+      ctx.fillStyle = "#4E1826";
       ctx.fill();
+
+      // Clip gigi atas & lidah di dalam rongga mulut dengan fade-in bertahap (ZERO flicker biner!)
+      ctx.save();
+      buildMouthPath();
+      ctx.clip();
+
+      const teethAlpha = smoothstep(0.16, 0.4, ml);
+      if (teethAlpha > 0.01 && mh > 1.0) {
+        ctx.fillStyle = `rgba(248, 249, 253, ${(0.97 * teethAlpha).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.moveTo(mcx - mw * 0.8, mcy + cornerLift - mh * 0.55);
+        ctx.lineTo(mcx + mw * 0.8, mcy + cornerLift - mh * 0.55);
+        ctx.lineTo(mcx + mw * 0.74, mcy + cornerLift + mh * 0.04);
+        ctx.quadraticCurveTo(mcx, mcy + mh * 0.14, mcx - mw * 0.74, mcy + cornerLift + mh * 0.04);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      const tongueAlpha = smoothstep(0.42, 0.74, ml);
+      if (tongueAlpha > 0.01 && mh > 2.0) {
+        ctx.fillStyle = `rgba(168, 70, 86, ${(0.9 * tongueAlpha).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.ellipse(mcx, mcy + mh * 0.92 + jawShift * 0.5, mw * 0.54, mh * 0.52, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+      ctx.restore();
     }
 
-    const tongueAlpha = smoothstep(0.42, 0.72, ml);
-    if (tongueAlpha > 0.01 && mh > 2.2) {
-      ctx.fillStyle = `rgba(184, 74, 88, ${(0.92 * tongueAlpha).toFixed(3)})`;
-      ctx.beginPath();
-      ctx.ellipse(mcx, mcy + mh * 0.85 + jawShift * 0.5, mw * 0.55, mh * 0.52, 0, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.restore();
-
-    // Garis bibir atas & bawah halus
-    const lipW = Math.max(1.1, baseW * 0.004);
+    // Garis bibir atas tajam Korean Manhwa (menyambung mulus dari tertutup ml=0 ke terbuka ml=1)
+    const lipW = Math.max(0.95, baseW * (0.0029 + 0.0007 * openMix));
     ctx.lineCap = "round";
-    ctx.strokeStyle = "#181420";
+    ctx.strokeStyle = "#16121E";
     ctx.lineWidth = lipW;
     ctx.beginPath();
-    ctx.moveTo(mcx - mw, mcy);
-    ctx.quadraticCurveTo(mcx, mcy - mh * 0.68, mcx + mw, mcy);
+    ctx.moveTo(mcx - mw, mcy + cornerLift);
+    ctx.quadraticCurveTo(mcx, upperMidY, mcx + mw, mcy + cornerLift);
     ctx.stroke();
 
-    ctx.strokeStyle = "rgba(38, 28, 42, 0.88)";
-    ctx.lineWidth = Math.max(0.9, lipW * 0.82);
-    ctx.beginPath();
-    ctx.moveTo(mcx - mw * 0.94, mcy + mh * 0.05);
-    ctx.quadraticCurveTo(mcx, mcy + mh * 1.15 + jawShift, mcx + mw * 0.94, mcy + mh * 0.05);
-    ctx.stroke();
+    if (openMix > 0.04) {
+      ctx.strokeStyle = `rgba(46, 34, 48, ${(0.76 * openMix).toFixed(3)})`;
+      ctx.lineWidth = Math.max(0.75, lipW * 0.62);
+      ctx.beginPath();
+      ctx.moveTo(mcx - mw * 0.95, mcy + cornerLift + 0.3 * openMix);
+      ctx.quadraticCurveTo(mcx, lowerMidY, mcx + mw * 0.95, mcy + cornerLift + 0.3 * openMix);
+      ctx.stroke();
+    }
 
-    // Bayangan tipis bibir bawah yang ikut turun bersama rahang
-    ctx.strokeStyle = `rgba(186, 146, 126, ${(0.38 * patchAlpha).toFixed(3)})`;
-    ctx.lineWidth = Math.max(0.8, baseW * 0.0025);
+    // Bayangan pendek tipis bawah bibir (ciri khas karakter pria Korean Manhwa)
+    const [mr, mg, mb] = rig?.mouth.skin ?? [242, 212, 194];
+    ctx.strokeStyle = `rgba(${Math.round(mr * 0.74)}, ${Math.round(mg * 0.66)}, ${Math.round(mb * 0.64)}, 0.42)`;
+    ctx.lineWidth = Math.max(0.75, baseW * 0.0022);
     ctx.beginPath();
-    ctx.moveTo(mcx - mw * 0.45, mcy + mh * 1.38 + jawShift);
-    ctx.quadraticCurveTo(mcx, mcy + mh * 1.55 + jawShift, mcx + mw * 0.45, mcy + mh * 1.38 + jawShift);
+    ctx.moveTo(mcx - mw * 0.32, lowerMidY + baseH * 0.0036);
+    ctx.quadraticCurveTo(mcx, lowerMidY + baseH * 0.0043, mcx + mw * 0.32, lowerMidY + baseH * 0.0036);
     ctx.stroke();
 
     ctx.restore();
@@ -893,7 +1602,7 @@ export function drawChibiComicMascot(
   const isIdea = expr ? expr === "idea" : emotion === "curious" && sceneElapsedSec % 5.5 > 3.2;
   const isEnth = expr ? expr === "enthusiastic" : emotion === "enthusiastic";
   const isHappy = expr ? expr === "happy" : emotion === "enthusiastic" && Math.sin(elapsedSec * 1.4) > 0.6;
-  const isWink = expr ? expr === "wink" : !isHappy && emotion === "conversational" && elapsedSec % 6.5 > 6.1;
+  const isWink = expr === "wink";
 
   // Jalur Utama Browser/Vercel: Cutout Masterpiece Korean Manhwa v4.0 (6 Gesture Dinamis Anti-Monoton!) + Live2D Rig
   const cleanChannel = (mascot.channelName || "ALBET STUDIO").trim().toUpperCase();

@@ -20,6 +20,35 @@ import {
   searchPixabayIllustrations,
 } from "./pixabay-client.ts";
 import { resolveSafeFetch } from "./safe-fetch.ts";
+import {
+  GLOBAL_NEGATIVE_PROMPT,
+  GLOBAL_STYLE_SUFFIX,
+  SAFE_ZONE_COMPOSITION_DIRECTIVE,
+  SCENE_DIRECTOR_SYSTEM_PROMPT,
+  buildDeterministicSceneDirection,
+  buildSceneDirectorUserPrompt,
+  directAllScenesWithGemini,
+  directScenePromptWithGemini,
+  parseAndValidateSceneDirectorJson,
+  sanitizeImagePrompt,
+  type SceneDirectorContextInput,
+  type SceneDirectorOutput,
+} from "./scene-prompt-director.ts";
+
+export {
+  GLOBAL_NEGATIVE_PROMPT,
+  GLOBAL_STYLE_SUFFIX,
+  SAFE_ZONE_COMPOSITION_DIRECTIVE,
+  SCENE_DIRECTOR_SYSTEM_PROMPT,
+  buildDeterministicSceneDirection,
+  buildSceneDirectorUserPrompt,
+  directAllScenesWithGemini,
+  directScenePromptWithGemini,
+  parseAndValidateSceneDirectorJson,
+  sanitizeImagePrompt,
+  type SceneDirectorContextInput,
+  type SceneDirectorOutput,
+};
 import type {
   SceneVisualMedia,
   ScriptScene,
@@ -929,158 +958,162 @@ export interface ProjectVisualBible {
 
 const VISUAL_NARRATIVE_PATTERNS: readonly [RegExp, string][] = [
   [
+    /(gaji\s+bocor|bocor\s+halus|boros|habis\s+di\s+tengah\s+bulan|belanja\s+impulsif|ludes)/i,
+    "an empty leather wallet resting on the left side of a wooden desk next to scattered coffee cups and crumpled blank paper sheets with soft shadows, no readable text, dim moody evening lighting",
+  ],
+  [
     /(investasi|saham|reksadana|obligasi|portofolio|dividen|crypto|kripto|bitcoin|trading|emas|aset)/i,
-    "modern investing workspace with glowing upward and downward financial chart monitor, notebook ledger, and golden coins on a tidy wooden desk",
+    "modern investing workspace with a glowing screen with abstract blurred shapes, no readable text, beside stacked brass coins on the upper-left of a tidy wooden desk",
   ],
   [
     /(guru|s\.pd|pendidik|mengajar|kelas|papan tulis|murid|sekolah|honorer)/i,
-    "Indonesian teacher wearing brown batik shirt and black peci in a classroom with chalkboard and wooden desks",
+    "Indonesian teacher wearing a brown batik shirt standing on the left of a quiet sunlit classroom beside a clean blank chalkboard and wooden desks",
   ],
   [
     /(ijazah|gelar|sarjana|wisuda|kuliah|kampus|skripsi|dosen|belajar|ujian)/i,
-    "focused university student surrounded by open study books and handwritten notes under a warm desk lamp",
+    "focused university student framed on the left at a wooden desk beside a stack of closed study books under a warm glowing desk lamp",
   ],
   [
     /(tukang masak|koki|dapur|cuci piring|makan bergizi|makanan|chef|masak|kuliner|kopi|kafe)/i,
-    "warm Indonesian kitchen or cozy cafe counter with steaming home-cooked dishes, fresh ingredients, and warm ambient light",
+    "warm Indonesian cafe counter on the left with a single steaming ceramic dish and warm ambient evening light",
   ],
   [
     /(gaji|slip gaji|uang|murah|rupiah|amplop|honor|tunjangan|umk|umr|kantong|dompet)/i,
-    "relatable character examining a paycheck envelope, rupiah banknotes, and neatly stacked coins on a wooden table",
+    "minimalist leather wallet resting on the left of a wooden desk beside a stack of brass coins under a warm evening desk lamp",
   ],
   [
     /(utang|pinjol|cicilan|tagihan|hemat|frugal|tabung|menabung|celengan|finansial|keuangan|boros|budget)/i,
-    "character organizing monthly expense bills beside a clear glass savings jar and neat budget notebook under a focused desk lamp",
+    "clear glass savings jar filled with glowing coins on the left of a tidy wooden desk beside a closed minimalist leather notebook under focused warm lamp light",
   ],
   [
     /(bisnis|umkm|jualan|dagang|omzet|cuan|toko|warung|marketing|pelanggan|pasar|ekonomi|harga)/i,
-    "lively Indonesian small-business storefront or modern workspace with product packages, rising sales whiteboard, and warm sunlit interior",
+    "modern Indonesian small-business workshop desk on the left with neatly stacked blank kraft packages and warm sunlit ambient depth",
   ],
   [
     /(timbangan|banding|lebih rendah|kalah|ketimpangan|tidak adil|harga diri)/i,
-    "giant antique brass balance scale weighing two symbolic objects in dramatic balanced lighting",
+    "antique brass balance scale placed on the upper-left of a dark stone pedestal in dramatic moody rim lighting",
   ],
   [
     /(pejabat|menteri|presiden|pemerintah|birokrasi|apbn|anggaran|dpr|kursi|negara)/i,
-    "authority figure in dark formal suit behind a heavy mahogany desk inside a dramatic wood-paneled government hall",
+    "lone formal silhouette in a dark suit positioned on the left behind a heavy mahogany desk inside a shadowy wood-paneled hall",
   ],
   [
     /(polisi|hoegeng|hukum|pengadilan|hakim|penjara|korupsi|suap|integritas|lurus)/i,
-    "principled Indonesian official standing firm in a shadowy marble corridor with dramatic light shafts and legal files",
+    "principled official silhouette standing firm on the left of a shadowy marble corridor with dramatic diagonal light shafts",
   ],
   [
     /(lilin|api|bakar|pengorbanan|pahlawan|jasa)/i,
-    "tall melting wax candle glowing in a dark classroom symbolizing quiet dedication",
+    "single tall melting wax candle glowing warmly on the left of a dark wooden desk in a quiet shadowed room",
   ],
   [
     /(injak|sepatu|raksasa|tekanan|beban|batu|administrasi|tumpukan|kewalahan)/i,
-    "dramatic low-angle scene of a character facing a towering heavy stone burden or overflowing pile of folders on a small desk",
+    "wide moody shot of a lone figure silhouette on the left facing a towering stack of blank paper folders on a dark desk",
   ],
   [
     /(hp|ponsel|smartphone|scroll|notifikasi|media sosial|sosmed|tiktok|instagram|youtube|layar|algoritma|begadang)/i,
-    "person illuminated by a glowing smartphone screen in a dim bedroom at night with soft floating light reflections",
+    "lone silhouette on the upper-left of a dim midnight bedroom illuminated by a small glowing screen with abstract blurred shapes, no readable text",
   ],
   [
     /(coding|koding|program|laptop|komputer|ai|kecerdasan buatan|robot|teknologi|aplikasi|otomasi|desain|skill|affiliate|konten|kreator)/i,
-    "focused young creator working on a glowing laptop at a modern sunlit study desk with notebooks, coffee mug, and digital tools",
+    "open modern laptop casting a glowing screen with abstract blurred shapes, no readable text, on the left of a minimalist dark creator desk beside a steaming coffee mug",
   ],
   [
     /(produktivitas|manajemen waktu|waktu|jam|deadline|terlambat|menunda|prokrastinasi|jadwal|rutinitas|kebiasaan|habit|pagi)/i,
-    "organized modern desk with an analog wall clock, open daily planner, and warm morning sunlight streaming through a window",
+    "brass hourglass and closed leather notebook on the upper-left of a tidy wooden desk with warm morning sunlight streaming through a window",
   ],
   [
     /(otak|pikiran|stres|pusing|mental|fokus|overthinking|cemas|psikologi|tidur|burnout|lelah)/i,
-    "expressive character sitting thoughtfully by a window in quiet contemplation with gentle atmospheric light symbolizing mental clarity or stress",
+    "lone silhouette sitting thoughtfully on the left by a rain-streaked glass window overlooking blurred distant night city lights",
   ],
   [
     /(karir|kantor|pekerja|kerja|wawancara|interview|resign|freelance|remote)/i,
-    "young Indonesian professional at a bright modern office desk with laptop, coffee cup, and city skyline outside the window",
+    "minimalist modern office desk on the left with a glowing laptop screen with abstract blurred shapes, no readable text, overlooking a twilight city skyline",
   ],
   [
     /(sejarah|kerajaan|nusantara|kolonial|penjajah|perang|kemerdekaan|zaman dulu|abad|biografi|tokoh)/i,
-    "atmospheric historical Indonesian archipelago scene with traditional wooden ships, ancient stone architecture, and warm golden sunlight",
+    "lone traditional Nusantara wooden sailing ship positioned on the upper-left gliding across calm misty waters at golden twilight",
   ],
   [
     /(sains|planet|bintang|bumi|angkasa|atom|energi|fisika|kimia|eksperimen|lab|ilmiah)/i,
-    "dramatic science scene with glowing celestial globe, laboratory glassware, and bright luminous light rays",
+    "luminous glass celestial sphere resting on the upper-left of a dark observatory table bathed in deep indigo ambient light",
   ],
   [
     /(sehat|olahraga|lari|gym|tubuh|jantung|dokter|rumah sakit|obat|gizi|diet)/i,
-    "energetic morning jogger in a sunlit tropical park or wholesome balanced meal on a bright wooden table",
+    "lone morning jogger framed on the left moving along a misty tree-lined park path bathed in golden sunrise light",
   ],
   [
     /(horor|seram|hantu|malam|gelap|lorong|pintu|bayangan|misteri|kamar kos|mencekam)/i,
-    "eerie dimly lit Indonesian corridor at night with a single warm flashlight beam and long atmospheric shadows",
+    "empty dimly lit vintage corridor at night with a single warm flashlight beam across the upper-left doorway and deep shadows on the right",
   ],
   [
     /(alam|hutan|gunung|laut|pantai|hujan|banjir|sampah|lingkungan|iklim|desa|sawah)/i,
-    "scenic Indonesian landscape with lush green rice terraces, misty mountains, tropical clouds, and warm golden light",
+    "misty Indonesian tropical hills and quiet valley framed toward the upper-left under dramatic golden-hour clouds",
   ],
   [
     /(teman|keluarga|orang tua|ibu|ayah|pasangan|hubungan|ngobrol|komunikasi|konflik|anak|parenting)/i,
-    "two expressive characters having a heartfelt conversation across a warm wooden table in a cozy Indonesian living room",
+    "cozy Indonesian living room wooden table on the left with two steaming tea cups bathed in warm evening lamp light",
   ],
   [
     /(youtube|subscriber|views|thumbnail|monetisasi|adsense|channel|niche|retensi|viral|fyp|engagement)/i,
-    "focused content creator at a studio desk with glowing video editing timeline monitor, condenser microphone, and rising audience wave backdrop",
+    "studio condenser microphone beside a creator monitor displaying a glowing screen with abstract blurred shapes, no readable text, on the upper-left of a moody dark studio desk",
   ],
   [
     /(psikologi|manipulasi|karisma|percaya diri|komunikasi|persuasi|stoik|ego|introvert|ekstrovert|kebiasaan buruk|dopamin)/i,
-    "expressive character standing in dramatic chiaroscuro light beside a reflective mirror or chess pieces symbolizing sharp psychological insight",
+    "lone figure silhouette standing on the left in dramatic chiaroscuro light beside a quiet tall mirror in a dark room",
   ],
   [
     /(rumah|properti|kpr|kos|apartemen|tanah|sewa|kontrakan|arsitektur)/i,
-    "warm Indonesian modern home facade with house keys, architectural blueprint, and glowing twilight windows",
+    "single metallic house key resting on the left of a dark wooden window sill overlooking glowing twilight city roofs",
   ],
   [
     /(penipuan|scam|hacker|privasi|kebocoran data|keamanan|password|phishing|cyber)/i,
-    "dramatic dimly lit computer desk with glowing digital padlock shield and alert warning glow on screen",
+    "dark minimalist desk on the left with a glowing laptop screen with abstract blurred shapes, no readable text, and a luminous metallic padlock icon",
   ],
   [
     /(gula|puasa|kafein|nutrisi|kalori|berat badan|metabolisme|vitamin|air putih|minum)/i,
-    "vibrant clean kitchen table contrasting colorful fresh whole foods, clear glass of water, and warm morning sunlight",
+    "clear glass of fresh water beside vibrant whole fruit on the upper-left of a clean wooden kitchen table in soft morning light",
   ],
   [
     /(mobil|motor|listrik|ev|bensin|macet|transportasi|kereta|pesawat|bandara|travel|liburan)/i,
-    "vivid Indonesian city avenue or scenic open road at golden hour with sleek vehicle and glowing warm streetlights",
+    "sleek lone vehicle parked along a rain-slicked city avenue on the left under warm glowing twilight streetlights",
   ],
   [
     /(e-commerce|ecommerce|dropship|marketplace|shopee|tokopedia|jualan online|packing|paket|kurir)/i,
-    "busy tidy home business studio stacked with neat shipping parcels, tape dispenser, and glowing order dashboard on laptop",
+    "neatly stacked blank kraft parcels beside a laptop showing a glowing screen with abstract blurred shapes, no readable text, on the left of a dimly lit studio desk",
   ],
   [
     /(simpan|praktik|langkah|solusi|mulai|ubah|putus|bangkit|sukses|berhasil|masa depan|strategi)/i,
-    "determined protagonist with confident posture stepping forward toward a sunlit open doorway or bright morning horizon",
+    "lone silhouette standing on the left gazing toward a warm sunlit open doorway cutting through deep evening shadows",
   ],
 ];
 
 const ID_EN_VISUAL_GLOSSARY: readonly [RegExp, string][] = [
-  [/\b(investasi|saham|trading|dividen)\b/i, "stock market investing chart on wooden desk"],
-  [/\b(keuangan|finansial|uang|gaji|rupiah)\b/i, "personal finance bills and rupiah banknotes"],
-  [/\b(menabung|tabungan|hemat|frugal)\b/i, "clear glass savings jar and neat budget notebook"],
-  [/\b(utang|cicilan|tagihan|pinjol)\b/i, "stack of overdue bills under dim desk lamp"],
-  [/\b(bisnis|umkm|jualan|dagang|warung|toko|omzet)\b/i, "Indonesian small business storefront and goods"],
-  [/\b(produktivitas|fokus|kebiasaan|rutinitas)\b/i, "tidy focused productivity study desk"],
-  [/\b(waktu|deadline|menunda|jam)\b/i, "analog wall clock and open daily planner"],
-  [/\b(burnout|stres|overthinking|cemas|lelah)\b/i, "exhausted person resting head at cluttered desk"],
-  [/\b(belajar|kuliah|skripsi|ujian|sekolah|buku)\b/i, "open study textbooks under warm desk lamp"],
-  [/\b(guru|kelas|murid)\b/i, "Indonesian classroom chalkboard and wooden desks"],
-  [/\b(ai|robot|teknologi|coding|koding|laptop|komputer|otomasi)\b/i, "glowing modern laptop and futuristic tech desk"],
-  [/\b(youtube|konten|kreator|thumbnail|viral|algoritma)\b/i, "creator studio desk with microphone and video monitor"],
-  [/\b(hp|ponsel|sosmed|tiktok|instagram|scroll)\b/i, "glowing smartphone screen in dim bedroom at night"],
-  [/\b(tidur|begadang|kasur|kamar)\b/i, "cozy dimly lit bedroom at night"],
-  [/\b(olahraga|lari|gym|sehat|jantung)\b/i, "energetic morning park jogging in golden sunlight"],
-  [/\b(makan|masak|dapur|kopi|kafe|kuliner|gula|puasa|diet)\b/i, "warm cozy kitchen with fresh meal and steaming coffee"],
-  [/\b(sejarah|kerajaan|nusantara|perang|kemerdekaan)\b/i, "historical Indonesian heritage architecture at sunset"],
-  [/\b(horor|misteri|hantu|seram|lorong)\b/i, "shadowy night hallway with warm flashlight beam"],
-  [/\b(alam|gunung|laut|pantai|hutan|hujan|sawah|desa)\b/i, "scenic Indonesian tropical landscape and misty hills"],
-  [/\b(keluarga|teman|pasangan|hubungan|ibu|ayah|anak)\b/i, "warm family living room heartfelt conversation"],
-  [/\b(kantor|karir|kerja|pekerja|freelance)\b/i, "modern office workspace overlooking sunlit city"],
-  [/\b(rumah|properti|kpr|kos|apartemen)\b/i, "modern Indonesian house keys and sunlit home facade"],
-  [/\b(psikologi|otak|pikiran|dopamin|manipulasi|karisma)\b/i, "dramatic sunlit silhouette reflecting by glass window"],
-  [/\b(penipuan|scam|hacker|privasi|keamanan)\b/i, "dark computer workspace with glowing security padlock"],
-  [/\b(kucing|hewan|burung)\b/i, "expressive companion animal in cozy sunlit room"],
-  [/\b(mobil|motor|jalan|kota|macet|kereta|liburan)\b/i, "Indonesian city street at golden hour"],
+  [/\b(investasi|saham|trading|dividen)\b/i, "investing desk with glowing screen with abstract blurred shapes, no readable text, and brass coins"],
+  [/\b(keuangan|finansial|uang|gaji|rupiah)\b/i, "leather wallet and brass coins resting on a wooden desk"],
+  [/\b(menabung|tabungan|hemat|frugal)\b/i, "clear glass savings jar and closed leather notebook"],
+  [/\b(utang|cicilan|tagihan|pinjol)\b/i, "stack of blank paper folders under dim desk lamp"],
+  [/\b(bisnis|umkm|jualan|dagang|warung|toko|omzet)\b/i, "tidy workshop table with stacked blank kraft parcels"],
+  [/\b(produktivitas|fokus|kebiasaan|rutinitas)\b/i, "tidy wooden study desk with brass hourglass and coffee cup"],
+  [/\b(waktu|deadline|menunda|jam)\b/i, "classic hourglass on a dimly lit wooden desk"],
+  [/\b(burnout|stres|overthinking|cemas|lelah)\b/i, "lone silhouette resting quietly by a dark window"],
+  [/\b(belajar|kuliah|skripsi|ujian|sekolah|buku)\b/i, "neat stack of closed textbooks under warm desk lamp"],
+  [/\b(guru|kelas|murid)\b/i, "quiet classroom with clean blank chalkboard and wooden desks"],
+  [/\b(ai|robot|teknologi|coding|koding|laptop|komputer|otomasi)\b/i, "modern laptop showing a glowing screen with abstract blurred shapes, no readable text"],
+  [/\b(youtube|konten|kreator|thumbnail|viral|algoritma)\b/i, "creator studio desk with microphone and glowing screen with abstract blurred shapes, no readable text"],
+  [/\b(hp|ponsel|sosmed|tiktok|instagram|scroll)\b/i, "small glowing screen with abstract blurred shapes, no readable text, in a dim bedroom at night"],
+  [/\b(tidur|begadang|kasur|kamar)\b/i, "quiet dimly lit minimalist bedroom at night"],
+  [/\b(olahraga|lari|gym|sehat|jantung)\b/i, "lone morning runner on a sunlit park path"],
+  [/\b(makan|masak|dapur|kopi|kafe|kuliner|gula|puasa|diet)\b/i, "warm cafe counter with a steaming ceramic coffee cup"],
+  [/\b(sejarah|kerajaan|nusantara|perang|kemerdekaan)\b/i, "traditional Nusantara wooden sailing ship at twilight"],
+  [/\b(horor|misteri|hantu|seram|lorong)\b/i, "shadowy night hallway with a single warm flashlight beam"],
+  [/\b(alam|gunung|laut|pantai|hutan|hujan|sawah|desa)\b/i, "misty tropical hills and quiet landscape at dusk"],
+  [/\b(keluarga|teman|pasangan|hubungan|ibu|ayah|anak)\b/i, "cozy living room table with steaming tea cups in warm light"],
+  [/\b(kantor|karir|kerja|pekerja|freelance)\b/i, "minimalist office workspace overlooking twilight city"],
+  [/\b(rumah|properti|kpr|kos|apartemen)\b/i, "metallic house key on wooden window sill at dusk"],
+  [/\b(psikologi|otak|pikiran|dopamin|manipulasi|karisma)\b/i, "lone silhouette standing by a reflective window in moody light"],
+  [/\b(penipuan|scam|hacker|privasi|keamanan)\b/i, "dark desk with metallic padlock and glowing screen with abstract blurred shapes, no readable text"],
+  [/\b(kucing|hewan|burung)\b/i, "lone cat resting peacefully by a moonlit window"],
+  [/\b(mobil|motor|jalan|kota|macet|kereta|liburan)\b/i, "rain-slicked quiet city avenue under twilight streetlights"],
 ];
 
 const MULTI_PANEL_NOISE_PATTERNS: readonly RegExp[] = [
@@ -1104,8 +1137,7 @@ export function isIndonesianOrAbstractVisualCue(text: string | undefined): boole
   return matches.length >= 2 || matches.length / words.length >= 0.3;
 }
 
-export const AI_IMAGE_NEGATIVE_PROMPT =
-  "multi-panel, comic strip, comic panels, comic grid, split screen, diptych, triptych, collage, storyboard, borders, frame, letterbox bars, text, words, letters, numbers, gibberish, typography, captions, speech bubbles, watermark, logo, signature, deformed hands, extra fingers, mutated fingers, fused fingers, missing limbs, extra limbs, mutated anatomy, distorted face, asymmetric eyes, cross-eyed, doubled head, cropped head, cut off head, blurry, out of focus, muddy details, lowres, jpeg artifacts, worst quality, bad anatomy";
+export const AI_IMAGE_NEGATIVE_PROMPT = GLOBAL_NEGATIVE_PROMPT;
 
 export function buildAiImageNegativePrompt(styleId?: AiImageStyleId): string {
   const isStickman =
@@ -1115,10 +1147,10 @@ export function buildAiImageNegativePrompt(styleId?: AiImageStyleId): string {
     styleId === "stickman_spotlight" ||
     styleId === "chalkboard_sketch";
   if (isStickman) {
-    return `${AI_IMAGE_NEGATIVE_PROMPT}, photorealistic skin, 3d render, messy overlapping lines, extra heads, floating detached limbs`;
+    return `${AI_IMAGE_NEGATIVE_PROMPT}, messy overlapping lines, extra heads, floating detached limbs`;
   }
   if (styleId === "pixel_art_cozy") {
-    return `${AI_IMAGE_NEGATIVE_PROMPT}, blurry anti-aliasing, soft airbrush, bokeh blur, mixels, smudged pixels, photorealistic`;
+    return `${AI_IMAGE_NEGATIVE_PROMPT}, blurry anti-aliasing, soft airbrush, bokeh blur, mixels, smudged pixels`;
   }
   return AI_IMAGE_NEGATIVE_PROMPT;
 }
@@ -1274,10 +1306,10 @@ export const AI_IMAGE_DENSITY_OPTIONS: readonly AiImageDensityOption[] = [
 export const DEFAULT_AI_IMAGE_DENSITY: AiImageDensityMode = "standard";
 
 const BEAT_SHOT_PROGRESSION: readonly string[] = [
-  "wide establishing storytelling shot introducing the unified scene and environment",
-  "expressive medium action shot focusing on the character reacting to this exact narrative point",
-  "dramatic symbolic close-up highlighting the concrete object, data contrast, or metaphor in the narration",
-  "dynamic emotional payoff angle-shift composition pushing the story forward",
+  "wide establishing shot introducing one unified scene and atmospheric setting",
+  "medium wide shot focusing on a single focal subject reacting to this narrative moment",
+  "focused medium shot highlighting a single symbolic object or visual metaphor",
+  "atmospheric over-the-shoulder medium shot moving the story smoothly forward",
 ] as const;
 
 export function resolveTargetBeatsForScene(
@@ -1466,12 +1498,12 @@ const EMOTION_VISUAL_MOOD_MAP: Record<string, string> = {
 };
 
 const PANEL_SHOT_CYCLE: readonly string[] = [
-  "establishing wide editorial shot showing full unified environment",
-  "medium storytelling shot focusing on character action and key props",
-  "dramatic symbolic close-up highlighting the core visual metaphor",
-  "balanced single-scene depth composition with clear foreground subject and atmospheric background",
-  "over-the-shoulder perspective drawing viewer into the character's view",
-  "dynamic low-angle dramatic reveal shot with strong depth",
+  "wide establishing editorial shot showing one unified atmospheric environment",
+  "medium storytelling shot focusing on a single main subject and key prop",
+  "focused medium shot highlighting one core symbolic object",
+  "balanced single-scene depth composition with one clear foreground subject and calm background",
+  "over-the-shoulder medium perspective drawing the viewer into the scene",
+  "wide atmospheric low-angle shot with strong cinematic depth",
 ] as const;
 
 /**
@@ -1619,9 +1651,8 @@ export function extractNarrativeVisualDirectives(
   for (const [pattern, visualDesc] of VISUAL_NARRATIVE_PATTERNS) {
     if (pattern.test(sceneCombined)) {
       matchedSceneVisuals.push(visualDesc);
-      if (matchedSceneVisuals.length >= 2) {
-        break;
-      }
+      // Maksimal 1 fokus utama per scene agar AI tidak bingung menggabungkan 2 adegan berbeda
+      break;
     }
   }
 
@@ -1630,9 +1661,7 @@ export function extractNarrativeVisualDirectives(
     for (const [pattern, enTerm] of ID_EN_VISUAL_GLOSSARY) {
       if (pattern.test(sceneCombined) && !matchedSceneVisuals.includes(enTerm)) {
         matchedSceneVisuals.push(enTerm);
-        if (matchedSceneVisuals.length >= 2) {
-          break;
-        }
+        break;
       }
     }
   }
@@ -1689,7 +1718,7 @@ export function buildAiImagePrompt(input: {
   scene: Pick<
     ScriptScene,
     "sceneNumber" | "label" | "narration" | "visualCue" | "voiceEmotion"
-  > & { onScreenText?: string };
+  > & { onScreenText?: string; visualConcept?: string; imagePrompt?: string };
   topic?: string;
   styleId?: AiImageStyleId;
   aspectRatio?: VideoAspectRatio;
@@ -1717,50 +1746,55 @@ export function buildAiImagePrompt(input: {
       scenes: [input.scene],
     });
   const narrativeVisual = extractNarrativeVisualDirectives(input.scene, input.topic);
-  const topic = compactPromptSegment(sanitizeSingleFrameVisualText(input.topic), 65);
-  const concreteAction = compactPromptSegment(narrativeVisual.concreteScene, 210);
+  const topic = compactPromptSegment(sanitizeSingleFrameVisualText(input.topic), 55);
+  const concreteAction = compactPromptSegment(
+    input.scene.imagePrompt?.trim() || narrativeVisual.concreteScene,
+    175,
+  );
   const effectiveShot = compactPromptSegment(
     sanitizeSingleFrameVisualText(
       input.shotDirectiveOverride?.trim() || narrativeVisual.shotType,
     ),
-    75,
+    65,
   );
   const compactStyle = compactPromptSegment(
     sanitizeSingleFrameVisualText(style.promptDirective),
-    155,
+    120,
   );
   const compactPalette = compactPromptSegment(
     sanitizeSingleFrameVisualText(bible.colorPaletteLock),
-    105,
+    80,
   );
   const compactProtagonist = compactPromptSegment(
     sanitizeSingleFrameVisualText(bible.protagonistAnchor),
-    115,
+    90,
   );
-  const compactMood = compactPromptSegment(narrativeVisual.moodLighting, 65);
+  const compactMood = compactPromptSegment(narrativeVisual.moodLighting, 55);
+  const prevContextCue = compactPromptSegment(
+    sanitizeSingleFrameVisualText(input.previousVisualCue),
+    65,
+  );
+  const continuityClause = prevContextCue
+    ? `Scene continuity: smooth atmosphere transition after ${prevContextCue}.`
+    : "";
 
-  const isStickmanStyle =
-    style.id === "stickman" ||
-    style.id === "comic_opinion_2d" ||
-    style.id === "stickman_moody_glow" ||
-    style.id === "stickman_spotlight" ||
-    style.id === "chalkboard_sketch";
-  const qualityClarityDirective = isStickmanStyle
-    ? "Visual definition: clean uniform line weight, well-proportioned circular head and tidy stick limbs, crisp uncluttered foreground-background separation, sharp edges"
-    : "Visual definition: sharp well-defined subject silhouette, clean well-proportioned anatomy with natural five-finger hands, coherent single-perspective background, crisp focal details, balanced contrast";
-
-  return [
-    `Single full-bleed standalone ${framing} illustration, one unified continuous scene filling the entire frame edge-to-edge.`,
-    `Art style: ${compactStyle}.`,
-    `Topic & scene (${topic || "story"}): ${concreteAction}.`,
-    `Main subject: ${compactProtagonist}.`,
-    `Color & lighting: ${compactPalette}, ${compactMood}.`,
-    `${qualityClarityDirective}.`,
-    `Composition: ${effectiveShot}, clear rule-of-thirds focal point, comfortable headroom above character's head, unobstructed lower third.`,
-    "Strict single-image rules: strictly one continuous image only; no multi-panel layout, no comic strip, no comic grid, no split screen, no diptych, no collage, no storyboard frames, no borders, no frames, no letterbox bars, no text, no words, no letters, no speech bubbles, no watermark, no deformed hands or extra limbs.",
+  const rawAssembled = [
+    `Single full-bleed standalone ${framing} illustration, ${effectiveShot}.`,
+    `Main subject & action (${topic || "story"}, strictly 1 main focal subject): ${concreteAction}, anchored by ${compactProtagonist}.`,
+    `Environment & art style: ${compactStyle}.`,
+    continuityClause,
+    `Lighting & mood: ${compactPalette}, ${compactMood}.`,
+    `Composition safe zone: ${SAFE_ZONE_COMPOSITION_DIRECTIVE}.`,
+    "Strict single-image rules: strictly one unified scene, no multi-panel layout, no comic grid, no split screen, avoid close-up hands or dense crowds, no readable text, no letters, no numbers, no watermark.",
   ]
     .filter(Boolean)
     .join(" ");
+
+  return sanitizeImagePrompt(rawAssembled, {
+    appendStyleSuffix: true,
+    ensureSafeZone: true,
+    maxBodyChars: 1150,
+  });
 }
 
 export function buildPollinationsImageUrl(
@@ -1771,9 +1805,15 @@ export function buildPollinationsImageUrl(
     seed: number;
     model?: string;
     nologo?: boolean;
+    negativePrompt?: string;
   },
 ): string {
-  const encodedPrompt = encodeURIComponent(prompt.trim() || "minimalist visual scene");
+  const sanitized = sanitizeImagePrompt(prompt.trim() || "minimalist visual scene", {
+    appendStyleSuffix: true,
+    ensureSafeZone: false,
+    maxBodyChars: 420,
+  });
+  const encodedPrompt = encodeURIComponent(sanitized);
   const params = new URLSearchParams({
     width: String(options.width),
     height: String(options.height),
@@ -1781,6 +1821,7 @@ export function buildPollinationsImageUrl(
     nologo: options.nologo === false ? "false" : "true",
     enhance: "false",
     model: options.model?.trim() || DEFAULT_POLLINATIONS_MODEL,
+    negative_prompt: (options.negativePrompt || GLOBAL_NEGATIVE_PROMPT).trim(),
   });
   return `${POLLINATIONS_IMAGE_BASE_URL}/${encodedPrompt}?${params.toString()}`;
 }
@@ -2464,6 +2505,7 @@ async function writePersistentCachedAiImage(
 
 async function fetchPollinationsImage(input: {
   prompt: string;
+  negativePrompt?: string;
   width: number;
   height: number;
   seed: number;
@@ -2478,6 +2520,7 @@ async function fetchPollinationsImage(input: {
     seed: input.seed,
     model: input.model,
     nologo: true,
+    negativePrompt: input.negativePrompt,
   });
 
   const { controller, cleanup } = createTimedAbortController(
@@ -2752,6 +2795,7 @@ export function parseGeminiImageHttpError(
 
 async function fetchGeminiImageSingleModel(input: {
   prompt: string;
+  negativePrompt?: string;
   aspectRatio: VideoAspectRatio;
   apiKey: string;
   model: string;
@@ -2773,6 +2817,8 @@ async function fetchGeminiImageSingleModel(input: {
           aspectRatio: input.aspectRatio,
         },
       };
+  const safeNeg = (input.negativePrompt || GLOBAL_NEGATIVE_PROMPT).trim();
+  const promptWithNeg = `${input.prompt}. Strictly avoid: ${safeNeg}.`;
 
   try {
     const response = await input.fetchImpl(endpoint, {
@@ -2782,7 +2828,7 @@ async function fetchGeminiImageSingleModel(input: {
         "x-goog-api-key": input.apiKey,
       },
       body: JSON.stringify({
-        contents: [{ parts: [{ text: input.prompt }] }],
+        contents: [{ parts: [{ text: promptWithNeg }] }],
         generationConfig,
       }),
       signal: controller.signal,
@@ -2868,6 +2914,7 @@ async function fetchGeminiImageSingleModel(input: {
 
 async function fetchGeminiFallbackImage(input: {
   prompt: string;
+  negativePrompt?: string;
   aspectRatio: VideoAspectRatio;
   apiKey: string;
   model?: string;
@@ -2890,6 +2937,7 @@ async function fetchGeminiFallbackImage(input: {
     try {
       return await fetchGeminiImageSingleModel({
         prompt: input.prompt,
+        negativePrompt: input.negativePrompt,
         aspectRatio: input.aspectRatio,
         apiKey: input.apiKey,
         model,
@@ -4741,6 +4789,7 @@ export async function generateSceneAiImage(
     try {
       const gemRes = await fetchGeminiFallbackImage({
         prompt,
+        negativePrompt,
         aspectRatio,
         apiKey: geminiKey,
         model: options.geminiModel,
@@ -4806,6 +4855,7 @@ export async function generateSceneAiImage(
       try {
         const pollRes = await fetchPollinationsImage({
           prompt,
+          negativePrompt,
           width: dimensions.width,
           height: dimensions.height,
           seed,
@@ -4845,6 +4895,7 @@ export async function generateSceneAiImage(
     try {
       const gemRes = await fetchGeminiFallbackImage({
         prompt,
+        negativePrompt,
         aspectRatio,
         apiKey: geminiKey,
         model: options.geminiModel,

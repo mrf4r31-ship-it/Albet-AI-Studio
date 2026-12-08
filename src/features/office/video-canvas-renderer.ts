@@ -2173,26 +2173,27 @@ function drawSceneFrame(
   }
 
   // 6. Tanpa watermark/kredit di dalam frame (kredit B-Roll ditampilkan di panel UI, bukan di video).
-  ctx.save();
+  // Timeline bar tipis di tepi bawah default OFF (hanya tampil bila cinematic.showProgressBar === true).
+  if (cinematic.showProgressBar === true) {
+    ctx.save();
+    const barH = 4;
+    const barY = height - barH;
+    ctx.fillStyle = "rgba(255, 255, 255, 0.10)";
+    ctx.fillRect(0, barY, width, barH);
 
-  // Timeline bar sinematik ultra-tipis di tepi bawah dengan kilau lembut di ujung
-  const barH = 4;
-  const barY = height - barH;
-  ctx.fillStyle = "rgba(255, 255, 255, 0.10)";
-  ctx.fillRect(0, barY, width, barH);
-
-  const totalRatio =
-    totalDurationSec > 0 ? Math.min(1, totalElapsedSec / totalDurationSec) : 0;
-  const fillW = width * totalRatio;
-  if (fillW > 0.5) {
-    const barGrad = ctx.createLinearGradient(0, barY, Math.max(1, fillW), barY);
-    barGrad.addColorStop(0, "rgba(139, 92, 246, 0.92)");
-    barGrad.addColorStop(0.65, "rgba(56, 189, 248, 0.92)");
-    barGrad.addColorStop(1, "rgba(165, 243, 252, 0.98)");
-    ctx.fillStyle = barGrad;
-    ctx.fillRect(0, barY, fillW, barH);
+    const totalRatio =
+      totalDurationSec > 0 ? Math.min(1, totalElapsedSec / totalDurationSec) : 0;
+    const fillW = width * totalRatio;
+    if (fillW > 0.5) {
+      const barGrad = ctx.createLinearGradient(0, barY, Math.max(1, fillW), barY);
+      barGrad.addColorStop(0, "rgba(139, 92, 246, 0.92)");
+      barGrad.addColorStop(0.65, "rgba(56, 189, 248, 0.92)");
+      barGrad.addColorStop(1, "rgba(165, 243, 252, 0.98)");
+      ctx.fillStyle = barGrad;
+      ctx.fillRect(0, barY, fillW, barH);
+    }
+    ctx.restore();
   }
-  ctx.restore();
 }
 
 function compositeSceneTransition(

@@ -50,12 +50,16 @@ class TestAutopilotMachine(unittest.TestCase):
     def test_scene_and_curiosity_thumbnail_prompts_and_png(self) -> None:
         scene_prompt = build_scene_illustration_prompt(
             theme="Cara Mengatur Gaji 5 Juta Anti Bocor Halus",
-            scene={"scene_type": "hook", "narration": "Gaji sering habis tanpa sadar di minggu kedua.", "on_screen_text": "GAJI BOCOR"},
+            scene={"scene_type": "hook", "narration": "Gaji bocor habis tanpa sadar di minggu kedua.", "on_screen_text": "GAJI BOCOR"},
             video_style="cinematic_storytelling",
             aspect_ratio="16:9",
         )
-        self.assertIn("Single full-bleed standalone 16:9 widescreen", scene_prompt)
-        self.assertIn("five-finger hands", scene_prompt)
+        self.assertIn("16:9 widescreen", scene_prompt)
+        self.assertIn("empty leather wallet", scene_prompt.lower())
+        self.assertIn("off-center composition", scene_prompt.lower())
+        self.assertIn("bottom-right corner", scene_prompt.lower())
+        self.assertIn("modern korean manhwa webtoon background art style", scene_prompt.lower())
+        self.assertNotIn("five-finger hands", scene_prompt.lower())
         self.assertIn("no text", scene_prompt.lower())
 
         variants = build_curiosity_thumbnail_variants(
@@ -365,6 +369,102 @@ class TestAutopilotMachine(unittest.TestCase):
         self.assertNotIn("di era digital", cleaned.lower())
         self.assertNotIn("menavigasi tantangan", cleaned.lower())
         self.assertNotIn("bukan hanya", cleaned.lower())
+
+    def test_scene_prompt_director_sanitizer_and_global_locks(self) -> None:
+        from backend.scene_prompt_director import (
+            GLOBAL_NEGATIVE_PROMPT,
+            GLOBAL_STYLE_SUFFIX,
+            SCENE_DIRECTOR_SYSTEM_PROMPT,
+            build_deterministic_scene_direction,
+            parse_and_validate_scene_director_json,
+            sanitize_image_prompt,
+        )
+
+        # 1. System prompt harus memuat aturan metafora konkret, struktur 4 bagian, safe-zone, dan anti-teks
+        self.assertIn("gaji bocor", SCENE_DIRECTOR_SYSTEM_PROMPT.lower())
+        self.assertIn("glowing screen with abstract blurred shapes, no readable text", SCENE_DIRECTOR_SYSTEM_PROMPT)
+        self.assertIn("bottom-right corner", SCENE_DIRECTOR_SYSTEM_PROMPT.lower())
+
+        # 2. Global style suffix & negative prompt persis sesuai spesifikasi
+        self.assertTrue(GLOBAL_STYLE_SUFFIX.startswith(", modern Korean manhwa webtoon background art style"))
+        self.assertIn("gibberish text", GLOBAL_NEGATIVE_PROMPT)
+        self.assertIn("deformed hands, extra fingers", GLOBAL_NEGATIVE_PROMPT)
+        self.assertIn("split screen, collage", GLOBAL_NEGATIVE_PROMPT)
+
+        # 3. Sanitizer menghapus tanda kutip, mengganti chart/close-up tangan, menjaga panjang, & menempel GLOBAL_STYLE_SUFFIX
+        dirty = 'Close-up of hands holding "GAJI BOCOR" next to a glowing financial chart monitor'
+        sanitized = sanitize_image_prompt(dirty)
+        self.assertNotIn('"', sanitized)
+        self.assertNotIn("financial chart monitor", sanitized.lower())
+        self.assertIn("glowing screen with abstract blurred shapes, no readable text", sanitized.lower())
+        self.assertTrue(sanitized.endswith(GLOBAL_STYLE_SUFFIX))
+        self.assertIn("off-center composition", sanitized.lower())
+
+        # 4. Validator JSON Scene Director
+        raw_llm = '```json\n{"scene_id": "scene-02", "visual_concept": "Dompet kosong", "image_prompt": "medium wide shot of an empty wallet on wooden desk, dim lighting"}\n```'
+        parsed = parse_and_validate_scene_director_json(raw_llm)
+        self.assertIsNotNone(parsed)
+        assert parsed is not None
+        self.assertEqual(parsed["scene_id"], "scene-02")
+        self.assertEqual(parsed["visual_concept"], "Dompet kosong")
+        self.assertIn("empty wallet", parsed["image_prompt"])
+        self.assertIsNone(parse_and_validate_scene_director_json("not valid json"))
+
+        # 5. Kontinuitas 1 scene sebelumnya
+        s1 = build_deterministic_scene_direction("scene-01", "Pagi yang cerah saat produktivitas mulai terjaga", "Produktivitas Pagi", "16:9", "hook")
+        s2 = build_deterministic_scene_direction("scene-02", "Langkah kecil harian mulai terasa hasilnya", "Produktivitas Pagi", "16:9", "payoff", previous_scene=s1)
+        self.assertIn("morning", s2["image_prompt"].lower())
+        self.assertTrue(s2["image_prompt"].endswith(GLOBAL_STYLE_SUFFIX))
+
+    def test_autopilot_24h_matches_studio_lab_quality_profile(self) -> None:
+        from backend.autopilot_daemon import DEFAULT_AUTOPILOT_CONFIG
+        from backend.pipeline import LANGUAGE_STYLE_PROFILES
+        from backend.scene_prompt_director import GLOBAL_STYLE_SUFFIX
+
+        # Semua gaya bahasa Lab tersedia di backend 24 Jam
+        for key in ("tongkrongan_cerdas", "sehari_hari", "santai_hangat", "sarkas_halus", "storyteller_malam", "bestie_analogi", "formal_netral"):
+            self.assertIn(key, LANGUAGE_STYLE_PROFILES)
+
+        # Default config 24 Jam identik kualitasnya dengan Studio Lab
+        self.assertEqual(DEFAULT_AUTOPILOT_CONFIG["color_grade"], "kodak_warm")
+        self.assertEqual(DEFAULT_AUTOPILOT_CONFIG["subtitle_accent_hex"], "#FFD600")
+        self.assertTrue(DEFAULT_AUTOPILOT_CONFIG["enable_mascot"])
+        self.assertTrue(DEFAULT_AUTOPILOT_CONFIG["enable_voice_eq"])
+        self.assertTrue(DEFAULT_AUTOPILOT_CONFIG["enable_sfx"])
+        self.assertTrue(DEFAULT_AUTOPILOT_CONFIG["enable_crossfade"])
+        self.assertFalse(DEFAULT_AUTOPILOT_CONFIG["show_progress_bar"])
+
+        # Prompt thumbnail 24 Jam juga terkunci GLOBAL_STYLE_SUFFIX agar seragam dengan maskot Manhwa Lab
+        t_prompt = build_curiosity_thumbnail_prompt(
+            theme="Cara Mengatur Gaji 5 Juta Anti Bocor Halus",
+            narration="Gaji bocor halus tiap bulan.",
+            video_style="cinematic_storytelling",
+            aspect_ratio="16:9",
+        )
+        self.assertTrue(t_prompt.endswith(GLOBAL_STYLE_SUFFIX))
+
+    def test_video_link_script_cloner_validation_and_parsers(self) -> None:
+        from backend.script_cloner import (
+            _clean_subtitle_text,
+            detect_video_platform,
+            extract_youtube_video_id,
+            is_safe_public_video_url,
+        )
+
+        self.assertEqual(detect_video_platform("https://www.youtube.com/shorts/aBcDeFgHiJk"), "youtube")
+        self.assertEqual(detect_video_platform("https://www.tiktok.com/@albet/video/12345"), "tiktok")
+        self.assertEqual(detect_video_platform("https://www.instagram.com/reel/XYZ999/"), "instagram")
+        self.assertEqual(extract_youtube_video_id("https://youtu.be/aBcDeFgHiJk"), "aBcDeFgHiJk")
+
+        ok_pub, _ = is_safe_public_video_url("https://www.youtube.com/watch?v=aBcDeFgHiJk")
+        ok_loc, _ = is_safe_public_video_url("http://127.0.0.1:8000/internal")
+        ok_priv, _ = is_safe_public_video_url("http://192.168.1.10/video.mp4")
+        self.assertTrue(ok_pub)
+        self.assertFalse(ok_loc)
+        self.assertFalse(ok_priv)
+
+        xml = '<transcript><text start="0">Gaji &amp; tabungan</text><text start="2">Gaji &amp; tabungan</text><text start="3">bocor halus</text></transcript>'
+        self.assertEqual(_clean_subtitle_text(xml), "Gaji & tabungan bocor halus")
 
 
 if __name__ == "__main__":

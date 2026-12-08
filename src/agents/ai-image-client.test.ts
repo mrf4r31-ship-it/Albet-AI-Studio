@@ -5,10 +5,14 @@ import {
   AiImageClientError,
   DEFAULT_AI_IMAGE_DENSITY,
   DEFAULT_AI_IMAGE_STYLE,
+  GLOBAL_NEGATIVE_PROMPT,
+  GLOBAL_STYLE_SUFFIX,
   POLLINATIONS_IMAGE_BASE_URL,
+  SCENE_DIRECTOR_SYSTEM_PROMPT,
   SceneAiImageCacheStore,
   buildAiImageNegativePrompt,
   buildAiImagePrompt,
+  buildDeterministicSceneDirection,
   buildPollinationsImageUrl,
   buildProjectVisualBible,
   buildSceneVisualBeats,
@@ -22,10 +26,12 @@ import {
   isIndonesianOrAbstractVisualCue,
   isValidAiImageStyleId,
   isValidImageBytesSignature,
+  parseAndValidateSceneDirectorJson,
   parseGeminiImageHttpError,
   renderLocalStudioIllustrationSvg,
   resolveAiImageDimensions,
   resolveDefaultAiImageStyleForPreset,
+  sanitizeImagePrompt,
   splitNarrationIntoVisualBeats,
   toAiImageTaskError,
 } from "./ai-image-client.ts";
@@ -1332,9 +1338,11 @@ await runCase(
       `Frasa UI Indonesia mentah tidak boleh bocor ke prompt: ${prompt}`,
     );
     assert(
-      prompt.toLowerCase().includes("visual definition:") &&
-        prompt.toLowerCase().includes("five-finger hands"),
-      `Prompt wajib menyertakan aturan definisi visual & anatomi bersih: ${prompt}`,
+      prompt.toLowerCase().includes("off-center composition") &&
+        prompt.toLowerCase().includes("bottom-right corner") &&
+        prompt.endsWith(GLOBAL_STYLE_SUFFIX) &&
+        !prompt.toLowerCase().includes("five-finger hands"),
+      `Prompt wajib menyertakan safe-zone maskot, GLOBAL_STYLE_SUFFIX, dan bebas pemicu close-up tangan: ${prompt}`,
     );
     assert(
       prompt.toLowerCase().includes("creator") || prompt.toLowerCase().includes("studio"),
@@ -1362,10 +1370,46 @@ await runCase(
 
     const neg = buildAiImageNegativePrompt("anime_ghibli");
     assert(
-      neg.includes("deformed hands") &&
+      neg === GLOBAL_NEGATIVE_PROMPT &&
+        neg.includes("deformed hands") &&
         neg.includes("extra fingers") &&
-        neg.includes("gibberish"),
-      `Negative prompt wajib memblokir bug anatomi & teks acak: ${neg}`,
+        neg.includes("gibberish text"),
+      `Negative prompt wajib sesuai GLOBAL_NEGATIVE_PROMPT (anti-bug anatomi & teks acak): ${neg}`,
+    );
+
+    const dirtyPrompt = sanitizeImagePrompt(
+      'Close-up of hands holding "GAJI BOCOR" with glowing financial chart monitor',
+    );
+    assert(
+      !dirtyPrompt.includes('"') &&
+        !dirtyPrompt.toLowerCase().includes("financial chart monitor") &&
+        dirtyPrompt.toLowerCase().includes("glowing screen with abstract blurred shapes, no readable text") &&
+        dirtyPrompt.endsWith(GLOBAL_STYLE_SUFFIX),
+      `sanitizeImagePrompt wajib menghapus tanda kutip, mengganti chart/close-up tangan, & menempel GLOBAL_STYLE_SUFFIX: ${dirtyPrompt}`,
+    );
+
+    const parsedDir = parseAndValidateSceneDirectorJson(
+      '```json\n{"scene_id":"scene-01","visual_concept":"Dompet kosong","image_prompt":"medium wide shot of an empty leather wallet on a wooden desk, dim moody evening lighting"}\n```',
+    );
+    assert(
+      parsedDir !== null &&
+        parsedDir.scene_id === "scene-01" &&
+        parsedDir.visual_concept === "Dompet kosong" &&
+        parsedDir.image_prompt.includes("empty leather wallet"),
+      `Parser JSON Scene Director gagal: ${JSON.stringify(parsedDir)}`,
+    );
+
+    const gajiBocorScene = buildDeterministicSceneDirection({
+      sceneId: "scene-01",
+      narration: "Kenapa gaji bocor terus padahal baru pertengahan bulan?",
+      topic: "Cara Mengatur Gaji Bulanan",
+      aspectRatio: "16:9",
+    });
+    assert(
+      gajiBocorScene.image_prompt.toLowerCase().includes("empty leather wallet") &&
+        gajiBocorScene.image_prompt.endsWith(GLOBAL_STYLE_SUFFIX) &&
+        SCENE_DIRECTOR_SYSTEM_PROMPT.includes("gaji bocor"),
+      `Metafora visual gaji bocor wajib konkret & terkunci GLOBAL_STYLE_SUFFIX: ${gajiBocorScene.image_prompt}`,
     );
 
     assert(

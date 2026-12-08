@@ -6,7 +6,7 @@ import type {
 } from "./thumbnail-engine.ts";
 import type { AnimeHostExpression } from "./puppet-engine.ts";
 import {
-  buildIntactFallbackHeadline,
+  buildDistinctFallbackHeadlineSet,
   containsForbiddenThumbnailCliche,
   countHeadlineWords,
   normalizeHeadlinePart,
@@ -264,8 +264,10 @@ export function buildSeoThumbnailPackage(input: {
   narration?: string;
   aspect?: ThumbnailAspect;
   backgroundImageUrl?: string;
-  /** Headline hasil LLM (urutan A, B, C) yang sudah divalidasi; bila kosong dipakai judul utuh. */
+  /** Headline hasil LLM (urutan A, B, C) yang sudah divalidasi; bila kosong dipakai klausa utuh. */
   headlines?: readonly (ThumbnailHeadlineCopy | null | undefined)[];
+  /** Kandidat frasa utuh dari hook / onScreenText naskah agar variasi A/B/C unik & singkat. */
+  fallbackCandidates?: readonly (string | undefined | null)[];
 }): ThumbnailSeoPackage {
   const topic = input.topic.trim() || "Strategi Produktivitas Kerja Cepat";
   const narration = input.narration ?? "";
@@ -279,8 +281,11 @@ export function buildSeoThumbnailPackage(input: {
   const metric = parsed.unitMetric; // mis. "15 MENIT", "5 JUTA", "90%"
 
   // Headline TIDAK dipotong/ditempel acak. Prioritas: hasil LLM (input.headlines) yang sudah divalidasi,
-  // lalu fallback judul pendek UTUH. Varian A/B/C hanya berbeda layout & warna bila LLM belum dipanggil.
-  const intactFallback = buildIntactFallbackHeadline([topic]);
+  // lalu 3 klausa pendek utuh yang BERBEDA dari topik + hook + teks layar proyek.
+  const intactFallbacks = buildDistinctFallbackHeadlineSet([
+    topic,
+    ...(input.fallbackCandidates ?? []),
+  ]);
   const pickHeadline = (idx: number): ThumbnailHeadlineCopy => {
     const supplied = input.headlines?.[idx];
     if (
@@ -294,7 +299,8 @@ export function buildSeoThumbnailPackage(input: {
         highlight_text: normalizeHeadlinePart(supplied.highlight_text),
       };
     }
-    return { top_text: intactFallback.top_text, highlight_text: intactFallback.highlight_text };
+    const fb = intactFallbacks[idx] ?? intactFallbacks[0];
+    return { top_text: fb.top_text, highlight_text: fb.highlight_text };
   };
 
   const pairA = pickHeadline(0);
@@ -337,10 +343,25 @@ export function buildSeoThumbnailPackage(input: {
       ? "shocked"
       : "idea";
 
-  const cleanTopicTitle = topic.length > 66 ? `${topic.slice(0, 63).trim()}...` : topic;
-  const companionTitleA = `${cleanTopicTitle} (${metric ? `Cek Angka ${metric}` : "Wajib Tahu Sebelum Telat!"})`;
-  const companionTitleB = `Jangan Ketipu Lagi! ${cleanTopicTitle}`;
-  const companionTitleC = `Ini Dia: ${cleanTopicTitle}`;
+  const trimWordSafe = (raw: string, maxLen: number): string => {
+    const clean = raw.replace(/\s+/g, " ").trim();
+    if (clean.length <= maxLen) return clean;
+    const cut = clean.slice(0, maxLen - 1);
+    const lastSpace = cut.lastIndexOf(" ");
+    const safe = lastSpace > maxLen * 0.55 ? cut.slice(0, lastSpace) : cut;
+    return `${safe.replace(/[\s,.;:!?-]+$/, "")}…`;
+  };
+  const companionTitleA = metric
+    ? trimWordSafe(`${topic} — Panduan Lengkap (${metric})`, 92)
+    : trimWordSafe(topic, 92);
+  const companionTitleB =
+    topic.length > 62
+      ? trimWordSafe(topic, 92)
+      : trimWordSafe(`${topic} | Kebiasaan yang Sering Salah`, 92);
+  const companionTitleC =
+    topic.length > 62
+      ? trimWordSafe(topic, 92)
+      : trimWordSafe(`${topic} | Poin Penting & Contoh Nyata`, 92);
 
   const variations: [
     ThumbnailSeoVariation,

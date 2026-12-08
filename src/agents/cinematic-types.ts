@@ -176,6 +176,8 @@ export interface CinematicProductionConfig {
   bgmAutoDucking: boolean;
   roomToneEnabled: boolean;
   jCutOverlapMs: number;
+  /** Garis progress bar waktu berjalan di tepi bawah video (default OFF) */
+  showProgressBar?: boolean;
   /** Panduan Safe Zone 9:16 di Live Preview (15% atas, 25% bawah, 15% kanan) */
   safeZoneOverlay: boolean;
   /** Jeda hening BGM dramatis (~0.85s) tepat sebelum klimaks / scene penutup */
@@ -712,6 +714,7 @@ export const DEFAULT_CINEMATIC_CONFIG: CinematicProductionConfig = {
   roomToneEnabled: true,
   jCutOverlapMs: 180,
   safeZoneOverlay: false,
+  showProgressBar: false,
   silenceDropEnabled: true,
   musicSwitchEnabled: true,
 };
@@ -1002,6 +1005,10 @@ export function normalizeCinematicConfig(
       typeof raw.safeZoneOverlay === "boolean"
         ? raw.safeZoneOverlay
         : DEFAULT_CINEMATIC_CONFIG.safeZoneOverlay,
+    showProgressBar:
+      typeof raw.showProgressBar === "boolean"
+        ? raw.showProgressBar
+        : DEFAULT_CINEMATIC_CONFIG.showProgressBar,
     silenceDropEnabled:
       typeof raw.silenceDropEnabled === "boolean"
         ? raw.silenceDropEnabled
