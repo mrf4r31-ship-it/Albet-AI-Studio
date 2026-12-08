@@ -63,6 +63,7 @@ import {
   resolveActiveMascotCharacter,
   resolveEditingStyleBehavior,
   resolveLetterboxHighlightParts,
+  resolveMascotScreenSide,
   type BgmPresetId,
   type BrandMascotConfig,
   type CinematicProductionConfig,
@@ -1923,14 +1924,6 @@ export function VideoPreviewPlayer({
     };
   }, []);
 
-  if (!currentScene || !currentRange) {
-    return null;
-  }
-
-  const totalProgressPct =
-    totalDurationSeconds > 0
-      ? Math.min(100, (displayTimeSec / totalDurationSeconds) * 100)
-      : 0;
   const resolvedSceneAnimations = useMemo(() => {
     const list: SceneAnimationPlan[] = [];
     for (let i = 0; i < scenes.length; i += 1) {
@@ -1945,6 +1938,15 @@ export function VideoPreviewPlayer({
     }
     return list;
   }, [scenes, animationPlan, tone]);
+
+  if (!currentScene || !currentRange) {
+    return null;
+  }
+
+  const totalProgressPct =
+    totalDurationSeconds > 0
+      ? Math.min(100, (displayTimeSec / totalDurationSeconds) * 100)
+      : 0;
   const activeAnimation =
     resolvedSceneAnimations[safeSceneIndex] ??
     resolveSceneAnimation(currentScene, safeSceneIndex, scenes.length, {
@@ -3096,11 +3098,17 @@ export function VideoPreviewPlayer({
               )}
             </div>
 
-            {/* Viral Karaoke Subtitle Layer — Sinkron Canvas & Safe Zone (Dynamic Shorts / Clean Longform) */}
+            {/* Viral Karaoke Subtitle Layer — Sinkron Canvas & Safe Zone (Opsional Nonaktif Latar, Skala Perkecil/Perbesar, & Anti-Tabrak Maskot Kiri/Kanan) */}
             {mediaConfig.showSubtitles && kineticSubtitleLine && (() => {
               const isDynamicShorts = cinematic.subtitleStyle === "dynamic_shorts";
               const isCleanLongform = cinematic.subtitleStyle === "clean_longform";
+              const subBgEnabled = cinematic.subtitleBackgroundEnabled !== false;
+              const subScale = Math.max(
+                0.65,
+                Math.min(1.5, cinematic.subtitleScale ?? 1),
+              );
               const isFramelessSubtitle =
+                !subBgEnabled ||
                 isDynamicShorts ||
                 isCleanLongform ||
                 (editBehavior.framelessSubtitle &&
@@ -3111,24 +3119,60 @@ export function VideoPreviewPlayer({
                 (cinematic.subtitleStyle === "kinetic_glow" ? "#00E5FF" : "#FFD600");
               const hasMascot =
                 cinematic.puppetPreset !== "none" && !hideRedundantStickmanPuppet;
+              const mascotSide = hasMascot
+                ? resolveMascotScreenSide(safeSceneIndex, brandMascot)
+                : null;
+              const baseFontSizePx = isDynamicShorts
+                ? isPortrait
+                  ? 17
+                  : 18
+                : isCleanLongform
+                  ? isPortrait
+                    ? 12.5
+                    : 13.5
+                  : cinematic.subtitleStyle === "word_pop_outline"
+                    ? isPortrait
+                      ? 20
+                      : 24
+                    : cinematic.subtitleStyle === "lower_third_clean"
+                      ? isPortrait
+                        ? 12
+                        : 13
+                      : isPortrait
+                        ? 14
+                        : 16;
+              const scaledFontSizePx = Number(
+                Math.max(9.5, baseFontSizePx * subScale).toFixed(1),
+              );
               return (
                 <div
                   style={{
                     top: `${isViralLetterbox ? 58.8 : subtitleAnchorTopPct}%`,
-                    paddingRight: !isPortrait && hasMascot ? "22%" : undefined,
+                    paddingLeft:
+                      !isPortrait && mascotSide === "left"
+                        ? "25%"
+                        : isPortrait && !isViralLetterbox && mascotSide === "left"
+                          ? "10%"
+                          : undefined,
+                    paddingRight:
+                      !isPortrait && mascotSide === "right"
+                        ? "25%"
+                        : isPortrait && !isViralLetterbox && mascotSide === "right"
+                          ? "10%"
+                          : undefined,
                   }}
-                  className="pointer-events-none absolute inset-x-4 z-20 flex -translate-y-1/2 justify-center text-center"
+                  className="pointer-events-none absolute inset-x-4 z-20 flex -translate-y-1/2 justify-center text-center transition-[padding] duration-200"
                 >
                   <div
                     key={`chunk-${safeSceneIndex}-${kineticSubtitleLine.lineIndex}`}
                     className={
                       isFramelessSubtitle
-                        ? `max-w-[92%] px-1 py-0.5 text-center ${
+                        ? `max-w-[94%] px-1 py-0.5 text-center ${
                             isDynamicShorts && !reducedMotion
                               ? "animate-studio-text-pop-bounce"
                               : ""
                           }`
-                        : `max-w-[90%] rounded-2xl border px-4 py-2 text-center shadow-[0_8px_24px_rgba(2,6,23,0.48)] ring-1 ring-inset ring-white/[0.08] backdrop-blur-md ${
+                        : `max-w-[92%] rounded-2xl border px-4 py-2 text-center shadow-[0_8px_24px_rgba(2,6,23,0.48)] ring-1 ring-inset ring-white/[0.08] backdrop-blur-md ${
                             cinematic.subtitleStyle === "lower_third_clean"
                               ? "border-white/14 border-l-[3px] border-l-amber-300 bg-gradient-to-b from-[#0a101e]/88 to-[#050912]/92"
                               : cinematic.subtitleStyle === "kinetic_glow"
@@ -3142,27 +3186,18 @@ export function VideoPreviewPlayer({
                         fontFamily: isDynamicShorts
                           ? "'Montserrat', 'Poppins', sans-serif"
                           : "'Montserrat', 'Inter', sans-serif",
+                        fontSize: `${scaledFontSizePx}px`,
                       }}
                       className={`flex flex-wrap items-center justify-center gap-x-1.5 gap-y-0.5 leading-snug tracking-[-0.01em] ${
                         isDynamicShorts
-                          ? isPortrait
-                            ? "text-[17px] font-black uppercase"
-                            : "text-[18px] font-black uppercase"
+                          ? "font-black uppercase"
                           : isCleanLongform
-                            ? isPortrait
-                              ? "text-[12.5px] font-bold"
-                              : "text-[13.5px] font-bold"
+                            ? "font-bold"
                             : cinematic.subtitleStyle === "word_pop_outline"
-                              ? isPortrait
-                                ? "text-xl font-black uppercase"
-                                : "text-2xl font-black uppercase"
+                              ? "font-black uppercase"
                               : cinematic.subtitleStyle === "lower_third_clean"
-                                ? isPortrait
-                                  ? "text-xs font-bold"
-                                  : "text-[13px] font-bold"
-                                : isPortrait
-                                  ? "text-[14px] font-extrabold"
-                                  : "text-[16px] font-extrabold"
+                                ? "font-bold"
+                                : "font-extrabold"
                       }`}
                     >
                       {cinematic.subtitleStyle === "word_pop_outline" ? (
@@ -3202,7 +3237,7 @@ export function VideoPreviewPlayer({
                           const softMultiShadow =
                             "0 1.5px 3px rgba(4,7,16,0.88), 0 4px 10px rgba(4,7,16,0.68), 0 7px 18px rgba(2,6,18,0.48)";
                           const dynamicBoxStyle =
-                            isActive && isDynamicShorts
+                            subBgEnabled && isActive && isDynamicShorts
                               ? {
                                   backgroundColor:
                                     w.highlight === "danger"
@@ -4847,6 +4882,72 @@ export function VideoPreviewPlayer({
                         </button>
                       );
                     })}
+                  </div>
+                  <div className="mt-1.5 flex items-center justify-between gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateCinematicConfig({
+                          subtitleBackgroundEnabled:
+                            cinematic.subtitleBackgroundEnabled === false,
+                        })
+                      }
+                      aria-pressed={cinematic.subtitleBackgroundEnabled !== false}
+                      className={`flex-1 rounded border px-1.5 py-1 text-[9.5px] font-semibold transition ${
+                        cinematic.subtitleBackgroundEnabled !== false
+                          ? "border-cyan-400/40 bg-cyan-500/15 text-cyan-200"
+                          : "border-white/15 bg-[#070b14] text-slate-400 hover:text-slate-200"
+                      }`}
+                    >
+                      Latar: {cinematic.subtitleBackgroundEnabled !== false ? "Aktif" : "Nonaktif"}
+                    </button>
+                  </div>
+                  <div className="mt-1.5 flex items-center gap-1">
+                    <button
+                      type="button"
+                      aria-label="Perkecil ukuran subtitle"
+                      onClick={() =>
+                        updateCinematicConfig({
+                          subtitleScale: Number(
+                            Math.max(0.65, (cinematic.subtitleScale ?? 1) - 0.1).toFixed(2),
+                          ),
+                        })
+                      }
+                      className="flex h-6 w-6 shrink-0 items-center justify-center rounded border border-white/15 bg-[#070b14] text-xs font-bold text-slate-200 hover:bg-white/10"
+                    >
+                      −
+                    </button>
+                    <input
+                      type="range"
+                      min={0.65}
+                      max={1.5}
+                      step={0.05}
+                      value={cinematic.subtitleScale ?? 1}
+                      aria-label="Skala ukuran subtitle"
+                      onChange={(event) =>
+                        updateCinematicConfig({
+                          subtitleScale: Number.parseFloat(event.target.value),
+                        })
+                      }
+                      className="h-1 flex-1 accent-cyan-400"
+                    />
+                    <button
+                      type="button"
+                      aria-label="Perbesar ukuran subtitle"
+                      onClick={() =>
+                        updateCinematicConfig({
+                          subtitleScale: Number(
+                            Math.min(1.5, (cinematic.subtitleScale ?? 1) + 0.1).toFixed(2),
+                          ),
+                        })
+                      }
+                      className="flex h-6 w-6 shrink-0 items-center justify-center rounded border border-white/15 bg-[#070b14] text-xs font-bold text-slate-200 hover:bg-white/10"
+                    >
+                      +
+                    </button>
+                    <span className="w-8 text-right font-mono text-[9.5px] text-slate-300">
+                      {Math.round((cinematic.subtitleScale ?? 1) * 100)}%
+                    </span>
                   </div>
                 </div>
               </div>

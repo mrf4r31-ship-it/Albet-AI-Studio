@@ -1532,6 +1532,8 @@ export function drawKineticSubtitle(
     style: SubtitleStylePreset;
     accentColor: string;
     subtitleAccentColor?: string;
+    subtitleBackgroundEnabled?: boolean;
+    subtitleScale?: number;
     frameless?: boolean;
     avoidMascotSide?: "left" | "right" | null;
   },
@@ -1546,10 +1548,16 @@ export function drawKineticSubtitle(
     style,
     accentColor,
     subtitleAccentColor,
+    subtitleBackgroundEnabled = true,
+    subtitleScale = 1,
     frameless = false,
     avoidMascotSide = null,
   } = params;
 
+  const safeScale = Math.max(
+    0.65,
+    Math.min(1.5, Number.isFinite(subtitleScale) ? subtitleScale : 1),
+  );
   const isDynamicShorts = style === "dynamic_shorts";
   const isCleanLongform = style === "clean_longform";
   const effectiveAccent =
@@ -1571,11 +1579,16 @@ export function drawKineticSubtitle(
     const popScale = 1 + Math.sin(Math.min(1, wordP * 3.2) * Math.PI * 0.5) * 0.12;
 
     ctx.save();
-    const fontSize = isPortrait ? 52 : 48;
+    const fontSize = Math.round((isPortrait ? 52 : 48) * safeScale);
     ctx.font = `900 ${fontSize}px 'Montserrat', 'Poppins', 'Inter', system-ui, sans-serif`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    const centerX = width / 2;
+    const centerX =
+      !isPortrait && avoidMascotSide === "left"
+        ? width * 0.6
+        : !isPortrait && avoidMascotSide === "right"
+          ? width * 0.4
+          : width / 2;
     const centerY = height * (isPortrait ? 0.68 : 0.8);
 
     ctx.translate(centerX, centerY);
@@ -1605,9 +1618,10 @@ export function drawKineticSubtitle(
   const isKinetic =
     isDynamicShorts || style === "kinetic_marker" || style === "kinetic_glow";
   const useUppercase = isDynamicShorts;
-  const useFramelessModern = frameless || isDynamicShorts || isCleanLongform;
+  const useFramelessModern =
+    !subtitleBackgroundEnabled || frameless || isDynamicShorts || isCleanLongform;
 
-  const fontSize = isDynamicShorts
+  const baseFontSize = isDynamicShorts
     ? isPortrait
       ? 44
       : 40
@@ -1622,6 +1636,7 @@ export function drawKineticSubtitle(
         : isPortrait
           ? 29
           : 27;
+  const fontSize = Math.max(16, Math.round(baseFontSize * safeScale));
 
   const fontFamily = isDynamicShorts
     ? "'Montserrat', 'Poppins', 'Arial Black', system-ui, sans-serif"
@@ -1645,19 +1660,27 @@ export function drawKineticSubtitle(
 
   const spaceW = Math.max(fontSize * 0.28, ctx.measureText(" ").width * 1.15);
 
-  // Safe-zone horizontal anti-tabrak maskot ALBET STUDIO (hindari wajah & teks dada maskot di sisi kanan/kiri)
+  // Safe-zone horizontal anti-tabrak maskot ALBET STUDIO (otomatis bergeser menjauhi posisi maskot kiri/kanan)
   const leftMargin =
     !isPortrait && avoidMascotSide === "left"
-      ? Math.round(width * 0.25)
-      : isPortrait
-        ? Math.round(width * 0.08)
-        : Math.max(padX, Math.round(width * 0.12));
+      ? Math.round(width * 0.27)
+      : !isPortrait && avoidMascotSide === "right"
+        ? Math.max(padX, Math.round(width * 0.06))
+        : isPortrait && avoidMascotSide === "left"
+          ? Math.round(width * 0.14)
+          : isPortrait
+            ? Math.round(width * 0.07)
+            : Math.max(padX, Math.round(width * 0.12));
   const rightMargin =
     !isPortrait && avoidMascotSide === "right"
-      ? Math.round(width * 0.25)
-      : isPortrait
-        ? Math.round(width * 0.08)
-        : Math.max(padX, Math.round(width * 0.12));
+      ? Math.round(width * 0.27)
+      : !isPortrait && avoidMascotSide === "left"
+        ? Math.max(padX, Math.round(width * 0.06))
+        : isPortrait && avoidMascotSide === "right"
+          ? Math.round(width * 0.14)
+          : isPortrait
+            ? Math.round(width * 0.07)
+            : Math.max(padX, Math.round(width * 0.12));
   const safeSpanW = Math.max(240, width - leftMargin - rightMargin);
   const maxRowW = safeSpanW - 28;
   const centerX = leftMargin + safeSpanW / 2;
@@ -1774,8 +1797,8 @@ export function drawKineticSubtitle(
       ctx.save();
       ctx.translate(wordCenterX + shakeX, y);
 
-      // Highlight box modern di balik kata aktif khusus `dynamic_shorts` (atau pill `kinetic_marker`)
-      if (isActive && isDynamicShorts) {
+      // Highlight box modern di balik kata aktif khusus `dynamic_shorts` (atau pill `kinetic_marker`), hanya jika latar subtitle aktif
+      if (subtitleBackgroundEnabled && isActive && isDynamicShorts) {
         const chipW = item.width * activePopScale + 18;
         const chipH = fontSize * 1.14;
         ctx.save();
@@ -1799,7 +1822,7 @@ export function drawKineticSubtitle(
         ctx.lineWidth = 1.5;
         ctx.stroke();
         ctx.restore();
-      } else if (isActive && style === "kinetic_marker" && !useFramelessModern) {
+      } else if (subtitleBackgroundEnabled && isActive && style === "kinetic_marker" && !useFramelessModern) {
         const chipW = item.width * activePopScale + 16;
         const chipH = fontSize * 1.12;
         drawRoundedBox(ctx, -chipW / 2, -chipH / 2, chipW, chipH, 10);

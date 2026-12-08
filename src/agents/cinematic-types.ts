@@ -184,6 +184,10 @@ export interface CinematicProductionConfig {
   subtitleStyle: SubtitleStylePreset;
   /** Warna aksen kata aktif subtitle (#FFD600 kuning cerah atau #00E5FF cyan ALBET STUDIO) */
   subtitleAccentColor?: SubtitleAccentColor;
+  /** Tampilkan latar belakang kotak/pil di belakang subtitle (default true; false = teks bersih tanpa latar) */
+  subtitleBackgroundEnabled?: boolean;
+  /** Skala ukuran subtitle (0.65..1.5, default 1.0) untuk perkecil/perbesar */
+  subtitleScale?: number;
   handheldStrength: number;
   filmGrainStrength: number;
   chromaticImpact: boolean;
@@ -721,6 +725,8 @@ export const DEFAULT_CINEMATIC_CONFIG: CinematicProductionConfig = {
   colorGrade: "kodak_warm",
   subtitleStyle: "dynamic_shorts",
   subtitleAccentColor: "#FFD600",
+  subtitleBackgroundEnabled: true,
+  subtitleScale: 1.0,
   handheldStrength: 0.55,
   filmGrainStrength: 0.3,
   chromaticImpact: true,
@@ -865,6 +871,13 @@ export function resolveActiveMascotCharacter(
   return cinematic.brandMascot?.characterId === "classic" ? "classic" : "manhwa";
 }
 
+export function resolveMascotScreenSide(
+  sceneIndex: number,
+  _brandMascot?: Partial<BrandMascotConfig> | null,
+): "left" | "right" {
+  return sceneIndex % 3 === 1 ? "left" : "right";
+}
+
 export function isValidMascotAccessoryId(
   value: unknown,
 ): value is MascotAccessoryId {
@@ -1001,6 +1014,14 @@ export function normalizeCinematicConfig(
       raw.subtitleAccentColor === "#00E5FF" || raw.subtitleAccentColor === "#FFD600"
         ? raw.subtitleAccentColor
         : DEFAULT_CINEMATIC_CONFIG.subtitleAccentColor,
+    subtitleBackgroundEnabled:
+      typeof raw.subtitleBackgroundEnabled === "boolean"
+        ? raw.subtitleBackgroundEnabled
+        : true,
+    subtitleScale:
+      typeof raw.subtitleScale === "number" && Number.isFinite(raw.subtitleScale)
+        ? Number(Math.max(0.65, Math.min(1.5, raw.subtitleScale)).toFixed(2))
+        : 1.0,
     handheldStrength: clampUnit(
       raw.handheldStrength,
       DEFAULT_CINEMATIC_CONFIG.handheldStrength,

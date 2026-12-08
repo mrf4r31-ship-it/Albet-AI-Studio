@@ -17,6 +17,7 @@ import {
   normalizeCinematicConfig,
   resolveEditingStyleBehavior,
   resolveLetterboxHighlightParts,
+  resolveMascotScreenSide,
   type BrandMascotConfig,
   type CinematicProductionConfig,
 } from "../../agents/cinematic-types.ts";
@@ -194,13 +195,13 @@ export function computeCameraMotionTransform(
   switch (cameraMotion) {
     case "ken-burns-in":
       return {
-        scale: 1.035 + glideP * 0.085,
+        scale: 1.045 + glideP * 0.085,
         panXRatio: (-0.01 + glideP * 0.02) * dirSign,
         panYRatio: 0.004 - glideP * 0.01,
       };
     case "ken-burns-out":
       return {
-        scale: 1.12 - glideP * 0.085,
+        scale: 1.13 - glideP * 0.085,
         panXRatio: (0.01 - glideP * 0.02) * dirSign,
         panYRatio: -0.004 + glideP * 0.01,
       };
@@ -2109,11 +2110,15 @@ function drawSceneFrame(
     ctx.restore();
   }
 
-  // 5. Subtitle (Kinetic Word-by-Word / Lower-Third / Classic Pill — 100% sinkron suara & bersih!)
+  // 5. Subtitle (Kinetic Word-by-Word / Lower-Third / Classic Pill — 100% sinkron suara, opsional tanpa latar, skala fleksibel, & anti-tabrak maskot!)
   if (showSubtitles && scene.narration.trim()) {
     const hasMascotOnCanvas =
       cinematic.puppetPreset !== "none" && !isPaperCutoutMode && !isStickmanLowPolyMode;
-    const mascotSide: "left" | "right" | null = hasMascotOnCanvas ? "right" : null;
+    const mascotSide: "left" | "right" | null = hasMascotOnCanvas
+      ? resolveMascotScreenSide(sceneIndex, cinematic.brandMascot)
+      : null;
+    const subBgEnabled = cinematic.subtitleBackgroundEnabled !== false;
+    const subScale = Math.max(0.65, Math.min(1.5, cinematic.subtitleScale ?? 1));
 
     if (cinematic.subtitleStyle !== "classic_pill") {
       drawKineticSubtitle(ctx, {
@@ -2126,7 +2131,9 @@ function drawSceneFrame(
         style: cinematic.subtitleStyle,
         accentColor: preset.accent,
         subtitleAccentColor: cinematic.subtitleAccentColor,
-        frameless: editBehavior.framelessSubtitle && !scene.media?.aiStyle,
+        subtitleBackgroundEnabled: subBgEnabled,
+        subtitleScale: subScale,
+        frameless: !subBgEnabled || (editBehavior.framelessSubtitle && !scene.media?.aiStyle),
         avoidMascotSide: mascotSide,
       });
     } else {
@@ -2137,7 +2144,7 @@ function drawSceneFrame(
       );
       if (lineState && lineState.words.length > 0) {
         ctx.save();
-        const subFontSize = isPortrait ? 30 : 28;
+        const subFontSize = Math.max(16, Math.round((isPortrait ? 30 : 28) * subScale));
         ctx.font = `700 ${subFontSize}px Inter, system-ui, sans-serif`;
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
@@ -2154,31 +2161,46 @@ function drawSceneFrame(
             renderWidth: isActive ? baseWidth * activeScale + 4 : baseWidth,
           };
         });
+        const leftSafe =
+          !isPortrait && mascotSide === "left"
+            ? Math.round(width * 0.27)
+            : isPortrait && mascotSide === "left"
+              ? Math.round(width * 0.14)
+              : padX;
+        const rightSafe =
+          !isPortrait && mascotSide === "right"
+            ? Math.round(width * 0.27)
+            : isPortrait && mascotSide === "right"
+              ? Math.round(width * 0.14)
+              : padX;
+        const safeSpanW = Math.max(220, width - leftSafe - rightSafe);
         const rowW =
           measuredWords.reduce((sum, w) => sum + w.renderWidth, 0) +
           Math.max(0, measuredWords.length - 1) * spaceW;
         const pillPadX = 28;
         const pillPadY = 14;
-        const pillW = Math.min(width - padX * 1.6, rowW + pillPadX * 2);
+        const pillW = Math.min(safeSpanW, rowW + pillPadX * 2);
         const pillH = Math.round(subFontSize * 1.34) + pillPadY * 2;
-        const centerX = width / 2;
+        const centerX = leftSafe + safeSpanW / 2;
         const centerY = height * getSubtitleAnchorYRatio(isPortrait);
         const pillX = centerX - pillW / 2;
         const pillY = centerY - pillH / 2;
 
-        drawRoundedRect(ctx, pillX, pillY + 5, pillW, pillH, 18);
-        ctx.fillStyle = "rgba(2, 6, 23, 0.34)";
-        ctx.fill();
+        if (subBgEnabled) {
+          drawRoundedRect(ctx, pillX, pillY + 5, pillW, pillH, 18);
+          ctx.fillStyle = "rgba(2, 6, 23, 0.34)";
+          ctx.fill();
 
-        const pillGrad = ctx.createLinearGradient(0, pillY, 0, pillY + pillH);
-        pillGrad.addColorStop(0, "rgba(12, 18, 32, 0.80)");
-        pillGrad.addColorStop(1, "rgba(6, 10, 20, 0.86)");
-        drawRoundedRect(ctx, pillX, pillY, pillW, pillH, 18);
-        ctx.fillStyle = pillGrad;
-        ctx.fill();
-        ctx.strokeStyle = "rgba(255, 255, 255, 0.14)";
-        ctx.lineWidth = 1.2;
-        ctx.stroke();
+          const pillGrad = ctx.createLinearGradient(0, pillY, 0, pillY + pillH);
+          pillGrad.addColorStop(0, "rgba(12, 18, 32, 0.80)");
+          pillGrad.addColorStop(1, "rgba(6, 10, 20, 0.86)");
+          drawRoundedRect(ctx, pillX, pillY, pillW, pillH, 18);
+          ctx.fillStyle = pillGrad;
+          ctx.fill();
+          ctx.strokeStyle = "rgba(255, 255, 255, 0.14)";
+          ctx.lineWidth = 1.2;
+          ctx.stroke();
+        }
 
         let cursorX = centerX - rowW / 2;
         for (const item of measuredWords) {
@@ -2189,7 +2211,13 @@ function drawSceneFrame(
           if (isActive) {
             ctx.scale(activeScale, activeScale);
           }
-          ctx.fillStyle = "rgba(0, 0, 0, 0.5)";
+          if (!subBgEnabled) {
+            ctx.lineJoin = "round";
+            ctx.lineWidth = 3.2;
+            ctx.strokeStyle = "rgba(5, 8, 16, 0.84)";
+            ctx.strokeText(item.text, 0, 0);
+          }
+          ctx.fillStyle = "rgba(0, 0, 0, 0.55)";
           ctx.fillText(item.text, 0, 2);
           ctx.fillStyle = isActive
             ? item.highlight === "danger"
